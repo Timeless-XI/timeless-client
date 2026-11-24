@@ -78,10 +78,10 @@ function B.where(card)
       return ("Its monsters drop it only in %s."):format(r)
     end
   end
-  return "Its monsters drop it now and then, or bind one with a Card Binder."
+  return "Its monsters drop it now and then, or seal one with an Hourglass Seal."
 end
 
--- What Card Mod breaks a card into (the server's ca.modYield), in words; nil when it won't
+-- What Unweaving turns a card back into (the server's ca.modYield), in words; nil when it won't
 local CRYSTAL = { fire = "Fire", ice = "Ice", wind = "Wind", earth = "Earth", thunder = "Lightning", water = "Water", light = "Light", dark = "Dark" }
 local FOIL_ITEM = { "a gold beastcoin", "a moonstone", "a petrified log", "a darksteel ingot", "a square of rainbow cloth" }
 function B.mod_yield(id)
@@ -236,7 +236,7 @@ function B.draw(c)
     if yield then
       local here = m and m.book.mod_here
       local sure = st.confirm == pick
-      c:button(ix + 26, iy + 54, 228, 26, sure and "Break it? Click again" or "Card Mod", { style = sure and "danger" or nil, key = "mod", enabled = here,
+      c:button(ix + 26, iy + 54, 228, 26, sure and "Unweave it? Click again" or "Unweave", { style = sure and "danger" or nil, key = "mod", enabled = here,
         on = here and function()
           if st.confirm == pick then
             st.confirm = nil
@@ -246,7 +246,7 @@ function B.draw(c)
             B.render()
           end
         end or nil,
-        tip = here and ("Breaks one copy into %s, for crafting."):format(yield) or ("In a town, this breaks one copy into %s, for crafting."):format(yield) })
+        tip = here and ("Unweaves one copy back into %s, for crafting."):format(yield) or ("In a town, this unweaves one copy back into %s, for crafting."):format(yield) })
     elseif card.job then
       local ab = cards.ABILITIES[card.ability]
       local on = book().job == card.job
@@ -286,8 +286,8 @@ function B.draw(c)
     c:text(sx, dy + 34, "On the road", { size = 0.95, bold = true, colour = S.GOLD })
     local ey = c:para(sx, dy + 54, B.W - sx, ("Shaali Nine-Lives, the travelling card shark, has her table in %s today, and goes to %s tomorrow. She plays Open, Plus and Elemental, with notorious monsters' cards."):format(m.shark.town, m.shark.next), { size = 0.82, colour = S.MUTED })
     local binder = m.book.binder
-    c:para(sx, ey + 6, B.W - sx, binder and "You have a Card Binder: fight a monster down to 20% HP and the Card button by your target turns it into its card (no experience for it)."
-      or ("She sells a Card Binder (%d gil): it turns a weakened monster into its card, so you can hunt the card you want."):format(m.book.binder_price or 5000),
+    c:para(sx, ey + 6, B.W - sx, binder and "You have an Hourglass Seal: fight a monster down to 20% HP and the Seal button by your target stops its time and makes it a card (no experience for it)."
+      or ("She sells an Hourglass Seal (%d gil): it stops a weakened monster's time and makes it a card, so you can hunt the card you want."):format(m.book.binder_price or 5000),
       { size = 0.82, colour = binder and S.GOOD or S.MUTED })
     local rd = m.reading
     local live = rd and rd.ends_at and rd.ends_at > os.clock()

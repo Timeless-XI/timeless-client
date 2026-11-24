@@ -4,7 +4,7 @@
 --   TT1|D|<id>,...                          your hand of five
 --   TT1|W|<opponent>:<wins>,...             wins against each opponent
 --   TT1|L|<town>|<next town>                where Shaali the card shark is today, and tomorrow
---   TT1|V|<binder 1/0>|<binder price>|<Card Mod here 1/0>   your Card Binder, and whether Card Mod works where you are
+--   TT1|V|<seal 1/0>|<seal price>|<Unweaving here 1/0>   your Hourglass Seal, and whether Unweaving works where you are
 --   TT1|U|club|<rank, 0 none yet>|<next, beaten, locked>     the Card Club (its words are in lib/cards.lua)
 --   TT1|U|masters|<job>,...                 the job cards you have
 --   TT1|U|lost|<card id>|<holder, '' hidden, ? away>|<1 yours>   the lost cards
@@ -17,10 +17,14 @@
 --   TT1|F|<front>|<name>|<what its world does>                   the columns' fronts
 --   TT1|X|<square>|<element>                                     a marked square
 --   TT1|S|<whose turn: 1 you, 2 them>|<play or over>|<placed>    the table now (then O I J Z lines, E)
---   TT1|O|<square>|<card id>|<owner: 1 you, 2 them>|<t,r,b,l>    a card on the board, its numbers there
+--   TT1|O|<square>|<card id>|<owner: 1 you, 2 them>|<t,r,b,l>|<reversed 1/0>   a card on the board, its numbers there
 --   TT1|I|<n>|<card id>|<t,r,b,l>                                your hand
 --   TT1|J|<n>|<card id, or 0 hidden>                             theirs
---   TT1|Z|<square>|<who: 1 you, 2 them>|<square:how,...>         the last move and what it flipped
+--   TT1|Z|<square>|<who: 1 you, 2 them>|<square:how,...>|<reversed 1/0>|<skillchains>   the last move and what it flipped
+--                                           (how: basic, sc-<skillchain>, same, plus, combo, charm, barrage, shadow)
+--   TT1|H|<your partner>|<their first>|<their second>             a pair game: who plays with whom
+--   TT1|A|<partner>|<card id>,...                                your partner's hand (a pair game)
+--   TT1|T|<you, ally or opp>|<name>                              who places next (a pair game)
 --   TT1|E                                                        the end of the table
 --   TT1|R|<winner 1/2/0>|<mine-theirs-who>,... x3|<text>         the game is over
 --   TT1|N|<card id>|<how>                   you found a card (drop, nm, champion, bound, future, set, job, club, lost, won, legend, gm)
@@ -145,11 +149,15 @@ function P.feed(m, line, now)
     return true
   elseif kind == "O" then
     if m.pending then
-      m.pending.board[tonumber(f[1]) or 0] = { id = tonumber(f[2]), owner = tonumber(f[3]) or 1, sides = nums(f[4]) }
+      m.pending.board[tonumber(f[1]) or 0] = { id = tonumber(f[2]), owner = tonumber(f[3]) or 1, sides = nums(f[4]), rev = f[5] == "1" }
     end
     return true
   elseif kind == "I" then
-    if m.pending then m.pending.hand[tonumber(f[1]) or (#m.pending.hand + 1)] = { id = tonumber(f[2]), sides = nums(f[3]) } end
+    -- listed in order; key is the server's index for the card (in a pair game the hands are shared, so it can skip)
+    if m.pending then
+      local hand = m.pending.hand
+      hand[#hand + 1] = { id = tonumber(f[2]), sides = nums(f[3]), key = tonumber(f[1]) or (#hand + 1) }
+    end
     return true
   elseif kind == "J" then
     if m.pending then m.pending.theirs[tonumber(f[1]) or (#m.pending.theirs + 1)] = tonumber(f[2]) or 0 end
@@ -157,9 +165,24 @@ function P.feed(m, line, now)
   elseif kind == "Z" then
     if m.pending then
       local flips = {}
-      for cell, how in (f[3] or ""):gmatch("(%d+):(%a+)") do flips[#flips + 1] = { cell = tonumber(cell), how = how } end
-      m.pending.last = { cell = tonumber(f[1]) or 0, who = tonumber(f[2]) or 1, flips = flips }
+      for cell, how in (f[3] or ""):gmatch("(%d+):([%a%-]+)") do flips[#flips + 1] = { cell = tonumber(cell), how = how } end
+      local chains = {}
+      for name in (f[5] or ""):gmatch("%a+") do chains[#chains + 1] = name end
+      m.pending.last = { cell = tonumber(f[1]) or 0, who = tonumber(f[2]) or 1, flips = flips, rev = f[4] == "1", chains = chains }
     end
+    return true
+  elseif kind == "H" then
+    if m.game then m.game.pair = { ally = f[1] or "", opp1 = f[2] or "", opp2 = f[3] or "" } end
+    return true
+  elseif kind == "A" then
+    if m.pending then
+      local ids = {}
+      for n in (f[2] or ""):gmatch("%d+") do ids[#ids + 1] = tonumber(n) end
+      m.pending.ally = { name = f[1] or "", ids = ids }
+    end
+    return true
+  elseif kind == "T" then
+    if m.pending then m.pending.turn = { who = f[1] or "", name = f[2] or "" } end
     return true
   elseif kind == "E" then
     if m.game and m.pending then

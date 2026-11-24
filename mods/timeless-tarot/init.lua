@@ -5,7 +5,7 @@
 --   /tarot      the table, while a game is on (talk to a card player at the Steaming Sheep after dark, or to Shaali
 --               the travelling card shark, to sit down)
 --   How to play: a button on the table and in the deck (and it opens by itself with your first game)
---   Card: with a Card Binder (Shaali sells it), a button above the screen's middle while the monster you're fighting
+--   Seal: with an Hourglass Seal (Shaali sells it), a button above the screen's middle while the monster you're fighting
 --         is at 20% HP or less: it becomes its card (no experience for it)
 --   Play cards: a button by a Card Club member or your job's master when you target them, close by
 --
@@ -132,11 +132,11 @@ mods.provide("timeless_menu", function()
     order = 18,
     open = "//deck",
     command = "/deck",
-    desc = "Your tarot deck: cards, sets, the Major Arcana, quests (the Card Club, lost cards), Shaali's daily reading and your hand. Monsters drop their cards (some only at night, in a weather or under the beastmen); bind one with a Card Binder; play the Steaming Sheep's regulars after dark, Shaali the card shark, or other players.",
+    desc = "Your tarot deck: cards, sets, the Major Arcana, quests (the Card Club, lost cards), Shaali's daily reading and your hand. Monsters drop their cards (some only at night, in a weather or under the beastmen); seal one with an Hourglass Seal; play the Steaming Sheep's regulars after dark, Shaali the card shark, or other players.",
   }
 end)
 
--- The Card button: a Card Binder, and the monster you're fighting is weak enough
+-- The Seal button: an Hourglass Seal, and the monster you're fighting is weak enough
 local BIND_HPP, BIND_RANGE = 20, 20
 st.card_shown = false
 local function card_target()
@@ -157,8 +157,8 @@ function st.card_button()
   local w, h = math.floor(120 * k), math.floor(34 * k)
   local x, y = math.floor((s.width - w) / 2), math.floor(s.height * 0.62)
   hud.rect(CARD_BTN, { x = x, y = y, w = w, h = h, colour = { 120, 86, 40, 220 }, layer = 5,
-    tip = { title = "Card", text = ("Turn %s into its card with your Card Binder. You get no experience for it."):format(t.name) } })
-  hud.text(CARD_BTN .. "_t", { x = x + w / 2, y = y + math.floor(8 * k), text = "Card", size = 1.15 * k, colour = { 255, 236, 196, 255 },
+    tip = { title = "Seal", text = ("Seal %s into its card with your Hourglass Seal. You get no experience for it."):format(t.name) } })
+  hud.text(CARD_BTN .. "_t", { x = x + w / 2, y = y + math.floor(8 * k), text = "Seal", size = 1.15 * k, colour = { 255, 236, 196, 255 },
     align = "center", layer = 6 })
   if not st.card_shown then
     hud.on(CARD_BTN, function(_, e)

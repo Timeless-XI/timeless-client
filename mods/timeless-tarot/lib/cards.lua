@@ -54,7 +54,7 @@ end
 cards.ABILITIES =
 {
     berserk = { name = 'Berserk', text = 'Berserk: every side +1 when placed.' },
-    counter = { name = 'Counterstance', text = 'Counterstance: plain captures can\'t flip it (only Same, Plus and Combo).' },
+    counter = { name = 'Counterstance', text = 'Counterstance: plain captures can\'t flip it (only skillchains, Same, Plus and Combo).' },
     cure = { name = 'Cure', text = 'Cure: your cards beside it get +1 on every side when it\'s placed.' },
     burst = { name = 'Magic Burst', text = 'Magic Burst: every side +2 when placed on a marked square.' },
     enspell = { name = 'Enspell', text = 'Enspell: when placed, it also captures cards whose touching number equals its own.' },
@@ -72,7 +72,7 @@ cards.ABILITIES =
     roll = { name = 'Phantom Roll', text = 'Phantom Roll: each side gets +0 to +2 when placed, as the dice fall.' },
     automaton = { name = 'Automaton', text = 'Automaton: the next card you play gets +1 on every side.' },
     step = { name = 'Box Step', text = 'Box Step: enemy cards beside it lose 1 on every side when it\'s placed.' },
-    arts = { name = 'Addendum', text = 'Addendum: it plays Same and Plus, whatever the table\'s rules.' },
+    arts = { name = 'Addendum', text = 'Addendum: every card it captures makes a skillchain, at any table.' },
     geocolure = { name = 'Geocolure', text = 'Geocolure: your other cards in its row get +1 on every side.' },
     lunge = { name = 'Lunge', text = 'Lunge: every side +1 for each marked square on the board (3 at most).' },
 }
