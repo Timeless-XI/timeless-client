@@ -467,6 +467,29 @@ H.run(0.3)
 sent = H.take_sent()
 ok(sent[#sent] == "tt place 3 1", "your own card, by the server's index: " .. tostring(sent[#sent]))
 H.check_draws("tarot_table")
+-- 2.2: what a picked card would take, the last card, a hidden hand
+local CH = require("lib.chains")
+ok(CH.sc("Liquefaction", "thunder") == "Fusion" and select(2, CH.sc("Liquefaction", "thunder")) == 2 and CH.sc("Liquefaction", "water") == nil, "the chain table")
+local FIREC, THUNDERC
+for _, c in ipairs(cards.list) do
+  if c.rarity == 1 and c.el == "fire" and not FIREC then FIREC = c.id end
+  if c.rarity == 1 and c.el == "thunder" and not THUNDERC then THUNDERC = c.id end
+end
+local pv = CH.preview({ [2] = { id = FIREC, owner = 2, sides = { 1, 1, 5, 1 } } }, 5, THUNDERC, { 5, 1, 1, 1 }, "thunder", nil, true)
+ok(pv.takes == 1 and pv.chain == "Fusion", "a tie with a chain: it takes it, by Fusion")
+pv = CH.preview({ [2] = { id = FIREC, owner = 2, sides = { 1, 1, 7, 1 } } }, 5, THUNDERC, { 5, 1, 1, 1 }, "thunder", nil, true)
+ok(pv.takes == 0 and pv.near == "Fusion", "2 short: a chain there, but no capture")
+pv = CH.preview({ [2] = { id = FIREC, owner = 2, sides = { 1, 1, 5, 1 } } }, 5, THUNDERC, { 5, 1, 1, 1 }, "thunder", nil, false)
+ok(pv.takes == 0, "without touching skillchains a tie takes nothing")
+for _, l in ipairs({ "TT1|G|Hrodgar|friendly|hrodgar|open,skillchain,touch,finale", "TT1|S|1|play|8",
+  "TT1|O|2|" .. FIREC .. "|2|1,1,5,1|0", "TT1|I|1|" .. THUNDERC .. "|5,1,1,1", "TT1|J|1|0", "TT1|E" }) do H.line(l) end
+T.reset()
+H.click("tarot_table", "table", "hand1")
+t = texts("tarot_table", "table")
+ok(t:find("Last card +1", 1, true) and t:find("Your last card", 1, true), "the finale: in the rules and on your last card")
+ok(t:find("Fusion", 1, true) and t:find("Takes 1", 1, true), "the square shows the chain and what it takes")
+ok(t:find("hidden!", 1, true), "their hand, hidden at an Open table")
+H.check_draws("tarot_table")
 local HT4 = require("lib.howto")
 HT4.open(1)
 ok(texts(HT4.WIN, "rules"):find("Skillchains", 1, true) and texts(HT4.WIN, "rules"):find("reversed", 1, true), "How to play: skillchains, reversed")

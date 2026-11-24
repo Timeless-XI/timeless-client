@@ -4214,7 +4214,7 @@
       "id": "timeless-tarot",
       "name": "Timeless Tarot",
       "kind": "lua",
-      "version": "2.1.1",
+      "version": "2.2.0",
       "authors": [
         "TimelessXI"
       ],
@@ -4257,6 +4257,12 @@
           "size": 53730
         },
         {
+          "path": "lib/chains.lua",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-tarot/lib/chains.lua",
+          "sha256": "b60c7037ee096b7e412f8ceba1864f093c509615409c472d3af44bc911a84bd5",
+          "size": 3496
+        },
+        {
           "path": "lib/found.lua",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-tarot/lib/found.lua",
           "sha256": "ffd20349126cff9a2b762d768d7767178ce1e1267f3462bbb8c3d3b6a7152125",
@@ -4265,8 +4271,8 @@
         {
           "path": "lib/howto.lua",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-tarot/lib/howto.lua",
-          "sha256": "f30767f0b0c1b5c300c0812d0583f766253752e188a882b1c5cc9ead71a6f317",
-          "size": 9539
+          "sha256": "338cca90a8c7575753e6ba4ebe854056d83a7911af41dfff26e36add2ff3d10e",
+          "size": 10018
         },
         {
           "path": "lib/invite.lua",
@@ -4301,13 +4307,13 @@
         {
           "path": "lib/table.lua",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-tarot/lib/table.lua",
-          "sha256": "97d604a62f14fbbd99d2b3520d71845509ed8f70e7ce6fc385b366fcc2f2efd1",
-          "size": 13394
+          "sha256": "4c6a1b165d78685de7916d46ae602eba82c7d20ccd78c4796dce48f1875de5be",
+          "size": 15498
         },
         {
           "path": "mod.toml",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-tarot/mod.toml",
-          "sha256": "5f50019e583be0003d37f9da810f8f2a4249df1a17e863c80a8561600ef4b05f",
+          "sha256": "ce7b0b92c0a1ee047b4351aa71ec0b975affdfa8b12f6bd444a28f619054ee22",
           "size": 1332
         },
         {

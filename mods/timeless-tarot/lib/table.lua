@@ -7,6 +7,8 @@ local S = require("lib.style")
 local Canvas = require("lib.canvas")
 local cards = require("lib.cards")
 local Art = require("lib.art")
+local chains = require("lib.chains")
+chains.cards = cards
 
 local T = {}
 
@@ -20,7 +22,7 @@ T.howto = function() end
 
 local DAY = { fire = "Firesday", earth = "Earthsday", water = "Watersday", wind = "Windsday", ice = "Iceday",
   thunder = "Lightningday", light = "Lightsday", dark = "Darksday" }
-local RULE_NAMES = { open = "Open", skillchain = "Skillchains", same = "Same", plus = "Plus", elemental = "Elemental" }
+local RULE_NAMES = { open = "Open", skillchain = "Skillchains", same = "Same", plus = "Plus", elemental = "Elemental", finale = "Last card +1" }
 
 -- A card laid reversed: its numbers turned round, 1 off each (a Reversed card plays either way for free)
 function T.turned(id, sides)
@@ -48,6 +50,11 @@ local function now() return T.model and T.model.game and T.model.game.now end
 
 function T.reset()
   T.state.pick, T.state.waiting, T.state.look, T.state.note, T.state.rev = nil, false, nil, nil, false
+end
+
+-- Your last card, at a table with the finale (+1 on every side)?
+function T.last_card(g, n)
+  return g and g.rules.finale and n and #n.hand == 1 or false
 end
 
 -- Your move now? (in a pair game, your side's turn and yours, not your partner's)
@@ -81,7 +88,7 @@ function T.draw(c)
   -- Across the top: them, the stakes, the house rules, the world
   c:text(0, 0, g.pair and ("You and %s  vs  %s"):format(g.pair.ally, g.opponent) or g.opponent, { size = 1.25, bold = true, colour = S.GOLD })
   local rules = {}
-  for _, k in ipairs({ "open", "skillchain", "same", "plus", "elemental" }) do if g.rules[k] then rules[#rules + 1] = RULE_NAMES[k] end end
+  for _, k in ipairs({ "open", "skillchain", "same", "plus", "elemental", "finale" }) do if g.rules[k] then rules[#rules + 1] = RULE_NAMES[k] end end
   if g.rules.same or g.rules.plus then rules[#rules + 1] = "Combo" end
   c:text(T.W, 0, "House rules: " .. (#rules > 0 and table.concat(rules, " · ") or "none"), { size = 0.9, bold = true, colour = S.TEXT, align = "right" })
   c:text(T.W, 20, g.stakes == "ante" and "For a card: the winner takes the loser's best" or "A friendly game", { size = 0.75, colour = S.MUTED, align = "right" })
@@ -96,7 +103,9 @@ function T.draw(c)
   -- Their hand, down the left
   local hs = T.HS
   local step = 70
-  c:text(0, 52, g.pair and n.turn and n.turn.who == "opp" and ("%s (%d)"):format(n.turn.name, #n.theirs) or ("Theirs (%d)"):format(#n.theirs), { size = 0.8, colour = S.MUTED })
+  local hiddenNow = g.rules.open and #n.theirs > 0
+  for _, id in ipairs(n.theirs) do if id ~= 0 then hiddenNow = false end end
+  c:text(0, 52, (g.pair and n.turn and n.turn.who == "opp" and ("%s (%d)"):format(n.turn.name, #n.theirs) or ("Theirs (%d)"):format(#n.theirs)) .. (hiddenNow and "  hidden!" or ""), { size = 0.8, colour = S.MUTED })
   for i, id in ipairs(n.theirs) do
     local y = 72 + (i - 1) * step
     if id and id > 0 then
@@ -129,6 +138,16 @@ function T.draw(c)
   local flipped = {}
   if n.last then for _, fl in ipairs(n.last.flips) do flipped[fl.cell] = fl.how end end
   local canPlace = T.my_move(n) and not st.waiting and st.pick ~= nil
+  local hints = {}
+  if canPlace and n.hand[st.pick] then
+    local hc = n.hand[st.pick]
+    local sides = st.rev and T.turned(hc.id, hc.sides) or { hc.sides[1], hc.sides[2], hc.sides[3], hc.sides[4] }
+    if T.last_card(g, n) then for i = 1, 4 do sides[i] = math.min(10, sides[i] + 1) end end
+    local card = cards.get(hc.id)
+    for cell = 1, 9 do
+      if not n.board[cell] and card then hints[cell] = chains.preview(n.board, cell, hc.id, sides, card.el, g.squares[cell], g.rules.touch) end
+    end
+  end
   for cell = 1, 9 do
     local x, y = square_rect(cell)
     local o = n.board[cell]
@@ -154,6 +173,21 @@ function T.draw(c)
         Art.crystal(c, x + CW / 2, y + CH / 2 - 8, 40, Art.ELEMENT[el], 0.8)
         c:text(x + CW / 2, y + CH / 2 + 18, Art.ELEMENT_NAME[el] or el, { size = 0.72, colour = S.MUTED, align = "center" })
       end
+      -- With a card picked: what it would take here, and any skillchain
+      local p = canPlace and hints[cell]
+      if p and (p.takes > 0 or p.near) then
+        if p.chain then
+          c:rect(x + 4, y + 4, CW - 8, CH - 8, { 255, 200, 90, 230 }, { round = 8, line = 2 })
+          c:rect(x + 10, y + CH - 52, CW - 20, 22, { 40, 26, 6, 220 }, { round = 5 })
+          c:text(x + CW / 2, y + CH - 49, p.chain, { size = 0.78, bold = true, colour = S.GOLD, align = "center" })
+        elseif p.near then
+          c:rect(x + 10, y + CH - 52, CW - 20, 22, { 0, 0, 0, 140 }, { round = 5 })
+          c:text(x + CW / 2, y + CH - 49, p.near .. " (short)", { size = 0.7, colour = S.FAINT, align = "center" })
+        end
+        if p.takes > 0 then
+          c:text(x + CW / 2, y + 12, ("Takes %d"):format(p.takes), { size = 0.85, bold = true, colour = S.GOOD, align = "center" })
+        end
+      end
     end
   end
 
@@ -175,6 +209,11 @@ function T.draw(c)
       T.render()
     end, key = "hand" .. i, title = cards.get(hc.id) and cards.get(hc.id).name })
     local sides = (st.pick == i and st.rev) and T.turned(hc.id, hc.sides) or hc.sides
+    if T.last_card(g, n) then
+      local up = {}
+      for k = 1, 4 do up[k] = math.min(10, sides[k] + 1) end
+      sides = up
+    end
     Art.card(c, HX + (st.pick == i and -10 or 0), y, hs, hc.id, { owner = 1, sides = sides, selected = st.pick == i or hot, detail = "small" })
     if st.pick == i and st.rev then
       c:rect(HX - 10 + Art.W * hs - 34, y + 46, 26, 16, { 60, 30, 90, 220 }, { round = 4 })
@@ -186,7 +225,7 @@ function T.draw(c)
   local look = st.look or (st.pick and n.hand[st.pick] and n.hand[st.pick].id) or (n.hand[1] and n.hand[1].id)
   local bs = 1.7
   local picked = st.pick and n.hand[st.pick]
-  local lookSides = picked and st.rev and look == picked.id and T.turned(picked.id, picked.sides) or nil
+  local lookSides = picked and look == picked.id and (st.rev and T.turned(picked.id, picked.sides) or picked.sides) or nil
   if look then Art.card(c, RX, 52, bs, look, { portrait = true, detail = "big", sides = lookSides }) end
   local by = 52 + Art.H * bs + 14
   if m.result then
@@ -201,7 +240,8 @@ function T.draw(c)
     local turn
     local mine = T.my_move(n) and not st.waiting
     if mine then
-      turn = st.note or (st.pick and "Now pick an empty square, or turn the card upside down first." or "Your turn: pick a card from your hand.")
+      turn = st.note or (st.pick and "Now pick an empty square, or turn the card upside down first. Squares show what it would take." or "Your turn: pick a card from your hand.")
+      if T.last_card(g, n) then turn = turn .. " Your last card: +1 on every side." end
     elseif pvp then
       turn = ("Waiting for %s..."):format(g.opponent)
     elseif n.turn and n.turn.who == "ally" then
