@@ -234,7 +234,7 @@ function T.setup(model)
   ui.window(T.WIN, {
     title = "Timeless Tarot",
     width = T.W + 20,
-    help = "A game of Timeless Tarot: on your turn, pick a card from your hand (turn it upside down if you like), then an empty square. A higher touching number flips an enemy card; a capture whose elements make a skillchain bursts further. Two squares of a column take its front; two fronts win.",
+    help = "A game of Timeless Tarot: on your turn, pick a card from your hand (turn it upside down if you like), then an empty square. A higher touching number flips an enemy card; next to an enemy card whose element chains with yours, a tie (or more) is enough, and the card bursts further. Two squares of a column take its front; two fronts win.",
     elements = { { type = "canvas", id = "table", w = T.W, h = BY + 3 * CH + 40, draw = {} } },
   })
   Canvas.add(T.WIN, "table", T.W, T.draw)
