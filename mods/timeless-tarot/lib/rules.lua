@@ -1,4 +1,4 @@
--- The hand rules as the server holds them (modules/cardian), so the cardbook can say "no" before asking.
+-- The hand rules as the server holds them (modules/tarot), so the deck can say "no" before asking.
 -- No game or UI code here.
 
 local cards = require("lib.cards")

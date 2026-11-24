@@ -1,18 +1,20 @@
--- Timeless Cardian: Vana'diel's card game (the server's cardian module).
+-- Timeless Tarot: Vana'diel's card game (the server's tarot module). Called Timeless Cardian until 2026-11-24.
 --
---   /cardbook   your cards (and the ones still to find), Champions' foils and your hand of five; also on the Timeless menu
---   /cardian    the table, while a game is on (talk to a card player at the Steaming Sheep after dark, or to Shaali
+--   /deck       your cards (and the ones still to find), foils, Reversed cards and your hand of five; also on the
+--               Timeless menu
+--   /tarot      the table, while a game is on (talk to a card player at the Steaming Sheep after dark, or to Shaali
 --               the travelling card shark, to sit down)
---   How to play: a button on the table and in the cardbook (and it opens by itself with your first game)
+--   How to play: a button on the table and in the deck (and it opens by itself with your first game)
 --   Card: with a Card Binder (Shaali sells it), a button above the screen's middle while the monster you're fighting
 --         is at 20% HP or less: it becomes its card (no experience for it)
 --   Play cards: a button by a Card Club member or your job's master when you target them, close by
 --
 -- Cards wear the game's own window with a header dressed for their family, as the shop windows dress for their
 -- shopkeeper; the big card shows the monster's real model from your game files, turning slowly (TimelessXI client).
--- The mod asks the server with a packet (not chat): "cd on" every 20 s, and the feed lines are taken out of the log.
+-- The mod asks the server with a packet (not chat): "tt on" every 20 s, and the feed lines are taken out of the log.
 
 local action = require("lib.action")
+local reading = require("lib.reading")
 local protocol = require("lib.protocol")
 local book = require("lib.book")
 local tbl = require("lib.table")
@@ -21,8 +23,8 @@ local howto = require("lib.howto")
 local invite = require("lib.invite")
 
 local BEAT = 20
-local CARD_BTN = "cardian_bind"
-local NPC_BTN = "cardian_npc"
+local CARD_BTN = "tarot_bind"
+local NPC_BTN = "tarot_npc"
 local NPC_RANGE = 6
 local cards = require("lib.cards")
 
@@ -31,7 +33,7 @@ local st = { next_beat = os.clock() + 2, queue = {}, version = 0 }
 
 local function ask(text)
   st.queue[#st.queue + 1] = text
-  if text == "cd on" then st.next_beat = os.clock() + BEAT end
+  if text == "tt on" then st.next_beat = os.clock() + BEAT end
 end
 
 local function sound(name, vol)
@@ -45,6 +47,8 @@ book.send = ask
 tbl.setup(model)
 tbl.send = ask
 found.setup()
+reading.setup(model)
+book.open_reading = function() reading.open() end
 howto.setup()
 invite.setup()
 invite.send = ask
@@ -62,13 +66,20 @@ filters.chat(function(text)
     book.on_book()
   elseif what == "message" then
     book.render()
+  elseif what == "reading" then
+    if model.reading and model.reading.new then
+      reading.open()
+      sound("shuffle", 0.4)
+    end
+    reading.render()
+    book.render()
   elseif what == "game" then
     tbl.reset()
     ui.open(tbl.WIN)
     sound("shuffle", 0.45)
     -- The first game: the rules open beside the table
-    if storage and storage.character and not storage.character.cardian_rules_seen then
-      storage.character.cardian_rules_seen = true
+    if storage and storage.character and not storage.character.tarot_rules_seen then
+      storage.character.tarot_rules_seen = true
       pcall(storage.save)
       howto.open(1)
     end
@@ -81,7 +92,7 @@ filters.chat(function(text)
     tbl.state.waiting = false
     if model.result.winner == 1 then sound("win", 0.55) elseif model.result.winner == 2 then sound("lose", 0.45) end
     tbl.render()
-    if ui.is_open(book.WIN) then ask("cd book") end
+    if ui.is_open(book.WIN) then ask("tt book") end
   elseif what == "invite" then
     invite.show(model.invite, os.clock())
     sound("flip", 0.5)
@@ -90,7 +101,7 @@ filters.chat(function(text)
     local ok, show = pcall(settings.get, "popup")
     if not (ok and show == false) then found.show(f.id, f.how, os.clock()) end
     sound("found", 0.55)
-    if ui.is_open(book.WIN) then ask("cd book") end
+    if ui.is_open(book.WIN) then ask("tt book") end
   end
   return false
 end)
@@ -98,7 +109,7 @@ end)
 events.on("login", function() st.next_beat = os.clock() + 3 end)
 events.on("zone_change", function() st.next_beat = os.clock() + 3 end)
 events.on("unload", function()
-  pcall(action.send, "cd off")
+  pcall(action.send, "tt off")
   pcall(hud.remove, CARD_BTN)
   pcall(hud.remove, CARD_BTN .. "_t")
   pcall(hud.remove, NPC_BTN)
@@ -106,8 +117,8 @@ events.on("unload", function()
 end)
 events.on("target_change", function() if ui.is_open(book.WIN) then book.render() end end)
 
-commands.register("cardbook", function() book.toggle() end)
-commands.register("cardian", function()
+commands.register("deck", function() book.toggle() end)
+commands.register("tarot", function()
   if model.game and not model.game.over then
     if ui.is_open(tbl.WIN) then ui.close(tbl.WIN) else ui.open(tbl.WIN) tbl.render() end
   else
@@ -117,11 +128,11 @@ end)
 
 mods.provide("timeless_menu", function()
   return {
-    title = "Cardian",
+    title = "Timeless Tarot",
     order = 18,
-    open = "//cardbook",
-    command = "/cardbook",
-    desc = "Your Cardian cards, sets, quests (the Card Club, job masters, lost cards) and hand. Monsters drop their cards (some only at night, in a weather or under the beastmen); bind one with a Card Binder; play the Steaming Sheep's regulars after dark, Shaali the card shark, or other players.",
+    open = "//deck",
+    command = "/deck",
+    desc = "Your tarot deck: cards, sets, the Major Arcana, quests (the Card Club, lost cards), Shaali's daily reading and your hand. Monsters drop their cards (some only at night, in a weather or under the beastmen); bind one with a Card Binder; play the Steaming Sheep's regulars after dark, Shaali the card shark, or other players.",
   }
 end)
 
@@ -153,7 +164,7 @@ function st.card_button()
     hud.on(CARD_BTN, function(_, e)
       if e.kind == "click" and e.button == "left" then
         local tt = card_target()
-        if tt then ask("cd bind " .. tt.id) sound("flip", 0.5) end
+        if tt then ask("tt bind " .. tt.id) sound("flip", 0.5) end
       end
     end)
   end
@@ -187,14 +198,14 @@ function st.npc_button()
   local w, h = math.floor(150 * k), math.floor(34 * k)
   local x, y = math.floor((s.width - w) / 2), math.floor(s.height * 0.62)
   hud.rect(NPC_BTN, { x = x, y = y, w = w, h = h, colour = { 60, 80, 130, 220 }, layer = 5,
-    tip = { title = "Play cards", text = who .. ". A game of Cardian." } })
+    tip = { title = "Play cards", text = who .. ". A game of Timeless Tarot." } })
   hud.text(NPC_BTN .. "_t", { x = x + w / 2, y = y + math.floor(8 * k), text = "Play cards", size = 1.1 * k, colour = { 230, 238, 255, 255 },
     align = "center", layer = 6 })
   if not st.npc_shown then
     hud.on(NPC_BTN, function(_, e)
       if e.kind == "click" and e.button == "left" then
         local tt = npc_target()
-        if tt then ask("cd npc " .. tt.id) end
+        if tt then ask("tt npc " .. tt.id) end
       end
     end)
   end
@@ -203,7 +214,7 @@ end
 
 timer.every(0.1, function()
   local t = os.clock()
-  if t >= st.next_beat then ask("cd on") end
+  if t >= st.next_beat then ask("tt on") end
   if #st.queue > 0 then pcall(action.send, table.remove(st.queue, 1)) end
   found.tick(t)
   invite.tick(t)

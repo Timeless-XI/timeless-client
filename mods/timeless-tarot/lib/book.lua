@@ -1,4 +1,4 @@
--- The cardbook (/cardbook, the Timeless menu): every card you have, the ones still to find as silhouettes, the
+-- The deck (/deck, the Timeless menu): every card you have, the ones still to find as silhouettes, the
 -- foils from Champions, a big card with the monster's model turning slowly, your hand of five to pick and save,
 -- where Shaali the card shark is today, and challenging another player.
 
@@ -10,11 +10,12 @@ local R = require("lib.rules")
 
 local B = {}
 
-B.WIN = "cardbook"
+B.WIN = "tarot_deck"
 B.W = 900
 B.COLS, B.ROWS, B.S = 5, 2, 0.82
 B.state = { tab = 1, page = 1, pick = 1, edit = nil, note = nil, confirm = nil }
-B.send = function() end -- "cd ..." to the server, set by init.lua
+B.send = function() end -- "tt ..." to the server, set by init.lua
+B.open_reading = function() end -- set by init.lua
 B.howto = function() end -- opens How to play, set by init.lua
 B.to_table = function() end -- opens the table, set by init.lua
 B.RANGE = 15 -- yalms: how close another player must be to challenge (the server's config.pvp.range)
@@ -24,7 +25,7 @@ local TABS = {
   { label = "Commons", tip = "Field monsters' cards." },
   { label = "Rares", tip = "Notorious monsters' cards." },
   { label = "Legendaries", tip = "A great wyrm's, and the card players' own (beat one three times)." },
-  { label = "Foils", tip = "Champions' cards: Gilded, Nightborne, Rift-touched and Juggernaut. The ones you have." },
+  { label = "Foils", tip = "Champions' foils (Gilded, Nightborne, Rift-touched, Juggernaut) and Reversed cards: the ones you have." },
   { label = "Sets", tip = "A region's (or kind's) cards: own one of each and its crest card is yours." },
   { label = "Quests", tip = "The Card Club, the jobs' masters and the lost cards." },
 }
@@ -45,7 +46,8 @@ function B.where(card)
   if card.job then
     local m = master_of(card.job)
     local ab = cards.ABILITIES[card.ability]
-    return ("Beat %s in %s while you're a %s. %s"):format(m.name, m.place, m.job_name, ab and ab.text or "")
+    return ("%s %s, the %s's Arcana: beat %s in %s while you're a %s. %s"):format(cards.roman(card.arcana or 0), card.name, m.job_name,
+      m.name, m.place, m.job_name, ab and ab.text or "")
   end
   if card.club then
     local cl = cards.CLUB[card.id - 600]
@@ -81,7 +83,7 @@ end
 
 -- What Card Mod breaks a card into (the server's ca.modYield), in words; nil when it won't
 local CRYSTAL = { fire = "Fire", ice = "Ice", wind = "Wind", earth = "Earth", thunder = "Lightning", water = "Water", light = "Light", dark = "Dark" }
-local FOIL_ITEM = { "a gold beastcoin", "a moonstone", "a petrified log", "a darksteel ingot" }
+local FOIL_ITEM = { "a gold beastcoin", "a moonstone", "a petrified log", "a darksteel ingot", "a square of rainbow cloth" }
 function B.mod_yield(id)
   local c = cards.get(id)
   if not c or c.rarity == 3 or c.crest or c.job then return nil end
@@ -165,7 +167,7 @@ function B.save()
   if why then B.state.note = why B.render() return end
   local ids = {}
   for i, id in ipairs(e) do ids[i] = tostring(id) end
-  B.send("cd hand " .. table.concat(ids, ","))
+  B.send("tt hand " .. table.concat(ids, ","))
   B.state.note = "Saving..."
   B.render()
 end
@@ -181,7 +183,7 @@ function B.draw(c)
       if id > 1000 then foils = foils + 1 else owned = owned + 1 end
     end
   end
-  c:text(0, 2, "Cardbook", { size = 1.3, bold = true, colour = S.GOLD })
+  c:text(0, 2, "Tarot deck", { size = 1.3, bold = true, colour = S.GOLD })
   c:text(110, 7, ("%d / %d  ·  %d foils"):format(owned, #cards.list, foils), { size = 0.85, colour = S.MUTED })
   c:switch(B.W - 632, 0, 26, TABS, st.tab, { on = function(i) st.tab, st.page = i, 1 B.render() end, key = "tab" })
   local list = B.list()
@@ -195,7 +197,7 @@ function B.draw(c)
   elseif st.tab == 7 then
     B.draw_quests(c, gx, gy)
   elseif #list == 0 then
-    c:para(gx, gy + 20, 560, st.tab == 5 and "No foils yet. Champions drop them: a Gilded, Nightborne, Rift-touched or Juggernaut card of their family."
+    c:para(gx, gy + 20, 560, st.tab == 5 and "No foils yet. Champions drop them (a Gilded, Nightborne, Rift-touched or Juggernaut card of their family), and any card that drops can come Reversed."
       or "Nothing here yet.", { colour = S.MUTED })
   end
   for i = 1, per do
@@ -238,7 +240,7 @@ function B.draw(c)
         on = here and function()
           if st.confirm == pick then
             st.confirm = nil
-            B.send("cd mod " .. pick)
+            B.send("tt mod " .. pick)
           else
             st.confirm = pick
             B.render()
@@ -287,6 +289,14 @@ function B.draw(c)
     c:para(sx, ey + 6, B.W - sx, binder and "You have a Card Binder: fight a monster down to 20% HP and the Card button by your target turns it into its card (no experience for it)."
       or ("She sells a Card Binder (%d gil): it turns a weakened monster into its card, so you can hunt the card you want."):format(m.book.binder_price or 5000),
       { size = 0.82, colour = binder and S.GOOD or S.MUTED })
+    local rd = m.reading
+    local live = rd and rd.ends_at and rd.ends_at > os.clock()
+    if live then
+      c:button(B.W - 150, dy + 30, 150, 24, "Today's reading", { style = "primary", key = "reading", on = function() B.open_reading() end,
+        tip = ("Shaali's reading: %d minutes left."):format(math.ceil((rd.ends_at - os.clock()) / 60)) })
+    else
+      c:text(B.W, dy + 34, "She reads fortunes too: once a day", { size = 0.78, colour = S.FAINT, align = "right" })
+    end
   end
   local by = dy + 30 + Art.H * hs + 10
   c:button(0, by, 110, 26, "Save hand", { style = "primary", on = (st.edit and not why) and B.save or nil, enabled = st.edit ~= nil and not why, key = "save" })
@@ -317,10 +327,10 @@ function B.draw(c)
     local close = (t.distance or 99) <= B.RANGE
     local on = close and not busy
     c:button(0, cy, 200, 26, "Challenge " .. t.name, { style = "primary", key = "challenge", enabled = on,
-      on = on and function() B.send(("cd challenge %d"):format(t.id)) end or nil,
+      on = on and function() B.send(("tt challenge %d"):format(t.id)) end or nil,
       tip = close and "A friendly game: nothing changes hands." or "Stand closer to them to play." })
     c:button(208, cy, 150, 26, "For a card", { key = "challenge_ante", enabled = on,
-      on = on and function() B.send(("cd challenge %d ante"):format(t.id)) end or nil,
+      on = on and function() B.send(("tt challenge %d ante"):format(t.id)) end or nil,
       tip = "You each put up the best card in your hand you have a spare of; the winner takes the loser's." })
     local lost
     for id, l in pairs(m and m.book.lost or {}) do
@@ -328,7 +338,7 @@ function B.draw(c)
     end
     if lost then
       c:button(366, cy, 230, 26, "For " .. cards.get(lost).name, { style = "danger", key = "challenge_lost", enabled = on,
-        on = on and function() B.send(("cd challenge %d lost"):format(t.id)) end or nil,
+        on = on and function() B.send(("tt challenge %d lost"):format(t.id)) end or nil,
         tip = "Their lost card against your best spare. If they turn down three in a row, it hides again." })
     end
     if not close then c:text(lost and 606 or 370, cy + 5, "Stand closer to " .. t.name .. " to play.", { size = 0.8, colour = S.MUTED }) end
@@ -392,30 +402,38 @@ function B.draw_quests(c, x, y)
   local got = b.job_cards or {}
   local n = 0
   for _ in pairs(got) do n = n + 1 end
-  c:text(x, ry, "Job masters", { size = 1.0, bold = true, colour = S.GOLD })
-  c:text(x + 140, ry + 3, ("%d of %d job cards"):format(n, #cards.MASTERS), { size = 0.8, colour = S.MUTED })
+  c:text(x, ry, "The Major Arcana", { size = 1.0, bold = true, colour = S.GOLD })
+  c:text(x + 160, ry + 3, ("%d of %d: one from each job's master"):format(n, #cards.MASTERS), { size = 0.8, colour = S.MUTED })
   ry = ry + 22
   local mine = b.job and master_of(b.job)
   if mine then
-    ry = c:para(x + 8, ry, W - 8, got[mine.job] and ("You have the %s's card. %s still plays you in %s, for fun."):format(mine.job_name, mine.name, mine.place)
-      or ("As a %s, beat %s in %s for your job's card: target them and press Play cards."):format(mine.job_name, mine.name, mine.place),
+    local arc = cards.get(mine.card)
+    ry = c:para(x + 8, ry, W - 8, got[mine.job] and ("You hold %s, the %s's Arcana. %s still plays you in %s, for fun."):format(arc.name, mine.job_name, mine.name, mine.place)
+      or ("As a %s, beat %s in %s for %s, your job's Arcana: target them and press Play cards."):format(mine.job_name, mine.name, mine.place, arc.name),
       { size = 0.78, colour = S.TEXT }) + 4
   end
+  -- The 22 in the Arcana's order, 0 The Fool to XXI The World: each its numeral over its job
+  local order = {}
+  for i, m in ipairs(cards.MASTERS) do order[#order + 1] = { m = m, id = 500 + i, n = cards.get(500 + i).arcana or i } end
+  table.sort(order, function(a, b) return a.n < b.n end)
   local cx = x + 8
-  for i, m in ipairs(cards.MASTERS) do
-    local have_it = got[m[1]]
-    local hot = c:region(cx, ry, 22 * 1.0 + 12, 18, { key = "job" .. m[1], on = function() st.pick = 500 + i B.render() end,
-      title = m[2], tip = ("%s in %s"):format((m[3]:gsub("_", " ")), m[5]) })
-    c:rect(cx, ry, 34, 18, have_it and { 170, 128, 72, 150 } or { 255, 255, 255, hot and 30 or 12 }, { round = 4 })
-    c:text(cx + 17, ry + 2, m[1], { size = 0.66, colour = have_it and S.TEXT or S.MUTED, align = "center" })
-    cx = cx + 38
-    if i == 11 then cx, ry = x + 8, ry + 22 end
+  for k, o in ipairs(order) do
+    local m, have_it = o.m, got[o.m[1]]
+    local arc = cards.get(o.id)
+    local hot = c:region(cx, ry, 48, 30, { key = "job" .. m[1], on = function() st.pick = o.id B.render() end,
+      title = cards.roman(o.n) .. " " .. arc.name, tip = ("The %s's Arcana: %s in %s."):format(m[2], (m[3]:gsub("_", " ")), m[5]) })
+    c:rect(cx, ry, 48, 30, have_it and { 170, 128, 72, 150 } or { 255, 255, 255, hot and 30 or 12 }, { round = 4 })
+    c:text(cx + 24, ry + 1, cards.roman(o.n), { size = 0.7, bold = true, colour = have_it and S.GOLD or S.MUTED, align = "center" })
+    c:text(cx + 24, ry + 15, m[1], { size = 0.6, colour = have_it and S.TEXT or S.FAINT, align = "center" })
+    cx = cx + 52
+    if k == 11 then cx, ry = x + 8, ry + 34 end
   end
+  ry = ry + 12
   ry = ry + 30
   -- The lost cards
   c:text(x, ry, "Lost cards", { size = 1.0, bold = true, colour = S.GOLD })
   c:text(x + 140, ry + 3, "One of each on the whole server. Solve a riddle where you stand:", { size = 0.8, colour = S.MUTED })
-  c:button(x + W - 110, ry - 2, 110, 24, "Search here", { style = "primary", key = "search", on = function() B.send("cd search") end,
+  c:button(x + W - 110, ry - 2, 110, 24, "Search here", { style = "primary", key = "search", on = function() B.send("tt search") end,
     tip = "Checks every riddle against where you stand, the hour, the weather, the day, the moon and your hand." })
   ry = ry + 26
   for _, l in ipairs({ 401, 402, 403, 404, 405 }) do
@@ -430,7 +448,7 @@ function B.draw_quests(c, x, y)
 end
 
 -- Your target, as the mod's own timer last saw it (init.lua keeps B.target_now fresh). game.target only answers
--- in the mod's phase: a draw started by a command (the Timeless menu's Open, /cardbook) runs outside it.
+-- in the mod's phase: a draw started by a command (the Timeless menu's Open, /deck) runs outside it.
 B.target_now = nil
 function B.target()
   local ok, t = pcall(function() return game and game.target and game.target() end)
@@ -444,9 +462,9 @@ end
 function B.setup(model)
   B.model = model
   ui.window(B.WIN, {
-    title = "Cardbook",
+    title = "Tarot deck",
     width = B.W + 20,
-    help = "Your Cardian cards: the ones you have, the ones still to find, Champions' foils, and the hand of five you bring to the table.",
+    help = "Your tarot cards: the ones you have, the ones still to find, Champions' foils, and the hand of five you bring to the table.",
     elements = { { type = "canvas", id = "book", w = B.W, h = 790, draw = {} } },
   })
   Canvas.add(B.WIN, "book", B.W, B.draw)
@@ -456,7 +474,7 @@ function B.setup(model)
   end)
 end
 
--- The server's cardbook came in: an edit that's now saved is done
+-- The server's deck came in: an edit that's now saved is done
 function B.on_book()
   local st = B.state
   if st.edit and B.model then
@@ -477,7 +495,7 @@ function B.toggle()
     ui.close(B.WIN)
   else
     ui.open(B.WIN)
-    B.send("cd book")
+    B.send("tt book")
     B.render()
   end
 end

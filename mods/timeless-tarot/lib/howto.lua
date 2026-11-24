@@ -1,6 +1,6 @@
--- How to play: Cardian's rules in a window of five pages (the game, house rules and the world, collecting, where to
--- play, quests), opened from the table and the cardbook. What it says is what the server's rules do
--- (modules/cardian/lua/cardian_engine.lua and cardian.lua).
+-- How to play: Timeless Tarot's rules in a window of five pages (the game, house rules and the world, collecting, where to
+-- play, quests), opened from the table and the deck. What it says is what the server's rules do
+-- (modules/tarot/lua/tarot_engine.lua and tarot.lua).
 
 local S = require("lib.style")
 local Canvas = require("lib.canvas")
@@ -8,7 +8,7 @@ local Art = require("lib.art")
 
 local H = {}
 
-H.WIN = "cardian_rules"
+H.WIN = "tarot_rules"
 H.W = 640
 H.H = 660
 H.state = { page = 1 }
@@ -19,6 +19,7 @@ local PAGES = {
   { label = "Collecting" },
   { label = "Where to play" },
   { label = "Quests" },
+  { label = "Tarot" },
 }
 
 -- Each page: a list of { heading, text } blocks
@@ -44,12 +45,12 @@ local TEXT = {
     { "The moon", "At full moon, Beastman cards get +1. At new moon, Undead cards get +1." },
   },
   {
-    { "Your cardbook and hand",
-      "Every card you own is in your cardbook, with the ones you haven't found as silhouettes. Click a card to see it big, with the monster turning in it. Pick the five cards you bring to the table (one legendary at most) and press Save hand." },
+    { "Your deck and hand",
+      "Every card you own is in your deck, with the ones you haven't found as silhouettes. Click a card to see it big, with the monster turning in it. Pick the five cards you bring to the table (one legendary at most) and press Save hand." },
     { "Levels",
       "Cards go from level 1 to 10: field monsters 1 to 5, notorious monsters 6 and 7, legends 8 to 10. Higher levels have bigger numbers." },
     { "Monsters drop them",
-      "Monsters of a card's family drop it now and then, when they are within 10 levels of you; a notorious monster can drop its own card. Some cards follow the world: they drop only at night, in their weather, while the beastmen hold the region, or in one region (the cardbook says which)." },
+      "Monsters of a card's family drop it now and then, when they are within 10 levels of you; a notorious monster can drop its own card. Some cards follow the world: they drop only at night, in their weather, while the beastmen hold the region, or in one region (the deck says which)." },
     { "The Card Binder",
       "Shaali sells one. Fight a monster down to 20% HP and press the Card button by your target: it becomes its card (a Champion its foil), and you get no experience for it. Not notorious monsters." },
     { "Sets and Card Mod",
@@ -60,28 +61,36 @@ local TEXT = {
   },
   {
     { "Where to play",
-      "The card players sit in the Steaming Sheep in Port Bastok after dark, from 19:00 to 4:00: Hrodgar is the gentlest, then Fenwick and Kipiko; Dagny plays to win. Shaali Nine-Lives, the travelling card shark, spends a day in each town; the cardbook says where she is." },
+      "The card players sit in the Steaming Sheep in Port Bastok after dark, from 19:00 to 4:00: Hrodgar is the gentlest, then Fenwick and Kipiko; Dagny plays to win. Shaali Nine-Lives, the travelling card shark, spends a day in each town; the deck says where she is." },
     { "Friendly or for a card",
       "A friendly game costs nothing. For a card, you put up the best card in your hand you have a spare of (never a legendary): win, and you take your opponent's best card that isn't a legendary; lose, and they take yours." },
     { "Against another player",
-      "Target a player standing close by, open your cardbook and challenge them. They accept or decline. Each turn waits 60 seconds, then a card is played for whoever is slow. Folding, leaving the zone or logging out loses the game." },
-    { "Leaving", "Closing the table doesn't end the game: Back to the game in the cardbook opens it again. Fold gives up the game (and the card you put up)." },
+      "Target a player standing close by, open your deck and challenge them. They accept or decline. Each turn waits 60 seconds, then a card is played for whoever is slow. Folding, leaving the zone or logging out loses the game." },
+    { "Leaving", "Closing the table doesn't end the game: Back to the game in the deck opens it again. Fold gives up the game (and the card you put up)." },
   },
   {
     { "The Card Club",
       "Some townsfolk are secretly card players. Win a game anywhere and you'll hear of the club's Jack; beat each member in turn (Jack, Clubs, Diamonds, Spades, Hearts) and you hear where the next one is, up to the King. Target a member and press Play cards. Each gives you their own card." },
-    { "Job cards",
-      "Every job has a master (the Quests tab says who and where). On that job, target them and press Play cards: beat them once and their job card is yours. One job card in a hand; its ability works only while you're on that job (the card says what it does). Masters play their own." },
+    { "The Major Arcana",
+      "Every job has a master (the Quests tab says who and where). On that job, target them and press Play cards: beat them once and their Arcana (the job card) is yours. One in a hand; its ability works only while you're on that job (the card says what it does). Masters play their own." },
     { "Lost cards",
       "Five cards, one of each on the whole server. Each has a riddle: stand where it says, when it says, with the hand it asks for, and press Search here. The whole server hears who found it." },
     { "Holding a lost card",
       "Anyone can challenge you for it (your lost card against their best spare). Turn down three in a row, or stay away for two weeks, and it hides again." },
   },
+  {
+    { "The Major Arcana",
+      "The 22 job cards are the tarot's Major Arcana, from 0 The Fool (Dancer) to XXI The World (Blue Mage): VII The Chariot is the Warrior's, XVI The Tower the Black Mage's, XVIII The Moon the Thief's. Hold all 22 for the Crest of the Fool's Journey." },
+    { "Reversed cards",
+      "Any common or rare that drops can come Reversed: drawn upside down, its top and bottom numbers swap, and its left and right. The same monster, a different shape on the board. Card Mod gives a square of rainbow cloth for one." },
+    { "Shaali's reading",
+      "Once a day Shaali reads your fortune from your own deck (her menu: Read my fortune). For an hour: the Past's kind drops its cards twice as often, the Present raises its element's stat, and the first monster of the Future's kind you defeat leaves you its card." },
+  },
 }
 
 function H.draw(c)
   local st = H.state
-  c:text(0, 2, "How to play Cardian", { size = 1.25, bold = true, colour = S.GOLD })
+  c:text(0, 2, "How to play Timeless Tarot", { size = 1.25, bold = true, colour = S.GOLD })
   c:switch(0, 34, 26, PAGES, st.page, { on = function(i) st.page = i H.render() end, key = "page" })
   local y = 76
   for _, block in ipairs(TEXT[st.page] or {}) do
@@ -97,7 +106,7 @@ function H.draw(c)
 end
 
 function H.setup()
-  ui.window(H.WIN, { title = "Cardian", width = H.W + 20, help = "Cardian's rules: the game, house rules and the world's numbers, collecting cards, and where to play.",
+  ui.window(H.WIN, { title = "Timeless Tarot", width = H.W + 20, help = "Timeless Tarot's rules: the game, house rules and the world's numbers, collecting cards, and where to play.",
     elements = { { type = "canvas", id = "rules", w = H.W, h = H.H, draw = {} } } })
   Canvas.add(H.WIN, "rules", H.W, H.draw)
   ui.on(H.WIN, function(win, e)

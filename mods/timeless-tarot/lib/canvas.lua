@@ -123,7 +123,11 @@ function Builder:para(x, y, w, text, o)
   o = o or {}
   local size = o.size or 1
   for _, line in ipairs(M.wrap(text, w, size, o.bold)) do
-    self:text(x, y, line, { size = size, colour = o.colour, bold = o.bold })
+    if o.align == "center" then
+      self:text(x + w / 2, y, line, { size = size, colour = o.colour, bold = o.bold, align = "center" })
+    else
+      self:text(x, y, line, { size = size, colour = o.colour, bold = o.bold })
+    end
     y = y + 18 * size
   end
   return y

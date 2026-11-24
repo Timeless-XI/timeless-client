@@ -1,4 +1,4 @@
--- The table: a game of Cardian. Their hand down the left (shown with Open), the 3x3 board in the middle with a
+-- The table: a game of Timeless Tarot. Their hand down the left (shown with Open), the 3x3 board in the middle with a
 -- front at the head of each column, your hand down the right, and a big card with the monster's model turning
 -- slowly. On your turn, pick a card from your hand, then an empty square; cards it beats flip blue. The cards that
 -- just flipped flash. Own two squares of a column to take its front; two fronts win.
@@ -10,7 +10,7 @@ local Art = require("lib.art")
 
 local T = {}
 
-T.WIN = "cardian"
+T.WIN = "tarot_table"
 T.W = 1000
 T.CS = 0.8  -- the board's cards
 T.HS = 0.6  -- the hands'
@@ -37,7 +37,7 @@ end
 function T.place(cell)
   local st, n = T.state, now()
   if not n or n.over or not n.mine or st.waiting or not st.pick or n.board[cell] then return end
-  T.send(("cd place %d %d"):format(st.pick, cell))
+  T.send(("tt place %d %d"):format(st.pick, cell))
   st.pick, st.waiting, st.note = nil, true, nil
   T.render()
 end
@@ -167,7 +167,7 @@ function T.draw(c)
     end
     c:text(RX, by, n.mine and not st.waiting and "Your turn" or "Their turn", { size = 1.1, bold = true, colour = n.mine and not st.waiting and S.GOOD or S.TEXT })
     local ty = c:para(RX, by + 22, T.W - RX, turn, { size = 0.82, colour = S.MUTED })
-    c:button(RX, ty + 10, 110, 28, "Fold", { style = "danger", on = function() T.send("cd concede") end, key = "fold",
+    c:button(RX, ty + 10, 110, 28, "Fold", { style = "danger", on = function() T.send("tt concede") end, key = "fold",
       tip = g.stakes == "ante" and "Give up the game, and the card you put up." or "Give up the game." })
     c:button(RX + 120, ty + 10, 120, 28, "How to play", { on = function() T.howto() end, key = "howto",
       tip = "The rules: capturing, Same, Plus and Combo, the fronts, the world's numbers." })
@@ -177,14 +177,14 @@ end
 function T.setup(model)
   T.model = model
   ui.window(T.WIN, {
-    title = "Cardian",
+    title = "Timeless Tarot",
     width = T.W + 20,
-    help = "A game of Cardian: on your turn, pick a card from your hand, then an empty square. A higher touching number flips an enemy card. Two squares of a column take its front; two fronts win.",
+    help = "A game of Timeless Tarot: on your turn, pick a card from your hand, then an empty square. A higher touching number flips an enemy card. Two squares of a column take its front; two fronts win.",
     elements = { { type = "canvas", id = "table", w = T.W, h = BY + 3 * CH + 40, draw = {} } },
   })
   Canvas.add(T.WIN, "table", T.W, T.draw)
   ui.on(T.WIN, function(win, e)
-    if e.kind == "close" then return end -- the game waits: the cardbook's Back to the game opens it again
+    if e.kind == "close" then return end -- the game waits: the deck's Back to the game opens it again
     Canvas.event(win, e)
   end)
 end

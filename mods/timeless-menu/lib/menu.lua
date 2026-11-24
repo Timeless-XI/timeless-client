@@ -128,7 +128,7 @@ M.CATEGORY_OF = {
   ["World Map"] = "World", ["Town"] = "World", ["NM Atlas"] = "World", ["Journal"] = "World", ["Reputation"] = "World",
   ["Job Gauges"] = "Combat", ["Enmity"] = "Combat", ["Telegraphs"] = "Combat", ["Champions"] = "Combat", ["Cast Bars"] = "Combat",
   ["Shops"] = "Crafting & Shops", ["Masterworks"] = "Crafting & Shops",
-  ["Cardian"] = "Games",
+  ["Timeless Tarot"] = "Games", ["Cardian"] = "Games",
 }
 
 local SIDE = 150  -- the categories' column

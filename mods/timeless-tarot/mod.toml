@@ -1,0 +1,25 @@
+name = "Timeless Tarot"
+version = "2.0.0"
+authors = ["TimelessXI"]
+description = "Vana'diel's tarot card game: four numbers a card, a 3x3 board over three real regions, capture by beating the touching number. Monsters drop their own cards, notorious monsters rare ones and Champions foils; keep them in the deck (/deck, or the Timeless menu), pick a hand of five, and play the Steaming Sheep's regulars after dark, Shaali the travelling card shark, or other players. The big cards show each monster's real model from your game files (TimelessXI client). Shaali reads your fortune once a day from your own deck, the 22 jobs are the Major Arcana, and any card can come Reversed. Needs the server's tarot module."
+permissions = ["packets.write"]
+
+[settings.popup]
+type = "bool"
+default = true
+label = "New Card Popup"
+help = "Shows a card you've just found, with its monster turning slowly."
+
+[settings.sounds]
+type = "bool"
+default = true
+label = "Card Sounds"
+help = "Shuffling, cards flipping, winning and losing, and a chime for a new card."
+
+[commands.deck]
+help = "Opens or closes your deck."
+args = ""
+
+[commands.tarot]
+help = "Opens the table while a game is on; otherwise the deck."
+args = ""

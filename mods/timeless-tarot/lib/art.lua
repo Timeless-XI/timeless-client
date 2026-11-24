@@ -58,6 +58,7 @@ Art.FOIL = {
   [2] = { edge = rgba(176, 150, 255), glow = rgba(140, 110, 240, 90), label = "Nightborne" },
   [3] = { edge = rgba(130, 236, 240), glow = rgba(110, 220, 240, 80), label = "Rift-touched" },
   [4] = { edge = rgba(240, 110, 90), glow = rgba(230, 90, 70, 80), label = "Juggernaut" },
+  [5] = { edge = rgba(200, 160, 230), glow = rgba(120, 70, 170, 90), label = "Reversed" },
 }
 
 local CREAM = rgba(221, 211, 182)
@@ -237,7 +238,7 @@ function Art.numbers(c, cx, cy, sides, size, colour)
   c:text(cx - dx, cy - h / 2, cards.label(sides[4]), o)
 end
 
--- A card as a strip, w x Art.STRIP: its crystal, name, level and numbers in print you can read. In the cardbook's
+-- A card as a strip, w x Art.STRIP: its crystal, name, level and numbers in print you can read. In the deck's
 -- hand list. o: selected.
 Art.STRIP = 24
 
@@ -273,7 +274,7 @@ function Art.card(c, x, y, s, id, o)
   if not card then return w, h end
   local th = Art.THEMES[card.theme] or Art.THEMES.guild
   local detail = o.detail or detail_for(s)
-  -- Print never smaller than this on a small card (the hand, the cardbook's pages): the art shrinks, the words don't
+  -- Print never smaller than this on a small card (the hand, the deck's pages): the art shrinks, the words don't
   local function ts(k, least) return detail ~= "big" and math.max(k * s, least) or k * s end
   local foil = card.variant and Art.FOIL[card.variant]
   local legend = card.rarity == 3
@@ -319,7 +320,7 @@ function Art.card(c, x, y, s, id, o)
   local nameSize = detail == "mini" and math.max(0.52 * s, 0.5) or ts(0.62, 0.64)
   c:text(bx + 14 * s, by + (detail == "mini" and 4 or 3) * s, Canvas.fit(card.name, nameW, nameSize, true), { size = nameSize, bold = true, colour = th.title, outline = SHADOW })
   if detail ~= "mini" then
-    c:text(bx + 14 * s, by + 16 * s, Canvas.fit((card.crest and "Set crest" or (card.job and "Job card") or (card.lost and "Lost card") or (card.club and "Card Club") or th.label or "") .. "  ·  " .. (Art.ELEMENT_NAME[card.el] or ""), nameW, ts(0.45, 0.5)), { size = ts(0.45, 0.5), colour = th.muted })
+    c:text(bx + 14 * s, by + 16 * s, Canvas.fit((card.crest and "Set crest" or (card.job and ("Arcana " .. cards.roman(card.arcana or 0))) or (card.lost and "Lost card") or (card.club and "Card Club") or th.label or "") .. "  ·  " .. (Art.ELEMENT_NAME[card.el] or ""), nameW, ts(0.45, 0.5)), { size = ts(0.45, 0.5), colour = th.muted })
   end
   local cy = by + hb + 4 * s
   -- The voice, under the header (big cards)
@@ -393,7 +394,7 @@ function Art.back(c, x, y, s)
   c:tri(cx, cy + r, cx - r * 0.6, cy, cx + r * 0.6, cy, rgba(232, 196, 122))
   for _, p in ipairs({ { -1, -1 }, { 1, -1 }, { -1, 1 }, { 1, 1 } }) do c:circle(cx + p[1] * 22 * s, cy + p[2] * 30 * s, 4 * s, rgba(232, 196, 122, 200)) end
   if s >= 0.5 then
-    c:text(cx, y + h - 26 * s, "CARDIAN", { size = 0.62 * s, align = "center", bold = true, colour = rgba(232, 196, 122) })
+    c:text(cx, y + h - 26 * s, "TAROT", { size = 0.62 * s, align = "center", bold = true, colour = rgba(232, 196, 122) })
   end
   return w, h
 end

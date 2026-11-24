@@ -8,7 +8,7 @@ local Art = require("lib.art")
 
 local I = {}
 
-I.WIN = "cardian_invite"
+I.WIN = "tarot_invite"
 I.W = 340
 I.SECONDS = 60
 I.state = { invite = nil, at = 0 }
@@ -18,7 +18,7 @@ function I.draw(c)
   local inv = I.state.invite
   if not inv then return end
   c:text(I.W / 2, 0, "A challenge!", { size = 1.2, bold = true, colour = S.GOLD, align = "center" })
-  local y = c:para(0, 28, I.W, ("%s challenges you to a game of Cardian%s."):format(inv.from,
+  local y = c:para(0, 28, I.W, ("%s challenges you to a game of Timeless Tarot%s."):format(inv.from,
     inv.stakes == "ante" and ", for a card" or (inv.stakes == "lost" and ", for your lost card" or "")), { size = 0.9, colour = S.TEXT })
   if inv.stakes == "lost" and cards.get(inv.ante) then
     y = c:para(0, y + 4, I.W, "Win and you keep it, and take their best spare. Lose and it's theirs. Turn down three in a row and it hides again.", { size = 0.8, colour = S.MUTED })
@@ -38,15 +38,15 @@ end
 function I.answer(yes)
   I.state.invite = nil
   ui.close(I.WIN)
-  I.send(yes and "cd accept" or "cd decline")
+  I.send(yes and "tt accept" or "tt decline")
 end
 
 function I.setup()
-  ui.window(I.WIN, { title = "Cardian", width = I.W + 20, elements = { { type = "canvas", id = "invite", w = I.W, h = 190, draw = {} } } })
+  ui.window(I.WIN, { title = "Timeless Tarot", width = I.W + 20, elements = { { type = "canvas", id = "invite", w = I.W, h = 190, draw = {} } } })
   Canvas.add(I.WIN, "invite", I.W, I.draw)
   ui.on(I.WIN, function(win, e)
     if e.kind == "close" then
-      if I.state.invite then I.state.invite = nil I.send("cd decline") end
+      if I.state.invite then I.state.invite = nil I.send("tt decline") end
       return
     end
     Canvas.event(win, e)

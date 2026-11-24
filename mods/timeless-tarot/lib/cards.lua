@@ -1,5 +1,5 @@
 -----------------------------------
--- Cardian: the cards. One list read by the server (drops, the game) and copied as-is into the timeless-cardian
+-- Timeless Tarot: the cards. One list read by the server (drops, the game) and copied as-is into the timeless-tarot
 -- client mod (lib/cards.lua), so both sides agree on every number.
 --
 -- A card: id (1-99 commons, 101-199 rares, 201-299 legendaries, 301-311 crests, 401-405 lost, 501-522 jobs, 601-606 club), key, name, sides { top, right, bottom, left }
@@ -14,9 +14,11 @@
 -- job = 'WAR'..: a job card (501-522), won from that job's master while you're on the job; at the table its ability
 --   (cards.ABILITIES) works only for someone on that job. One in a hand. Never put up, broken or taken.
 -- club = true: the Card Club's own (601-606), won from each member in turn. lost = true: a lost card (401-405),
---   one on the whole server, found by solving its riddle (cardian_config.lost) and won from whoever holds it.
+--   one on the whole server, found by solving its riddle (tarot_config.lost) and won from whoever holds it.
 --
--- Foils (Champion kills): id + 1000 x variant: 1 Gilded, 2 Nightborne, 3 Rift-touched, 4 Juggernaut.
+-- Foils (Champion kills): id + 1000 x variant: 1 Gilded, 2 Nightborne, 3 Rift-touched, 4 Juggernaut; and 5 Reversed
+-- (any common or rare that drops can come upside down: its numbers turned round).
+-- The 22 job cards are the Major Arcana (cards.ARCANA): their names are the Arcana's, their job beside it.
 -----------------------------------
 local cards = {}
 
@@ -28,9 +30,27 @@ cards.VARIANTS =
     [2] = { key = 'nightborne', name = 'Nightborne', text = 'Every side +1 from 20:00 to 6:00.' },
     [3] = { key = 'rift', name = 'Rift-touched', text = 'Elemental squares, the day, conquest and the moon don\'t touch it.' },
     [4] = { key = 'juggernaut', name = 'Juggernaut', text = 'Its highest side +2 (to A at most).' },
+    [5] = { key = 'reversed', name = 'Reversed', text = 'Drawn upside down: its top and bottom numbers swap places, and its left and right.' },
 }
 
--- What each job card's ability does (cardian_engine.lua does it)
+-- The Major Arcana: the 22 jobs, by their Arcana's number (0 The Fool .. XXI The World)
+cards.ARCANA =
+{
+    DNC = { 0, 'The Fool' }, PUP = { 1, 'The Magician' }, WHM = { 2, 'The High Priestess' }, GEO = { 3, 'The Empress' },
+    PLD = { 4, 'The Emperor' }, SCH = { 5, 'The Hierophant' }, BRD = { 6, 'The Lovers' }, WAR = { 7, 'The Chariot' },
+    MNK = { 8, 'Strength' }, RNG = { 9, 'The Hermit' }, COR = { 10, 'Wheel of Fortune' }, SAM = { 11, 'Justice' },
+    NIN = { 12, 'The Hanged Man' }, DRK = { 13, 'Death' }, RDM = { 14, 'Temperance' }, BST = { 15, 'The Devil' },
+    BLM = { 16, 'The Tower' }, SMN = { 17, 'The Star' }, THF = { 18, 'The Moon' }, RUN = { 19, 'The Sun' },
+    DRG = { 20, 'Judgement' }, BLU = { 21, 'The World' },
+}
+
+local ROMAN = { [0] = '0', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII', 'XIII', 'XIV', 'XV', 'XVI',
+    'XVII', 'XVIII', 'XIX', 'XX', 'XXI' }
+cards.roman = function(n)
+    return ROMAN[n] or tostring(n)
+end
+
+-- What each job card's ability does (tarot_engine.lua does it)
 cards.ABILITIES =
 {
     berserk = { name = 'Berserk', text = 'Berserk: every side +1 when placed.' },
@@ -59,7 +79,7 @@ cards.ABILITIES =
 
 cards.JOBS = { 'WAR', 'MNK', 'WHM', 'BLM', 'RDM', 'THF', 'PLD', 'DRK', 'BST', 'BRD', 'RNG', 'SAM', 'NIN', 'DRG', 'SMN', 'BLU', 'COR', 'PUP', 'DNC', 'SCH', 'GEO', 'RUN' }
 
--- The quests' words (the server's cardian_config.lua and the client's cardbook both read them)
+-- The quests' words (the server's tarot_config.lua and the client's cardbook both read them)
 -- The Card Club, rank by rank: who, where, and what you hear about them
 cards.CLUB =
 {
@@ -255,7 +275,8 @@ cards.list =
     { id = 308, key = 'crest_beastmen', name = 'Crest of the Beastmen', sides = { 6, 5, 7, 7 }, el = 'fire', level = 7, fam = 'Crest', species = 'Set reward', rarity = 2, crest = true, theme = 'guild', say = 'Every card of the Beastmen, in one book.' },
     { id = 309, key = 'crest_urhgan', name = 'Aht Urhgan Crest', sides = { 7, 5, 6, 7 }, el = 'water', level = 7, fam = 'Crest', species = 'Set reward', rarity = 2, crest = true, theme = 'guild', say = 'Every card of Aht Urhgan, in one book.' },
     { id = 310, key = 'crest_elshimo', name = 'Elshimo Crest', sides = { 6, 7, 5, 7 }, el = 'earth', level = 7, fam = 'Crest', species = 'Set reward', rarity = 2, crest = true, theme = 'guild', say = 'Every card of Elshimo, in one book.' },
-    { id = 311, key = 'crest_arcana', name = 'Crest of the Arcana', sides = { 7, 6, 7, 5 }, el = 'light', level = 7, fam = 'Crest', species = 'Set reward', rarity = 2, crest = true, theme = 'guild', say = 'Every card of the Arcana, in one book.' },
+    { id = 311, key = 'crest_arcana', name = 'Crest of Oddities', sides = { 7, 6, 7, 5 }, el = 'light', level = 7, fam = 'Crest', species = 'Set reward', rarity = 2, crest = true, theme = 'guild', say = 'Every card of the Arcana, in one book.' },
+    { id = 312, key = 'crest_major', name = 'Crest of the Fool\'s Journey', sides = { 7, 6, 7, 5 }, el = 'light', level = 7, fam = 'Crest', species = 'Set reward', rarity = 2, crest = true, theme = 'guild', say = 'Every card of the Arcana, in one book.' },
     { id = 501, key = 'job_war', name = 'The Warrior', sides = { 8, 6, 6, 5 }, el = 'fire', level = 7, fam = 'Job', species = 'Warrior', rarity = 2, job = 'WAR', ability = 'berserk', theme = 'guild', say = 'A warrior\'s card: won from Phara.' },
     { id = 502, key = 'job_mnk', name = 'The Monk', sides = { 6, 7, 6, 6 }, el = 'earth', level = 7, fam = 'Job', species = 'Monk', rarity = 2, job = 'MNK', ability = 'counter', theme = 'guild', say = 'A monk\'s card: won from Oggbi.' },
     { id = 503, key = 'job_whm', name = 'The White Mage', sides = { 7, 6, 5, 7 }, el = 'light', level = 7, fam = 'Job', species = 'White Mage', rarity = 2, job = 'WHM', ability = 'cure', theme = 'guild', say = 'A white mage\'s card: won from Narcheral.' },
@@ -304,7 +325,9 @@ cards.SETS =
     { key = 'beastmen', name = 'the Beastmen', crest = 308, cards = { 80, 81, 82, 83, 24, 26 } },
     { key = 'urhgan', name = 'Aht Urhgan', crest = 309, cards = { 58, 59, 60, 61, 62, 63, 64 } },
     { key = 'elshimo', name = 'Elshimo', crest = 310, cards = { 53, 33, 34, 32, 31, 106, 121 } },
-    { key = 'arcana', name = 'the Arcana', crest = 311, cards = { 38, 46, 47, 48, 55, 51, 36, 118, 122 } },
+    { key = 'arcana', name = 'Oddities', crest = 311, cards = { 38, 46, 47, 48, 55, 51, 36, 118, 122 } },
+    { key = 'major', name = 'the Major Arcana', crest = 312, cards = { 519, 518, 503, 521, 507, 520, 510, 501, 502, 511, 517, 512,
+        513, 508, 505, 509, 504, 515, 506, 522, 514, 516 } },
 }
 
 cards.byId = {}
@@ -328,6 +351,16 @@ for _, c in ipairs(cards.list) do
     end
 end
 
+-- The job cards are the Major Arcana: the Arcana's name, the job's beside it
+for _, c in ipairs(cards.list) do
+    local a = c.job and cards.ARCANA[c.job]
+    if a then
+        c.arcana, c.jobName = a[1], c.species
+        c.name = a[2]
+        c.species = c.jobName .. '\'s Arcana'
+    end
+end
+
 -- A crest wears the portrait of its set's strongest card
 for _, set in ipairs(cards.SETS) do
     local crest, best = cards.byId[set.crest], nil
@@ -340,6 +373,10 @@ for _, set in ipairs(cards.SETS) do
 
     if crest and best and crest.model == nil then
         crest.model = best.model
+    end
+
+    if crest and crest.model == nil and cards.byId[49] then
+        crest.model = cards.byId[49].model -- the Fool's Journey: the Ace Cardian, the cards' own soldier
     end
 end
 
@@ -380,6 +417,10 @@ cards.printed = function(id)
     end
 
     local s = { c.sides[1], c.sides[2], c.sides[3], c.sides[4] }
+    if c.variant == 5 then
+        s = { s[3], s[4], s[1], s[2] } -- turned round: top for bottom, right for left
+    end
+
     if c.variant == 1 or c.variant == 4 then
         local pick = 1
         for i = 2, 4 do
