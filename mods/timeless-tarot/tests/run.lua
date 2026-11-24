@@ -490,6 +490,28 @@ ok(t:find("Last card +1", 1, true) and t:find("Your last card", 1, true), "the f
 ok(t:find("Fusion", 1, true) and t:find("Takes 1", 1, true), "the square shows the chain and what it takes")
 ok(t:find("hidden!", 1, true), "their hand, hidden at an Open table")
 H.check_draws("tarot_table")
+-- 2.3: the FFXI look: metal frames by rarity, the game's own crystal and status icons, the hourglass back
+local ArtX = require("lib.art")
+local Cv = require("lib.canvas")
+local function draws_of(fn)
+  local got
+  Cv.add("tarot_deck", "artcheck", 400, function(cv) fn(cv) got = cv.draw end)
+  Cv.render("tarot_deck", "artcheck")
+  return got or {}
+end
+local function has(list, f) for _, d in ipairs(list) do if f(d) then return true end end return false end
+local d1 = draws_of(function(cv) ArtX.card(cv, 0, 0, 1.4, 24, { detail = "big" }) end)
+ok(has(d1, function(d) return d.type == "icon" and d.kind == "item" and d.id == ArtX.CRYSTAL_ITEM[cards.get(24).el] end), "the element's crystal: the game's own icon")
+local jobId
+for _, cc in ipairs(cards.list) do if cc.job == "MNK" then jobId = cc.id end end
+local d2 = draws_of(function(cv) ArtX.card(cv, 0, 0, 1.4, jobId, { detail = "big" }) end)
+ok(has(d2, function(d) return d.type == "icon" and d.kind == "status" and d.id == 61 end), "the Monk's card shows Counterstance's status icon")
+ok(has(d2, function(d) return d.type == "text" and tostring(d.text):find("VIII", 1, true) and tostring(d.text):find("Monk", 1, true) end), "the Arcana's plate: VIII, Monk")
+ok(select(2, ArtX.metal_of(cards.get(24))) == "common" and select(2, ArtX.metal_of(cards.get(101))) == "nm" and select(2, ArtX.metal_of(cards.get(203))) == "legend"
+  and select(2, ArtX.metal_of(cards.get(jobId))) == "arcana", "frames by what the card is: bronze, gold, legend, Arcana")
+local d3 = draws_of(function(cv) ArtX.back(cv, 0, 0, 1) end)
+ok(has(d3, function(d) return d.type == "text" and d.text == "TIMELESS" end), "the hourglass card back")
+for _, ab in pairs(cards.ABILITIES or {}) do end
 local HT4 = require("lib.howto")
 HT4.open(1)
 ok(texts(HT4.WIN, "rules"):find("Skillchains", 1, true) and texts(HT4.WIN, "rules"):find("reversed", 1, true), "How to play: skillchains, reversed")

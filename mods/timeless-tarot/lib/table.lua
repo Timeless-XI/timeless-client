@@ -163,14 +163,14 @@ function T.draw(c)
       if n.last and n.last.cell == cell then
         c:rect(x + 2, y + 2, CW - 4, CH - 4, { 255, 240, 190, 200 }, { round = 9, line = 2 })
       end
-      if el then Art.crystal(c, x + CW - 14, y + CH - 18, 16, Art.ELEMENT[el]) end
+      if el then Art.element_icon(c, x + CW - 14, y + CH - 18, 18, el) end
     else
       local hot = c:region(x + 4, y + 4, CW - 8, CH - 8, { on = canPlace and function() T.place(cell) end or nil, enabled = canPlace, key = "sq" .. cell,
         tip = el and ("Marked: %s cards +1 here, others -1."):format(Art.ELEMENT_NAME[el] or el) or nil })
       c:rect(x + 4, y + 4, CW - 8, CH - 8, canPlace and { 140, 190, 255, hot and 60 or 22 } or { 0, 0, 0, 70 }, { round = 8 })
       c:rect(x + 4, y + 4, CW - 8, CH - 8, canPlace and { 140, 190, 255, 160 } or S.EDGE, { round = 8, line = 1 })
       if el then
-        Art.crystal(c, x + CW / 2, y + CH / 2 - 8, 40, Art.ELEMENT[el], 0.8)
+        Art.element_icon(c, x + CW / 2, y + CH / 2 - 8, 36, el, 0.85)
         c:text(x + CW / 2, y + CH / 2 + 18, Art.ELEMENT_NAME[el] or el, { size = 0.72, colour = S.MUTED, align = "center" })
       end
       -- With a card picked: what it would take here, and any skillchain

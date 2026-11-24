@@ -61,6 +61,33 @@ Art.FOIL = {
   [5] = { edge = rgba(200, 160, 230), glow = rgba(120, 70, 170, 90), label = "Reversed" },
 }
 
+-- Pictures from the player's own game files (drawn by the client from their install, never shipped with the mod):
+-- the elemental crystals' item icons, and a status icon for each job card's ability
+Art.CRYSTAL_ITEM = { fire = 4096, ice = 4097, wind = 4098, earth = 4099, thunder = 4100, water = 4101, light = 4102, dark = 4103 }
+Art.ABILITY_STATUS = {
+  berserk = 56, counter = 61, cure = 42, burst = 47, enspell = 94, steal = 65, sentinel = 62, souleater = 63, charm = 14,
+  march = 214, barrage = 73, utsusemi = 66, jump = 126, avatar = 431, azure = 163, roll = 326, automaton = 166, step = 381,
+  arts = 401, geocolure = 612, lunge = 523,
+}
+
+-- The frame's metal, by what the card is, as FFXI dresses its windows and its rarer things: commons bronze, rares
+-- silver, notorious monsters gold, legendaries gold with gems, the Major Arcana violet and gold
+Art.METAL = {
+  common = { hi = rgba(222, 176, 120), lo = rgba(120, 78, 42), mid = rgba(176, 128, 80) },
+  rare = { hi = rgba(236, 242, 252), lo = rgba(110, 122, 142), mid = rgba(192, 202, 220) },
+  nm = { hi = rgba(255, 232, 160), lo = rgba(140, 100, 40), mid = rgba(228, 192, 119) },
+  legend = { hi = rgba(255, 240, 180), lo = rgba(150, 104, 30), mid = rgba(242, 208, 120) },
+  arcana = { hi = rgba(236, 210, 255), lo = rgba(88, 52, 130), mid = rgba(186, 150, 230) },
+}
+
+function Art.metal_of(card)
+  if card.job or card.arcana then return Art.METAL.arcana, "arcana" end
+  if card.rarity == 3 or card.crest or card.lost then return Art.METAL.legend, "legend" end
+  if card.nm or (card.rarity == 2 and card.id < 200 and card.id > 100) then return Art.METAL.nm, "nm" end
+  if card.rarity == 2 then return Art.METAL.rare, "rare" end
+  return Art.METAL.common, "common"
+end
+
 local CREAM = rgba(221, 211, 182)
 local INK = rgba(242, 239, 230)
 local SKY = rgba(159, 208, 255)
@@ -75,6 +102,46 @@ function Art.crystal(c, x, y, h, col, k)
   c:tri(x, top, x + w / 2, mid, x - w / 2, mid, fade(col, k))
   c:tri(x - w / 2, mid, x + w / 2, mid, x, bot, fade({ math.floor(col[1] * 0.75), math.floor(col[2] * 0.75), math.floor(col[3] * 0.75), 255 }, k))
   c:tri(x, top, x + w / 2, mid, x, mid + h * 0.08, fade(rgba(255, 255, 255), 0.3 * k))
+end
+
+-- An element's crystal from the game's own icons, centred at (x, y), size tall (the drawn crystal underneath, faint,
+-- in case the icon isn't there)
+function Art.element_icon(c, x, y, size, el, k)
+  local col = Art.ELEMENT[el]
+  if col then Art.crystal(c, x, y, size * 0.8, col, 0.35 * (k or 1)) end
+  local id = Art.CRYSTAL_ITEM[el]
+  if id then c:icon(x - size / 2, y - size / 2, size, "item", id, k and k < 1 and fade(rgba(255, 255, 255), k) or nil) end
+end
+
+-- The window's frame, after the game's own menus: a bevelled metal edge (light above and left, dark below and right),
+-- a fine inner line, studs at the corners; legendaries add gems and filigree. (x, y, w, h); s: scale
+function Art.frame(c, x, y, w, h, s, metal, kind, gem)
+  local r = 7 * s
+  c:rect(x, y, w, h, metal.lo, { round = r, line = 2.4 * s })
+  c:line(x + r, y + 1.2 * s, x + w - r, y + 1.2 * s, metal.hi, 1.2 * s)
+  c:line(x + 1.2 * s, y + r, x + 1.2 * s, y + h - r, metal.hi, 1.2 * s)
+  c:line(x + r, y + h - 1.2 * s, x + w - r, y + h - 1.2 * s, fade(metal.lo, 0.9), 1.2 * s)
+  c:line(x + w - 1.2 * s, y + r, x + w - 1.2 * s, y + h - r, fade(metal.lo, 0.9), 1.2 * s)
+  c:rect(x + 3.5 * s, y + 3.5 * s, w - 7 * s, h - 7 * s, fade(metal.mid, 0.55), { round = 5 * s, line = 1 })
+  if s < 0.45 then return end
+  local d = 3.2 * s
+  for _, p in ipairs({ { x + 4 * s, y + 4 * s }, { x + w - 4 * s, y + 4 * s }, { x + 4 * s, y + h - 4 * s }, { x + w - 4 * s, y + h - 4 * s } }) do
+    c:tri(p[1] - d, p[2], p[1], p[2] - d, p[1] + d, p[2], metal.hi)
+    c:tri(p[1] - d, p[2], p[1], p[2] + d, p[1] + d, p[2], metal.mid)
+    if gem and kind == "legend" then c:circle(p[1], p[2], 1.3 * s, gem) end
+  end
+  if kind == "legend" or kind == "arcana" then
+    -- filigree at the middle of each long side
+    for _, side in ipairs({ -1, 1 }) do
+      local ex = side < 0 and x + 1.5 * s or x + w - 1.5 * s
+      local cy = y + h / 2
+      c:tri(ex, cy - 9 * s, ex - side * 4 * s, cy, ex, cy + 9 * s, metal.mid)
+      c:tri(ex, cy - 5 * s, ex - side * 2.2 * s, cy, ex, cy + 5 * s, metal.hi)
+    end
+    local cx = x + w / 2
+    c:tri(cx - 10 * s, y + 1.5 * s, cx + 10 * s, y + 1.5 * s, cx, y + 5.5 * s, metal.mid)
+    c:tri(cx - 10 * s, y + h - 1.5 * s, cx + 10 * s, y + h - 1.5 * s, cx, y + h - 5.5 * s, metal.mid)
+  end
 end
 
 -- The header band's ornaments (x, y: its corner; w, h: its size), after the shop windows
@@ -254,7 +321,7 @@ function Art.strip(c, x, y, w, id, o)
   end
   c:rect(x, y, w, h, th.bg, { round = 5, to = th.bg2 })
   c:rect(x, y, w, h, foil and foil.edge or th.accent, { round = 5, line = foil and 1.6 or 1 })
-  Art.crystal(c, x + 10, y + h / 2, h * 0.7, Art.ELEMENT[card.el] or CREAM)
+  Art.element_icon(c, x + 11, y + h / 2, h * 0.78, card.el)
   local sides = o.sides or cards.printed(id)
   local nums = table.concat({ cards.label(sides[1]), cards.label(sides[2]), cards.label(sides[3]), cards.label(sides[4]) }, " ")
   local nw = Canvas.measure(nums, 0.78, true) + 10
@@ -289,11 +356,14 @@ function Art.card(c, x, y, s, id, o)
   elseif legend then
     c:rect(x - 2.5 * s, y - 2.5 * s, w + 5 * s, h + 5 * s, rgba(242, 215, 122, 70), { round = 9 * s })
   end
-  -- The window (on the board: its owner's colour)
-  c:rect(x, y, w, h, own and own.top or rgba(44, 61, 102), { round = 7 * s, to = own and own.bot or rgba(14, 21, 43) })
-  local edge = own and own.edge or (foil and foil.edge or CREAM)
-  c:rect(x, y, w, h, edge, { round = 7 * s, line = (own or foil) and 1.8 or 1 })
-  c:rect(x + 3 * s, y + 3 * s, w - 6 * s, h - 6 * s, fade(foil and foil.edge or CREAM, 0.45), { round = 5 * s, line = 1 })
+  -- The window (on the board: its owner's colour), in its metal frame
+  local metal, kind = Art.metal_of(card)
+  c:rect(x, y, w, h, own and own.top or rgba(38, 54, 96, 245), { round = 7 * s, to = own and own.bot or rgba(10, 16, 36, 250) })
+  if own then
+    Art.frame(c, x, y, w, h, s, { hi = own.edge, mid = own.edge, lo = fade(own.edge, 0.7) }, kind, Art.ELEMENT[card.el])
+  else
+    Art.frame(c, x, y, w, h, s, foil and { hi = foil.edge, mid = foil.edge, lo = fade(foil.edge, 0.6) } or metal, kind, Art.ELEMENT[card.el])
+  end
   if o.missing then
     c:rect(x + 4 * s, y + 4 * s, w - 8 * s, h - 8 * s, rgba(6, 8, 14, 200), { round = 5 * s })
     c:text(x + w / 2, y + h / 2 - 12 * s, "?", { size = 1.6 * s, align = "center", bold = true, colour = rgba(120, 126, 150, 200) })
@@ -313,14 +383,14 @@ function Art.card(c, x, y, s, id, o)
   local chip = Canvas.measure(lvText, lvSize, true) + 8 * s
   if deco then deco(c, bx, by, bw - chip - 5 * s, hb, s) end
   c:rect(bx, by, bw, hb, th.accent, { round = 4 * s, line = 1 })
-  Art.crystal(c, bx + 7 * s, by + hb / 2, hb * 0.62, Art.ELEMENT[card.el] or CREAM)
+  Art.element_icon(c, bx + 8 * s, by + hb / 2, math.max(hb * 0.66, 12), card.el)
   c:rect(bx + bw - chip - 3 * s, by + (hb - 14 * s) / 2, chip, 14 * s, rgba(0, 0, 0, 120), { round = 3 * s })
   c:text(bx + bw - chip / 2 - 3 * s, by + (hb - 14 * s) / 2 + 1.5 * s, lvText, { size = lvSize, align = "center", bold = true, colour = th.accent })
-  local nameW = bw - 14 * s - chip - 6 * s
+  local nameW = bw - 17 * s - chip - 6 * s
   local nameSize = detail == "mini" and math.max(0.52 * s, 0.5) or ts(0.62, 0.64)
-  c:text(bx + 14 * s, by + (detail == "mini" and 4 or 3) * s, Canvas.fit(card.name, nameW, nameSize, true), { size = nameSize, bold = true, colour = th.title, outline = SHADOW })
+  c:text(bx + 17 * s, by + (detail == "mini" and 4 or 3) * s, Canvas.fit(card.name, nameW, nameSize, true), { size = nameSize, bold = true, colour = th.title, outline = SHADOW })
   if detail ~= "mini" then
-    c:text(bx + 14 * s, by + 16 * s, Canvas.fit((card.crest and "Set crest" or (card.job and ("Arcana " .. cards.roman(card.arcana or 0))) or (card.lost and "Lost card") or (card.club and "Card Club") or th.label or "") .. "  ·  " .. (Art.ELEMENT_NAME[card.el] or ""), nameW, ts(0.45, 0.5)), { size = ts(0.45, 0.5), colour = th.muted })
+    c:text(bx + 17 * s, by + 16 * s, Canvas.fit((card.crest and "Set crest" or (card.job and ("Arcana " .. cards.roman(card.arcana or 0))) or (card.lost and "Lost card") or (card.club and "Card Club") or th.label or "") .. "  ·  " .. (Art.ELEMENT_NAME[card.el] or ""), nameW, ts(0.45, 0.5)), { size = ts(0.45, 0.5), colour = th.muted })
   end
   local cy = by + hb + 4 * s
   -- The voice, under the header (big cards)
@@ -336,7 +406,14 @@ function Art.card(c, x, y, s, id, o)
   local bottomH = detail == "big" and 40 * s or (detail == "small" and 18 * s or 0)
   local ah = y + h - pad - bottomH - cy
   c:rect(bx, cy, bw, ah, fade(own and own.bot or th.bg2, 0.9), { round = 3 * s, to = rgba(8, 10, 20, 230) })
-  c:rect(bx, cy, bw, ah, rgba(221, 211, 182, 110), { round = 3 * s, line = 1 })
+  -- the element's light behind the picture, as a spell's glow
+  local ecol = Art.ELEMENT[card.el]
+  if ecol and detail ~= "mini" then
+    local gx, gy = bx + bw * 0.5, cy + ah * 0.5
+    local rmax = math.min(bw, ah) * 0.46
+    for k = 5, 1, -1 do c:circle(gx, gy, rmax * k / 5, fade(ecol, 0.05)) end
+  end
+  c:rect(bx, cy, bw, ah, fade(metal.mid, 0.5), { round = 3 * s, line = 1 })
   if o.portrait and card.model and mod and mod.model_portraits then
     c:rect(bx + bw * 0.2, cy + ah * 0.86, bw * 0.6, ah * 0.07, rgba(0, 0, 0, 70), { round = ah * 0.035 })
     c:portrait(bx + 1, cy + 1, bw - 2, ah - 2, { model = card.model, spin = 18, body = true })
@@ -345,7 +422,25 @@ function Art.card(c, x, y, s, id, o)
   end
   local numSize = detail == "big" and 1.05 * s or math.max(1.15 * s, detail == "mini" and 0.9 or 0.82)
   local nx, ny = bx + numSize * 9 + 6 * s, cy + numSize * 10 + numSize * 7 + 2 * s
-  c:rect(bx + 2 * s, cy + 2 * s, numSize * 18 + 12 * s, numSize * 20 + numSize * 13 + 4 * s, rgba(0, 0, 0, 120), { round = 4 * s })
+  c:rect(bx + 2 * s, cy + 2 * s, numSize * 18 + 12 * s, numSize * 20 + numSize * 13 + 4 * s, rgba(4, 8, 20, 170), { round = 4 * s })
+  if detail ~= "mini" then
+    c:rect(bx + 2 * s, cy + 2 * s, numSize * 18 + 12 * s, numSize * 20 + numSize * 13 + 4 * s, fade(metal.mid, 0.6), { round = 4 * s, line = 1 })
+  end
+  -- a job card's ability, as its status icon, in the picture's corner
+  local status = card.ability and Art.ABILITY_STATUS[card.ability]
+  if status and detail ~= "mini" then
+    local isz = detail == "big" and 22 * s or math.max(16 * s, 14)
+    c:rect(bx + bw - isz - 5 * s, cy + 3 * s, isz + 2 * s, isz + 2 * s, rgba(0, 0, 0, 140), { round = 3 * s })
+    c:icon(bx + bw - isz - 4 * s, cy + 4 * s, isz, "status", status)
+  end
+  -- the Major Arcana's plate: its number and name, as a tarot card
+  if card.job and detail ~= "mini" and card.jobName then
+    local pw, ph = bw * 0.86, (detail == "big" and 15 or 13) * s
+    local px, py = bx + (bw - pw) / 2, cy + ah - ph - 3 * s
+    c:rect(px, py, pw, ph, rgba(30, 14, 50, 225), { round = 3 * s })
+    c:rect(px, py, pw, ph, metal.mid, { round = 3 * s, line = 1 })
+    c:text(px + pw / 2, py + 1.5 * s, Canvas.fit(cards.roman(card.arcana or 0) .. "  ·  " .. card.jobName, pw - 6 * s, ts(0.46, 0.5)), { size = ts(0.46, 0.5), bold = true, align = "center", colour = metal.hi })
+  end
   Art.numbers(c, nx, ny, o.sides or cards.printed(id), numSize, (o.sides and own) and INK or INK)
   cy = cy + ah + 3 * s
   -- What it is (small and big cards)
@@ -382,19 +477,32 @@ function Art.card(c, x, y, s, id, o)
   return w, h
 end
 
--- A card back, for a hidden hand: Windurst's card soldiers' four suits on red
+-- A card back, for a hidden hand: a navy window in a silver frame, an hourglass over a crystal, as the game's own
+-- menus would dress it
 function Art.back(c, x, y, s)
   local w, h = Art.W * s, Art.H * s
-  c:rect(x, y, w, h, rgba(201, 162, 90), { round = 7 * s, to = rgba(110, 80, 34) })
-  c:rect(x + 3 * s, y + 3 * s, w - 6 * s, h - 6 * s, rgba(122, 38, 32), { round = 5 * s, to = rgba(58, 15, 12) })
-  c:rect(x + 3 * s, y + 3 * s, w - 6 * s, h - 6 * s, rgba(201, 162, 90), { round = 5 * s, line = 1 })
-  local cx, cy = x + w / 2, y + h * 0.45
-  local r = 16 * s
-  c:tri(cx, cy - r, cx - r * 0.6, cy, cx + r * 0.6, cy, rgba(232, 196, 122))
-  c:tri(cx, cy + r, cx - r * 0.6, cy, cx + r * 0.6, cy, rgba(232, 196, 122))
-  for _, p in ipairs({ { -1, -1 }, { 1, -1 }, { -1, 1 }, { 1, 1 } }) do c:circle(cx + p[1] * 22 * s, cy + p[2] * 30 * s, 4 * s, rgba(232, 196, 122, 200)) end
+  c:rect(x, y, w, h, rgba(34, 48, 88), { round = 7 * s, to = rgba(8, 12, 30) })
+  Art.frame(c, x, y, w, h, s, Art.METAL.rare, "legend")
+  local cx, cy = x + w / 2, y + h * 0.46
+  -- rings, as a clock face
+  for k = 3, 1, -1 do c:circle(cx, cy, (14 + k * 9) * s, rgba(150, 180, 230, 14)) end
+  c:circle(cx, cy, 40 * s, rgba(170, 190, 230, 120), 1)
+  for i = 0, 11 do
+    local a = i * math.pi / 6
+    c:circle(cx + math.sin(a) * 40 * s, cy - math.cos(a) * 40 * s, (i % 3 == 0 and 1.8 or 1) * s, rgba(200, 214, 240, 200))
+  end
+  -- the hourglass
+  local hw, hh = 16 * s, 24 * s
+  c:rect(cx - hw - 2 * s, cy - hh - 3 * s, hw * 2 + 4 * s, 3 * s, rgba(214, 190, 130), { round = 1 })
+  c:rect(cx - hw - 2 * s, cy + hh, hw * 2 + 4 * s, 3 * s, rgba(214, 190, 130), { round = 1 })
+  c:tri(cx - hw, cy - hh, cx + hw, cy - hh, cx, cy, rgba(200, 220, 255, 90))
+  c:tri(cx - hw, cy + hh, cx + hw, cy + hh, cx, cy, rgba(200, 220, 255, 90))
+  c:tri(cx - hw * 0.55, cy - hh * 0.45, cx + hw * 0.55, cy - hh * 0.45, cx, cy, rgba(240, 214, 140, 220))
+  c:tri(cx - hw * 0.7, cy + hh, cx + hw * 0.7, cy + hh, cx, cy + hh * 0.5, rgba(240, 214, 140, 220))
+  c:line(cx, cy, cx, cy + hh * 0.5, rgba(240, 214, 140, 200), 1)
   if s >= 0.5 then
-    c:text(cx, y + h - 26 * s, "TAROT", { size = 0.62 * s, align = "center", bold = true, colour = rgba(232, 196, 122) })
+    c:text(cx, y + h - 30 * s, "TIMELESS", { size = 0.55 * s, align = "center", bold = true, colour = rgba(214, 222, 240), outline = SHADOW })
+    c:text(cx, y + h - 20 * s, "TAROT", { size = 0.62 * s, align = "center", bold = true, colour = rgba(240, 214, 140), outline = SHADOW })
   end
   return w, h
 end

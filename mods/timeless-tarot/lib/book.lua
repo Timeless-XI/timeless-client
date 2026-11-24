@@ -284,7 +284,7 @@ function B.draw(c)
   local sx = 2 + R.HAND_SIZE * (Art.W * hs + 12) + 10
   if m and m.shark then
     c:text(sx, dy + 34, "On the road", { size = 0.95, bold = true, colour = S.GOLD })
-    local ey = c:para(sx, dy + 54, B.W - sx, ("Shaali Nine-Lives, the travelling card shark, has her table in %s today, and goes to %s tomorrow. She plays Open, Plus and Elemental, with notorious monsters' cards."):format(m.shark.town, m.shark.next), { size = 0.82, colour = S.MUTED })
+    local ey = c:para(sx, dy + 54, B.W - sx, ("Shaali Nine-Lives, the travelling card shark, has her table in %s today, and goes to %s tomorrow. She plays Open and Elemental with notorious monsters' cards, and hides her hand when she's losing."):format(m.shark.town, m.shark.next), { size = 0.82, colour = S.MUTED })
     local binder = m.book.binder
     c:para(sx, ey + 6, B.W - sx, binder and "You have an Hourglass Seal: fight a monster down to 20% HP and the Seal button by your target stops its time and makes it a card (no experience for it)."
       or ("She sells an Hourglass Seal (%d gil): it stops a weakened monster's time and makes it a card, so you can hunt the card you want."):format(m.book.binder_price or 5000),

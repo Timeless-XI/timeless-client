@@ -4214,7 +4214,7 @@
       "id": "timeless-tarot",
       "name": "Timeless Tarot",
       "kind": "lua",
-      "version": "2.2.0",
+      "version": "2.3.0",
       "authors": [
         "TimelessXI"
       ],
@@ -4235,14 +4235,14 @@
         {
           "path": "lib/art.lua",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-tarot/lib/art.lua",
-          "sha256": "2f8ee21b1008d2c53fe06a0f17885dac255d9363772b34ae6b616d4b4f706c82",
-          "size": 23713
+          "sha256": "1cb7436869c31b1da1177ab27ee07968572f53b559538c67477ca4b2d377d2e2",
+          "size": 30070
         },
         {
           "path": "lib/book.lua",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-tarot/lib/book.lua",
-          "sha256": "9f4f66774c57ef19dd08269b8b4d96c58c4c204fd8ceedce0f6d2c073f6303a2",
-          "size": 24890
+          "sha256": "6089af31951d693582a5cb5282243897bfa2fa5876234e1b9dad23bee61e1173",
+          "size": 24921
         },
         {
           "path": "lib/canvas.lua",
@@ -4307,13 +4307,13 @@
         {
           "path": "lib/table.lua",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-tarot/lib/table.lua",
-          "sha256": "4c6a1b165d78685de7916d46ae602eba82c7d20ccd78c4796dce48f1875de5be",
-          "size": 15498
+          "sha256": "d7a57cdeb904626be8040199fd8398629c681b593d761e6342ecd4615ce1a144",
+          "size": 15483
         },
         {
           "path": "mod.toml",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-tarot/mod.toml",
-          "sha256": "ce7b0b92c0a1ee047b4351aa71ec0b975affdfa8b12f6bd444a28f619054ee22",
+          "sha256": "ec25ce82f16babbd8ff8798b1c3ac68ca5789882ba5bd2b0bb013fb53ac5f895",
           "size": 1332
         },
         {
