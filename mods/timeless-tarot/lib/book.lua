@@ -84,6 +84,13 @@ end
 -- What Unweaving turns a card back into (the server's ca.modYield), in words; nil when it won't
 local CRYSTAL = { fire = "Fire", ice = "Ice", wind = "Wind", earth = "Earth", thunder = "Lightning", water = "Water", light = "Light", dark = "Dark" }
 local FOIL_ITEM = { "a gold beastcoin", "a moonstone", "a petrified log", "a darksteel ingot", "a square of rainbow cloth" }
+-- Fusing: this many plain copies of a common make one of its foils (as the server's config.fuse)
+B.FUSE = 3
+function B.can_fuse(id)
+  local c = cards.get(id)
+  return c ~= nil and c.rarity == 1 and c.variant == nil and not c.job and not c.crest and not c.lost
+end
+
 function B.mod_yield(id)
   local c = cards.get(id)
   if not c or c.rarity == 3 or c.crest or c.job then return nil end
@@ -131,6 +138,13 @@ end
 local function in_hand(id)
   local n = 0
   for _, d in ipairs(B.hand()) do if d == id then n = n + 1 end end
+  return n
+end
+
+-- Copies of id in the hand the server has saved (what unweaving and fusing must leave alone)
+local function in_saved_hand(id)
+  local n = 0
+  for _, d in ipairs(B.model and B.model.book.hand or {}) do if d == id then n = n + 1 end end
   return n
 end
 
@@ -236,17 +250,43 @@ function B.draw(c)
     if yield then
       local here = m and m.book.mod_here
       local sure = st.confirm == pick
-      c:button(ix + 26, iy + 54, 228, 26, sure and "Unweave it? Click again" or "Unweave", { style = sure and "danger" or nil, key = "mod", enabled = here,
-        on = here and function()
+      local last = n == 1
+      local spare = n - in_saved_hand(pick)
+      local fusable = B.can_fuse(pick) and n >= B.FUSE
+      local bw = fusable and 110 or 228
+      -- Unweave: two clicks; your last copy says so plainly (and the server wants the word "last" for it)
+      c:button(ix + 26, iy + 54, bw, 26, sure and (last and (fusable and "LAST one! Sure?" or "Your LAST one! Click again") or (fusable and "Sure?" or "Sure? Click again")) or "Unweave",
+        { style = sure and "danger" or nil, key = "mod", enabled = here and spare > 0,
+        on = here and spare > 0 and function()
           if st.confirm == pick then
             st.confirm = nil
-            B.send("tt mod " .. pick)
+            B.send("tt mod " .. pick .. (last and " last" or ""))
           else
-            st.confirm = pick
+            st.confirm, st.fuse = pick, nil
             B.render()
           end
         end or nil,
-        tip = here and ("Unweaves one copy back into %s, for crafting."):format(yield) or ("In a town, this unweaves one copy back into %s, for crafting."):format(yield) })
+        tip = spare < 1 and "Every copy you have is in your saved hand: take one out first."
+          or (last and sure) and "This is your only copy. Click again and it's gone for good, back into " .. yield .. "."
+          or here and ("Unweaves one copy back into %s, for crafting."):format(yield) or ("In a town, this unweaves one copy back into %s, for crafting."):format(yield) })
+      -- Fuse: three plain copies of a common become one of its foils
+      if fusable then
+        local fsure = st.fuse == pick
+        local ok3 = spare >= B.FUSE
+        c:button(ix + 144, iy + 54, 110, 26, fsure and "Fuse? Sure?" or "Fuse 3", { style = fsure and "primary" or nil, key = "fuse", enabled = here and ok3,
+          on = here and ok3 and function()
+            if st.fuse == pick then
+              st.fuse = nil
+              B.send("tt fuse " .. pick)
+            else
+              st.fuse, st.confirm = pick, nil
+              B.render()
+            end
+          end or nil,
+          tip = not ok3 and ("Fusing takes %d copies that aren't in your saved hand (you have %d spare)."):format(B.FUSE, math.max(0, spare))
+            or here and ("Fuses %d copies into one of its foils: Reversed, or now and then Gilded."):format(B.FUSE)
+            or ("In a town, this fuses %d copies into one of its foils: Reversed, or now and then Gilded."):format(B.FUSE) })
+      end
     elseif card.job then
       local ab = cards.ABILITIES[card.ability]
       local on = book().job == card.job

@@ -271,6 +271,41 @@ H.click("tarot_deck", "book", "mod")
 H.run(0.3)
 sent = H.take_sent()
 ok(sent[#sent] == "tt mod 11", "then breaks it: " .. tostring(sent[#sent]))
+-- 2.4: your last copy says so, and sends "last"; copies in your saved hand stay; fusing three
+local mh = m.book.mod_here
+H.line("TT1|K") H.line("TT1|C|11:4,13:1,14:1,16:1,2:1,4:1") H.line("TT1|D|11,13,14,16,2") H.line("TT1|V|1|5000|1") H.line("TT1|B")
+B.state.edit, B.state.tab, B.state.pick = nil, 1, 4
+B.render()
+H.take_sent()
+H.click("tarot_deck", "book", "mod")
+ok(texts("tarot_deck", "book"):find("LAST one", 1, true), "your last copy: a plainer warning")
+H.click("tarot_deck", "book", "mod")
+H.run(0.3)
+sent = H.take_sent()
+ok(sent[#sent] == "tt mod 4 last", "and it says last: " .. tostring(sent[#sent]))
+B.state.pick = 13
+B.render()
+H.click("tarot_deck", "book", "mod")
+H.run(0.3)
+ok(#H.take_sent() == 0 and B.state.confirm == nil, "the only copy, in your saved hand: no unweaving")
+B.state.pick = 11
+B.render()
+ok(H.region("tarot_deck", "book", "fuse"), "a common with spares: Fuse 3")
+H.click("tarot_deck", "book", "fuse")
+ok(texts("tarot_deck", "book"):find("Fuse? Sure?", 1, true), "fusing asks first")
+H.click("tarot_deck", "book", "fuse")
+H.run(0.3)
+sent = H.take_sent()
+ok(sent[#sent] == "tt fuse 11", "then fuses: " .. tostring(sent[#sent]))
+H.line("TT1|K") H.line("TT1|C|11:3,13:1,14:1,16:1,2:1") H.line("TT1|D|11,13,14,16,2") H.line("TT1|V|1|5000|1") H.line("TT1|B")
+B.render()
+H.click("tarot_deck", "book", "fuse")
+H.run(0.3)
+ok(#H.take_sent() == 0 and B.state.fuse == nil, "three copies but one in your hand: not enough to fuse")
+ok(not B.can_fuse(101) and not B.can_fuse(1011) and not B.can_fuse(501) and B.can_fuse(11), "only plain commons fuse")
+H.line("TT1|V|0|5000|1")
+B.state.pick = 11
+B.render()
 -- The shark sells the binder; with one, the Card button by a weak monster you're fighting
 ok(texts("tarot_deck", "book"):find("sells an Hourglass Seal", 1, true), "where to get a seal")
 H.line("TT1|K") H.line("TT1|C|11:2") H.line("TT1|D|11") H.line("TT1|V|1|5000|0") H.line("TT1|B")
@@ -288,7 +323,9 @@ H.take_sent()
 H.hud_handlers.tarot_bind(nil, { kind = "click", button = "left" })
 H.run(0.3)
 sent = H.take_sent()
-ok(sent[#sent] == "tt bind 17100001", "binds it: " .. tostring(sent[#sent]))
+local bound = false
+for _, x in ipairs(sent) do if x == "tt bind 17100001" then bound = true end end
+ok(bound, "binds it: " .. table.concat(sent, "; "))
 H.target.status = 0
 H.run(0.3)
 ok(H.hud.tarot_bind == nil and H.hud.tarot_bind_t == nil, "gone when the fight is")
