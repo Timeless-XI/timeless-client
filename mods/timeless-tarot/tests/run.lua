@@ -509,6 +509,34 @@ ok(midOld == after + 1, "mid-turn the old colour shows, then it's gone (" .. mid
 H.run(1.5)
 ok(not FXm.busy(H.clock), "then it's still")
 H.check_draws("tarot_table")
+-- The capturing monster attacks in the big card, on a client whose portraits move (mod.portrait_motion)
+local function portraits()
+  local out = {}
+  for _, d in ipairs(H.windows["tarot_table"].el.table.draw or {}) do if d.type == "portrait" then out[#out + 1] = d end end
+  return out
+end
+local function capture(cell, id)
+  for _, l in ipairs({ "TT1|S|1|play|3", "TT1|O|" .. cell .. "|" .. id .. "|1|5,5,5,5|0", "TT1|O|6|9|1|3,3,3,3|0",
+    "TT1|I|1|8|2,4,2,5", "TT1|Z|" .. cell .. "|1|6:basic|0|", "TT1|E" }) do H.line(l) end
+end
+mod.portrait_motion = nil
+T.state.look = nil
+capture(5, 24)
+local ps = portraits()
+ok(T.state.look ~= 24 and (#ps == 0 or ps[1].motion == nil), "an older client: no moving portraits, the big card stays")
+mod.portrait_motion = true
+capture(5, 24)
+ps = portraits()
+local play1 = T.state.play
+ok(T.state.look == 24 and #ps == 1 and ps[1].motion == "ati" and ps[1].play == play1, "a capture: the capturing card's monster attacks in the big card")
+capture(5, 24)
+ps = portraits()
+ok(ps[1].play == play1 + 1, "each capture plays it again (a new play number)")
+T.state.look = 11
+T.render()
+ps = portraits()
+ok(#ps == 0 or ps[1].motion == nil, "another card looked at: it just stands")
+mod.portrait_motion = nil
 FXm.move({ cell = 5, flips = { { cell = 6, how = "sc-light" } }, chains = { "Light" } }, { [6] = { owner = 1 } }, H.clock)
 local fl = false
 for _, e in ipairs(FXm.list) do if e.kind == "flash" and e.name == "Light" then fl = true end end

@@ -417,7 +417,10 @@ function Art.card(c, x, y, s, id, o)
   c:rect(bx, cy, bw, ah, fade(metal.mid, 0.5), { round = 3 * s, line = 1 })
   if o.portrait and card.model and mod and mod.model_portraits then
     c:rect(bx + bw * 0.2, cy + ah * 0.86, bw * 0.6, ah * 0.07, rgba(0, 0, 0, 70), { round = ah * 0.035 })
-    c:portrait(bx + 1, cy + 1, bw - 2, ah - 2, { model = card.model, spin = 18, body = true })
+    -- (a client with portrait_motion plays o.motion once for each new o.play: the table's capturing monster attacks)
+    local moving = o.motion and mod.portrait_motion
+    c:portrait(bx + 1, cy + 1, bw - 2, ah - 2, { model = card.model, spin = 18, body = true,
+      motion = moving and o.motion or nil, play = moving and o.play or nil })
   else
     picture(c, card, bx + bw * 0.15, cy, bw * 0.85, ah, s)
   end

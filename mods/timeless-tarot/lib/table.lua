@@ -80,7 +80,16 @@ function T.clock() return os.clock() end
 
 -- A new move came in: play it
 function T.animate(n)
-  if n and n.last then FX.move(n.last, n.board, T.clock()) end
+  if not (n and n.last) then return end
+  FX.move(n.last, n.board, T.clock())
+  -- A capture, on a client whose model portraits move (mod.portrait_motion): the capturing card comes forward in
+  -- the big card and its monster attacks
+  local o = n.board[n.last.cell]
+  if o and #(n.last.flips or {}) > 0 and mod and mod.portrait_motion and cards.get(o.id) and cards.get(o.id).model then
+    T.state.look = o.id
+    T.state.play = (T.state.play or 0) + 1
+    T.state.playing = o.id
+  end
 end
 
 -- Effects still running, or a foil in the big card: the table wants redrawing
@@ -251,7 +260,10 @@ function T.draw(c)
   local bs = 1.7
   local picked = st.pick and n.hand[st.pick]
   local lookSides = picked and look == picked.id and (st.rev and T.turned(picked.id, picked.sides) or picked.sides) or nil
-  if look then Art.card(c, RX, 52, bs, look, { portrait = true, detail = "big", sides = lookSides }) end
+  if look then
+    Art.card(c, RX, 52, bs, look, { portrait = true, detail = "big", sides = lookSides,
+      motion = st.playing == look and "ati" or nil, play = st.playing == look and st.play or nil })
+  end
   local by = 52 + Art.H * bs + 14
   if m.result then
     local r = m.result

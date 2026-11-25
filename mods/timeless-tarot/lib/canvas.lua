@@ -114,7 +114,7 @@ function Builder:portrait(x, y, w, h, o)
   o = o or {}
   self.draw[#self.draw + 1] = { type = "portrait", x = x, y = y, w = w, h = h, model = o.model, entity = o.entity,
     spin = o.spin, turn = o.turn, bg = o.bg, frame = o.frame, frame_w = o.frame_w, shape = o.shape or "square",
-    body = o.body }
+    body = o.body, motion = o.motion, play = o.play }
   self:grow(y + h)
 end
 
