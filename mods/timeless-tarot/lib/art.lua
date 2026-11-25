@@ -17,6 +17,7 @@ local Art = {}
 
 Art.W, Art.H = 130, 190
 
+local FX = require("lib.fx")
 local function rgba(r, g, b, a) return { r, g, b, a or 255 } end
 local function fade(c, k) return { c[1], c[2], c[3], math.floor((c[4] or 255) * k + 0.5) } end
 
@@ -467,6 +468,10 @@ function Art.card(c, x, y, s, id, o)
         c:text(bx + 1, cy, Canvas.fit(cards.VARIANTS[card.variant].name .. ": " .. cards.VARIANTS[card.variant].text, bw, 0.44 * s), { size = 0.44 * s, colour = INK })
       end
     end
+  end
+  -- A foil catches the light now and then (the big and small cards; os.clock drives it, the windows redraw it)
+  if foil and detail ~= "mini" and not o.still then
+    FX.shimmer(c, x, y, w, h, o.time or os.clock(), foil.edge)
   end
   if o.count and o.count > 1 then
     local cw = 18 * s

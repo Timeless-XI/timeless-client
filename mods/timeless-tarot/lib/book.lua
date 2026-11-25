@@ -84,6 +84,13 @@ end
 -- What Unweaving turns a card back into (the server's ca.modYield), in words; nil when it won't
 local CRYSTAL = { fire = "Fire", ice = "Ice", wind = "Wind", earth = "Earth", thunder = "Lightning", water = "Water", light = "Light", dark = "Dark" }
 local FOIL_ITEM = { "a gold beastcoin", "a moonstone", "a petrified log", "a darksteel ingot", "a square of rainbow cloth" }
+-- Is the big card a foil (its light sweeps across it, so the deck redraws now and then)?
+function B.shining()
+  local id = B.state.pick
+  local c = id and cards.get(id)
+  return c ~= nil and c.variant ~= nil and ((B.model and B.model.book.have[id] or 0) > 0)
+end
+
 -- Fusing: this many plain copies of a common make one of its foils (as the server's config.fuse)
 B.FUSE = 3
 function B.can_fuse(id)

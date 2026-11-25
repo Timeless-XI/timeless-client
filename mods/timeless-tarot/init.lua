@@ -86,6 +86,7 @@ filters.chat(function(text)
   elseif what == "state" then
     local n = model.game and model.game.now
     if n and n.last and #n.last.flips > 0 then sound("flip", 0.5) end
+    tbl.animate(n)
     tbl.state.waiting = false
     tbl.render()
   elseif what == "result" then
@@ -211,6 +212,16 @@ function st.npc_button()
   end
   st.npc_shown = true
 end
+
+-- The moving parts: the table while a move plays out (cards turning, a skillchain's pulse) or a foil is in its big
+-- card, the deck while its big card is a foil, the new-card window for a foil
+timer.every(0.05, function()
+  if ui.is_open(tbl.WIN) and tbl.moving() then tbl.render() end
+end)
+timer.every(0.1, function()
+  if ui.is_open(book.WIN) and book.shining() then book.render() end
+  if found.shining and found.shining() then found.render() end
+end)
 
 timer.every(0.1, function()
   local t = os.clock()

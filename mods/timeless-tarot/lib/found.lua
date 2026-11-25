@@ -43,6 +43,16 @@ function F.show(id, how, t)
   Canvas.render(F.WIN, "found")
 end
 
+-- A foil just found: its light sweeps across it while the window's open
+function F.shining()
+  local c = F.state.id and cards.get(F.state.id)
+  return c ~= nil and c.variant ~= nil and ui.is_open(F.WIN)
+end
+
+function F.render()
+  if ui.is_open(F.WIN) then Canvas.render(F.WIN, "found") end
+end
+
 function F.tick(t)
   if F.state.id and t - F.state.at >= F.SECONDS and ui.is_open(F.WIN) then
     ui.close(F.WIN)

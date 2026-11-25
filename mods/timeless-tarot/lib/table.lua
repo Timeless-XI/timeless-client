@@ -8,6 +8,7 @@ local Canvas = require("lib.canvas")
 local cards = require("lib.cards")
 local Art = require("lib.art")
 local chains = require("lib.chains")
+local FX = require("lib.fx")
 chains.cards = cards
 
 local T = {}
@@ -69,6 +70,24 @@ function T.place(cell)
   T.send(("tt place %d %d%s"):format(key, cell, st.rev and " r" or ""))
   st.pick, st.waiting, st.note, st.rev = nil, true, nil, false
   T.render()
+end
+
+-- The board's colour under the cards (a turning card shows it behind)
+local BOARD_BG = { 16, 20, 32, 255 }
+
+-- The clock the effects run on (tests set it)
+function T.clock() return os.clock() end
+
+-- A new move came in: play it
+function T.animate(n)
+  if n and n.last then FX.move(n.last, n.board, T.clock()) end
+end
+
+-- Effects still running, or a foil in the big card: the table wants redrawing
+function T.moving()
+  if FX.busy(T.clock()) then return true end
+  local look = T.state.look and cards.get(T.state.look)
+  return look ~= nil and look.variant ~= nil
 end
 
 local function square_rect(cell)
@@ -191,8 +210,14 @@ function T.draw(c)
     end
   end
 
+  -- The move's moving parts: cards turning over, the landing, a skillchain's pulse (lib/fx.lua)
+  FX.draw(c, T.clock(), function(cell)
+    local x, y = square_rect(cell)
+    return x + 4, y + 4, Art.W * T.CS, Art.H * T.CS
+  end, { x = BX, y = BY, w = 3 * CW, h = 3 * CH }, Art.OWNER, BOARD_BG)
+
   -- A skillchain this move: its name over the board
-  if n.last and n.last.chains and #n.last.chains > 0 then
+  if n.last and n.last.chains and #n.last.chains > 0 and not FX.holding(T.clock()) then
     local word = table.concat(n.last.chains, "  ·  ")
     c:rect(BX + 8, BY + 3 * CH / 2 - 20, 3 * CW - 16, 40, { 20, 14, 4, 200 }, { round = 8 })
     c:text(BX + 3 * CW / 2, BY + 3 * CH / 2 - 12, "Skillchain!  " .. word, { size = 1.15, bold = true, colour = S.GOLD, align = "center" })

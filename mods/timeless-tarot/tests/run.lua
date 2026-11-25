@@ -16,6 +16,7 @@ local P = require("lib.protocol")
 local cards = require("lib.cards")
 local B = require("lib.book")
 local T = require("lib.table")
+T.clock = function() return H.clock end -- the effects run on the test's clock
 local Art = require("lib.art")
 
 local feed = {}
@@ -477,9 +478,44 @@ for _, l in ipairs({ "TT1|S|0|play|2", "TT1|O|4|2|1|3,4,4,2|1", "TT1|O|5|3|1|6,4
   "TT1|I|1|8|2,4,2,5", "TT1|Z|5|1|5:basic,6:sc-fusion|0|Fusion", "TT1|E" }) do H.line(l) end
 local nw = m.game.now
 ok(nw.board[4].rev and not nw.board[5].rev and nw.last.flips[2].how == "sc-fusion" and nw.last.chains[1] == "Fusion", "reversed and skillchains read")
+-- 2.5: the move plays out: the landing, the two cards turning (the burst's after the plain one), the pulse
+local FXm = require("lib.fx")
+local kinds = {}
+for _, e in ipairs(FXm.list) do kinds[e.kind] = (kinds[e.kind] or 0) + 1 end
+ok(kinds.drop == 1 and kinds.flip == 2 and kinds.pulse == 1 and not kinds.flash, "a move's effects: landing, two turning, a Fusion pulse")
+local f5, f6
+for _, e in ipairs(FXm.list) do if e.kind == "flip" and e.cell == 5 then f5 = e elseif e.kind == "flip" and e.cell == 6 then f6 = e end end
+ok(f5 and f6 and f6.t0 > f5.t0 and f5.from == 2 and f5.to == 1, "the burst's card turns after the plain one, from their colour to yours")
+ok(T.moving() and not texts("tarot_table", "table"):find("Skillchain!  Fusion", 1, true), "while it plays: the table redraws, the chain's name waits for its cards")
+H.run(0.5)
 t = texts("tarot_table", "table")
 ok(t:find("Skillchain!  Fusion", 1, true), "the skillchain banner")
+local function has_col(win, col)
+  local k = 0
+  for _, d in ipairs(H.windows[win].el.table.draw or {}) do
+    if d.type == "rect" and d.colour and d.colour[1] == col[1] and d.colour[2] == col[2] and d.colour[3] == col[3] and not d.line then k = k + 1 end
+  end
+  return k
+end
+local realClock = T.clock
+T.clock = function() return f5.t0 + 0.08 end
+T.render()
+local midOld = has_col("tarot_table", Art.OWNER[2].top)
+T.clock = function() return f5.t0 + 0.4 end
+T.render()
+local after = has_col("tarot_table", Art.OWNER[2].top)
+T.clock = realClock
+ok(midOld == after + 1, "mid-turn the old colour shows, then it's gone (" .. midOld .. " / " .. after .. ")")
+H.run(1.5)
+ok(not FXm.busy(H.clock), "then it's still")
 H.check_draws("tarot_table")
+FXm.move({ cell = 5, flips = { { cell = 6, how = "sc-light" } }, chains = { "Light" } }, { [6] = { owner = 1 } }, H.clock)
+local fl = false
+for _, e in ipairs(FXm.list) do if e.kind == "flash" and e.name == "Light" then fl = true end end
+ok(fl and FXm.CHAIN.Light and FXm.CHAIN.Fusion[2], "Light flashes the whole board")
+T.render()
+H.check_draws("tarot_table")
+H.run(1.5)
 
 -- A pair game: you and your Companion against two
 for _, l in ipairs({ "TT1|G|Hrodgar and Fenwick|friendly|pair|open,skillchain", "TT1|H|Kupipi|Hrodgar|Fenwick",
@@ -549,6 +585,14 @@ ok(select(2, ArtX.metal_of(cards.get(24))) == "common" and select(2, ArtX.metal_
 local d3 = draws_of(function(cv) ArtX.back(cv, 0, 0, 1) end)
 ok(has(d3, function(d) return d.type == "text" and d.text == "TIMELESS" end), "the hourglass card back")
 for _, ab in pairs(cards.ABILITIES or {}) do end
+-- The foils' light: a band sweeping across now and then, not on plain cards; the deck redraws for a foil
+local function tris(fn) local k = 0 for _, d in ipairs(draws_of(fn)) do if d.type == "tri" then k = k + 1 end end return k end
+local plainT = tris(function(cv) ArtX.card(cv, 0, 0, 1.4, 11, { detail = "big", time = 0.5 }) end)
+local foilT = tris(function(cv) ArtX.card(cv, 0, 0, 1.4, 1011, { detail = "big", time = 0.5 }) end)
+local restT = tris(function(cv) ArtX.card(cv, 0, 0, 1.4, 1011, { detail = "big", time = 2.0 }) end)
+ok(foilT == plainT + 2 and restT == plainT, "a foil's light sweeps across now and then (" .. plainT .. "/" .. foilT .. "/" .. restT .. ")")
+B.state.pick = 11
+ok(not B.shining(), "a plain card: the deck stays still")
 local HT4 = require("lib.howto")
 HT4.open(1)
 ok(texts(HT4.WIN, "rules"):find("Skillchains", 1, true) and texts(HT4.WIN, "rules"):find("reversed", 1, true), "How to play: skillchains, reversed")
