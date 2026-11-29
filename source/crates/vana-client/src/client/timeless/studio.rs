@@ -10,7 +10,7 @@
 
 use super::super::ground::Ground;
 use super::super::select::{FxLibs, LobbyFx, Target};
-use super::looks::{ActorLook, Settings};
+use super::looks::{ActorLook, Premade, Settings};
 use super::ring::{FLOOR, GLOW, MINUTE, RING, WEATHER, dir_of, framing, glow_texture, placement, play, ring_texture};
 use crate::dat::character::{Animation, Character as Model, Look, PoseLayer, load_character};
 use crate::dat::weather::{Lighting, ZoneWeather};
@@ -66,11 +66,15 @@ pub struct Body {
     anims: Vec<Animation>,
     skirtless: bool,
     height: f32,
+    /// The custom look already made for this model on its loading thread (so it shows in the player's colours from
+    /// its first frame).
+    look: Option<Premade>,
 }
 
 impl Body {
-    pub fn load(index: &DatIndex, want: &Want) -> Result<Self> {
+    pub fn load(index: &DatIndex, want: &Want, look: Option<&Settings>) -> Result<Self> {
         let model = load_character(index, &want.look).context("the new character's model")?;
+        let look = look.and_then(|s| super::looks::premake(&model, want.look.race, want.look.face, s));
         let idle: Vec<_> = model.find_animations("idl").into_iter().map(|a| (a, 0.0)).collect();
         let rest = crate::render::character::pose_character(&model, &idle);
         let height = ((rest.max.y - rest.min.y) * model.scale(want.size)).clamp(0.6, 4.0);
@@ -80,6 +84,7 @@ impl Body {
             skirtless: model.pc.as_ref().is_some_and(|pc| pc.skirt == 0),
             model,
             height,
+            look,
         })
     }
 }
@@ -156,6 +161,10 @@ pub struct Studio {
     hall_failed: bool,
     body: Option<Body>,
     body_loading: Option<(Want, Receiver<Result<Body>>)>,
+    /// A new model loaded while another is shown: made ready off screen (its own actor, its look uploaded) and swapped
+    /// in only once it shows the player's colours, so a style change never flashes the face's own colours first.
+    /// The last field: seconds waiting (after 1.5 it goes in regardless).
+    staged: Option<(Body, Option<ActorGpu>, ActorLook, f32)>,
     wanted: Option<Want>,
     zone: Option<ZoneRenderer>,
     actor: Option<ActorGpu>,
@@ -209,13 +218,18 @@ impl Studio {
         }
         if self.wanted.as_ref() != Some(&w) {
             self.wanted = Some(w.clone());
+            // A model staged for an earlier pick is no longer wanted.
+            if self.staged.as_ref().is_some_and(|st| st.0.want != w) {
+                self.staged = None;
+            }
             if self.body.as_ref().is_some_and(|b| b.want == w) {
                 self.body_loading = None;
             } else if self.body_loading.as_ref().is_none_or(|l| l.0 != w) {
                 let (tx, rx) = channel();
                 let w2 = w.clone();
+                let look = self.settings.clone();
                 std::thread::spawn(move || {
-                    let _ = tx.send(Body::load(&index, &w2));
+                    let _ = tx.send(Body::load(&index, &w2, look.as_ref()));
                 });
                 self.body_loading = Some((w, rx));
             }
@@ -280,7 +294,13 @@ impl Studio {
         {
             let (w, _) = self.body_loading.take().unwrap();
             match r {
-                Ok(b) if self.wanted.as_ref() == Some(&w) => self.install_body(b),
+                Ok(b) if self.wanted.as_ref() == Some(&w) => {
+                    if self.body.is_none() {
+                        self.install_body(b);
+                    } else {
+                        self.staged = Some((b, None, ActorLook::default(), 0.0));
+                    }
+                }
                 Ok(_) => {}
                 Err(e) => log::warn!("create character: {e:#}"),
             }
@@ -299,17 +319,53 @@ impl Studio {
         self.hall = Some(h);
     }
 
-    fn install_body(&mut self, b: Body) {
+    fn install_body(&mut self, mut b: Body) {
         let first = self.body.is_none();
         self.queue = Queues::default();
         play(&mut self.queue, &b.anims, "idl", b.skirtless, 1.0, 1.0);
         if first {
             self.cam_h = b.height;
         }
+        self.look.forget();
+        if let Some(p) = b.look.take() {
+            self.look.adopt(p);
+        }
         self.body = Some(b);
         self.actor = None;
-        self.look.forget();
+        self.staged = None;
         self.swap = if first { 0.0 } else { 1.0 };
+    }
+
+    /// A staged model (see `staged`) in place of the shown one, with the actor and look made for it.
+    fn install_staged(&mut self, b: Body, actor: Option<ActorGpu>, look: ActorLook) {
+        self.queue = Queues::default();
+        play(&mut self.queue, &b.anims, "idl", b.skirtless, 1.0, 1.0);
+        self.body = Some(b);
+        self.actor = actor;
+        self.look = look;
+        self.swap = 1.0;
+    }
+
+    /// The staged model's look, made and uploaded on its own actor; in it goes once it shows (or after 1.5 s).
+    fn advance_staged(&mut self, gpu: &Gpu, format: wgpu::TextureFormat) {
+        let Some(hall) = self.hall.as_ref() else { return };
+        let Some((b, actor, look, age)) = self.staged.as_mut() else { return };
+        let zone = self.zone.get_or_insert_with(|| ZoneRenderer::new(gpu, &hall.scene, format));
+        let a = actor.get_or_insert_with(|| zone.new_actor(gpu, &b.model));
+        if let Some(p) = b.look.take() {
+            look.adopt(p);
+        }
+        let ready = match &self.settings {
+            Some(s) if s.on => {
+                look.update(gpu, zone, a, &b.model, b.want.look.race, b.want.look.face, s);
+                look.shown() || *age > 1.5
+            }
+            _ => true,
+        };
+        if ready {
+            let (b, actor, look, _) = self.staged.take().unwrap();
+            self.install_staged(b, actor, look);
+        }
     }
 
     pub fn advance(&mut self, dt: f32) {
@@ -327,6 +383,9 @@ impl Studio {
             ease(&mut self.cam_h, b.height, dt, 0.25);
         }
         self.swap = (self.swap - dt * 1.6).max(0.0);
+        if let Some(st) = &mut self.staged {
+            st.3 += dt;
+        }
         self.queue.tick(dt * 60.0);
     }
 
@@ -436,6 +495,7 @@ impl Studio {
         alive: Option<Vec<u32>>,
         draw_distance: u32,
     ) -> bool {
+        self.advance_staged(gpu, format);
         let Some(cam) = self.camera() else { return false };
         let ring = self.ring_world();
         let (Some(hall), Some(b)) = (self.hall.as_ref(), self.body.as_ref()) else { return false };
@@ -565,10 +625,10 @@ pub fn shot(
     s.install_hall(Hall::load(&index, &keys)?);
     s.effects = None;
     s.wanted = Some(want.clone());
-    s.install_body(Body::load(&index, want)?);
+    s.install_body(Body::load(&index, want, look.as_ref())?);
     s.set_look(look);
     (s.zoom_want, s.zoom, s.turn_want, s.turn) = (zoom, zoom, turn, turn);
-    let mut swap_at = swap_at.map(|(t, w)| (t, Body::load(&index, &w).map(|b| (w, b))));
+    let mut swap_at = swap_at.map(|(t, w)| (t, Body::load(&index, &w, s.settings.as_ref()).map(|b| (w, b))));
     let gpu = Gpu::headless()?;
     let format = wgpu::TextureFormat::Rgba8Unorm;
     let [w, h] = size;

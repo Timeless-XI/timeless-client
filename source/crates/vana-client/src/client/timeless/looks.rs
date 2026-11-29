@@ -1523,6 +1523,15 @@ impl ActorLook {
         (self.made, self.pending, self.current, self.job) = (None, None, None, None);
     }
 
+    /// A look made ahead (`premake`, on the model's loading thread) for the model now on the actor: the next `update`
+    /// uploads it at once instead of starting to make it.
+    pub fn adopt(&mut self, p: Premade) {
+        self.forget();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let _ = tx.send(p.0);
+        self.job = Some(rx);
+    }
+
     /// The look `s` on `g` (the model `ch`, race 1..8, face as drawn); off or not supported: the model's own face.
     pub fn update(
         &mut self,
@@ -1612,6 +1621,43 @@ impl ActorLook {
             g.set_texture_sides(slot, left, right.as_ref().unwrap_or(left));
         }
     }
+}
+
+/// A look made ahead of its model being shown (Create Character, owner 2026-11-29: a new style must not show its own
+/// colours for a moment before the player's): see `premake` and `ActorLook::adopt`.
+pub struct Premade(Made);
+
+/// The look `s` made for the model `ch` (race 1..8, face as drawn) on the calling thread, as `ActorLook::update`'s
+/// worker would make it. None: the look is off, or this face has none.
+pub fn premake(ch: &crate::dat::character::Character, race: u8, face: u16, s: &Settings) -> Option<Premade> {
+    if !s.on {
+        return None;
+    }
+    let has = |n: &str| ch.textures.iter().any(|t| t.name == n);
+    let (style, tex_name) = if race == 7 {
+        FACE_TEXTURES.iter().find(|(n, _)| has(n)).map(|(n, st)| (*st, n.to_string()))?
+    } else {
+        let f = race_face(race, face)?;
+        let name = ch.face_texture.clone()?;
+        if !has(&name) {
+            return None;
+        }
+        (f.style, name)
+    };
+    let want = ((race, face, tex_name.clone()), s.clone());
+    let one_sided = s.one_sided();
+    if race == 7 && (race_face(7, face).is_none() || race_layers(7, style).is_none()) {
+        let left = compose(style, s, LEFT);
+        let right = one_sided.then(|| compose(style, s, RIGHT));
+        return Some(Premade(Made { want, w: SIZE, h: SIZE, left, right, prep: None }));
+    }
+    let t = ch.textures.iter().find(|t| t.name == tex_name)?;
+    let (f, rl) = (race_face(race, face)?, race_layers(race, style)?);
+    let (w0, h0) = (t.width, t.height);
+    let prep = std::sync::Arc::new(Prep::new(rl, f, t.rgba().to_vec(), w0, h0));
+    let left = compose_prep(&prep, s, LEFT);
+    let right = (one_sided && !f.sides).then(|| compose_prep(&prep, s, RIGHT));
+    Some(Premade(Made { want, w: w0, h: h0, left, right, prep: Some(((race, face, tex_name, w0, h0), prep)) }))
 }
 
 /// The settings a new character's look starts from: its face's own colours, on (None: no look for this face).

@@ -18795,8 +18795,9 @@ impl App {
                 modern::tl_surprise(s, timeless::looks::layers_of(r, f), seed, r == 7);
             }
             let data = if self.tl_studio.ready() { None } else { self.game_data().ok() };
-            self.tl_studio.want(want, || data);
+            // The look first: a new style's model loads with it, made on the loading thread.
             self.tl_studio.set_look(self.tl_look.as_ref().map(|l| l.1.clone()));
+            self.tl_studio.want(want, || data);
             self.tl_studio.on_step(self.creator_step);
         } else if !tl_create {
             for c in self.tl_studio.clear() {
