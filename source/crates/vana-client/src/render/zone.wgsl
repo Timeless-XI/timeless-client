@@ -739,7 +739,11 @@ fn tk_colour(in: VertexOut, texel: vec4<f32>, out: vec3<f32>, ff: bool) -> vec3<
         let bright = smoothstep(0.35 * ls, 0.55 * ls, lt) * (1.0 - smoothstep(1.5 * ls, 1.8 * ls, lt));
         // A wide, soft hue match: skin painted in shadow on gear is redder than the face's, and the lower mip levels
         // shift it again, so a tight match left warm blotches that moved as the camera zoomed (2026-11-29).
-        let w = (1.0 - smoothstep(0.06, 0.18, d)) * bright * step(0.16, texel.a);
+        // Not much more saturated than skin: gold and brass share skin's hue (2026-11-29 a gold axe went white).
+        let sat = (max(tg.r, max(tg.g, tg.b)) - min(tg.r, min(tg.g, tg.b))) / max(max(tg.r, max(tg.g, tg.b)), 0.02);
+        let ssat = (max(skin.r, max(skin.g, skin.b)) - min(skin.r, min(skin.g, skin.b))) / max(max(skin.r, max(skin.g, skin.b)), 0.02);
+        let calm = 1.0 - smoothstep(ssat * 1.35 + 0.04, ssat * 1.7 + 0.08, sat);
+        let w = (1.0 - smoothstep(0.06, 0.18, d)) * bright * calm * step(0.16, texel.a);
         // The texel's own lighting (lit over unlit brightness) times the ash: never a per-channel ratio, which blew up
         // on dark texels.
         let shade = tk_luma(g) / max(lt, 0.08);
@@ -754,7 +758,11 @@ fn tk_colour(in: VertexOut, texel: vec4<f32>, out: vec3<f32>, ff: bool) -> vec3<
     // Added light screens over the colour (1 - (1 - g)(1 - a)): it brightens toward white but never clips flat, which
     // left a small round head (Tarutaru) a white mass with its triangles showing (2026-11-29).
     // 3. Rim light: soft, cool, a little warm on the lit side; faint on the face and hair (they glow of their own).
-    let rim = pow(1.0 - nv, 4.0) * select(1.0, 0.3, is_face);
+    // None on the face and hair (they glow of their own; the jaw's underside, side-on from a high camera, drew a white
+    // line, 2026-11-29), and only on surfaces facing sideways, not up or down (chins, shoulders and soles seen from
+    // above).
+    let side = 1.0 - smoothstep(0.45, 0.85, abs(n.y));
+    let rim = pow(1.0 - nv, 4.0) * side * select(1.0, 0.0, is_face);
     g = tk_screen(g, mix(TK_CRYSTAL, TK_WARM, 0.25) * rim * 0.26 * k);
     // 4. Feet and shins: pale and glowing from the floor up to about a quarter of the height.
     let ml = pow(clamp((0.26 - in.nscale.y) / 0.26, 0.0, 1.0), 1.2);
@@ -772,7 +780,11 @@ fn tk_colour(in: VertexOut, texel: vec4<f32>, out: vec3<f32>, ff: bool) -> vec3<
     // Read from level 0 only: the lower mip levels blend the face's UV islands with their transparent padding (and
     // the mip chain rescales alpha to keep the cut-out's coverage), which put island edges in the glow band and lit
     // whole triangles at some distances (2026-11-29).
-    let a0 = textureSampleLevel(tex, samp, in.uv, 0.0).a;
+    // One texel, unfiltered: bilinear filtering at an island's edge blends with the transparent padding and drew a thin
+    // glowing outline along the face mesh's borders (the jaw).
+    let dims = vec2<f32>(textureDimensions(tex, 0));
+    let tc = vec2<i32>(clamp(fract(in.uv) * dims, vec2<f32>(0.0), dims - vec2<f32>(1.0)));
+    let a0 = textureLoad(tex, tc, 0).a;
     if (is_face && a0 >= 0.52 && a0 < 0.997) {
         let e = clamp((1.0 - a0) * 2.125, 0.0, 1.0);
         g = tk_screen(g, (tg * 0.6 + TK_CRYSTAL * 0.3) * e * 0.55 * k);
