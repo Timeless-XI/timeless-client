@@ -292,6 +292,9 @@ pub struct Uniforms {
     slot_scale: [[f32; 4]; LIGHTS / 4],
     /// Ours (Settings' Weather Modern, client/storm.rs): x the snow on the ground, y the gust, z the storm, w 0.
     weather: [f32; 4],
+    /// Timeless XI (dev, `/look` Timekeeper): the floor glow under our character. [0] feet (xyz), w strength (0 off);
+    /// [1] x seconds, y the pool's radius; [2..10] the walking trail's footprints (xyz, w 0..1 how fresh).
+    tk_floor: [[f32; 4]; 10],
 }
 
 /// Windowed mode's light boost (FUN_1000be50, the SetLight wrapper FUN_1000bf30's helper; only while config 0034 !=
@@ -473,6 +476,8 @@ pub struct ZoneRenderer {
     pub slot_scale: [f32; LIGHTS],
     /// Ours (client/storm.rs): the weather uniform (Uniforms::weather); zero leaves retail's.
     pub weather: [f32; 4],
+    /// Timeless XI (dev): the Timekeeper floor glow (Uniforms::tk_floor); zero leaves none.
+    pub tk_floor: [[f32; 4]; 10],
     /// The next set_lamps is a moving light's (logged at debug, not info).
     lamps_quiet: bool,
     /// The zone's scenery culled on the GPU (render/cull.rs) when the device draws indirectly, and its passes.
@@ -842,6 +847,11 @@ enum Depth {
 // Timeless XI: custom looks swap one texture of our own model (client/timeless/looks.rs).
 impl ActorGpu {
     /// The texture slot of the first of `names` the model has.
+    /// Where pose_actor last placed it (world; its feet).
+    pub fn origin(&self) -> Vec3 {
+        self.origin
+    }
+
     pub fn texture_slot(&self, names: &[&str]) -> Option<usize> {
         names.iter().find_map(|n| self.slot.get(*n).copied())
     }
@@ -898,6 +908,11 @@ pub struct ActorGpu {
     pub shadow_off: bool,
     /// Model colour RGB, 1 = 0x80 (scheduler op 0x29): the material colour of the lit terms.
     pub tint: [f32; 3],
+    /// Timeless XI (dev, `/look` Timekeeper): x the glow (0 off; the breathing and casting pulse ride it), y the skin
+    /// colour its gear's bare skin is told by (r5 g5 b5 as an integer), z its standing height in world units (0: the
+    /// skeleton's box at the model's scale).
+    /// The pose region's seventh header vec4 (zone.wgsl `tk_colour`).
+    pub timekeeper: [f32; 3],
     /// Target flash (client/flash.rs): ambient lerp toward 220 / 255 and fog colour scale.
     pub flash: [f32; 2],
     /// Snow settled on it (client/storm.rs settle, 0..1): zone.wgsl's snow_dust. It rides the area slot's fraction.
@@ -999,6 +1014,8 @@ const SHINE_STRIDE: u64 = 256;
 /// A model's skinned bind-pose corners grouped by texture name, built on the loader thread (Character::skin).
 pub struct SkinMesh {
     verts: Vec<SkinVertex>,
+    /// Timeless XI: the standing height in model units (the skeleton's box 0; 1.6 without one).
+    height: f32,
     /// Texture, vertices, and N of a `wepN` part (NO_WEP otherwise).
     groups: Vec<(String, std::ops::Range<u32>, u8)>,
     /// Timeless XI: per group, whether it is a mirrored mesh's second copy (the model's other side; custom looks).
@@ -1024,6 +1041,36 @@ pub fn piece_textures(ch: &crate::dat::character::Character) -> Vec<(String, Str
     out
 }
 
+/// Timeless XI (dev): per bone, how much it is a hand for the Timekeeper's glow: the grip points' bones (127 main, 126
+/// sub: the hands) 0.55, their descendants (the fingers) 1.0; everything else 0.
+fn hand_bones(sk: &crate::dat::character::Skeleton) -> Vec<f32> {
+    let n = sk.bones.len();
+    let mut out = vec![0.0f32; n];
+    let roots: Vec<usize> =
+        [127usize, 126].iter().filter_map(|p| sk.points.get(*p).map(|x| x.0 as usize)).filter(|b| *b > 0 && *b < n).collect();
+    for r in &roots {
+        out[*r] = out[*r].max(0.55);
+    }
+    // Parents come before children in FFXI skeletons, but walk up from each bone to be safe.
+    for b in 0..n {
+        let mut p = b;
+        for _ in 0..n {
+            if p == 0 {
+                break;
+            }
+            p = sk.bones[p].parent;
+            if roots.contains(&p) {
+                out[b] = 1.0;
+                break;
+            }
+            if p >= n {
+                break;
+            }
+        }
+    }
+    out
+}
+
 impl SkinMesh {
     pub fn build(ch: &crate::dat::character::Character) -> Self {
         let bones = ch.skeleton.bones.len().min(MAX_BONES);
@@ -1035,6 +1082,11 @@ impl SkinMesh {
         let mut particles = 0usize;
         // Timeless XI: each texture's number in this model (debug colours), in the order `piece_textures` lists them.
         let mut tex_ids: Vec<String> = Vec::new();
+        // Timeless XI (dev, the Timekeeper's hand glow): how much of each bone is hand (hand_bones).
+        let hand = hand_bones(&ch.skeleton);
+        let handed = |inf: &[crate::dat::character::Influence]| -> f32 {
+            inf.iter().take(2).map(|i| i.weight * hand.get(i.bone).copied().unwrap_or(0.0)).sum::<f32>().clamp(0.0, 1.0)
+        };
         for part in &ch.parts {
             let sim = part.sim.as_ref().filter(|s| particles + s.particles() <= MAX_CLOTH);
             let base = particles;
@@ -1071,7 +1123,9 @@ impl SkinMesh {
                             bones: [slot_of(i0.bone), b1],
                             w: [i0.weight, w1],
                             uv: c.uv,
-                            mat: [g.light, part.cloth as u32 as f32],
+                            // Timeless XI: green carries the cloth flag (0 / 1) plus 2 x the hand weight in
+                            // hundredths (zone.wgsl `skin` takes them apart).
+                            mat: [g.light, part.cloth as u32 as f32 + 2.0 * (handed(inf) * 100.0).round()],
                             cloth: cloth_of(c.vertex) | piece << 24,
                         });
                     }
@@ -1084,7 +1138,9 @@ impl SkinMesh {
             verts.push(SkinVertex::zeroed());
         }
         let sim = cloth::ClothModel::build(&ch.parts, &ch.skeleton).map(std::sync::Arc::new);
-        SkinMesh { verts, groups, mirrored, bones, cloth: particles, sim }
+        let height = ch.skeleton.boxes.first().map_or(0.0, |b| (b[1] - b[0]).abs());
+        let height = if height > 0.3 { height } else { 1.6 };
+        SkinMesh { verts, groups, mirrored, bones, cloth: particles, sim, height }
     }
 }
 
@@ -1144,13 +1200,16 @@ struct Skinned {
     /// Dynamic offset of this frame's pose region, and the pose frame it was written in.
     offset: u32,
     frame: u64,
+    /// Timeless XI: the standing height in model units (the skeleton's box 0), for the Timekeeper's feet glow.
+    height: f32,
 }
 
 /// Bones a pose region holds; influences on later bones read the identity slot after them.
 const MAX_BONES: usize = 255;
-/// Pose region in vec4s: model matrix columns, (alpha, flash ambient, flash fog, 0), then (quat, translation, scale)
+/// Pose region in vec4s: model matrix columns, (alpha, flash ambient, flash fog, 0), (area, tint), (Timekeeper glow,
+/// height, skin, world height; Timeless XI), then (quat, translation, scale)
 /// per bone, the identity slot, then two per cloth particle (position, normal).
-const POSE_HEAD: usize = 6;
+const POSE_HEAD: usize = 7;
 pub const POSE_PER_BONE: usize = 3;
 const POSE_BINDING: u64 = ((POSE_HEAD + POSE_PER_BONE * (MAX_BONES + 1) + 2 * MAX_CLOTH) * 16) as u64;
 
@@ -2681,6 +2740,7 @@ impl ZoneRenderer {
             night: [0.0; 4],
             slot_scale: [1.0; LIGHTS],
             weather: [0.0; 4],
+            tk_floor: [[0.0; 4]; 10],
             lamps_quiet: false,
             scenery_bump: p.scenery_bump,
             scenery: p.scenery,
@@ -3584,6 +3644,7 @@ impl ZoneRenderer {
             sim: mesh.sim.clone(),
             offset: 0,
             frame: u64::MAX,
+            height: mesh.height,
         });
         a
     }
@@ -3643,10 +3704,12 @@ impl ZoneRenderer {
                     sim: mesh.sim.clone(),
                     offset: 0,
                     frame: u64::MAX,
+                    height: mesh.height,
                 }),
                 alpha: 1.0,
                 shadow_off: false,
                 tint: [1.0; 3],
+                timekeeper: [0.0; 3],
                 flash: [0.0, 1.0],
                 snow: 0.0,
                 lights: [0; 4],
@@ -3715,6 +3778,8 @@ impl ZoneRenderer {
         self.poses.extend(model.to_cols_array_2d());
         self.poses.push([alpha, flash[0], flash[1], f32::from_bits(u32::from_le_bytes(actor.lights))]);
         self.poses.push([area, tint[0], tint[1], tint[2]]);
+        let tk = actor.timekeeper;
+        self.poses.push([tk[0], skin.height, tk[1], tk[2]]);
         for i in 0..skin.bones {
             let b = bones.get(i).copied().unwrap_or(crate::dat::character::BoneXf::IDENTITY);
             self.poses.push(b.q.to_array());
@@ -3818,6 +3883,7 @@ impl ZoneRenderer {
             alpha: 1.0,
             shadow_off: false,
             tint: [1.0; 3],
+            timekeeper: [0.0; 3],
             flash: [0.0, 1.0],
             snow: 0.0,
             lights: [0; 4],
@@ -3919,6 +3985,7 @@ impl ZoneRenderer {
             night: self.night,
             slot_scale: bytemuck::cast(self.slot_scale),
             weather: self.weather,
+            tk_floor: self.tk_floor,
         };
         let mut clear = self.fog_color;
         if let Some(l) = &self.lighting {

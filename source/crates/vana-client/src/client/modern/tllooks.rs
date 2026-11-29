@@ -104,6 +104,10 @@ impl super::Modern {
             )
             .show(ctx, |ui| {
                 ui.checkbox(&mut s.on, RichText::new("Use my custom look").color(text()));
+                // Timeless XI (dev): the Timekeeper test style, only while on the local test server.
+                if w.looks.dev_local {
+                    timekeeper_ui(ui, &mut s);
+                }
                 let face = w.looks.face;
                 let shown = w.looks.shown;
                 match shown {
@@ -143,11 +147,13 @@ impl super::Modern {
                 ui.separator();
                 ui.horizontal(|ui| {
                     if ui.button("Reset to this face").on_hover_text("The face's own colours (and markings)").clicked() {
+                        let tk = s.timekeeper;
                         s = shown.or(face).and_then(|(r, f)| looks::seed_any(r, f, &s)).unwrap_or(Settings {
                             on: s.on,
                             try_on: s.try_on,
                             ..Settings::default()
                         });
+                        s.timekeeper = tk;
                     }
                 });
             });
@@ -164,6 +170,32 @@ impl super::Modern {
             w.looks.changed(&before);
         }
     }
+}
+
+/// Timeless XI (dev): the Timekeeper toggle (claude/new_race.md: a stylized option over every race, not a race).
+fn timekeeper_ui(ui: &mut egui::Ui, s: &mut Settings) {
+    egui::Frame::new()
+        .fill(Color32::from_rgba_unmultiplied(40, 58, 86, 120))
+        .stroke(Stroke::new(1.0, Color32::from_rgb(143, 178, 230)))
+        .corner_radius(CornerRadius::same(6))
+        .inner_margin(egui::Margin::same(8))
+        .show(ui, |ui| {
+            let was = s.timekeeper;
+            ui.checkbox(&mut s.timekeeper, RichText::new("Timekeeper style (dev test)").strong().color(Color32::from_rgb(190, 222, 255)))
+                .on_hover_text(
+                    "Ash & crystal over this race and face: ash skin, hair ends glowing toward deeper roots, glowing \
+                     irises and your own markings, edge light, glowing hands, feet and shins, a floor glow and a \
+                     walking trail. A filter over any gear: nothing about the gear changes.",
+                );
+            if s.timekeeper && !was {
+                s.on = true;
+            }
+            ui.label(
+                RichText::new("Local test server only; nobody else sees it. Works with Test any race below. /look tk toggles it.")
+                    .small()
+                    .color(muted()),
+            );
+        });
 }
 
 fn body(ui: &mut egui::Ui, s: &mut Settings, has: looks::Has) {

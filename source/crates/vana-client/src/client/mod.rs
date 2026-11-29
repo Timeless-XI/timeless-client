@@ -10843,7 +10843,8 @@ impl App {
                             tl_fish: Default::default(),
                             angler: Default::default(),
                             tl_cam: Default::default(),
-                            looks: Default::default(),
+                            // Timeless XI (dev): the Timekeeper test style only on a server on this PC.
+                            looks: timeless::looks::Looks::for_server(&self.cfg.server),
                             condense: self.cfg.modern_condense,
                             condensed: Vec::new(),
                             condensed_targets: Vec::new(),
@@ -21608,6 +21609,7 @@ fn pose_actors(gfx: &Gfx, fg: &mut FrameGpu, w: &mut World, r: &mut ZoneRenderer
     }
     // Timeless XI: our custom look's face texture (timeless/looks.rs).
     timeless::looks::apply(&gfx.gpu, w, r);
+    timeless::looks::timekeeper_floor(w, r);
     // Test 6: the occlusion results, a frame or two late, drop actors hidden behind scenery.
     r.occl.results.retain(|id, _| visible.contains(id));
     visible.retain(|id| r.occl.results.get(id) != Some(&false));

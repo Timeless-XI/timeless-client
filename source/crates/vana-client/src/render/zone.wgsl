@@ -37,6 +37,9 @@ struct Uniforms {
     slot_scale: array<vec4<f32>, 64>,
     // Ours (Settings' Weather Modern, client/storm.rs): x the snow on the ground (0 none), y the gust, z the storm.
     weather: vec4<f32>,
+    // Timeless XI (dev, `/look` Timekeeper): the floor glow under our character. [0] the feet, w strength (0 off);
+    // [1] x seconds, y the pool's radius; [2..10] the walking trail's footprints (xyz, w how fresh, 0..1).
+    tk_floor: array<vec4<f32>, 10>,
 };
 
 // FUN_1000bf30 -> FUN_1000be50 on every SetLight while windowed: a diffuse colour all of whose parts are below 0.8 is
@@ -165,6 +168,9 @@ struct VertexOut {
     @location(13) @interpolate(flat) snow: f32,
     // Timeless XI: actors, the texture's number in the model (`/look` debug colours, SkinMesh::build); 0 otherwise.
     @location(14) @interpolate(flat) piece: u32,
+    // Timeless XI (dev, `/look` Timekeeper; 0 for everyone else): x the glow, y the height above the feet as a share
+    // of the standing height (0 feet .. 1 crown), z the hand weight, w the skin colour (r5 g5 b5 as an integer).
+    @location(15) tk: vec4<f32>,
 };
 
 // Ours (Night Lighting Modern): a point light's intensity (the table's, plights[2 (s - 1) + 1].w) for slot s + 1,
@@ -399,8 +405,8 @@ fn vs_skinned(v: SkinIn) -> VertexOut {
 }
 
 fn skin(v: SkinIn) -> VertexOut {
-    let a = 6u + 3u * v.bones.x;
-    let b = 6u + 3u * v.bones.y;
+    let a = 7u + 3u * v.bones.x;
+    let b = 7u + 3u * v.bones.y;
     var p = qrot(pose[a], pose[a + 2u].xyz * v.p0) + pose[a + 1u].xyz * v.w.x + qrot(pose[b], pose[b + 2u].xyz * v.p1) + pose[b + 1u].xyz * v.w.y;
     var n = qrot(pose[a], v.n0) + qrot(pose[b], v.n1);
     // A cloth particle (client/cloth.rs): the simulation's normal, and its position when free (w 1 = set).
@@ -423,7 +429,17 @@ fn skin(v: SkinIn) -> VertexOut {
     out.clip = u.view_proj * world;
     // As the CPU path's Unorm8 colour: red the material light factor (0x80 = 1.0), green its cloth flag; alpha
     // 0x80 = opaque.
-    out.color = vec4<f32>(round(v.mat.x * 128.0) / 255.0, v.mat.y, 128.0 / 255.0, round(pose[4].x * 128.0) / 255.0);
+    // Timeless XI: green = the cloth flag plus 2 x the hand weight in hundredths (SkinMesh::build).
+    let cloth_flag = v.mat.y - 2.0 * floor(v.mat.y * 0.5);
+    out.color = vec4<f32>(round(v.mat.x * 128.0) / 255.0, cloth_flag, 128.0 / 255.0, round(pose[4].x * 128.0) / 255.0);
+    // Timeless XI (dev): pose[6] = (glow, standing height in model units, skin, height in the world (0: the first
+    // times the model's scale)). The height above the
+    // feet in the world (the placement at the feet, up is -y), over the height at the model's scale.
+    let tkh = pose[6];
+    if (tkh.x > 0.0) {
+        let tall = select(max(tkh.y, 0.3) * max(length(model[1].xyz), 0.05), tkh.w, tkh.w > 0.3);
+        out.tk = vec4<f32>(tkh.x, clamp((model[3].y - world.y) / tall, 0.0, 1.2), floor(v.mat.y * 0.5) / 100.0, tkh.z);
+    }
     out.uv = v.uv;
     out.world = world.xyz;
     out.normal = normalize((model * vec4<f32>(nn, 0.0)).xyz);
@@ -518,8 +534,8 @@ fn shine_coords(i: u32) -> vec2<f32> {
     let w = &shine_verts;
     let n0 = vec3<f32>(bitcast<f32>((*w)[o + 3u]), bitcast<f32>((*w)[o + 4u]), bitcast<f32>((*w)[o + 5u]));
     let n1 = vec3<f32>(bitcast<f32>((*w)[o + 9u]), bitcast<f32>((*w)[o + 10u]), bitcast<f32>((*w)[o + 11u]));
-    let a = 6u + 3u * (*w)[o + 12u];
-    let b = 6u + 3u * (*w)[o + 13u];
+    let a = 7u + 3u * (*w)[o + 12u];
+    let b = 7u + 3u * (*w)[o + 13u];
     let n = qrot(pose[a], n0) + qrot(pose[b], n1);
     let len = length(n);
     let nn = select(vec3<f32>(0.0), n / len, len > 1e-12);
@@ -604,9 +620,9 @@ fn shade(in: VertexOut, color: vec4<f32>) -> vec4<f32> {
 @fragment
 fn fs_opaque(in: VertexOut) -> @location(0) vec4<f32> {
     if (u.sun.w > 0.5) {
-        return lit_zone(in, textureSample(tex, samp, in.uv));
+        return tk_floor(in, lit_zone(in, textureSample(tex, samp, in.uv)));
     }
-    return shade(in, textureSample(tex, samp, in.uv) * in.color * 2.0);
+    return tk_floor(in, shade(in, textureSample(tex, samp, in.uv) * in.color * 2.0));
 }
 
 // Characters carry no baked lighting: shade by the normal. Placeholder until the D3D8 light setup is known.
@@ -662,11 +678,112 @@ fn actor_colour(in: VertexOut, ff: bool) -> vec4<f32> {
     // Vertex alpha carries the model colour alpha (0x80 = 1.0).
     let alpha = clamp(in.color.a * 2.0, 0.0, 1.0);
     if (u.sun.w > 0.5) {
-        return vec4<f32>(lit_actor(in, texel, ff).rgb, alpha);
+        return vec4<f32>(tk_colour(in, texel, lit_actor(in, texel, ff).rgb, ff), alpha);
     }
     let diffuse = actor_ndl(in, ff, normalize(-u.light.xyz));
     let lit = texel.rgb * (u.light.w + (1.0 - u.light.w) * diffuse) * in.tint;
-    return vec4<f32>(shade(in, vec4<f32>(lit, 1.0)).rgb, alpha);
+    return vec4<f32>(tk_colour(in, texel, shade(in, vec4<f32>(lit, 1.0)).rgb, ff), alpha);
+}
+
+// ---- Timeless XI (dev, `/look` Timekeeper): the "Ash & crystal" look as a filter over any model and gear ----
+// (claude/new_race.md v13, restrained: the glow lives in the eyes, the Ink markings, the hair's ends, the edges, the
+// hands and the feet and shins; the gear is never changed, only its bare skin and a light spectral tint.)
+
+const TK_ASH = vec3<f32>(168.0, 168.0, 176.0) / 255.0;
+const TK_CRYSTAL = vec3<f32>(170.0, 222.0, 255.0) / 255.0;
+const TK_PALE = vec3<f32>(196.0, 214.0, 236.0) / 255.0;
+const TK_WARM = vec3<f32>(255.0, 214.0, 160.0) / 255.0;
+
+fn tk_luma(c: vec3<f32>) -> f32 {
+    return dot(c, vec3<f32>(0.299, 0.587, 0.114));
+}
+
+// The output's colour space and back: gamma when the target is not sRGB (fog.z 1), linear otherwise.
+fn tk_to_g(c: vec3<f32>) -> vec3<f32> {
+    return select(pow(max(c, vec3<f32>(0.0)), vec3<f32>(1.0 / 2.2)), c, u.fog.z > 0.5);
+}
+fn tk_from_g(c: vec3<f32>) -> vec3<f32> {
+    return select(pow(max(c, vec3<f32>(0.0)), vec3<f32>(2.2)), c, u.fog.z > 0.5);
+}
+
+fn tk_colour(in: VertexOut, texel: vec4<f32>, out: vec3<f32>, ff: bool) -> vec3<f32> {
+    let glow = in.tk.x;
+    if (glow <= 0.0) {
+        return out;
+    }
+    let k = clamp(glow, 0.0, 1.6);
+    var g = tk_to_g(out);
+    // The texture in gamma (sRGB textures sample linear).
+    let tg = pow(max(texel.rgb, vec3<f32>(0.0)), vec3<f32>(1.0 / 2.2));
+    // 1. Bare skin painted into the gear (arms, legs, the body under it) to ash, by how close the texel's
+    //    chromaticity is to the face's own skin (tk.py gear_skin: 0.03 .. 0.08 apart).
+    let si = u32(round(in.tk.w));
+    let skin = vec3<f32>(f32((si >> 10u) & 31u), f32((si >> 5u) & 31u), f32(si & 31u)) / 31.0;
+    if (si != 0u) {
+        let c0 = skin / max(skin.r + skin.g + skin.b, 1e-4);
+        let c1 = tg / max(tg.r + tg.g + tg.b, 1e-4);
+        let d = abs(c1.r - c0.r) + abs(c1.g - c0.g) + abs(c1.b - c0.b);
+        let w = clamp(1.0 - (d - 0.03) / 0.05, 0.0, 1.0) * step(0.1, tk_luma(tg)) * step(0.16, texel.a);
+        let rel = clamp(tk_luma(tg) / max(tk_luma(skin), 0.05), 0.25, 1.35);
+        let ash = TK_ASH * pow(rel, 1.1);
+        g = mix(g, g * ash / max(tg, vec3<f32>(0.02)), w);
+    }
+    // 2. A light spectral tint over everything (cooler, a little less saturated).
+    g = mix(g, vec3<f32>(tk_luma(g)) * vec3<f32>(0.93, 0.98, 1.06), 0.2 * min(k, 1.0));
+    let n = normalize(in.normal);
+    let v = normalize(u.eye.xyz - in.world);
+    let nv = abs(dot(n, v));
+    // 3. Rim light: soft, cool, a little warm on the lit side.
+    let rim = pow(1.0 - nv, 3.0);
+    g = g + mix(TK_CRYSTAL, TK_WARM, 0.25) * rim * 0.32 * k;
+    // 4. Feet and shins: pale and glowing from the floor up to about a quarter of the height.
+    let ml = pow(clamp((0.26 - in.tk.y) / 0.26, 0.0, 1.0), 1.2);
+    g = mix(g, TK_PALE, 0.62 * ml * min(k, 1.0)) + TK_CRYSTAL * ml * ml * 0.14 * k;
+    // 5. Hands: the fingers most, the palm and wrist less.
+    let hand = clamp(in.tk.z, 0.0, 1.0);
+    g = mix(g, TK_PALE, 0.4 * hand * min(k, 1.0)) + TK_CRYSTAL * hand * 0.12 * k;
+    // 6. Heart light: a soft, wide warmth at the chest, strongest where the surface faces us.
+    let heart = exp(-pow((in.tk.y - 0.7) / 0.14, 2.0)) * nv * nv;
+    g = g + (TK_WARM * 0.25 + TK_CRYSTAL * 0.75) * heart * 0.07 * k;
+    // 7. What glows from within (the face texture's alpha 135..254, timeless/looks.rs `timekeeper_pass`): the irises,
+    //    the Ink markings and the hair's ends, in their own colour brightened.
+    if (texel.a >= 0.52 && texel.a < 0.997) {
+        let e = clamp((1.0 - texel.a) * 2.125, 0.0, 1.0);
+        g = g + (tg * 0.9 + TK_CRYSTAL * 0.35) * e * 0.62 * k;
+    }
+    return tk_from_g(clamp(g, vec3<f32>(0.0), vec3<f32>(1.0)));
+}
+
+// The floor glow under a Timekeeper (dev): a soft pale pool at the feet and the walking trail's fading footprints with
+// glinting grains of sand, on surfaces that face up and are near the feet's height.
+fn tk_floor(in: VertexOut, c: vec4<f32>) -> vec4<f32> {
+    let f0 = u.tk_floor[0];
+    if (f0.w <= 0.0) {
+        return c;
+    }
+    let up = smoothstep(0.35, 0.8, -normalize(in.normal).y);
+    if (up <= 0.0 || abs(in.world.y - f0.y) > 1.2) {
+        return c;
+    }
+    let near = 1.0 - smoothstep(0.4, 1.2, abs(in.world.y - f0.y));
+    let t = u.tk_floor[1].x;
+    let r = max(u.tk_floor[1].y, 0.3);
+    let d = distance(in.world.xz, f0.xz);
+    var light = exp(-pow(d / r, 2.0)) * 0.55 * f0.w;
+    // The trail: fading footprints, and grains of sand that glint and sink as they fade.
+    var grains = 0.0;
+    let cell = floor(in.world.xz * 22.0);
+    let h = fract(sin(dot(cell, vec2<f32>(12.9898, 78.233))) * 43758.547);
+    for (var i = 2; i < 10; i++) {
+        let fp = u.tk_floor[i];
+        if (fp.w <= 0.0) { continue; }
+        let dd = distance(in.world.xz, fp.xz);
+        light = light + exp(-pow(dd / 0.42, 2.0)) * 0.32 * fp.w * f0.w;
+        let tw = 0.5 + 0.5 * sin(t * (3.0 + 4.0 * h) + h * 40.0);
+        grains = grains + step(0.93, h) * exp(-pow(dd / 0.6, 2.0)) * fp.w * tw;
+    }
+    let add = (TK_PALE * light + vec3<f32>(0.95, 0.98, 1.0) * min(grains, 1.0) * 0.7 * f0.w) * up * near;
+    return vec4<f32>(tk_from_g(tk_to_g(c.rgb) + add), c.a);
 }
 
 // A faded actor's offscreen pass (FUN_1002b6e0 with FUN_1001d240 on): drawn opaque, alpha test only (ALPHAREF 0x45,
@@ -712,9 +829,9 @@ fn fs_alpha_test(in: VertexOut) -> @location(0) vec4<f32> {
         discard;
     }
     if (u.sun.w > 0.5) {
-        return lit_zone(in, textureSample(tex, samp, in.uv));
+        return tk_floor(in, lit_zone(in, textureSample(tex, samp, in.uv)));
     }
-    return shade(in, color);
+    return tk_floor(in, shade(in, color));
 }
 
 // MMB models with bit 31: blended by that alpha (SRCALPHA / INVSRCALPHA), alpha-tested only on '_' placements.
@@ -865,7 +982,7 @@ fn fs_bump(in: VertexOut) -> @location(0) vec4<f32> {
     let rgb = clamp(2.0 * (r1 * t2 + t3) * to_gamma(t0.rgb), vec3<f32>(0.0), vec3<f32>(1.0));
     let f = clamp((fog.y - in.depth) / (fog.y - fog.x), 0.0, 1.0);
     let c = mix(fog_color, rgb, f);
-    return vec4<f32>(select(pow(c, vec3<f32>(2.2)), c, u.fog.z > 0.5), 1.0);
+    return tk_floor(in, vec4<f32>(select(pow(c, vec3<f32>(2.2)), c, u.fog.z > 0.5), 1.0));
 }
 
 // Actors: no vertex colour; material diffuse 0.5, ambient 0x80 / 128 = 1 (DAT_10346380, FUN_1002a8c0). Lit by the

@@ -277,6 +277,9 @@ pub struct Settings {
     pub mark_strength: f32,
     /// Cheek blush, 0 none .. 1 a soft flush (owner 2026-11-28: "subtle and realistic").
     pub blush: f32,
+    /// Timeless XI (dev, local test server only): the Timekeeper "Ash & crystal" style over this race and face
+    /// (claude/new_race.md v13). Drawn only while connected to a server on this PC (`Looks::dev_local`).
+    pub timekeeper: bool,
 }
 
 impl Default for Settings {
@@ -297,6 +300,7 @@ impl Default for Settings {
             mark_colour: [90, 52, 32],
             mark_strength: 0.85,
             blush: 0.0,
+            timekeeper: false,
         }
     }
 }
@@ -513,6 +517,41 @@ pub struct Looks {
     pub hold_retail: bool,
     /// Debug: characters drawn in a flat colour per texture (not saved).
     pub debug_pieces: bool,
+    /// Timeless XI (dev): connected to a server on this PC (127.0.0.1 / localhost; or TIMELESS_DEV=1), where the
+    /// Timekeeper test style may be drawn. Set when the world starts (client/mod.rs).
+    pub dev_local: bool,
+    /// The Timekeeper's state this frame: the face's skin colour (r5 g5 b5) the gear filter tells bare skin by, our
+    /// feet, the walking trail's footprints (position, age in seconds), the casting pulse and the clock.
+    tk_skin: u32,
+    tk_feet: Option<glam::Vec3>,
+    tk_trail: Vec<(glam::Vec3, f32)>,
+    tk_pulse: f32,
+    tk_clock: f32,
+    tk_tall: f32,
+    tk_last: Option<std::time::Instant>,
+}
+
+/// Timeless XI (dev): whether a server address is this PC's (the local test server).
+pub fn dev_server(server: &str) -> bool {
+    if std::env::var("TIMELESS_DEV").is_ok_and(|v| v.trim() == "1") {
+        return true;
+    }
+    let s = server.trim().trim_start_matches('[');
+    let host = s.split([']', '/']).next().unwrap_or("");
+    let host = if host.matches(':').count() == 1 { host.split(':').next().unwrap_or("") } else { host };
+    matches!(host.to_ascii_lowercase().as_str(), "127.0.0.1" | "localhost" | "::1") || host.starts_with("127.")
+}
+
+impl Looks {
+    /// A world's looks, knowing whether its server is the local test server.
+    pub fn for_server(server: &str) -> Self {
+        Looks { dev_local: dev_server(server), ..Default::default() }
+    }
+
+    /// The Timekeeper test style is drawn now (on, with the custom look, on the local server).
+    pub fn timekeeper_on(&self) -> bool {
+        self.dev_local && self.settings.on && self.settings.timekeeper
+    }
 }
 
 fn light_path() -> std::path::PathBuf {
@@ -564,6 +603,8 @@ struct Made {
     left: Vec<u8>,
     right: Option<Vec<u8>>,
     prep: Option<(PrepKey, std::sync::Arc<Prep>)>,
+    /// Timekeeper: the face's skin colour (r5 g5 b5; 0 none).
+    skin: u32,
 }
 
 struct Layers {
@@ -812,7 +853,117 @@ pub fn compose_prep(p: &Prep, s: &Settings, side: u8) -> Vec<u8> {
         }
     });
     marks_pass(p, &mut out, s, side);
+    if s.timekeeper {
+        timekeeper_pass(p, &mut out, s, side);
+    }
     out
+}
+
+/// The markings on for a look: per slot, its kind (MARKS order for Mithra, the race's own slots otherwise).
+fn marks_on(p: &Prep, s: &Settings, side: u8) -> [Option<Kind>; 20] {
+    let mut on: [Option<Kind>; 20] = [None; 20];
+    if p.f.race == 7 {
+        for k in 0..MARKS.len() {
+            if s.mark(k) & side != 0 {
+                on[k] = Some(MITHRA_KINDS[k]);
+            }
+        }
+    } else {
+        for (k, m) in race_marks(p.f.race).iter().enumerate() {
+            if s.marks.get(k).copied().unwrap_or(0) != 0 {
+                on[mark_slot(p.f.race, k)] = Some(m.1);
+            }
+        }
+    }
+    on
+}
+
+/// Timekeeper ("Ash & crystal", claude/new_race.md v13; tk.py `compose` + glow.py): over the composed look, the skin
+/// to ash by its own shading, the hair from deeper blue roots to glowing pale ends (the strands' own grey kept), the
+/// irises crystal blue with their own light and dark kept, the player's own markings (only those: no new ones) in
+/// crystal. What glows from within goes in the alpha: 255 - 120 x glow on opaque texels (zone.wgsl `tk_colour`).
+fn timekeeper_pass(p: &Prep, out: &mut [u8], s: &Settings, side: u8) {
+    const SKIN: [f32; 3] = [168.0 / 255.0, 168.0 / 255.0, 176.0 / 255.0];
+    const LIP: [f32; 3] = [186.0 / 255.0, 160.0 / 255.0, 168.0 / 255.0];
+    const EYE: [f32; 3] = [150.0 / 255.0, 214.0 / 255.0, 255.0 / 255.0];
+    const MARK: [f32; 3] = [140.0 / 255.0, 196.0 / 255.0, 240.0 / 255.0];
+    const ROOT: [f32; 3] = [70.0 / 255.0, 108.0 / 255.0, 170.0 / 255.0];
+    const TIP: [f32; 3] = [232.0 / 255.0, 244.0 / 255.0, 255.0 / 255.0];
+    let n = p.a.len();
+    let lum = |t: &[u8]| (0.299 * t[0] as f32 + 0.587 * t[1] as f32 + 0.114 * t[2] as f32) / 255.0;
+    // The skin's and the irises' middle tones (the face's own texture).
+    let mut sk: Vec<f32> = Vec::new();
+    let mut ir = 0.0f32;
+    for k in (0..n).step_by(5) {
+        let a = p.a[k];
+        let t = &p.tex[k * 4..k * 4 + 4];
+        if t[3] > 100 && a[0] < 128 && a[2] < 80 {
+            sk.push(lum(t));
+        }
+        if a[2] > 128 {
+            ir = ir.max(lum(t));
+        }
+    }
+    sk.sort_by(|a, b| a.total_cmp(b));
+    let med = sk.get(sk.len() / 2).copied().unwrap_or(0.5).max(0.05);
+    let ir = ir.max(0.1);
+    // Tarutaru and Galka faces wash out at full brightness (owner 2026-11-28): a darker ash, a lower cap.
+    let (cap, gain) = if matches!(p.f.race, 5 | 6 | 8) { (1.12, 0.9) } else { (1.35, 1.0) };
+    // The player's markings' cover per texel.
+    let on = marks_on(p, s, side);
+    let strength = s.mark_strength.clamp(0.0, 1.0);
+    let mut mk = vec![0u8; 0];
+    if on.iter().any(|o| o.is_some()) && strength > 0.0 {
+        mk = vec![0u8; n];
+        for (i, left, _) in &p.marks {
+            let v = on.iter().zip(left).filter(|(o, _)| o.is_some()).map(|(_, v)| *v).max().unwrap_or(0);
+            mk[*i as usize] = (v as f32 * strength) as u8;
+        }
+    }
+    let un = |v: u8| v as f32 / 255.0;
+    for k in 0..n {
+        let a = p.a[k];
+        let t = &p.tex[k * 4..k * 4 + 4];
+        let px = &mut out[k * 4..k * 4 + 4];
+        let mut c = [un(px[0]), un(px[1]), un(px[2])];
+        let l = lum(t);
+        let (hair, tip, iris, lips) = (un(a[0]), un(a[1]), un(a[2]), un(a[3]));
+        let iw = (iris * 1.6).min(1.0);
+        // Skin (and lips) to ash by the skin's own shading.
+        let sw = (1.0 - hair) * (1.0 - iw);
+        if sw > 0.0 {
+            let rel = (l / med).clamp(0.25, cap);
+            let ash = SKIN.map(|v| (v * gain * rel.powf(1.1)).min(1.0));
+            let lip = LIP.map(|v| (v * rel.powf(0.9)).min(1.0));
+            c = mix(c, mix(ash, lip, lips * 0.6), sw);
+        }
+        // Hair: deeper roots, glowing pale ends, the strands' grey as the shading.
+        let mut glow = 0.0f32;
+        if hair > 0.0 {
+            let e = smoothstep(0.3, 0.9, tip).powf(0.8);
+            let hc = hair_shade(un(p.g[k]), mix(ROOT, TIP, e * 0.9));
+            c = mix(c, hc, hair);
+            glow = glow.max(hair * e.powf(1.5) * 0.75);
+        }
+        // Irises: crystal, their own light and dark kept (the pupil stays dark and does not glow).
+        if iw > 0.0 {
+            let lit = (l / ir).clamp(0.0, 1.0);
+            c = mix(c, EYE.map(|v| (v * (0.55 + 0.55 * lit)).min(1.0)), iw);
+            glow = glow.max(iw * lit.powf(0.7));
+        }
+        // The player's own markings, in crystal.
+        if let Some(m) = mk.get(k).copied().filter(|m| *m > 0) {
+            let m = un(m);
+            c = mix(c, MARK, m * 0.8);
+            glow = glow.max(m * 0.85);
+        }
+        for j in 0..3 {
+            px[j] = (c[j].clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+        }
+        if t[3] >= 250 && glow > 0.02 {
+            px[3] = 255 - (glow.clamp(0.0, 1.0) * 120.0).round() as u8;
+        }
+    }
 }
 
 /// The markings over a composed look (only the texels they touch).
@@ -1259,7 +1410,8 @@ impl Looks {
     }
 }
 
-/// `/look` (also `/appearance`): opens or closes the window; `/look on|off`, `/look reset`, `/look light [on|off]`.
+/// `/look` (also `/appearance`): opens or closes the window; `/look on|off`, `/look reset`, `/look light [on|off]`,
+/// `/look tk [on|off]` (Timeless XI dev: the Timekeeper style, local server only).
 pub fn command(w: &mut World, args: &[&str]) {
     match args.first().map(|a| a.to_ascii_lowercase()) {
         Some(a) if a == "on" || a == "off" => {
@@ -1275,6 +1427,20 @@ pub fn command(w: &mut World, args: &[&str]) {
                 _ => !w.looks.light_both_sides,
             };
             set_light_both_sides(&mut w.looks, on);
+        }
+        // Timeless XI (dev): `/look tk [on|off]` (or `timekeeper`): the Timekeeper test style (local server only).
+        Some(a) if a == "tk" || a == "timekeeper" => {
+            let before = w.looks.settings.clone();
+            let on = match args.get(1).map(|x| x.to_ascii_lowercase()) {
+                Some(x) if x == "on" => true,
+                Some(x) if x == "off" => false,
+                _ => !w.looks.settings.timekeeper,
+            };
+            w.looks.settings.timekeeper = on;
+            if on {
+                w.looks.settings.on = true;
+            }
+            w.looks.changed(&before);
         }
         Some(a) if a == "reset" => {
             let before = w.looks.settings.clone();
@@ -1365,6 +1531,7 @@ pub fn free_camera(w: &World) -> Option<crate::render::Camera> {
 /// Per frame after posing: the settings loaded for our character, a changed look composed and uploaded (at most
 /// ten times a second), and our model's face texture swapped once its mips are in.
 pub fn apply(gpu: &crate::render::Gpu, w: &mut World, r: &crate::render::ZoneRenderer) {
+    let casting = w.cast_bar.is_some() && !w.cast_event;
     let l = &mut w.looks;
     if l.name != w.name && !w.name.is_empty() {
         l.name = w.name.clone();
@@ -1429,7 +1596,10 @@ pub fn apply(gpu: &crate::render::Gpu, w: &mut World, r: &crate::render::ZoneRen
         l.job = None;
         return;
     }
-    let want = ((race, face, tex_name.clone()), l.settings.clone());
+    // Timeless XI (dev): the Timekeeper style only on the local server.
+    let mut eff = l.settings.clone();
+    eff.timekeeper &= l.dev_local;
+    let want = ((race, face, tex_name.clone()), eff);
     // A finished look: up to the GPU (its mips are made there; it shows once they are done).
     if let Some(rx) = &l.job {
         match rx.try_recv() {
@@ -1445,6 +1615,7 @@ pub fn apply(gpu: &crate::render::Gpu, w: &mut World, r: &crate::render::ZoneRen
                 let right = m.right.map(up);
                 let seq = right.as_ref().map_or(seq, |r| r.1.max(seq));
                 l.pending = Some((seq, left, right.map(|r| r.0), m.want));
+                l.tk_skin = m.skin;
             }
             Err(std::sync::mpsc::TryRecvError::Empty) => {}
             Err(std::sync::mpsc::TryRecvError::Disconnected) => l.job = None,
@@ -1460,7 +1631,7 @@ pub fn apply(gpu: &crate::render::Gpu, w: &mut World, r: &crate::render::ZoneRen
             std::thread::spawn(move || {
                 let left = compose(style, &w2.1, LEFT);
                 let right = one_sided.then(|| compose(style, &w2.1, RIGHT));
-                let _ = tx.send(Made { want: w2, w: SIZE, h: SIZE, left, right, prep: None });
+                let _ = tx.send(Made { want: w2, w: SIZE, h: SIZE, left, right, prep: None, skin: 0 });
             });
         } else {
             let Some(ch) = a.character.as_ref() else { return };
@@ -1483,7 +1654,8 @@ pub fn apply(gpu: &crate::render::Gpu, w: &mut World, r: &crate::render::ZoneRen
                 };
                 let left = compose_prep(&prep, &w2.1, LEFT);
                 let right = right_too.then(|| compose_prep(&prep, &w2.1, RIGHT));
-                let _ = tx.send(Made { want: w2, w: w0, h: h0, left, right, prep: fresh });
+                let skin = if w2.1.timekeeper { skin_packed(&prep) } else { 0 };
+                let _ = tx.send(Made { want: w2, w: w0, h: h0, left, right, prep: fresh, skin });
             });
         }
         l.job = Some(rx);
@@ -1498,6 +1670,83 @@ pub fn apply(gpu: &crate::render::Gpu, w: &mut World, r: &crate::render::ZoneRen
     if let Some((left, right)) = &l.current {
         g.set_texture_sides(slot, left, right.as_ref().unwrap_or(left));
     }
+    // Timeless XI (dev): the Timekeeper's glow once its face is up (the body and face change together).
+    let tk = l.made.as_ref().is_some_and(|m| m.1.timekeeper);
+    timekeeper_frame(l, g, tk, casting, -a.top);
+}
+
+/// Timeless XI (dev): the Timekeeper's per-frame glow on our model (zone.wgsl `tk_colour`: GLOWX 1.08, a slow
+/// breathing pulse, a brighter pulse while casting) and the walking trail's footprints for the floor glow.
+fn timekeeper_frame(l: &mut Looks, g: &mut crate::render::ActorGpu, on: bool, casting: bool, tall: f32) {
+    let now = std::time::Instant::now();
+    let dt = l.tk_last.map_or(0.0, |t| now.duration_since(t).as_secs_f32().min(0.25));
+    l.tk_last = Some(now);
+    if !on {
+        g.timekeeper = [0.0; 3];
+        l.tk_feet = None;
+        l.tk_trail.clear();
+        return;
+    }
+    l.tk_clock = (l.tk_clock + dt) % 3600.0;
+    let target = if casting { 1.0 } else { 0.0 };
+    l.tk_pulse += (target - l.tk_pulse) * (dt * if casting { 4.0 } else { 2.0 }).min(1.0);
+    let breath = 0.05 * (l.tk_clock * 1.25).sin();
+    let cast = l.tk_pulse * (0.3 + 0.1 * (l.tk_clock * 6.0).sin());
+    // The posed height, eased (a crouch or a cast should not slide the shin glow about); kept while standing tall.
+    if tall > 0.3 {
+        l.tk_tall = if l.tk_tall <= 0.3 { tall } else { l.tk_tall + (tall.max(l.tk_tall * 0.9) - l.tk_tall) * (dt * 1.5).min(1.0) };
+    }
+    g.timekeeper = [1.08 * (1.0 + breath + cast), l.tk_skin as f32, l.tk_tall];
+    let feet = g.origin();
+    // A footprint every 0.45 units walked; each fades over 1.6 s.
+    for t in &mut l.tk_trail {
+        t.1 += dt;
+    }
+    l.tk_trail.retain(|t| t.1 < TRAIL_LIFE);
+    if l.tk_trail.last().is_none_or(|t| t.0.distance(feet) > 0.45) && l.tk_feet.is_some_and(|f| f.distance(feet) > 0.0)
+    {
+        if l.tk_trail.len() >= 8 {
+            l.tk_trail.remove(0);
+        }
+        l.tk_trail.push((feet, 0.0));
+    }
+    l.tk_feet = Some(feet);
+}
+
+const TRAIL_LIFE: f32 = 1.6;
+
+/// Timeless XI (dev): the floor glow uniform (render Uniforms::tk_floor) for this frame.
+pub fn timekeeper_floor(w: &World, r: &mut crate::render::ZoneRenderer) {
+    let l = &w.looks;
+    let mut u = [[0.0f32; 4]; 10];
+    if let Some(f) = l.tk_feet.filter(|_| l.timekeeper_on()) {
+        u[0] = [f.x, f.y, f.z, 1.08];
+        u[1] = [l.tk_clock, 0.95, 0.0, 0.0];
+        for (k, (p, age)) in l.tk_trail.iter().rev().take(8).enumerate() {
+            let fresh = (1.0 - age / TRAIL_LIFE).clamp(0.0, 1.0);
+            u[2 + k] = [p.x, p.y, p.z, fresh * fresh];
+        }
+    }
+    r.tk_floor = u;
+}
+
+/// The face's own skin colour (the median of the texels no layer touches), r5 g5 b5 for the gear filter.
+fn skin_packed(p: &Prep) -> u32 {
+    let mut px: Vec<[u8; 3]> = Vec::new();
+    for k in (0..p.a.len()).step_by(7) {
+        let t = &p.tex[k * 4..k * 4 + 4];
+        let a = p.a[k];
+        if a[0] == 0 && a[2] == 0 && a[3] == 0 && t[3] > 100 && (t[0] as u32 + t[1] as u32 + t[2] as u32) > 90 {
+            px.push([t[0], t[1], t[2]]);
+        }
+    }
+    if px.len() < 50 {
+        return 0;
+    }
+    px.sort_by_key(|c| c[0] as u32 * 299 + c[1] as u32 * 587 + c[2] as u32 * 114);
+    let c = px[px.len() / 2];
+    let q = |v: u8| ((v as u32 * 31 + 127) / 255).max(1);
+    (q(c[0]) << 10) | (q(c[1]) << 5) | q(c[2])
 }
 
 /// Timeless XI: a custom look on one actor outside the world (the Create Character screen's model,
@@ -1584,7 +1833,7 @@ impl ActorLook {
                 std::thread::spawn(move || {
                     let left = compose(style, &w2.1, LEFT);
                     let right = one_sided.then(|| compose(style, &w2.1, RIGHT));
-                    let _ = tx.send(Made { want: w2, w: SIZE, h: SIZE, left, right, prep: None });
+                    let _ = tx.send(Made { want: w2, w: SIZE, h: SIZE, left, right, prep: None, skin: 0 });
                 });
             } else {
                 let Some(t) = ch.textures.iter().find(|t| t.name == tex_name) else { return };
@@ -1605,7 +1854,7 @@ impl ActorLook {
                     };
                     let left = compose_prep(&prep, &w2.1, LEFT);
                     let right = right_too.then(|| compose_prep(&prep, &w2.1, RIGHT));
-                    let _ = tx.send(Made { want: w2, w: w0, h: h0, left, right, prep: fresh });
+                    let _ = tx.send(Made { want: w2, w: w0, h: h0, left, right, prep: fresh, skin: 0 });
                 });
             }
             self.job = Some(rx);
@@ -1649,7 +1898,7 @@ pub fn premake(ch: &crate::dat::character::Character, race: u8, face: u16, s: &S
     if race == 7 && (race_face(7, face).is_none() || race_layers(7, style).is_none()) {
         let left = compose(style, s, LEFT);
         let right = one_sided.then(|| compose(style, s, RIGHT));
-        return Some(Premade(Made { want, w: SIZE, h: SIZE, left, right, prep: None }));
+        return Some(Premade(Made { want, w: SIZE, h: SIZE, left, right, prep: None, skin: 0 }));
     }
     let t = ch.textures.iter().find(|t| t.name == tex_name)?;
     let (f, rl) = (race_face(race, face)?, race_layers(race, style)?);
@@ -1657,7 +1906,7 @@ pub fn premake(ch: &crate::dat::character::Character, race: u8, face: u16, s: &S
     let prep = std::sync::Arc::new(Prep::new(rl, f, t.rgba().to_vec(), w0, h0));
     let left = compose_prep(&prep, s, LEFT);
     let right = (one_sided && !f.sides).then(|| compose_prep(&prep, s, RIGHT));
-    Some(Premade(Made { want, w: w0, h: h0, left, right, prep: Some(((race, face, tex_name, w0, h0), prep)) }))
+    Some(Premade(Made { want, w: w0, h: h0, left, right, prep: Some(((race, face, tex_name, w0, h0), prep)), skin: 0 }))
 }
 
 /// The settings a new character's look starts from: its face's own colours, on (None: no look for this face).
@@ -1805,6 +2054,46 @@ mod tests {
             }
         }
         assert_eq!(mark_names(7).len(), MARKS.len());
+    }
+
+    /// Timeless XI (dev): the Timekeeper pass turns warm skin to ash, makes the irises and the hair's ends glow (in the
+    /// alpha) and leaves everything as it was when off.
+    #[test]
+    fn timekeeper_ash_and_glow() {
+        let f = race_face(1, 0).unwrap();
+        let rl = race_layers(1, f.style).unwrap();
+        let n = 256u32;
+        let tex: Vec<u8> = (0..n * n).flat_map(|_| [200u8, 150, 120, 255]).collect();
+        let prep = Prep::new(rl, f, tex, n, n);
+        let off = compose_prep(&prep, &Settings::default(), LEFT);
+        assert!(off.iter().skip(3).step_by(4).all(|a| *a == 255), "off: no glow");
+        let tk = compose_prep(&prep, &Settings { timekeeper: true, ..Settings::default() }, LEFT);
+        // The Prep's own layers (the masks as read for this texture's size).
+        let marked: std::collections::HashSet<u32> = prep.marks.iter().map(|m| m.0).collect();
+        let at = |i: usize| prep.a[i];
+        let bare = |a: [u8; 4]| a[0] == 0 && a[2] == 0 && a[3] == 0;
+        let skin = (0..(n * n) as usize).find(|i| bare(at(*i)) && !marked.contains(&(*i as u32))).expect("skin");
+        let c = &tk[skin * 4..skin * 4 + 4];
+        assert!(c[2] as i32 >= c[0] as i32 - 2 && (c[0] as i32 - c[1] as i32).abs() < 8, "ash skin {c:?}");
+        assert_eq!(c[3], 255, "skin does not glow");
+        let iris = (0..(n * n) as usize).find(|i| at(*i)[2] > 250 && at(*i)[0] == 0).expect("iris");
+        assert!(tk[iris * 4 + 3] < 200, "iris glows {:?}", &tk[iris * 4..iris * 4 + 4]);
+        assert!(tk[iris * 4 + 2] > tk[iris * 4], "iris crystal blue");
+        let end = (0..(n * n) as usize).find(|i| at(*i)[0] > 250 && at(*i)[1] > 245).expect("hair end");
+        assert!(tk[end * 4 + 3] < 220, "hair end glows {:?}", &tk[end * 4..end * 4 + 4]);
+        let root = (0..(n * n) as usize).find(|i| at(*i)[0] > 250 && at(*i)[1] < 40).expect("hair root");
+        assert!(tk[root * 4 + 3] > tk[end * 4 + 3], "roots glow less than the ends");
+        assert_ne!(skin_packed(&prep), 0);
+    }
+
+    #[test]
+    fn timekeeper_only_on_this_pc() {
+        for s in ["127.0.0.1", " localhost ", "127.0.0.1:54231", "::1", "[::1]:54231"] {
+            assert!(dev_server(s), "{s}");
+        }
+        for s in ["play.timelessxi.gg", "192.168.1.196", "", "10.0.0.5:54231"] {
+            assert!(!dev_server(s), "{s}");
+        }
     }
 
     #[test]
