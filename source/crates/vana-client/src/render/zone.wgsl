@@ -725,9 +725,11 @@ fn tk_colour(in: VertexOut, texel: vec4<f32>, out: vec3<f32>, ff: bool) -> vec3<
     //    chromaticity is to the face's own skin (tk.py gear_skin: 0.03 .. 0.08 apart).
     // snow.z = the face's skin colour (r5 g5 b5, bits 0..14) + 32768 x (the face texture's piece number + 1).
     let packed = u32(round(in.snow.z));
+    let is_face = (packed >> 15u) == in.piece + 1u;
     let si = packed & 0x7fffu;
     let skin = vec3<f32>(f32((si >> 10u) & 31u), f32((si >> 5u) & 31u), f32(si & 31u)) / 31.0;
-    if (si != 0u) {
+    // Not on the face texture: it is ashed already (timeless/looks.rs), and the lips sit near skin's hue.
+    if (si != 0u && !is_face) {
         let c0 = skin / max(skin.r + skin.g + skin.b, 1e-4);
         let c1 = tg / max(tg.r + tg.g + tg.b, 1e-4);
         let d = abs(c1.r - c0.r) + abs(c1.g - c0.g) + abs(c1.b - c0.b);
@@ -735,7 +737,9 @@ fn tk_colour(in: VertexOut, texel: vec4<f32>, out: vec3<f32>, ff: bool) -> vec3<
         let lt = tk_luma(tg);
         let ls = max(tk_luma(skin), 0.05);
         let bright = smoothstep(0.35 * ls, 0.55 * ls, lt) * (1.0 - smoothstep(1.5 * ls, 1.8 * ls, lt));
-        let w = clamp(1.0 - (d - 0.03) / 0.05, 0.0, 1.0) * bright * step(0.16, texel.a);
+        // A wide, soft hue match: skin painted in shadow on gear is redder than the face's, and the lower mip levels
+        // shift it again, so a tight match left warm blotches that moved as the camera zoomed (2026-11-29).
+        let w = (1.0 - smoothstep(0.06, 0.18, d)) * bright * step(0.16, texel.a);
         // The texel's own lighting (lit over unlit brightness) times the ash: never a per-channel ratio, which blew up
         // on dark texels.
         let shade = tk_luma(g) / max(lt, 0.08);
@@ -749,7 +753,6 @@ fn tk_colour(in: VertexOut, texel: vec4<f32>, out: vec3<f32>, ff: bool) -> vec3<
     let nv = abs(dot(n, v));
     // Added light screens over the colour (1 - (1 - g)(1 - a)): it brightens toward white but never clips flat, which
     // left a small round head (Tarutaru) a white mass with its triangles showing (2026-11-29).
-    let is_face = (packed >> 15u) == in.piece + 1u;
     // 3. Rim light: soft, cool, a little warm on the lit side; faint on the face and hair (they glow of their own).
     let rim = pow(1.0 - nv, 4.0) * select(1.0, 0.3, is_face);
     g = tk_screen(g, mix(TK_CRYSTAL, TK_WARM, 0.25) * rim * 0.26 * k);
@@ -766,8 +769,12 @@ fn tk_colour(in: VertexOut, texel: vec4<f32>, out: vec3<f32>, ff: bool) -> vec3<
     // 7. What glows from within (the face texture's alpha 135..254, timeless/looks.rs `timekeeper_pass`): the irises,
     //    the Ink markings and the hair's ends, in their own colour brightened.
     // Only on the face texture (its piece number from the pose): a weapon's or gear's own alpha is not glow.
-    if (is_face && texel.a >= 0.52 && texel.a < 0.997) {
-        let e = clamp((1.0 - texel.a) * 2.125, 0.0, 1.0);
+    // Read from level 0 only: the lower mip levels blend the face's UV islands with their transparent padding (and
+    // the mip chain rescales alpha to keep the cut-out's coverage), which put island edges in the glow band and lit
+    // whole triangles at some distances (2026-11-29).
+    let a0 = textureSampleLevel(tex, samp, in.uv, 0.0).a;
+    if (is_face && a0 >= 0.52 && a0 < 0.997) {
+        let e = clamp((1.0 - a0) * 2.125, 0.0, 1.0);
         g = tk_screen(g, (tg * 0.6 + TK_CRYSTAL * 0.3) * e * 0.55 * k);
     }
     return tk_from_g(clamp(g, vec3<f32>(0.0), vec3<f32>(1.0)));
