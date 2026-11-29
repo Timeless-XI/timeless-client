@@ -718,16 +718,24 @@ fn tk_colour(in: VertexOut, texel: vec4<f32>, out: vec3<f32>, ff: bool) -> vec3<
     let tg = pow(max(texel.rgb, vec3<f32>(0.0)), vec3<f32>(1.0 / 2.2));
     // 1. Bare skin painted into the gear (arms, legs, the body under it) to ash, by how close the texel's
     //    chromaticity is to the face's own skin (tk.py gear_skin: 0.03 .. 0.08 apart).
-    let si = u32(round(in.snow.z));
+    // snow.z = the face's skin colour (r5 g5 b5, bits 0..14) + 32768 x (the face texture's piece number + 1).
+    let packed = u32(round(in.snow.z));
+    let si = packed & 0x7fffu;
     let skin = vec3<f32>(f32((si >> 10u) & 31u), f32((si >> 5u) & 31u), f32(si & 31u)) / 31.0;
     if (si != 0u) {
         let c0 = skin / max(skin.r + skin.g + skin.b, 1e-4);
         let c1 = tg / max(tg.r + tg.g + tg.b, 1e-4);
         let d = abs(c1.r - c0.r) + abs(c1.g - c0.g) + abs(c1.b - c0.b);
-        let w = clamp(1.0 - (d - 0.03) / 0.05, 0.0, 1.0) * step(0.1, tk_luma(tg)) * step(0.16, texel.a);
-        let rel = clamp(tk_luma(tg) / max(tk_luma(skin), 0.05), 0.25, 1.35);
-        let ash = TK_ASH * pow(rel, 1.1);
-        g = mix(g, g * ash / max(tg, vec3<f32>(0.02)), w);
+        // Only texels about as bright as skin (a dark brown shirt shares skin's hue: 2026-11-29 grey triangles).
+        let lt = tk_luma(tg);
+        let ls = max(tk_luma(skin), 0.05);
+        let bright = smoothstep(0.35 * ls, 0.55 * ls, lt) * (1.0 - smoothstep(1.5 * ls, 1.8 * ls, lt));
+        let w = clamp(1.0 - (d - 0.03) / 0.05, 0.0, 1.0) * bright * step(0.16, texel.a);
+        // The texel's own lighting (lit over unlit brightness) times the ash: never a per-channel ratio, which blew up
+        // on dark texels.
+        let shade = tk_luma(g) / max(lt, 0.08);
+        let ash = TK_ASH * pow(clamp(lt / ls, 0.5, 1.35), 1.1) * shade;
+        g = mix(g, ash, w);
     }
     // 2. A light spectral tint over everything (cooler, a little less saturated).
     g = mix(g, vec3<f32>(tk_luma(g)) * vec3<f32>(0.93, 0.98, 1.06), 0.2 * min(k, 1.0));
@@ -748,7 +756,8 @@ fn tk_colour(in: VertexOut, texel: vec4<f32>, out: vec3<f32>, ff: bool) -> vec3<
     g = g + (TK_WARM * 0.25 + TK_CRYSTAL * 0.75) * heart * 0.07 * k;
     // 7. What glows from within (the face texture's alpha 135..254, timeless/looks.rs `timekeeper_pass`): the irises,
     //    the Ink markings and the hair's ends, in their own colour brightened.
-    if (texel.a >= 0.52 && texel.a < 0.997) {
+    // Only on the face texture (its piece number from the pose): a weapon's or gear's own alpha is not glow.
+    if ((packed >> 15u) == in.piece + 1u && texel.a >= 0.52 && texel.a < 0.997) {
         let e = clamp((1.0 - texel.a) * 2.125, 0.0, 1.0);
         g = g + (tg * 0.9 + TK_CRYSTAL * 0.35) * e * 0.62 * k;
     }
@@ -773,15 +782,20 @@ fn tk_floor(in: VertexOut, c: vec4<f32>) -> vec4<f32> {
     var light = exp(-pow(d / r, 2.0)) * 0.55 * f0.w;
     // The trail: fading footprints, and grains of sand that glint and sink as they fade.
     var grains = 0.0;
+    // One possible grain per cell: a small soft round dot at a random spot in the cell (not the whole cell lit).
     let cell = floor(in.world.xz * 22.0);
     let h = fract(sin(dot(cell, vec2<f32>(12.9898, 78.233))) * 43758.547);
+    let h2 = fract(sin(dot(cell, vec2<f32>(39.346, 11.135))) * 24634.634);
+    let spot = vec2<f32>(0.25 + 0.5 * h2, 0.25 + 0.5 * fract(h * 7.31));
+    let dot_r = length(fract(in.world.xz * 22.0) - spot);
+    let grain = 1.0 - smoothstep(0.06, 0.16, dot_r);
     for (var i = 2; i < 10; i++) {
         let fp = u.tk_floor[i];
         if (fp.w <= 0.0) { continue; }
         let dd = distance(in.world.xz, fp.xz);
         light = light + exp(-pow(dd / 0.42, 2.0)) * 0.32 * fp.w * f0.w;
         let tw = 0.5 + 0.5 * sin(t * (3.0 + 4.0 * h) + h * 40.0);
-        grains = grains + step(0.93, h) * exp(-pow(dd / 0.6, 2.0)) * fp.w * tw;
+        grains = grains + step(0.95, h) * grain * exp(-pow(dd / 0.6, 2.0)) * fp.w * tw;
     }
     let add = (TK_PALE * light + vec3<f32>(0.95, 0.98, 1.0) * min(grains, 1.0) * 0.7 * f0.w) * up * near;
     return vec4<f32>(tk_from_g(tk_to_g(c.rgb) + add), c.a);

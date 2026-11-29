@@ -1688,12 +1688,25 @@ pub fn apply(gpu: &crate::render::Gpu, w: &mut World, r: &crate::render::ZoneRen
     }
     // Timeless XI (dev): the Timekeeper's glow once its face is up (the body and face change together).
     let tk = l.made.as_ref().is_some_and(|m| m.1.timekeeper);
-    timekeeper_frame(l, g, tk, casting, -a.top);
+    // The face texture's piece number (render::piece_textures order), so only it glows from its alpha.
+    let piece = if tk {
+        a.character.as_ref().and_then(|ch| crate::render::piece_textures(ch).iter().position(|(t, _)| *t == tex_name))
+    } else {
+        None
+    };
+    timekeeper_frame(l, g, tk, casting, -a.top, piece);
 }
 
 /// Timeless XI (dev): the Timekeeper's per-frame glow on our model (zone.wgsl `tk_colour`: GLOWX 1.08, a slow
 /// breathing pulse, a brighter pulse while casting) and the walking trail's footprints for the floor glow.
-fn timekeeper_frame(l: &mut Looks, g: &mut crate::render::ActorGpu, on: bool, casting: bool, tall: f32) {
+fn timekeeper_frame(
+    l: &mut Looks,
+    g: &mut crate::render::ActorGpu,
+    on: bool,
+    casting: bool,
+    tall: f32,
+    piece: Option<usize>,
+) {
     let now = std::time::Instant::now();
     let dt = l.tk_last.map_or(0.0, |t| now.duration_since(t).as_secs_f32().min(0.25));
     l.tk_last = Some(now);
@@ -1712,7 +1725,9 @@ fn timekeeper_frame(l: &mut Looks, g: &mut crate::render::ActorGpu, on: bool, ca
     if tall > 0.3 {
         l.tk_tall = if l.tk_tall <= 0.3 { tall } else { l.tk_tall + (tall.max(l.tk_tall * 0.9) - l.tk_tall) * (dt * 1.5).min(1.0) };
     }
-    g.timekeeper = [1.08 * (1.0 + breath + cast), l.tk_skin as f32, l.tk_tall];
+    // The skin (15 bits) and 32768 x (the face's piece + 1): exact as an f32 (under 2^24).
+    let face = piece.map_or(0, |p| p.min(126) as u32 + 1);
+    g.timekeeper = [1.08 * (1.0 + breath + cast), (l.tk_skin & 0x7fff | face << 15) as f32, l.tk_tall];
     let feet = g.origin();
     // A footprint every 0.45 units walked; each fades over 1.6 s.
     for t in &mut l.tk_trail {
