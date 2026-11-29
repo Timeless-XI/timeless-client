@@ -520,6 +520,8 @@ pub struct Looks {
     /// Timeless XI (dev): connected to a server on this PC (127.0.0.1 / localhost; or TIMELESS_DEV=1), where the
     /// Timekeeper test style may be drawn. Set when the world starts (client/mod.rs).
     pub dev_local: bool,
+    /// The server address the world was entered on (the window's hint when the style is not offered).
+    pub dev_server: String,
     /// The Timekeeper's state this frame: the face's skin colour (r5 g5 b5) the gear filter tells bare skin by, our
     /// feet, the walking trail's footprints (position, age in seconds), the casting pulse and the clock.
     tk_skin: u32,
@@ -539,13 +541,21 @@ pub fn dev_server(server: &str) -> bool {
     let s = server.trim().trim_start_matches('[');
     let host = s.split([']', '/']).next().unwrap_or("");
     let host = if host.matches(':').count() == 1 { host.split(':').next().unwrap_or("") } else { host };
-    matches!(host.to_ascii_lowercase().as_str(), "127.0.0.1" | "localhost" | "::1") || host.starts_with("127.")
+    let host = host.to_ascii_lowercase();
+    if matches!(host.as_str(), "127.0.0.1" | "localhost" | "::1") || host.starts_with("127.") {
+        return true;
+    }
+    // A test server elsewhere on the home network (10.x, 192.168.x, 172.16-31.x); never a public address.
+    match host.parse::<std::net::Ipv4Addr>() {
+        Ok(ip) => ip.is_private(),
+        Err(_) => false,
+    }
 }
 
 impl Looks {
     /// A world's looks, knowing whether its server is the local test server.
     pub fn for_server(server: &str) -> Self {
-        Looks { dev_local: dev_server(server), ..Default::default() }
+        Looks { dev_local: dev_server(server), dev_server: server.trim().to_string(), ..Default::default() }
     }
 
     /// The Timekeeper test style is drawn now (on, with the custom look, on the local server).
@@ -1436,11 +1446,17 @@ pub fn command(w: &mut World, args: &[&str]) {
                 Some(x) if x == "off" => false,
                 _ => !w.looks.settings.timekeeper,
             };
+            if !w.looks.dev_local {
+                let s = if w.looks.dev_server.is_empty() { "(none)".to_string() } else { w.looks.dev_server.clone() };
+                w.chat.push(format!("Timekeeper style (dev test): only on a local test server. This client is connected to {s}."));
+                return;
+            }
             w.looks.settings.timekeeper = on;
             if on {
                 w.looks.settings.on = true;
             }
             w.looks.changed(&before);
+            w.chat.push(format!("Timekeeper style (dev test) {}.", if on { "on" } else { "off" }));
         }
         Some(a) if a == "reset" => {
             let before = w.looks.settings.clone();
@@ -2091,7 +2107,10 @@ mod tests {
         for s in ["127.0.0.1", " localhost ", "127.0.0.1:54231", "::1", "[::1]:54231"] {
             assert!(dev_server(s), "{s}");
         }
-        for s in ["play.timelessxi.gg", "192.168.1.196", "", "10.0.0.5:54231"] {
+        for s in ["192.168.1.196", "10.0.0.5:54231"] {
+            assert!(dev_server(s), "{s}");
+        }
+        for s in ["play.timelessxi.gg", "", "8.8.8.8", "45.33.1.2:54231"] {
             assert!(!dev_server(s), "{s}");
         }
     }

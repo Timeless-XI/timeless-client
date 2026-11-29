@@ -107,6 +107,15 @@ impl super::Modern {
                 // Timeless XI (dev): the Timekeeper test style, only while on the local test server.
                 if w.looks.dev_local {
                     timekeeper_ui(ui, &mut s);
+                } else {
+                    ui.label(
+                        RichText::new(format!(
+                            "Timekeeper style (dev test): only on a local test server; connected to {}.",
+                            if w.looks.dev_server.is_empty() { "(none)" } else { w.looks.dev_server.as_str() }
+                        ))
+                        .small()
+                        .color(muted()),
+                    );
                 }
                 let face = w.looks.face;
                 let shown = w.looks.shown;
