@@ -707,6 +707,11 @@ fn tk_from_g(c: vec3<f32>) -> vec3<f32> {
     return select(pow(max(c, vec3<f32>(0.0)), vec3<f32>(2.2)), c, u.fog.z > 0.5);
 }
 
+fn tk_screen(g: vec3<f32>, a: vec3<f32>) -> vec3<f32> {
+    let c = clamp(a, vec3<f32>(0.0), vec3<f32>(1.0));
+    return vec3<f32>(1.0) - (vec3<f32>(1.0) - clamp(g, vec3<f32>(0.0), vec3<f32>(1.0))) * (vec3<f32>(1.0) - c);
+}
+
 fn tk_colour(in: VertexOut, texel: vec4<f32>, out: vec3<f32>, ff: bool) -> vec3<f32> {
     let glow = in.snow.y;
     if (glow <= 0.0) {
@@ -742,24 +747,28 @@ fn tk_colour(in: VertexOut, texel: vec4<f32>, out: vec3<f32>, ff: bool) -> vec3<
     let n = normalize(in.normal);
     let v = normalize(u.eye.xyz - in.world);
     let nv = abs(dot(n, v));
-    // 3. Rim light: soft, cool, a little warm on the lit side.
-    let rim = pow(1.0 - nv, 3.0);
-    g = g + mix(TK_CRYSTAL, TK_WARM, 0.25) * rim * 0.32 * k;
+    // Added light screens over the colour (1 - (1 - g)(1 - a)): it brightens toward white but never clips flat, which
+    // left a small round head (Tarutaru) a white mass with its triangles showing (2026-11-29).
+    let is_face = (packed >> 15u) == in.piece + 1u;
+    // 3. Rim light: soft, cool, a little warm on the lit side; faint on the face and hair (they glow of their own).
+    let rim = pow(1.0 - nv, 4.0) * select(1.0, 0.3, is_face);
+    g = tk_screen(g, mix(TK_CRYSTAL, TK_WARM, 0.25) * rim * 0.26 * k);
     // 4. Feet and shins: pale and glowing from the floor up to about a quarter of the height.
     let ml = pow(clamp((0.26 - in.nscale.y) / 0.26, 0.0, 1.0), 1.2);
-    g = mix(g, TK_PALE, 0.62 * ml * min(k, 1.0)) + TK_CRYSTAL * ml * ml * 0.14 * k;
+    g = tk_screen(mix(g, TK_PALE, 0.62 * ml * min(k, 1.0)), TK_CRYSTAL * ml * ml * 0.14 * k);
     // 5. Hands: the fingers most, the palm and wrist less.
-    let hand = clamp(in.nscale.z, 0.0, 1.0);
-    g = mix(g, TK_PALE, 0.4 * hand * min(k, 1.0)) + TK_CRYSTAL * hand * 0.12 * k;
+    // Every hand bone weighs the same (render hand_bones): the hand evenly, fading only across the wrist.
+    let hand = smoothstep(0.2, 0.8, in.nscale.z);
+    g = tk_screen(mix(g, TK_PALE, 0.42 * hand * min(k, 1.0)), TK_CRYSTAL * hand * 0.12 * k);
     // 6. Heart light: a soft, wide warmth at the chest, strongest where the surface faces us.
     let heart = exp(-pow((in.nscale.y - 0.7) / 0.14, 2.0)) * nv * nv;
-    g = g + (TK_WARM * 0.25 + TK_CRYSTAL * 0.75) * heart * 0.07 * k;
+    g = tk_screen(g, (TK_WARM * 0.25 + TK_CRYSTAL * 0.75) * heart * 0.07 * k);
     // 7. What glows from within (the face texture's alpha 135..254, timeless/looks.rs `timekeeper_pass`): the irises,
     //    the Ink markings and the hair's ends, in their own colour brightened.
     // Only on the face texture (its piece number from the pose): a weapon's or gear's own alpha is not glow.
-    if ((packed >> 15u) == in.piece + 1u && texel.a >= 0.52 && texel.a < 0.997) {
+    if (is_face && texel.a >= 0.52 && texel.a < 0.997) {
         let e = clamp((1.0 - texel.a) * 2.125, 0.0, 1.0);
-        g = g + (tg * 0.9 + TK_CRYSTAL * 0.35) * e * 0.62 * k;
+        g = tk_screen(g, (tg * 0.6 + TK_CRYSTAL * 0.3) * e * 0.55 * k);
     }
     return tk_from_g(clamp(g, vec3<f32>(0.0), vec3<f32>(1.0)));
 }

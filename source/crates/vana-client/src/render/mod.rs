@@ -1041,15 +1041,22 @@ pub fn piece_textures(ch: &crate::dat::character::Character) -> Vec<(String, Str
     out
 }
 
-/// Timeless XI (dev): per bone, how much it is a hand for the Timekeeper's glow: the grip points' bones (127 main, 126
-/// sub: the hands) 0.55, their descendants (the fingers) 1.0; everything else 0.
+/// Timeless XI (dev): per bone, how much it is a hand for the Timekeeper's glow: 1 for the hands and every bone under
+/// them (fingers), 0 elsewhere. A hand is the bone of a grip point (127 main, 126 sub); where that bone has no
+/// children (a small attach bone off the hand, as on the Tarutaru frame: 2026-11-29 no hand glow) its parent is.
 fn hand_bones(sk: &crate::dat::character::Skeleton) -> Vec<f32> {
     let n = sk.bones.len();
     let mut out = vec![0.0f32; n];
-    let roots: Vec<usize> =
-        [127usize, 126].iter().filter_map(|p| sk.points.get(*p).map(|x| x.0 as usize)).filter(|b| *b > 0 && *b < n).collect();
+    let has_child = |b: usize| (1..n).any(|c| sk.bones[c].parent == b && c != b);
+    let roots: Vec<usize> = [127usize, 126]
+        .iter()
+        .filter_map(|p| sk.points.get(*p).map(|x| x.0 as usize))
+        .filter(|b| *b > 0 && *b < n)
+        .map(|b| if has_child(b) { b } else { sk.bones[b].parent })
+        .filter(|b| *b > 0 && *b < n)
+        .collect();
     for r in &roots {
-        out[*r] = out[*r].max(0.55);
+        out[*r] = 1.0;
     }
     // Parents come before children in FFXI skeletons, but walk up from each bone to be safe.
     for b in 0..n {

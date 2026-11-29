@@ -950,10 +950,13 @@ fn timekeeper_pass(p: &Prep, out: &mut [u8], s: &Settings, side: u8) {
         // Hair: deeper roots, glowing pale ends, the strands' grey as the shading.
         let mut glow = 0.0f32;
         if hair > 0.0 {
-            let e = smoothstep(0.3, 0.9, tip).powf(0.8);
-            let hc = hair_shade(un(p.g[k]), mix(ROOT, TIP, e * 0.9));
+            // Only the ends glow; Tarutaru and Galka (small or short manes, most of the head counts as "far from
+            // the crown") less and over a narrower band (glow.py: 0.7 x e^1.9; 2026-11-29 a Tarutaru head went white).
+            let small = matches!(p.f.race, 5 | 6 | 8);
+            let e = if small { smoothstep(0.55, 0.98, tip) } else { smoothstep(0.35, 0.92, tip).powf(0.8) };
+            let hc = hair_shade(un(p.g[k]), mix(ROOT, TIP, e * if small { 0.75 } else { 0.9 }));
             c = mix(c, hc, hair);
-            glow = glow.max(hair * e.powf(1.5) * 0.75);
+            glow = glow.max(hair * if small { e.powf(1.9) * 0.55 } else { e.powf(1.5) * 0.7 });
         }
         // Irises: crystal, their own light and dark kept (the pupil stays dark and does not glow).
         if iw > 0.0 {
