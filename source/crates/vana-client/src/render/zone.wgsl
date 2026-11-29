@@ -163,14 +163,14 @@ struct VertexOut {
     // The eye distance, for the vertex (range) fog of bump-mapping mode.
     @location(11) range: f32,
     // Scenery: the transformed normal's length, which scales every N.L (NORMALIZENORMALS off); 1 for actors.
-    @location(12) nscale: f32,
+    // Timeless XI (dev, Timekeeper; 0 for everyone else): y the height above the feet as a share of the standing
+    // height (0 feet .. 1 crown), z the hand weight. (Riding here: wgpu allows 16 inter-stage variables.)
+    @location(12) nscale: vec3<f32>,
     // Actors: the snow settled on them (client/storm.rs settle, 0..1); 0 for scenery.
-    @location(13) @interpolate(flat) snow: f32,
+    // Timeless XI (dev, Timekeeper; 0 for everyone else): y the glow, z the skin colour (r5 g5 b5 as an integer).
+    @location(13) @interpolate(flat) snow: vec3<f32>,
     // Timeless XI: actors, the texture's number in the model (`/look` debug colours, SkinMesh::build); 0 otherwise.
     @location(14) @interpolate(flat) piece: u32,
-    // Timeless XI (dev, `/look` Timekeeper; 0 for everyone else): x the glow, y the height above the feet as a share
-    // of the standing height (0 feet .. 1 crown), z the hand weight, w the skin colour (r5 g5 b5 as an integer).
-    @location(15) tk: vec4<f32>,
 };
 
 // Ours (Night Lighting Modern): a point light's intensity (the table's, plights[2 (s - 1) + 1].w) for slot s + 1,
@@ -323,7 +323,7 @@ fn vs_main(v: VertexIn) -> VertexOut {
     let nt = (cross(mb, mc) * v.normal.x + cross(mc, ma) * v.normal.y + cross(ma, mb) * v.normal.z) / det;
     let nl = length(nt);
     out.normal = select(vec3<f32>(0.0, 1.0, 0.0), nt / nl, nl > 1e-12);
-    out.nscale = select(nl, 1.0, v.area.z != 0u);
+    out.nscale = vec3<f32>(select(nl, 1.0, v.area.z != 0u), 0.0, 0.0);
     out.range = distance(world.xyz, u.eye.xyz);
     // The bumped vertex shader's oD1 (a colour, so clamped): the sun vector in object space (c4 = -(sun direction x
     // the inverse world)) against the object-space T, B = N x T and N, unnormalised. On a voyage FUN_1017c9c0 takes
@@ -357,7 +357,7 @@ fn vs_main(v: VertexIn) -> VertexOut {
             let inv = mat3x3<f32>(inv_axis(ba, bb, bc), inv_axis(bb, bc, ba), inv_axis(bc, ba, bb));
             out.point = v.color.rgb * bump_points(v.lights, v.pos, v.normal, inv, v.m3.xyz);
         } else {
-            out.point = clamp(v.color.rgb * ff_points(v.lights, world.xyz, out.normal * out.nscale), vec3<f32>(0.0), vec3<f32>(1.0));
+            out.point = clamp(v.color.rgb * ff_points(v.lights, world.xyz, out.normal * out.nscale.x), vec3<f32>(0.0), vec3<f32>(1.0));
         }
     }
     out.depth = out.clip.w;
@@ -438,7 +438,8 @@ fn skin(v: SkinIn) -> VertexOut {
     let tkh = pose[6];
     if (tkh.x > 0.0) {
         let tall = select(max(tkh.y, 0.3) * max(length(model[1].xyz), 0.05), tkh.w, tkh.w > 0.3);
-        out.tk = vec4<f32>(tkh.x, clamp((model[3].y - world.y) / tall, 0.0, 1.2), floor(v.mat.y * 0.5) / 100.0, tkh.z);
+        out.nscale = vec3<f32>(1.0, clamp((model[3].y - world.y) / tall, 0.0, 1.2), floor(v.mat.y * 0.5) / 100.0);
+        out.snow = vec3<f32>(0.0, tkh.x, tkh.z);
     }
     out.uv = v.uv;
     out.world = world.xyz;
@@ -447,9 +448,9 @@ fn skin(v: SkinIn) -> VertexOut {
     out.flash = pose[4].yz;
     out.point = actor_lamp(bitcast<u32>(pose[4].w), model[3].xyz, out.normal);
     out.area = u32(pose[5].x);
-    out.snow = fract(pose[5].x) / 0.98;
+    out.snow.x = fract(pose[5].x) / 0.98;
     out.tint = pose[5].yzw;
-    out.nscale = 1.0;
+    out.nscale.x = 1.0;
     out.piece = (v.cloth >> 24u) & 0x7fu;
     return out;
 }
@@ -707,7 +708,7 @@ fn tk_from_g(c: vec3<f32>) -> vec3<f32> {
 }
 
 fn tk_colour(in: VertexOut, texel: vec4<f32>, out: vec3<f32>, ff: bool) -> vec3<f32> {
-    let glow = in.tk.x;
+    let glow = in.snow.y;
     if (glow <= 0.0) {
         return out;
     }
@@ -717,7 +718,7 @@ fn tk_colour(in: VertexOut, texel: vec4<f32>, out: vec3<f32>, ff: bool) -> vec3<
     let tg = pow(max(texel.rgb, vec3<f32>(0.0)), vec3<f32>(1.0 / 2.2));
     // 1. Bare skin painted into the gear (arms, legs, the body under it) to ash, by how close the texel's
     //    chromaticity is to the face's own skin (tk.py gear_skin: 0.03 .. 0.08 apart).
-    let si = u32(round(in.tk.w));
+    let si = u32(round(in.snow.z));
     let skin = vec3<f32>(f32((si >> 10u) & 31u), f32((si >> 5u) & 31u), f32(si & 31u)) / 31.0;
     if (si != 0u) {
         let c0 = skin / max(skin.r + skin.g + skin.b, 1e-4);
@@ -737,13 +738,13 @@ fn tk_colour(in: VertexOut, texel: vec4<f32>, out: vec3<f32>, ff: bool) -> vec3<
     let rim = pow(1.0 - nv, 3.0);
     g = g + mix(TK_CRYSTAL, TK_WARM, 0.25) * rim * 0.32 * k;
     // 4. Feet and shins: pale and glowing from the floor up to about a quarter of the height.
-    let ml = pow(clamp((0.26 - in.tk.y) / 0.26, 0.0, 1.0), 1.2);
+    let ml = pow(clamp((0.26 - in.nscale.y) / 0.26, 0.0, 1.0), 1.2);
     g = mix(g, TK_PALE, 0.62 * ml * min(k, 1.0)) + TK_CRYSTAL * ml * ml * 0.14 * k;
     // 5. Hands: the fingers most, the palm and wrist less.
-    let hand = clamp(in.tk.z, 0.0, 1.0);
+    let hand = clamp(in.nscale.z, 0.0, 1.0);
     g = mix(g, TK_PALE, 0.4 * hand * min(k, 1.0)) + TK_CRYSTAL * hand * 0.12 * k;
     // 6. Heart light: a soft, wide warmth at the chest, strongest where the surface faces us.
-    let heart = exp(-pow((in.tk.y - 0.7) / 0.14, 2.0)) * nv * nv;
+    let heart = exp(-pow((in.nscale.y - 0.7) / 0.14, 2.0)) * nv * nv;
     g = g + (TK_WARM * 0.25 + TK_CRYSTAL * 0.75) * heart * 0.07 * k;
     // 7. What glows from within (the face texture's alpha 135..254, timeless/looks.rs `timekeeper_pass`): the irises,
     //    the Ink markings and the hair's ends, in their own colour brightened.
@@ -907,7 +908,7 @@ fn lit_zone(in: VertexOut, t: vec4<f32>) -> vec4<f32> {
         d = in.depth;
     }
     // Every N.L takes the normal's length (NORMALIZENORMALS off).
-    let lit = clamp(in.color.rgb * (ambient_rs(ambient) / 255.0 + in.nscale * (direct + point_lights(in.lights, in.world, n))) + in.point, vec3<f32>(0.0), vec3<f32>(1.0));
+    let lit = clamp(in.color.rgb * (ambient_rs(ambient) / 255.0 + in.nscale.x * (direct + point_lights(in.lights, in.world, n))) + in.point, vec3<f32>(0.0), vec3<f32>(1.0));
     var rgb = clamp(to_gamma(t.rgb) * lit * 2.0, vec3<f32>(0.0), vec3<f32>(1.0));
     rgb = snow_cover(rgb, lit, n, in.world);
     let f = clamp((fog.y - d) / (fog.y - fog.x), 0.0, 1.0);
@@ -1018,7 +1019,7 @@ fn lit_actor(in: VertexOut, t: vec4<f32>, ff: bool) -> vec4<f32> {
     let em = select(0.0, max(mf - 1.5, 0.0), cloth);
     let lit = clamp((ga + 0.5 * mf * (color * ndl + in.point)) * in.tint + em, vec3<f32>(0.0), vec3<f32>(1.0));
     var rgb = clamp(to_gamma(t.rgb) * lit * 2.0, vec3<f32>(0.0), vec3<f32>(1.0));
-    rgb = snow_dust(rgb, lit, normalize(in.normal), in.uv, in.snow);
+    rgb = snow_dust(rgb, lit, normalize(in.normal), in.uv, in.snow.x);
     let f = clamp((fog.y - in.depth) / (fog.y - fog.x), 0.0, 1.0);
     let c = mix(fog_color * in.flash.y, rgb, f);
     return vec4<f32>(select(pow(c, vec3<f32>(2.2)), c, u.fog.z > 0.5), 1.0);
