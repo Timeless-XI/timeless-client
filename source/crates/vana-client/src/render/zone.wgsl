@@ -750,6 +750,14 @@ fn tk_colour(in: VertexOut, texel: vec4<f32>, out: vec3<f32>, ff: bool) -> vec3<
         let ash = TK_ASH * pow(clamp(lt / ls, 0.5, 1.35), 1.1) * shade;
         g = mix(g, ash, w);
     }
+    // 1b. The face's ash skin takes the light's brightness, not its colour, as the gear skin above does (a violet night
+    //     light turned the face violet against a grey body, 2026-11-29): low-saturation face texels (the ash skin) only;
+    //     the hair and irises keep their colour.
+    if (is_face) {
+        let tsat = (max(tg.r, max(tg.g, tg.b)) - min(tg.r, min(tg.g, tg.b))) / max(max(tg.r, max(tg.g, tg.b)), 0.02);
+        let neutral = 1.0 - smoothstep(0.08, 0.22, tsat);
+        g = mix(g, tg * (tk_luma(g) / max(tk_luma(tg), 0.05)), 0.85 * neutral);
+    }
     // 2. A light spectral tint over everything (cooler, a little less saturated).
     g = mix(g, vec3<f32>(tk_luma(g)) * vec3<f32>(0.93, 0.98, 1.06), 0.2 * min(k, 1.0));
     let n = normalize(in.normal);

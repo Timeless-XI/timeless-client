@@ -918,7 +918,8 @@ fn timekeeper_pass(p: &Prep, out: &mut [u8], s: &Settings, side: u8) {
     let med = sk.get(sk.len() / 2).copied().unwrap_or(0.5).max(0.05);
     let ir = ir.max(0.1);
     // Tarutaru and Galka faces wash out at full brightness (owner 2026-11-28): a darker ash, a lower cap.
-    let (cap, gain) = if matches!(p.f.race, 5 | 6 | 8) { (1.12, 0.9) } else { (1.35, 1.0) };
+    // The cap also keeps bright details (teeth) from going near white against the ash (Hume F: "fangs", 2026-11-29).
+    let (cap, gain) = if matches!(p.f.race, 5 | 6 | 8) { (1.12, 0.9) } else { (1.15, 1.0) };
     // The player's markings' cover per texel.
     let on = marks_on(p, s, side);
     let strength = s.mark_strength.clamp(0.0, 1.0);
