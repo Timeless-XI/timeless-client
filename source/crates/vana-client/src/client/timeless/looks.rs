@@ -1028,11 +1028,15 @@ fn compose_race_rows(p: &Prep, out: &mut [u8], at: usize, s: &Settings, _side: u
 /// own contrast it keeps (silver / blonde had gone flat; dark colours are as before).
 fn hair_shade(g: f32, col: [f32; 3]) -> [f32; 3] {
     let g = (0.5 + (g - 0.5) * (1.0 + 1.1 * luma(col).max(0.0).powf(1.5))).clamp(0.0, 1.0);
+    // Owner 2026-11-30 afternoon: light colours still too strong and washed out. The lighter the colour, the deeper
+    // its strand shadows, the less white its highlights add and the body sits a little under the swatch.
+    let k = luma(col).max(0.0);
     let t = (g - 0.5) * 2.0;
-    let dark = (t.min(0.0) * 1.25).exp();
+    let dark = (t.min(0.0) * (1.25 + 0.85 * k)).exp();
     let lite = t.max(0.0);
-    let wl = 0.22 + 0.2 * (1.0 - luma(col));
-    std::array::from_fn(|k| col[k] * dark * (1.0 + lite * 0.45) + (1.0 - col[k]) * lite * wl)
+    let wl = (0.22 + 0.2 * (1.0 - k)) * (1.0 - 0.7 * k);
+    let body = 1.0 - 0.15 * k;
+    std::array::from_fn(|c| col[c] * body * dark * (1.0 + lite * (0.45 - 0.3 * k)) + (1.0 - col[c]) * lite * wl)
 }
 
 /// Cheek blush: the skin itself a little warmer and rosier (red kept, green and blue drawn down), never a paint over
