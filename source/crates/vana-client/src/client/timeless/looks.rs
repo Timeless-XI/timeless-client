@@ -1035,7 +1035,10 @@ fn hair_shade(g: f32, col: [f32; 3]) -> [f32; 3] {
     let dark = (t.min(0.0) * (1.25 + 0.85 * k)).exp();
     let lite = t.max(0.0);
     let wl = (0.22 + 0.2 * (1.0 - k)) * (1.0 - 0.7 * k);
-    let body = 1.0 - 0.15 * k;
+    // the body sits under the swatch only for whites and silvers: blondes and pastels keep their own colour
+    let (mx, mn) = (col[0].max(col[1]).max(col[2]), col[0].min(col[1]).min(col[2]));
+    let sat = if mx > 1e-4 { (mx - mn) / mx } else { 0.0 };
+    let body = 1.0 - 0.15 * k * (1.0 - (sat * 3.0).min(1.0));
     std::array::from_fn(|c| col[c] * body * dark * (1.0 + lite * (0.45 - 0.3 * k)) + (1.0 - col[c]) * lite * wl)
 }
 
