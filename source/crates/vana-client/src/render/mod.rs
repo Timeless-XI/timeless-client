@@ -292,6 +292,8 @@ pub struct Uniforms {
     slot_scale: [[f32; 4]; LIGHTS / 4],
     /// Ours (Settings' Weather Modern, client/storm.rs): x the snow on the ground, y the gust, z the storm, w 0.
     weather: [f32; 4],
+    /// Timeless XI (`/look` "Soft skin lighting"): x 1 on (zone.wgsl `soft_skin`), yzw 0.
+    looks: [f32; 4],
 }
 
 /// Windowed mode's light boost (FUN_1000be50, the SetLight wrapper FUN_1000bf30's helper; only while config 0034 !=
@@ -466,6 +468,9 @@ pub struct ZoneRenderer {
     /// Timeless XI (`/look` "Colour character pieces"): every character drawn in a flat colour per texture (zone.wgsl
     /// `debug_piece`).
     pub debug_pieces: bool,
+    /// Timeless XI (`/look` "Soft skin lighting", owner 2026-11-29): characters lit with a wrapped, warm terminator
+    /// (zone.wgsl `soft_skin`); hair texels (tagged by the face textures' alpha) keep retail's shading.
+    pub soft_skin: bool,
     /// Windowed mode's light boost (light_boost; zero = off).
     pub light_boost: [f32; 4],
     /// Ours (client/night.rs): the night uniforms (Uniforms::night, slot_scale); night[0] = 0 leaves retail's.
@@ -2677,6 +2682,7 @@ impl ZoneRenderer {
             smooth_lights: false,
             two_sided_actors: false,
             debug_pieces: false,
+            soft_skin: false,
             light_boost: [0.0; 4],
             night: [0.0; 4],
             slot_scale: [1.0; LIGHTS],
@@ -3919,6 +3925,7 @@ impl ZoneRenderer {
             night: self.night,
             slot_scale: bytemuck::cast(self.slot_scale),
             weather: self.weather,
+            looks: [self.soft_skin as u32 as f32, 0.0, 0.0, 0.0],
         };
         let mut clear = self.fog_color;
         if let Some(l) = &self.lighting {

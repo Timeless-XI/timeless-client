@@ -37,6 +37,8 @@ struct Uniforms {
     slot_scale: array<vec4<f32>, 64>,
     // Ours (Settings' Weather Modern, client/storm.rs): x the snow on the ground (0 none), y the gust, z the storm.
     weather: vec4<f32>,
+    // Timeless XI (`/look` "Soft skin lighting"): x 1 on.
+    looks: vec4<f32>,
 };
 
 // FUN_1000bf30 -> FUN_1000be50 on every SetLight while windowed: a diffuse colour all of whose parts are below 0.8 is
@@ -651,6 +653,23 @@ fn actor_ndl(in: VertexOut, ff: bool, l: vec3<f32>) -> f32 {
     return max(ndl, 0.5 * max(dot(n, normalize(u.eye.xyz - in.world)), 0.0));
 }
 
+// Timeless XI (`/look` "Soft skin lighting", owner 2026-11-29: "softer, warmer skin shading so faces look less like
+// plastic"): how much of the soft lighting a texel takes. The face textures tag their hair texels with alpha 14/15
+// (timeless-tools looks/skin_tag.py); hair keeps retail's shading exactly (owner: the hair must not change).
+fn soft_skin(t: vec4<f32>) -> f32 {
+    let hair = 1.0 - smoothstep(0.006, 0.02, abs(t.a - 14.0 / 15.0));
+    return u.looks.x * (1.0 - hair);
+}
+
+// The sun term wrapped round the terminator (light carried a little under the skin), and the factor that leans the
+// shadow side warm (not grey); s = 0 leaves both as they are.
+fn wrap_ndl(ndl: f32, s: f32) -> f32 {
+    return mix(ndl, clamp((ndl + 0.45) / 1.45, 0.0, 1.0), s);
+}
+fn warm(dif: f32, s: f32) -> vec3<f32> {
+    return mix(vec3<f32>(1.0), vec3<f32>(1.0, 0.86 + 0.14 * dif, 0.80 + 0.20 * dif), s);
+}
+
 fn actor_colour(in: VertexOut, ff: bool) -> vec4<f32> {
     let texel = textureSample(tex, samp, in.uv);
     if (texel.a < 0.3) {
@@ -664,8 +683,9 @@ fn actor_colour(in: VertexOut, ff: bool) -> vec4<f32> {
     if (u.sun.w > 0.5) {
         return vec4<f32>(lit_actor(in, texel, ff).rgb, alpha);
     }
-    let diffuse = actor_ndl(in, ff, normalize(-u.light.xyz));
-    let lit = texel.rgb * (u.light.w + (1.0 - u.light.w) * diffuse) * in.tint;
+    let s = soft_skin(texel);
+    let diffuse = wrap_ndl(actor_ndl(in, ff, normalize(-u.light.xyz)), s);
+    let lit = texel.rgb * (u.light.w + (1.0 - u.light.w) * diffuse) * in.tint * warm(diffuse, s);
     return vec4<f32>(shade(in, vec4<f32>(lit, 1.0)).rgb, alpha);
 }
 
@@ -889,7 +909,8 @@ fn lit_actor(in: VertexOut, t: vec4<f32>, ff: bool) -> vec4<f32> {
         fog = a.fog.xy;
     }
     color = boost(color);
-    let ndl = actor_ndl(in, ff, -sun);
+    let s = soft_skin(t);
+    let ndl = wrap_ndl(actor_ndl(in, ff, -sun), s);
     // D3DRS_AMBIENT (ambient_rs); the target flash mixes those bytes toward 220 and scales the fog colour
     // (FUN_100c94a0).
     let amb = floor(mix(ambient_rs(ambient), vec3<f32>(220.0), in.flash.x)) / 255.0;
@@ -899,7 +920,7 @@ fn lit_actor(in: VertexOut, t: vec4<f32>, ff: bool) -> vec4<f32> {
     let cloth = in.color.g > 0.5;
     let ga = select(min(floor(amb * 255.0 * mf) / 255.0, vec3<f32>(1.0)), amb, cloth);
     let em = select(0.0, max(mf - 1.5, 0.0), cloth);
-    let lit = clamp((ga + 0.5 * mf * (color * ndl + in.point)) * in.tint + em, vec3<f32>(0.0), vec3<f32>(1.0));
+    let lit = clamp((ga + 0.5 * mf * (color * ndl + in.point)) * in.tint * warm(ndl, s) + em, vec3<f32>(0.0), vec3<f32>(1.0));
     var rgb = clamp(to_gamma(t.rgb) * lit * 2.0, vec3<f32>(0.0), vec3<f32>(1.0));
     rgb = snow_dust(rgb, lit, normalize(in.normal), in.uv, in.snow);
     let f = clamp((fog.y - in.depth) / (fog.y - fog.x), 0.0, 1.0);

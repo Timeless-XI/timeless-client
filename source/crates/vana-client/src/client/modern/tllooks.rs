@@ -306,8 +306,18 @@ fn light_ui(ui: &mut egui::Ui, w: &mut World) {
             .small()
             .color(muted()),
     );
-    let hold = ui.add_enabled(on, egui::Button::new(RichText::new("Hold to see retail lighting").color(text())));
-    w.looks.hold_retail = on && hold.is_pointer_button_down_on();
+    let mut soft = w.looks.soft_skin;
+    if ui.checkbox(&mut soft, RichText::new("Soft skin lighting").color(text())).changed() {
+        looks::set_soft_skin(&mut w.looks, soft);
+    }
+    ui.label(
+        RichText::new("Skin shaded softer and warmer, so faces look less like plastic. Hair keeps its own shading. Every character on your screen, saved for this PC.")
+            .small()
+            .color(muted()),
+    );
+    let any = on || soft;
+    let hold = ui.add_enabled(any, egui::Button::new(RichText::new("Hold to see retail lighting").color(text())));
+    w.looks.hold_retail = any && hold.is_pointer_button_down_on();
     if w.looks.hold_retail {
         ui.label(RichText::new("Retail lighting (release to compare)").small().color(gold()));
     }
