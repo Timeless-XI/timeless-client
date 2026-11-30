@@ -1642,6 +1642,13 @@ impl ActorLook {
 /// colours for a moment before the player's): see `premake` and `ActorLook::adopt`.
 pub struct Premade(Made);
 
+impl Premade {
+    /// The look it was made with.
+    pub fn settings(&self) -> &Settings {
+        &self.0.want.1
+    }
+}
+
 /// The look `s` made for the model `ch` (race 1..8, face as drawn) on the calling thread, as `ActorLook::update`'s
 /// worker would make it. None: the look is off, or this face has none.
 pub fn premake(ch: &crate::dat::character::Character, race: u8, face: u16, s: &Settings) -> Option<Premade> {

@@ -165,6 +165,12 @@ pub struct Studio {
     /// in only once it shows the player's colours, so a style change never flashes the face's own colours first.
     /// The last field: seconds waiting (after 1.5 it goes in regardless).
     staged: Option<(Body, Option<ActorGpu>, ActorLook, f32)>,
+    /// The other styles of the shown race (each with its own starting look), loaded ahead on one thread so a style
+    /// click swaps in at once (owner 2026-11-29: style changes lagged). `pre_for`: the want they were loaded around
+    /// (its face aside); a new race, size or gear starts them again.
+    ready: Vec<Body>,
+    pre_for: Option<Want>,
+    pre_rx: Option<Receiver<Result<Body>>>,
     wanted: Option<Want>,
     zone: Option<ZoneRenderer>,
     actor: Option<ActorGpu>,
@@ -222,8 +228,22 @@ impl Studio {
             if self.staged.as_ref().is_some_and(|st| st.0.want != w) {
                 self.staged = None;
             }
+            self.prefetch(&w, &index);
             if self.body.as_ref().is_some_and(|b| b.want == w) {
                 self.body_loading = None;
+            } else if let Some(k) = self.ready.iter().position(|b| b.want == w) {
+                // Loaded ahead: in it goes now (its look made for the colours it starts with; other colours are made
+                // on the stage, as for any model).
+                let mut b = self.ready.swap_remove(k);
+                if b.look.as_ref().is_some_and(|p| Some(p.settings()) != self.settings.as_ref()) {
+                    b.look = None;
+                }
+                self.body_loading = None;
+                if self.body.is_none() {
+                    self.install_body(b);
+                } else {
+                    self.staged = Some((b, None, ActorLook::default(), 0.0));
+                }
             } else if self.body_loading.as_ref().is_none_or(|l| l.0 != w) {
                 let (tx, rx) = channel();
                 let w2 = w.clone();
@@ -234,6 +254,36 @@ impl Studio {
                 self.body_loading = Some((w, rx));
             }
         }
+    }
+
+    /// The race's other styles loaded ahead (see `ready`), unless they already are for this race, size and gear.
+    fn prefetch(&mut self, w: &Want, index: &Arc<DatIndex>) {
+        let base = |w: &Want| {
+            let mut b = w.clone();
+            b.look.face = 0;
+            b
+        };
+        if self.pre_for.as_ref() == Some(&base(w)) {
+            return;
+        }
+        self.pre_for = Some(base(w));
+        self.ready.clear();
+        let (tx, rx) = channel();
+        self.pre_rx = Some(rx);
+        let (index, w0) = (index.clone(), w.clone());
+        std::thread::spawn(move || {
+            for style in 0..8u16 {
+                let mut w2 = w0.clone();
+                w2.look.face = style * 2;
+                if w2.look.face == w0.look.face {
+                    continue;
+                }
+                let look = super::looks::start_for(w2.look.race, w2.look.face);
+                if tx.send(Body::load(&index, &w2, look.as_ref())).is_err() {
+                    return;
+                }
+            }
+        });
     }
 
     /// The custom look on the character (None: their face as it comes).
@@ -277,6 +327,23 @@ impl Studio {
     }
 
     fn take_loads(&mut self) {
+        if let Some(rx) = &self.pre_rx {
+            while let Ok(r) = rx.try_recv() {
+                match r {
+                    Ok(b) if self.pre_for.as_ref().is_some_and(|p| p.look.race == b.want.look.race && p.size == b.want.size) => {
+                        if self.wanted.as_ref() == Some(&b.want) && self.body.as_ref().is_some_and(|x| x.want != b.want) && self.staged.is_none() && self.body_loading.as_ref().is_some_and(|l| l.0 == b.want) {
+                            // Clicked while it was loading: it's the one wanted.
+                            self.body_loading = None;
+                            self.staged = Some((b, None, ActorLook::default(), 0.0));
+                        } else {
+                            self.ready.push(b);
+                        }
+                    }
+                    Ok(_) => {}
+                    Err(e) => log::warn!("create character: loading ahead: {e:#}"),
+                }
+            }
+        }
         if let Some(rx) = &self.hall_loading
             && let Ok(r) = rx.try_recv()
         {
