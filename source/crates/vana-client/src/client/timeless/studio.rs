@@ -165,9 +165,9 @@ pub struct Studio {
     /// in only once it shows the player's colours, so a style change never flashes the face's own colours first.
     /// The last field: seconds waiting (after 1.5 it goes in regardless).
     staged: Option<(Body, Option<ActorGpu>, ActorLook, f32)>,
-    /// The other styles of the shown race (each with its own starting look), loaded ahead on one thread so a style
-    /// click swaps in at once (owner 2026-11-29: style changes lagged). `pre_for`: the want they were loaded around
-    /// (its face aside); a new race, size or gear starts them again.
+    /// Models a click could want next (the shown race's other styles, every race in the shown style), each with its own
+    /// starting look, loaded ahead on one thread so a click swaps in at once (owner 2026-11-29: style and race changes
+    /// lagged). `pre_for`: the want they were chosen around.
     ready: Vec<Body>,
     pre_for: Option<Want>,
     pre_rx: Option<Receiver<Result<Body>>>,
@@ -256,29 +256,38 @@ impl Studio {
         }
     }
 
-    /// The race's other styles loaded ahead (see `ready`), unless they already are for this race, size and gear.
+    /// The models a click could want next, loaded ahead (see `ready`): the shown race's other styles, then every other
+    /// race in the shown style (owner 2026-11-29: race changes lagged too). Models already loaded stay; ones no longer
+    /// in that set go.
     fn prefetch(&mut self, w: &Want, index: &Arc<DatIndex>) {
-        let base = |w: &Want| {
-            let mut b = w.clone();
-            b.look.face = 0;
-            b
-        };
-        if self.pre_for.as_ref() == Some(&base(w)) {
+        if self.pre_for.as_ref() == Some(w) {
             return;
         }
-        self.pre_for = Some(base(w));
-        self.ready.clear();
+        self.pre_for = Some(w.clone());
+        let mut set: Vec<Want> = Vec::new();
+        for style in 0..8u16 {
+            let mut w2 = w.clone();
+            w2.look.face = style * 2;
+            set.push(w2);
+        }
+        for race in 1..=8u8 {
+            let mut w2 = w.clone();
+            w2.look.race = race;
+            set.push(w2);
+        }
+        set.retain(|x| x != w);
+        self.ready.retain(|b| set.contains(&b.want));
+        let todo: Vec<Want> = set.into_iter().filter(|x| !self.ready.iter().any(|b| &b.want == x)).collect();
         let (tx, rx) = channel();
         self.pre_rx = Some(rx);
-        let (index, w0) = (index.clone(), w.clone());
+        if todo.is_empty() {
+            return;
+        }
+        let index = index.clone();
         std::thread::spawn(move || {
-            for style in 0..8u16 {
-                let mut w2 = w0.clone();
-                w2.look.face = style * 2;
-                if w2.look.face == w0.look.face {
-                    continue;
-                }
+            for w2 in todo {
                 let look = super::looks::start_for(w2.look.race, w2.look.face);
+                // A newer set replaced this one (its receiver is gone): stop.
                 if tx.send(Body::load(&index, &w2, look.as_ref())).is_err() {
                     return;
                 }
@@ -330,7 +339,7 @@ impl Studio {
         if let Some(rx) = &self.pre_rx {
             while let Ok(r) = rx.try_recv() {
                 match r {
-                    Ok(b) if self.pre_for.as_ref().is_some_and(|p| p.look.race == b.want.look.race && p.size == b.want.size) => {
+                    Ok(b) if !self.ready.iter().any(|x| x.want == b.want) => {
                         if self.wanted.as_ref() == Some(&b.want) && self.body.as_ref().is_some_and(|x| x.want != b.want) && self.staged.is_none() && self.body_loading.as_ref().is_some_and(|l| l.0 == b.want) {
                             // Clicked while it was loading: it's the one wanted.
                             self.body_loading = None;
