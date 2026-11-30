@@ -656,8 +656,11 @@ fn actor_ndl(in: VertexOut, ff: bool, l: vec3<f32>) -> f32 {
 // Timeless XI (`/look` "Soft skin lighting", owner 2026-11-29: "softer, warmer skin shading so faces look less like
 // plastic"): how much of the soft lighting a texel takes. The face textures tag their hair texels with alpha 14/15
 // (timeless-tools looks/skin_tag.py); hair keeps retail's shading exactly (owner: the hair must not change).
+// Build 20: linear between the hair tag (14/15) and opaque skin (15/15), so the filtered alpha at the hair's edge gives a
+// soft change of lighting instead of a hard, pixel-stepped one; texels well below the tag (136, cutouts) are skin.
 fn soft_skin(t: vec4<f32>) -> f32 {
-    let hair = 1.0 - smoothstep(0.006, 0.02, abs(t.a - 14.0 / 15.0));
+    let lin = clamp((1.0 - t.a) * 15.0, 0.0, 1.0);
+    let hair = select(1.0 - smoothstep(0.006, 0.02, abs(t.a - 14.0 / 15.0)), lin, t.a > 14.0 / 15.0);
     return u.looks.x * (1.0 - hair);
 }
 

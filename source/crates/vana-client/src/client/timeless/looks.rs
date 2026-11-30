@@ -1023,7 +1023,11 @@ fn compose_race_rows(p: &Prep, out: &mut [u8], at: usize, s: &Settings, _side: u
 /// The hair's colour at a strand grey g (0..1, middle tone 0.5). 2026-11-22 (owner: colours "super washed out ...
 /// after about 80-100"): the strands' shading is a multiple of the colour (darker strands stay darker however bright
 /// the colour), highlights a lighter shade with a little white (more for dark colours, so black hair keeps its shine).
+///
+/// Build 20 (owner 2026-11-30: "hair colors washing out details"): the lighter the colour, the more of the strands'
+/// own contrast it keeps (silver / blonde had gone flat; dark colours are as before).
 fn hair_shade(g: f32, col: [f32; 3]) -> [f32; 3] {
+    let g = (0.5 + (g - 0.5) * (1.0 + 1.1 * luma(col).max(0.0).powf(1.5))).clamp(0.0, 1.0);
     let t = (g - 0.5) * 2.0;
     let dark = (t.min(0.0) * 1.25).exp();
     let lite = t.max(0.0);
