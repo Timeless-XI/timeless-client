@@ -73,8 +73,14 @@ pub struct Body {
 
 impl Body {
     pub fn load(index: &DatIndex, want: &Want, look: Option<&Settings>) -> Result<Self> {
+        let t0 = std::time::Instant::now();
         let model = load_character(index, &want.look).context("the new character's model")?;
+        let t1 = t0.elapsed();
         let look = look.and_then(|s| super::looks::premake(&model, want.look.race, want.look.face, s));
+        log::info!(
+            "create character: loaded race {} face {} in {:?} (model {:?}, look {:?})",
+            want.look.race, want.look.face, t0.elapsed(), t1, t0.elapsed() - t1
+        );
         let idle: Vec<_> = model.find_animations("idl").into_iter().map(|a| (a, 0.0)).collect();
         let rest = crate::render::character::pose_character(&model, &idle);
         let height = ((rest.max.y - rest.min.y) * model.scale(want.size)).clamp(0.6, 4.0);
@@ -236,7 +242,10 @@ impl Studio {
                 // on the stage, as for any model).
                 let mut b = self.ready.swap_remove(k);
                 if b.look.as_ref().is_some_and(|p| Some(p.settings()) != self.settings.as_ref()) {
+                    log::info!("create character: pick {} {}: loaded ahead, look made again (colours differ)", w.look.race, w.look.face);
                     b.look = None;
+                } else {
+                    log::info!("create character: pick {} {}: loaded ahead", w.look.race, w.look.face);
                 }
                 self.body_loading = None;
                 if self.body.is_none() {
@@ -245,6 +254,7 @@ impl Studio {
                     self.staged = Some((b, None, ActorLook::default(), 0.0));
                 }
             } else if self.body_loading.as_ref().is_none_or(|l| l.0 != w) {
+                log::info!("create character: pick {} {}: not loaded ahead ({} ready)", w.look.race, w.look.face, self.ready.len());
                 let (tx, rx) = channel();
                 let w2 = w.clone();
                 let look = self.settings.clone();
@@ -427,7 +437,12 @@ impl Studio {
         let Some(hall) = self.hall.as_ref() else { return };
         let Some((b, actor, look, age)) = self.staged.as_mut() else { return };
         let zone = self.zone.get_or_insert_with(|| ZoneRenderer::new(gpu, &hall.scene, format));
-        let a = actor.get_or_insert_with(|| zone.new_actor(gpu, &b.model));
+        let a = actor.get_or_insert_with(|| {
+            let t = std::time::Instant::now();
+            let a = zone.new_actor(gpu, &b.model);
+            log::info!("create character: staged actor made in {:?}", t.elapsed());
+            a
+        });
         if let Some(p) = b.look.take() {
             look.adopt(p);
         }
@@ -439,6 +454,7 @@ impl Studio {
             _ => true,
         };
         if ready {
+            log::info!("create character: staged model in after {:.2} s (look shown: {})", *age, look.shown());
             let (b, actor, look, _) = self.staged.take().unwrap();
             self.install_staged(b, actor, look);
         }
