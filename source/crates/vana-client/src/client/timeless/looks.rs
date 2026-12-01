@@ -26,6 +26,9 @@ use std::collections::HashMap;
 use std::sync::OnceLock;
 
 pub const SIZE: u32 = 1024;
+/// Two-tone hair (owner 2026-11-30 22:12: tabled, single tone only for now): off hides the toggle and every look
+/// draws one tone, whatever a saved look says.
+pub const TWO_TONE: bool = false;
 /// The face textures a custom look replaces and their style (1..8): HD (faces 0-15), the Timeless colours (16-24),
 /// and the stock ones (A, B).
 pub const FACE_TEXTURES: [(&str, u8); 41] = [
@@ -982,7 +985,8 @@ fn compose_race_rows(p: &Prep, out: &mut [u8], at: usize, s: &Settings, _side: u
     let hw = |n: f32| n.clamp(0.0, 1.0);
     let un = |v: u8| v as f32 / 255.0;
     // The hair colour at each grey, worked out once (two-tone: per texel, by its tip level).
-    let one: Vec<[f32; 3]> = if s.two_tone { Vec::new() } else { (0..256).map(|g| hair_shade(g as f32 / 255.0, hair)).collect() };
+    let two = s.two_tone && TWO_TONE;
+    let one: Vec<[f32; 3]> = if two { Vec::new() } else { (0..256).map(|g| hair_shade(g as f32 / 255.0, hair)).collect() };
     for (i, px) in out.chunks_exact_mut(4).enumerate() {
         let k = at + i;
         let a = p.a[k];
@@ -994,7 +998,7 @@ fn compose_race_rows(p: &Prep, out: &mut [u8], at: usize, s: &Settings, _side: u
         let mut c = [px[0] as f32 / 255.0, px[1] as f32 / 255.0, px[2] as f32 / 255.0];
         let l = 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2];
         if a[0] > 0 {
-            let hc = if s.two_tone {
+            let hc = if two {
                 hair_shade(un(p.g[k]), mix(hair, tip, smoothstep(t0, t1, un(a[1]))))
             } else {
                 one[p.g[k] as usize]
@@ -1214,7 +1218,7 @@ fn compose_into(l: &Layers, s: &Settings, side: u8, skin_mid: f32, at: usize, ou
         let mut c = [w(b[0]), w(b[1]), w(b[2])];
         let g = 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2];
         if m1[0] > 0 {
-            let col = if s.two_tone { mix(hair, tip, smoothstep(t0, t1, w(m1[1]))) } else { hair };
+            let col = if s.two_tone && TWO_TONE { mix(hair, tip, smoothstep(t0, t1, w(m1[1]))) } else { hair };
             c = mix(c, hair_shade(g, col), w(m1[0]));
         }
         if m1[2] > 0 {

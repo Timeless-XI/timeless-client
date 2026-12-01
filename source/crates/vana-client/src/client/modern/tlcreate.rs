@@ -621,8 +621,10 @@ fn colors(
         0 => {
             colour(ui, m, "hair", &mut s.hair, &HAIR);
             ui.add_space(6.0);
-            toggles(ui, m, "two", &mut s.two_tone, &[(false, "One Tone"), (true, "Two-Tone")], 110.0);
-            if s.two_tone {
+            if crate::client::timeless::looks::TWO_TONE {
+                toggles(ui, m, "two", &mut s.two_tone, &[(false, "One Tone"), (true, "Two-Tone")], 110.0);
+            }
+            if s.two_tone && crate::client::timeless::looks::TWO_TONE {
                 ui.add_space(6.0);
                 caption(ui, m, "Toward the Ends");
                 colour(ui, m, "tip", &mut s.tip, &HAIR);

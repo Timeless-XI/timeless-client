@@ -169,8 +169,10 @@ impl super::Modern {
 fn body(ui: &mut egui::Ui, s: &mut Settings, has: looks::Has) {
     heading(ui, "Hair");
     rgb(ui, &mut s.hair, &HAIR);
-    ui.checkbox(&mut s.two_tone, RichText::new("Two-tone (colour toward the ends)").color(text()));
-    if s.two_tone {
+    if crate::client::timeless::looks::TWO_TONE {
+        ui.checkbox(&mut s.two_tone, RichText::new("Two-tone (colour toward the ends)").color(text()));
+    }
+    if s.two_tone && crate::client::timeless::looks::TWO_TONE {
         ui.label(RichText::new("Ends").color(muted()));
         rgb(ui, &mut s.tip, &HAIR);
         ui.horizontal(|ui| {
