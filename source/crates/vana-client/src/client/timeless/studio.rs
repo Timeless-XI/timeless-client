@@ -286,7 +286,9 @@ impl Studio {
             set.push(w2);
         }
         set.retain(|x| x != w);
-        self.ready.retain(|b| set.contains(&b.want));
+        // The model just picked stays too: `want` takes it from here right after (owner 2026-12-01: every style
+        // change still lagged, as this dropped the very model the click wanted and loaded it again).
+        self.ready.retain(|b| set.contains(&b.want) || &b.want == w);
         let todo: Vec<Want> = set.into_iter().filter(|x| !self.ready.iter().any(|b| &b.want == x)).collect();
         let (tx, rx) = channel();
         self.pre_rx = Some(rx);
