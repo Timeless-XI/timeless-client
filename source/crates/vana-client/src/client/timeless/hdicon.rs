@@ -110,6 +110,63 @@ pub fn upscale_crisp(w: usize, h: usize, rgba: &[u8], factor: f32) -> Option<(us
     Some((ow, oh, out.iter().flat_map(|p| unpremultiply(*p)).collect()))
 }
 
+/// Timeless XI: the status icons repainted in HD (owner, 2026-12-09: "sharp and complete without the pixelation; don't
+/// make up new shapes or colours"). Each of the game's 192 distinct status pictures (the large set, file 87) at 128 x 128,
+/// made offline (tools/timeless/status_hd): Real-ESRGAN x4plus anime 6B at 4x (the colour, and the cover run through
+/// it on its own), then held to the original by back-projection of the residual's broad part (3 rounds: the HD icon
+/// averaged back down to 32 x 32 gives the original's colours and tones within about 0.3%, without its pixel steps).
+/// Found by the source icon's own pixels (FNV-1a 64), so an icon a DAT patch changed is never replaced by an old one:
+/// it takes `upscale_crisp` instead.
+static STATUS_HD_BIN: &[u8] = include_bytes!("../../../assets/timeless/status_hd/status_hd.bin");
+static STATUS_HD_TSV: &str = include_str!("../../../assets/timeless/status_hd/status_hd.tsv");
+
+pub fn fnv64(b: &[u8]) -> u64 {
+    b.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, &x| (h ^ x as u64).wrapping_mul(0x0000_0100_0000_01b3))
+}
+
+fn status_hd_index() -> &'static std::collections::HashMap<u64, (usize, usize)> {
+    static I: std::sync::OnceLock<std::collections::HashMap<u64, (usize, usize)>> = std::sync::OnceLock::new();
+    I.get_or_init(|| {
+        STATUS_HD_TSV
+            .lines()
+            .filter(|l| !l.starts_with('#'))
+            .filter_map(|l| {
+                let mut f = l.split('\t');
+                let hash = u64::from_str_radix(f.next()?, 16).ok()?;
+                Some((hash, (f.next()?.parse().ok()?, f.next()?.parse().ok()?)))
+            })
+            .collect()
+    })
+}
+
+/// The repainted HD icon for the status icon `rgba` (`w` x `h`, straight), at `factor` times its size; None for a
+/// picture not in the set.
+pub fn status_hd(w: usize, h: usize, rgba: &[u8], factor: f32) -> Option<(usize, usize, Vec<u8>)> {
+    if (w, h) != (32, 32) || rgba.len() != 32 * 32 * 4 {
+        return None;
+    }
+    let &(off, len) = status_hd_index().get(&fnv64(rgba))?;
+    let png = STATUS_HD_BIN.get(off..off + len)?;
+    let mut d = png::Decoder::new(std::io::Cursor::new(png));
+    d.set_transformations(png::Transformations::normalize_to_color8() | png::Transformations::ALPHA);
+    let mut r = d.read_info().ok()?;
+    let mut buf = vec![0u8; r.output_buffer_size()?];
+    let info = r.next_frame(&mut buf).ok()?;
+    let (mw, mh) = (info.width as usize, info.height as usize);
+    if buf.len() < mw * mh * 4 {
+        return None;
+    }
+    let factor = factor.clamp(0.5, MASTER as f32);
+    let (ow, oh) = (((w as f32 * factor).round() as usize).max(1), ((h as f32 * factor).round() as usize).max(1));
+    if (ow, oh) == (mw, mh) {
+        buf.truncate(mw * mh * 4);
+        return Some((ow, oh, buf));
+    }
+    let master: Vec<Px> = buf.chunks_exact(4).take(mw * mh).map(premultiply).collect();
+    let out = area_resample(&master, mw, mh, ow, oh);
+    Some((ow, oh, out.iter().flat_map(|p| unpremultiply(*p)).collect()))
+}
+
 /// An icon `upscale_crisp` is making off the frame (a few tens of milliseconds each), by its texture key.
 type Made = (usize, usize, Vec<u8>);
 
@@ -125,7 +182,7 @@ fn crisp_state() -> &'static std::sync::Mutex<Crisp> {
         let (tx, rx) = std::sync::mpsc::channel::<(String, Made, f32, egui::Context)>();
         let spawned = std::thread::Builder::new().name("hd icons".into()).spawn(move || {
             while let Ok((key, (w, h, rgba), factor, ctx)) = rx.recv() {
-                let made = upscale_crisp(w, h, &rgba, factor);
+                let made = status_hd(w, h, &rgba, factor).or_else(|| upscale_crisp(w, h, &rgba, factor));
                 let mut s = crisp_state().lock().unwrap();
                 s.queued.remove(&key);
                 if let Some(m) = made {
@@ -555,5 +612,23 @@ mod tests {
         let ramp = row.iter().filter(|&&v| v > 40 && v < 215).count();
         assert!(ramp <= 3, "{row:?}");
         assert!(upscale_crisp(0, 4, &[], 2.0).is_none());
+    }
+
+    /// Timeless XI: every repainted status icon decodes at 128 x 128 and shrinks to its size on screen; an icon not in
+    /// the set (or changed) has none.
+    #[test]
+    fn status_hd_set_decodes() {
+        let index = status_hd_index();
+        assert!(index.len() > 150, "{}", index.len());
+        for &(off, len) in index.values() {
+            let mut d = png::Decoder::new(std::io::Cursor::new(&STATUS_HD_BIN[off..off + len]));
+            d.set_transformations(png::Transformations::normalize_to_color8() | png::Transformations::ALPHA);
+            let r = d.read_info().unwrap();
+            assert_eq!((r.info().width, r.info().height), (128, 128));
+        }
+        assert!(status_hd(32, 32, &[7u8; 32 * 32 * 4], 2.0).is_none());
+        assert!(status_hd(8, 8, &[0u8; 8 * 8 * 4], 2.0).is_none());
+        // The offline tool's hash (tools/timeless/status_hd) is standard FNV-1a 64.
+        assert_eq!(fnv64(b"a"), 0xaf63_dc4c_8601_ec8c);
     }
 }
