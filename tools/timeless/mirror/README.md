@@ -53,6 +53,7 @@ The server side is timeless-server `modules/timeless_mirror/lua/timeless_mirror.
 - Each frame the glass is in view (within 30), the room and the actors are drawn again from the camera reflected through the glass's plane, at the scene's own size. The frame's commands so far are submitted first (the actors' bones are made by its compute passes), then this is a submission of its own before the frame's, so the zone's uniforms don't collide.
 - The reflected camera's projection is made oblique (Lengyel), so its near plane is the glass: the wall behind the glass never shows.
 - The glass is then an oval over the scene, depth-tested. Each pixel takes the reflection at its own screen place, flipped left to right, a little silvered and darker toward the frame.
+- The effects (the lamps' and the hearth's flames, sparkles, glows) are drawn into the reflection too, after the frame's effects update and before its effects draw (again a submission of its own); the glass goes on after that, before the frame's effects.
 - `ZoneRenderer::vp_override` carries the oblique matrix into `render`.
 - `TIMELESS_MIRROR_REFLECT=0` turns it off. The baked reflection in the model stays underneath.
 

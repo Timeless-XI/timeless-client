@@ -273,8 +273,22 @@ edit('client/mod.rs', '''    perf::timed(
     // its own before this frame's (timeless/mirror.rs, render/mirror.rs).
     timeless::mirror::reflect(&gfx.gpu, w, r, camera, aspect, &actors, scene_fmt, [scene_tex.width(), scene_tex.height()], &mut fg.encoder);
 ''', after=False)
-edit('client/mod.rs', '''    fg.mark("scene");
-''', '''    // Timeless XI: the Vanity Mirror's glass with its reflection, over the scene.
+# the glass goes after the reflection's effects (an earlier version drew it right after the scene)
+p = os.path.join(ROOT, 'client/mod.rs'); s = open(p, encoding='utf-8').read()
+old = '''    // Timeless XI: the Vanity Mirror's glass with its reflection, over the scene.
+    timeless::mirror::draw_glass(&gfx.gpu, w, &mut fg.encoder, &scene_raw, &scene_depth, camera, aspect, [scene_tex.width(), scene_tex.height()]);
+'''
+if old in s:
+    s = s.replace(old, '')
+    open(p, 'w', encoding='utf-8').write(s); done.append('client/mod.rs: glass moved from after the scene')
+edit('client/mod.rs', '''        let keys: Vec<f32> = late.iter().map(|p| p.0).collect();
+        late_done = eg.draw_with_breaks(''', '''        // Timeless XI: the Vanity Mirror: the effects in its reflection, then its glass, before the frame's effects
+        // (timeless/mirror.rs).
+        timeless::mirror::reflect_effects(&gfx.gpu, eg, &w.effects, &mut fg.encoder, fog_color, fog);
+        timeless::mirror::draw_glass(&gfx.gpu, w, &mut fg.encoder, &scene_raw, &scene_depth, camera, aspect, [scene_tex.width(), scene_tex.height()]);
+''', after=False)
+edit('client/mod.rs', '''    r.defer_faded = false;
+    // Settings' Weather Modern''', '''    // Timeless XI: the Vanity Mirror's glass, when the effects didn't draw this frame (a no-op when it was drawn).
     timeless::mirror::draw_glass(&gfx.gpu, w, &mut fg.encoder, &scene_raw, &scene_depth, camera, aspect, [scene_tex.width(), scene_tex.height()]);
 ''', after=False)
 

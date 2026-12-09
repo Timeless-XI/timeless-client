@@ -315,6 +315,8 @@ pub struct Mirror {
 thread_local! {
     /// The live reflection's GPU side (render/mirror.rs), on the render thread.
     static GLASS_GPU: std::cell::RefCell<Option<crate::render::mirror::MirrorGlass>> = const { std::cell::RefCell::new(None) };
+    /// This frame's reflected camera, its oblique projection and the reflection's size (for the effects' pass).
+    static REFLECTED: std::cell::Cell<Option<(crate::render::Camera, glam::Mat4, [u32; 2])>> = const { std::cell::Cell::new(None) };
 }
 
 /// The prompt or Change Look holds the walk.
@@ -820,6 +822,7 @@ pub fn reflect(
     if !reflections_on() || looks::classic_faces() {
         return;
     }
+    REFLECTED.set(None);
     let Some(g) = glass(w) else { return };
     if !g.seen(cam, aspect, REFLECT_REACH) {
         return;
@@ -833,6 +836,7 @@ pub fn reflect(
         gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("frame (after the mirror)") }),
     );
     gpu.queue.submit([before.finish()]);
+    REFLECTED.set(Some((rc, g.oblique_proj(&rc, aspect), size)));
     GLASS_GPU.with_borrow_mut(|slot| {
         let mg = slot.get_or_insert_with(|| crate::render::mirror::MirrorGlass::new(gpu, format));
         // At the scene's own size (owner 2026-12-09: half size looked pixelated).
@@ -844,6 +848,44 @@ pub fn reflect(
         r.vp_override = None;
         gpu.queue.submit([enc.finish()]);
         mg.fresh = true;
+    });
+}
+
+/// After the effects' update and before their draw: the effects (the lamps' and the hearth's flames, sparkles, glows)
+/// drawn into this frame's reflection too, from the reflected camera, in a submission of their own after the frame's
+/// commands so far (the update made this frame's elements; the draw writes its uniforms, then the frame's draw does).
+#[allow(clippy::too_many_arguments)]
+pub fn reflect_effects(
+    gpu: &crate::render::Gpu,
+    eg: &mut crate::render::effects::EffectsGpu,
+    fx: &crate::fx::Effects,
+    frame: &mut wgpu::CommandEncoder,
+    fog_color: [f32; 3],
+    fog: [f32; 2],
+) {
+    let Some((rc, proj, size)) = REFLECTED.get() else { return };
+    GLASS_GPU.with_borrow_mut(|slot| {
+        let Some(mg) = slot.as_mut().filter(|m| m.fresh) else { return };
+        let before = std::mem::replace(
+            frame,
+            gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("frame (after the mirror's effects)") }),
+        );
+        gpu.queue.submit([before.finish()]);
+        let (color, depth) = mg.target(gpu, size);
+        let mut enc =
+            gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("mirror reflection effects") });
+        eg.draw(
+            gpu,
+            &mut enc,
+            (color, depth, size),
+            None,
+            fx,
+            (proj, rc.view(), rc.eye),
+            [crate::render::NEAR, crate::render::FAR],
+            fog_color,
+            fog,
+        );
+        gpu.queue.submit([enc.finish()]);
     });
 }
 

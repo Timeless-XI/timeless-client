@@ -69,6 +69,11 @@ impl Glass {
     /// The reflected camera's view-projection with its near plane on the glass (only the room in front of the glass
     /// is drawn).
     pub fn oblique(&self, refl: &Camera, aspect: f32) -> Mat4 {
+        self.oblique_proj(refl, aspect) * refl.view()
+    }
+
+    /// The reflected camera's projection alone, its near plane on the glass (the effects take it apart from the view).
+    pub fn oblique_proj(&self, refl: &Camera, aspect: f32) -> Mat4 {
         let view = refl.view();
         let mut proj = refl.proj(aspect);
         // The glass's plane in world space, positive on the room's side, then in the reflected camera's view space.
@@ -83,7 +88,7 @@ impl Glass {
             proj.z_axis.z = m3.z;
             proj.w_axis.z = m3.w;
         }
-        proj * view
+        proj
     }
 
     /// Whether the glass is in front of the camera and within reach.
