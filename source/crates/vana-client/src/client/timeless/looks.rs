@@ -1287,6 +1287,14 @@ impl Looks {
     }
 }
 
+/// The look window is a developer test tool, not a player feature (owner 2026-12-09: "only for me for testing purposes").
+/// `/look` works only when a file named `timeless-dev.txt` sits next to the client's config; for everyone else the
+/// command does nothing and nothing advertises it. Players design their look in Create Character.
+pub fn dev_enabled() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| crate::config::config_path().with_file_name("timeless-dev.txt").is_file())
+}
+
 /// `/look` (also `/appearance`): opens or closes the window; `/look on|off`, `/look reset`, `/look light [on|off]`.
 pub fn command(w: &mut World, args: &[&str]) {
     match args.first().map(|a| a.to_ascii_lowercase()) {

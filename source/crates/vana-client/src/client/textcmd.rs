@@ -719,10 +719,13 @@ pub(super) fn run_unfiltered(w: &mut World, line: &str, mode: Mode) {
         }
         return;
     }
-    // Timeless XI: /look (/appearance) opens the custom look window; /look on|off|reset.
+    // Timeless XI: /look (/appearance) opens the custom look window; /look on|off|reset. A developer tool only
+    // (looks::dev_enabled); for players it is swallowed silently, like an unknown command that was never there.
     if first.eq_ignore_ascii_case("/look") || first.eq_ignore_ascii_case("/appearance") {
-        let args: Vec<&str> = line.split_whitespace().skip(1).collect();
-        super::timeless::looks::command(w, &args);
+        if super::timeless::looks::dev_enabled() {
+            let args: Vec<&str> = line.split_whitespace().skip(1).collect();
+            super::timeless::looks::command(w, &args);
+        }
         return;
     }
     if first.eq_ignore_ascii_case("/tfish") {
