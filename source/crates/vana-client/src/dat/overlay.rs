@@ -10,6 +10,9 @@ use std::path::{Path, PathBuf};
 
 /// Chunk kinds taken from mods (names from FFXiMain's table at 0x103542a8).
 const MERGED: [u8; 3] = [0x20, 0x31, 0x5d];
+/// Timeless XI: meshes (0x2a) taken from a mod too, but only in place of a stock mesh of the same size (a face mod's
+/// UV fixes: the ears, a hidden lock), so an older mesh can never replace a restructured one.
+const MESH: u8 = 0x2a;
 
 pub struct Overlays {
     /// File id -> the mods' copies, highest priority first.
@@ -70,6 +73,8 @@ impl Overlays {
     pub fn resolve(&self, id: u32, stock: &Path) -> Option<PathBuf> {
         let mods = self.by_id.get(&id)?;
         let mut h = std::collections::hash_map::DefaultHasher::new();
+        // The merge rules' version: builds cached before meshes were taken from mods are made again.
+        MESH.hash(&mut h);
         for p in std::iter::once(stock).chain(mods.iter().map(PathBuf::as_path)) {
             p.hash(&mut h);
             let m = std::fs::metadata(p).ok()?;
@@ -181,13 +186,14 @@ pub fn merge(stock: &[u8], mods: &[Vec<u8>]) -> Option<Vec<u8>> {
     let parsed: Vec<Vec<Raw>> = mods.iter().map(|m| raw(m)).collect::<Option<_>>()?;
     let mut take: HashMap<&(Vec<[u8; 4]>, [u8; 4], u8, Vec<u8>, usize), &[u8]> = HashMap::new();
     for m in parsed.iter().rev() {
-        for c in m.iter().filter(|c| MERGED.contains(&c.kind) && (c.kind != 0x20 || image_ok(c.bytes))) {
+        for c in m.iter().filter(|c| (MERGED.contains(&c.kind) || c.kind == MESH) && (c.kind != 0x20 || image_ok(c.bytes))) {
             take.insert(&c.key, c.bytes);
         }
     }
     let mut out = Vec::with_capacity(stock.len());
     for c in &base {
-        out.extend_from_slice(take.get(&c.key).copied().filter(|_| MERGED.contains(&c.kind)).unwrap_or(c.bytes));
+        let ok = |t: &&[u8]| MERGED.contains(&c.kind) || (c.kind == MESH && t.len() == c.bytes.len());
+        out.extend_from_slice(take.get(&c.key).copied().filter(ok).unwrap_or(c.bytes));
     }
     Some(out)
 }

@@ -696,6 +696,12 @@ pub(super) fn run_unfiltered(w: &mut World, line: &str, mode: Mode) {
         super::timeless::angler::command(w, &args);
         return;
     }
+    // Timeless XI: /friends [add | accept | remove <name>] (timeless/friends.rs).
+    if first.eq_ignore_ascii_case("/friends") {
+        let args: Vec<&str> = line.split_whitespace().skip(1).collect();
+        super::timeless::friends::command(w, &args);
+        return;
+    }
     // Timeless XI: /titlecam records camera keys for the Timeless title's reel (timeless/title.rs).
     if first.eq_ignore_ascii_case("/titlecam") {
         let args: Vec<&str> = line.split_whitespace().skip(1).collect();
@@ -721,8 +727,10 @@ pub(super) fn run_unfiltered(w: &mut World, line: &str, mode: Mode) {
     }
     // Timeless XI: /look (/appearance) opens the custom look window; /look on|off|reset.
     if first.eq_ignore_ascii_case("/look") || first.eq_ignore_ascii_case("/appearance") {
-        let args: Vec<&str> = line.split_whitespace().skip(1).collect();
-        super::timeless::looks::command(w, &args);
+        if super::timeless::looks::dev_enabled() {
+            let args: Vec<&str> = line.split_whitespace().skip(1).collect();
+            super::timeless::looks::command(w, &args);
+        }
         return;
     }
     if first.eq_ignore_ascii_case("/tfish") {
@@ -1865,9 +1873,8 @@ fn handle(w: &mut World, cid: u16, args: &[String], line: &str, mode: Mode) -> D
         // a query is out (FUN_1020a9d0).
         // FUN_1007ca90: the list straight away when it is not up.
         id::FRIENDLIST => {
-            if w.friendui.as_ref().is_none_or(|u| u.list.is_none()) {
-                super::friendlist::open_list(w);
-            }
+            // Timeless XI: our friends list, not PlayOnline's.
+            super::timeless::friends::toggle(w);
             Ok(())
         }
         // FUN_1007a020: exactly two words; the exact name searched (LAB_1007a0b0).
@@ -1875,7 +1882,8 @@ fn handle(w: &mut World, cid: u16, args: &[String], line: &str, mode: Mode) -> D
             if args.len() != 2 {
                 return Err(());
             }
-            super::search::lookup(w, &args[1], super::search::Then::Befriend);
+            // Timeless XI: our friends list, not PlayOnline's.
+            super::timeless::friends::add(w, &args[1]);
             Ok(())
         }
         id::MUTELIST => {

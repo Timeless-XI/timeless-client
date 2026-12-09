@@ -4,7 +4,9 @@
 pub mod angler;
 pub mod aquarium;
 pub mod book;
+pub mod director;
 pub mod fishing;
+pub mod friends;
 pub mod hdicon;
 pub mod hdname;
 pub mod hotbar;
@@ -20,3 +22,5 @@ mod server;
 pub use server::*;
 pub mod look_files;
 pub mod looks;
+pub mod lookcode;
+pub mod mirror;

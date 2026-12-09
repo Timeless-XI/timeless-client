@@ -80,6 +80,10 @@ impl FurnTable {
         if item == crate::client::aquarium::ITEM {
             return Some(crate::client::aquarium::FURN);
         }
+        // Timeless XI: the Vanity Mirror (client/timeless/mirror.rs).
+        if item == crate::client::MIRROR_ITEM {
+            return Some(crate::client::MIRROR_FURN);
+        }
         let i = if item > 0xdff { item - 0xc00 } else { item };
         self.entries.get(i as usize).copied()
     }

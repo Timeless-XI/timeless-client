@@ -16,6 +16,7 @@ pub mod movie;
 pub mod mtext;
 pub mod occlusion;
 pub mod points;
+pub mod mirror;
 pub mod portrait;
 pub mod postfx;
 pub mod scale;
@@ -569,6 +570,9 @@ pub struct ZoneRenderer {
     /// Faded actors are composited later, by render_faded_after (the world: after the effects, as retail's sorted
     /// transparent list puts them over what is behind them); others draw them at the end of render.
     pub defer_faded: bool,
+    /// Timeless XI: a view-projection used instead of the camera's (the Vanity Mirror's reflection: the reflected
+    /// camera with its near plane on the glass, render/mirror.rs).
+    pub vp_override: Option<Mat4>,
     /// The shine slots render used, for render_faded_after's.
     faded_slot: std::cell::Cell<u64>,
     pending: std::collections::VecDeque<(usize, crate::dat::zone::Texture, Option<upload::TexUp>)>,
@@ -1040,6 +1044,8 @@ impl SkinMesh {
         let mut particles = 0usize;
         // Timeless XI: each texture's number in this model (debug colours), in the order `piece_textures` lists them.
         let mut tex_ids: Vec<String> = Vec::new();
+        let sides = face_sides(ch);
+        let centre = sides.map_or(0.0, |(ax, _)| rest_centre(ch, ax));
         for part in &ch.parts {
             let sim = part.sim.as_ref().filter(|s| particles + s.particles() <= MAX_CLOTH);
             let base = particles;
@@ -1061,8 +1067,33 @@ impl SkinMesh {
                         tex_ids.len() - 1
                     }
                 }
-                .min(127) as u32;
-                for t in &g.triangles {
+                .min(63) as u32;
+                // Timeless XI: the face texture's groups (zone.wgsl `on_face`: no fill or soft skin on the face's skin).
+                let face = (ch.face_texture.as_deref() == Some(g.texture.as_str())) as u32;
+                // Timeless XI: a face mesh that isn't mirrored but paints both sides from the same texels draws its
+                // other side's triangles as a group of their own, flagged as the mirrored side, so a custom look's
+                // one-sided marking can give that side its own texture (owner 2026-12-06: left / right markings).
+                // A face triangle is on the other side by where it is (a mirrored mesh's own copy can be on either side).
+                let mut all_other = part.mirrored;
+                let split = match sides {
+                    Some(sd) if face == 1 => {
+                        let other = face_other(ch, part, g, sd, centre);
+                        let n = other.iter().filter(|o| **o).count();
+                        all_other = n == g.triangles.len() && n > 0;
+                        (n > 0 && n < g.triangles.len()).then_some(other)
+                    }
+                    _ => None,
+                };
+                let order: Vec<usize> = match &split {
+                    Some(o) => (0..g.triangles.len()).filter(|i| !o[*i]).chain((0..g.triangles.len()).filter(|i| o[*i])).collect(),
+                    None => (0..g.triangles.len()).collect(),
+                };
+                let mut cut = None;
+                for (j, ti) in order.iter().enumerate() {
+                    let t = &g.triangles[*ti];
+                    if split.as_ref().is_some_and(|o| o[*ti]) && cut.is_none() {
+                        cut = Some((j, verts.len() as u32));
+                    }
                     for c in t {
                         let inf = &part.vertices[c.vertex as usize];
                         let i0 = inf[0];
@@ -1077,12 +1108,22 @@ impl SkinMesh {
                             w: [i0.weight, w1],
                             uv: c.uv,
                             mat: [g.light, part.cloth as u32 as f32],
-                            cloth: cloth_of(c.vertex) | piece << 24,
+                            cloth: cloth_of(c.vertex) | piece << 24 | face << 30,
                         });
                     }
                 }
-                groups.push((g.texture.clone(), start..verts.len() as u32, wep));
-                mirrored.push(part.mirrored);
+                match cut {
+                    Some((_, at)) => {
+                        groups.push((g.texture.clone(), start..at, wep));
+                        mirrored.push(false);
+                        groups.push((g.texture.clone(), at..verts.len() as u32, wep));
+                        mirrored.push(true);
+                    }
+                    None => {
+                        groups.push((g.texture.clone(), start..verts.len() as u32, wep));
+                        mirrored.push(all_other);
+                    }
+                }
             }
         }
         if verts.is_empty() {
@@ -1091,6 +1132,103 @@ impl SkinMesh {
         let sim = cloth::ClothModel::build(&ch.parts, &ch.skeleton).map(std::sync::Arc::new);
         SkinMesh { verts, groups, mirrored, bones, cloth: particles, sim }
     }
+}
+
+/// Timeless XI: a vertex's rest-pose position in model space.
+pub(crate) fn model_pos(ch: &crate::dat::character::Character, inf: &[crate::dat::character::Influence]) -> [f32; 3] {
+    thread_local! {
+        static REST: std::cell::RefCell<(usize, Vec<crate::dat::character::BoneXf>)> = const { std::cell::RefCell::new((0, Vec::new())) };
+    }
+    REST.with(|r| {
+        let mut r = r.borrow_mut();
+        let key = ch as *const _ as usize;
+        if r.0 != key || r.1.len() != ch.skeleton.bones.len() {
+            *r = (key, crate::dat::character::pose(&ch.skeleton, &[]));
+        }
+        let mut p = glam::Vec3::ZERO;
+        let total: f32 = inf.iter().map(|i| i.weight).sum::<f32>().max(1e-6);
+        for i in inf {
+            let x = r.1.get(i.bone).copied().unwrap_or(crate::dat::character::BoneXf::IDENTITY);
+            p += x.at(i.pos) * (i.weight / total);
+        }
+        p.to_array()
+    })
+}
+
+/// Timeless XI: the head's centre line at rest along `ax`: halfway between each mirrored face / hair vertex and its
+/// copy.
+pub(crate) fn rest_centre(ch: &crate::dat::character::Character, ax: usize) -> f32 {
+    let face_part = |p: &crate::dat::character::MeshPart| p.groups.iter().any(|g| ch.face_texture.as_deref() == Some(g.texture.as_str()));
+    let (mut sum, mut n) = (0.0f32, 0.0f32);
+    for copy in ch.parts.iter().filter(|p| p.mirrored && face_part(p)) {
+        let Some(own) = ch.parts.iter().find(|p| !p.mirrored && p.name == copy.name) else { continue };
+        for (a, b) in own.vertices.iter().zip(&copy.vertices) {
+            sum += (model_pos(ch, a)[ax] + model_pos(ch, b)[ax]) * 0.5;
+            n += 1.0;
+        }
+    }
+    if n > 0.0 { sum / n } else { 0.0 }
+}
+
+/// Timeless XI: per triangle of a face group, whether it is on the model's other side (its rest-pose position: an
+/// animation can turn the whole model).
+pub(crate) fn face_other(
+    ch: &crate::dat::character::Character,
+    part: &crate::dat::character::MeshPart,
+    g: &crate::dat::character::Group,
+    (ax, left): (usize, f32),
+    centre: f32,
+) -> Vec<bool> {
+    g.triangles
+        .iter()
+        .map(|t| (t.iter().map(|c| model_pos(ch, &part.vertices[c.vertex as usize])[ax]).sum::<f32>() / 3.0 - centre) * left < -0.002)
+        .collect()
+}
+
+/// Timeless XI: the model's side-to-side axis and the sign of the side a mirrored mesh's own copy is on (the look's
+/// left), from the first mirrored mesh and its own copy; None when the model has none.
+pub(crate) fn face_sides(ch: &crate::dat::character::Character) -> Option<(usize, f32)> {
+    // Worked out once per model (the posed path asks every frame).
+    thread_local! {
+        static SEEN: std::cell::RefCell<HashMap<(usize, usize, usize), Option<(usize, f32)>>> = std::cell::RefCell::new(HashMap::new());
+    }
+    let key = (ch as *const _ as usize, ch.parts.len(), ch.textures.len());
+    if let Some(v) = SEEN.with(|m| m.borrow().get(&key).copied()) {
+        return v;
+    }
+    let v = face_sides_of(ch);
+    SEEN.with(|m| {
+        let mut m = m.borrow_mut();
+        if m.len() > 256 {
+            m.clear();
+        }
+        m.insert(key, v);
+    });
+    v
+}
+
+fn face_sides_of(ch: &crate::dat::character::Character) -> Option<(usize, f32)> {
+    // Every mirrored copy against its own mesh, vertex by vertex: across the side-to-side axis a copy's vertex is its
+    // own's negated (own + copy = 0), along the others the same (own - copy = 0).
+    let (mut sum, mut diff, mut own_mean, mut n) = ([0f32; 3], [0f32; 3], [0f32; 3], 0f32);
+    for copy in ch.parts.iter().filter(|p| p.mirrored) {
+        let Some(own) = ch.parts.iter().find(|p| !p.mirrored && p.name == copy.name) else { continue };
+        for (a, b) in own.vertices.iter().zip(&copy.vertices) {
+            let (pa, pb) = (model_pos(ch, a), model_pos(ch, b));
+            for k in 0..3 {
+                sum[k] += (pa[k] + pb[k]).abs();
+                diff[k] += (pa[k] - pb[k]).abs();
+                own_mean[k] += pa[k];
+            }
+            n += 1.0;
+        }
+    }
+    if n < 1.0 {
+        return None;
+    }
+    let ax = (0..3).min_by(|i, j| (sum[*i] / (diff[*i] + 1e-6)).total_cmp(&(sum[*j] / (diff[*j] + 1e-6))))?;
+    let ok = diff[ax] / n > 1e-3 && sum[ax] < diff[ax] * 0.2;
+    ok.then(|| (ax, own_mean[ax].signum()))
 }
 
 /// A model going up: animations registered, bytes of its vertices in, next texture and the one in progress.
@@ -2766,6 +2904,7 @@ impl ZoneRenderer {
             builds: Vec::new(),
             budgeted,
             defer_faded: false,
+            vp_override: None,
             faded_slot: Default::default(),
             pending: std::collections::VecDeque::new(),
             geo_pending: None,
@@ -3876,6 +4015,9 @@ impl ZoneRenderer {
             }));
             actor.draws.push((actor.slot.get(tex.as_str()).copied().unwrap_or(0), start..verts.len() as u32, NO_WEP));
         }
+        // Timeless XI: which draws are the model's other side (custom looks' one-sided markings).
+        actor.mirror = mesh.mirrored.clone();
+        actor.mirror.resize(actor.draws.len(), false);
         let bytes: &[u8] = bytemuck::cast_slice(&verts);
         if actor.vertices.as_ref().is_none_or(|(_, cap)| *cap < bytes.len()) {
             let buf = gpu.device.create_buffer(&wgpu::BufferDescriptor {
@@ -3898,7 +4040,7 @@ impl ZoneRenderer {
 
     /// The scene's uniforms seen from `camera` (this frame's lighting, fog and areas) and its clear colour.
     fn frame_uniforms(&self, camera: &Camera, aspect: f32) -> (Uniforms, [f32; 3]) {
-        let vp = camera.view_proj(aspect);
+        let vp = self.vp_override.unwrap_or_else(|| camera.view_proj(aspect));
         let v4 = |v: Vec3, w: f32| [v.x, v.y, v.z, w];
         let mut u = Uniforms {
             view_proj: vp.to_cols_array_2d(),
@@ -3986,7 +4128,7 @@ impl ZoneRenderer {
             gpu.run_mips(encoder, u64::MAX);
         }
         let done = gpu.mips_done();
-        let vp = camera.view_proj(aspect);
+        let vp = self.vp_override.unwrap_or_else(|| camera.view_proj(aspect));
         let v4 = |v: Vec3, w: f32| [v.x, v.y, v.z, w];
         let (u, clear) = self.frame_uniforms(camera, aspect);
         let mut areas = [AreaGpu::zeroed(); AREAS];

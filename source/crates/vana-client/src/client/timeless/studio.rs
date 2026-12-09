@@ -472,6 +472,26 @@ impl Studio {
             fx.advance(dt);
         }
         ease(&mut self.zoom, self.zoom_want, dt, 0.3);
+        // Timeless XI (marketing filming, 2026-12-04): timeless-studio-spin.txt beside config.json holds a turn speed in
+        // degrees per second (no file or 0: still), read four times a second so a script can start and stop a slow turn.
+        {
+            use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+            static SPIN: AtomicU32 = AtomicU32::new(0);
+            static WAIT: AtomicU32 = AtomicU32::new(0);
+            let w = f32::from_bits(WAIT.load(Relaxed)) + dt;
+            if w > 0.25 {
+                WAIT.store(0f32.to_bits(), Relaxed);
+                let p = crate::config::config_path().with_file_name("timeless-studio-spin.txt");
+                let v = std::fs::read_to_string(p).ok().and_then(|t| t.trim().parse::<f32>().ok()).unwrap_or(0.0);
+                SPIN.store(v.to_bits(), Relaxed);
+            } else {
+                WAIT.store(w.to_bits(), Relaxed);
+            }
+            let spin = f32::from_bits(SPIN.load(Relaxed));
+            if spin != 0.0 {
+                self.turn_want += spin * dt;
+            }
+        }
         ease(&mut self.turn, self.turn_want, dt, 0.12);
         if let Some(b) = &self.body {
             ease(&mut self.cam_h, b.height, dt, 0.25);

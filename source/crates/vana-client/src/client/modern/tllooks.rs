@@ -15,28 +15,35 @@ fn muted() -> Color32 {
     Color32::from_rgb(152, 163, 184)
 }
 
-/// Quick picks under each colour.
-const HAIR: [[u8; 3]; 10] = [
-    [232, 226, 216],
-    [24, 22, 26],
-    [86, 52, 30],
-    [150, 92, 48],
-    [222, 186, 120],
-    [168, 44, 36],
-    [226, 120, 60],
-    [60, 84, 150],
-    [70, 150, 120],
-    [170, 110, 190],
+/// Quick picks under each colour. 2026-12-08 (owner): natural browns, black, reds and blondes, one white and one moderate blue.
+const HAIR: [[u8; 3]; 12] = [
+    [22, 20, 22],
+    [50, 36, 28],
+    [74, 48, 32],
+    [106, 68, 42],
+    [142, 98, 62],
+    [196, 180, 148],
+    [118, 46, 30],
+    [168, 84, 46],
+    [204, 142, 96],
+    [216, 178, 112],
+    [234, 232, 226],
+    [72, 96, 150],
 ];
-const EYES: [[u8; 3]; 8] = [
-    [111, 143, 168],
-    [74, 138, 208],
-    [64, 176, 112],
-    [216, 160, 56],
-    [176, 92, 40],
-    [190, 60, 60],
-    [150, 100, 200],
-    [200, 200, 210],
+/// 2026-12-08 (owner): natural, darker shades - browns, hazel, greens, blues, grey.
+const EYES: [[u8; 3]; 12] = [
+    [58, 38, 26],
+    [92, 60, 36],
+    [124, 86, 48],
+    [112, 100, 58],
+    [140, 100, 44],
+    [88, 98, 56],
+    [48, 80, 56],
+    [70, 110, 72],
+    [72, 104, 110],
+    [44, 64, 100],
+    [70, 100, 140],
+    [104, 112, 120],
 ];
 const LIPS: [[u8; 3]; 6] = [[154, 106, 90], [192, 112, 104], [168, 58, 58], [120, 70, 100], [96, 64, 52], [70, 50, 60]];
 const MARK: [[u8; 3]; 6] = [[90, 52, 32], [30, 20, 18], [232, 232, 240], [150, 40, 36], [40, 60, 120], [200, 150, 60]];
@@ -103,7 +110,10 @@ impl super::Modern {
                     .inner_margin(egui::Margin::same(12)),
             )
             .show(ctx, |ui| {
-                ui.checkbox(&mut s.on, RichText::new("Use my custom look").color(text()));
+                // Owner 2026-12-09: the race's original (retail) face instead of the HD one, no custom colours.
+                ui.checkbox(&mut s.retail, RichText::new("Retail face (original, no HD)").color(text()))
+                    .on_hover_text("Your race's original face from the game files. Custom colors are off while it's on.");
+                ui.add_enabled_ui(!s.retail, |ui| ui.checkbox(&mut s.on, RichText::new("Use my custom look").color(text())));
                 let face = w.looks.face;
                 let shown = w.looks.shown;
                 match shown {
@@ -138,7 +148,7 @@ impl super::Modern {
                         .show(ui, |ui| light_ui(ui, w));
                     ui.separator();
                     let has = shown.map_or(looks::Has { iris: true, lips: true, nose: true, marks: true, race: 7 }, |(r, f)| looks::layers_of(r, f));
-                    ui.add_enabled_ui(s.on, |ui| body(ui, &mut s, has));
+                    ui.add_enabled_ui(s.on && !s.retail, |ui| body(ui, &mut s, has));
                 });
                 ui.separator();
                 ui.horizontal(|ui| {
@@ -146,6 +156,7 @@ impl super::Modern {
                         s = shown.or(face).and_then(|(r, f)| looks::seed_any(r, f, &s)).unwrap_or(Settings {
                             on: s.on,
                             try_on: s.try_on,
+                            retail: s.retail,
                             ..Settings::default()
                         });
                     }
@@ -191,32 +202,56 @@ fn body(ui: &mut egui::Ui, s: &mut Settings, has: looks::Has) {
     s.marks.resize(MARKS.len(), 0);
     if has.marks {
     heading(ui, "Face markings");
-    if has.race == 7 {
-        ui.label(RichText::new("Left / Right = under your character's own left or right eye.").small().color(muted()));
-    }
-    egui::Grid::new("tl looks marks").num_columns(2).spacing(vec2(10.0, 4.0)).show(ui, |ui| {
-        let mithra = has.race == 7;
-        for (k, name) in looks::mark_names(has.race).iter().enumerate() {
-            ui.label(RichText::new(*name).color(text()));
-            ui.horizontal(|ui| {
-                let v = &mut s.marks[k];
-                if mithra && SIDED[k] {
-                    for (val, label) in [(0, "Off"), (LEFT, "Left"), (BOTH, "Both"), (RIGHT, "Right")] {
-                        ui.selectable_value(v, val, label);
+    ui.label(RichText::new("Left / Right = your character's own left or right side.").small().color(muted()));
+    s.mark_colours.resize(MARKS.len(), None);
+    let names = looks::mark_names(has.race);
+    for (title, list) in looks::mark_groups(has.race) {
+        ui.label(RichText::new(title).strong().color(muted()));
+        egui::Grid::new(("tl looks marks", title)).num_columns(3).spacing(vec2(10.0, 4.0)).show(ui, |ui| {
+            for k in list {
+                let Some(name) = names.get(k) else { continue };
+                ui.label(RichText::new(*name).color(text()));
+                ui.horizontal(|ui| {
+                    let v = &mut s.marks[k];
+                    if SIDED[k] {
+                        for (val, label) in [(0, "Off"), (LEFT, "Left"), (BOTH, "Both"), (RIGHT, "Right")] {
+                            ui.selectable_value(v, val, label);
+                        }
+                    } else {
+                        if *v != 0 {
+                            *v = BOTH;
+                        }
+                        ui.selectable_value(v, 0, "Off");
+                        ui.selectable_value(v, BOTH, "On");
+                    }
+                });
+                // Its own colour (owner 2026-12-06), else the markings' colour.
+                if s.marks[k] != 0 {
+                    let mut own = s.mark_colours[k].is_some();
+                    if ui.checkbox(&mut own, RichText::new("Own color").small().color(muted())).changed() {
+                        s.mark_colours[k] = own.then_some(s.mark_colour);
                     }
                 } else {
-                    if *v != 0 {
-                        *v = BOTH;
-                    }
-                    ui.selectable_value(v, 0, "Off");
-                    ui.selectable_value(v, BOTH, "On");
+                    ui.label("");
                 }
-            });
-            ui.end_row();
-        }
-    });
-    if s.marks.iter().any(|m| *m != 0) {
+                ui.end_row();
+            }
+        });
+    }
+    let ink = |k: usize| looks::mark_kind(has.race, k) == Some(looks::Kind::Ink);
+    if (0..MARKS.len()).any(|k| s.marks[k] != 0 && ink(k)) {
+        ui.label(RichText::new("Color (all)").color(muted()));
         rgb(ui, &mut s.mark_colour, &MARK);
+        for k in 0..MARKS.len() {
+            if s.marks.get(k).copied().unwrap_or(0) != 0
+                && ink(k)
+                && let Some(mut c) = s.mark_colours[k]
+            {
+                ui.label(RichText::new(format!("Color: {}", names.get(k).copied().unwrap_or(""))).color(muted()));
+                rgb(ui, &mut c, &MARK);
+                s.mark_colours[k] = Some(c);
+            }
+        }
         ui.horizontal(|ui| {
             ui.label(RichText::new("Strength").color(muted()));
             ui.add(egui::Slider::new(&mut s.mark_strength, 0.2..=1.0).show_value(false));
@@ -227,12 +262,39 @@ fn body(ui: &mut egui::Ui, s: &mut Settings, has: looks::Has) {
         heading(ui, "Lips");
         rgb(ui, &mut s.lips, &LIPS);
     }
-    heading(ui, "Cheek Blush");
+    heading(ui, "Skin");
     ui.horizontal(|ui| {
-        ui.label(RichText::new("None").color(muted()));
+        ui.label(RichText::new("Blush").color(muted()));
         ui.add(egui::Slider::new(&mut s.blush, 0.0..=1.0).show_value(false));
-        ui.label(RichText::new("Flushed").color(muted()));
     });
+    // The races' natural details (owner 2026-12-06): freckles, moles, scars, shading; sides and an intensity each.
+    if has.marks {
+        s.mark_levels.resize(MARKS.len(), None);
+        let names = looks::mark_names(has.race);
+        for (title, list) in looks::skin_groups(has.race) {
+            ui.label(RichText::new(title).strong().color(muted()));
+            egui::Grid::new(("tl looks skin", title)).num_columns(3).spacing(vec2(10.0, 4.0)).show(ui, |ui| {
+                for k in list {
+                    let Some(name) = names.get(k) else { continue };
+                    ui.label(RichText::new(*name).color(text()));
+                    ui.horizontal(|ui| {
+                        for (val, label) in [(0, "Off"), (LEFT, "Left"), (BOTH, "Both"), (RIGHT, "Right")] {
+                            ui.selectable_value(&mut s.marks[k], val, label);
+                        }
+                    });
+                    if s.marks[k] != 0 {
+                        let mut lv = s.mark_levels[k].unwrap_or(1.0);
+                        if ui.add(egui::Slider::new(&mut lv, 0.25..=3.0).show_value(false)).changed() {
+                            s.mark_levels[k] = Some(lv);
+                        }
+                    } else {
+                        ui.label("");
+                    }
+                    ui.end_row();
+                }
+            });
+        }
+    }
     // Nose colour removed (owner 2026-11-23: noses stay the standard / original look on every race).
     if false && has.nose {
         heading(ui, "Nose");

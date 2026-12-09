@@ -28,6 +28,9 @@ struct Uniforms {
 pub struct PosedMesh {
     /// Texture, (light factor, cloth 0 / 1), posed corners.
     pub batches: Vec<(String, [f32; 2], Vec<[f32; 8]>)>,
+    /// Timeless XI: per batch, whether it draws the model's other side (a mirrored copy, or a face's other half):
+    /// a custom look's one-sided marking gives it its own texture (ActorGpu::set_texture_sides).
+    pub mirrored: Vec<bool>,
     pub min: Vec3,
     pub max: Vec3,
 }
@@ -71,22 +74,46 @@ pub fn skinned_top(ch: &Character, world: &[BoneXf]) -> f32 {
 fn skin_character(ch: &Character, world: &[BoneXf]) -> PosedMesh {
     let (mut min, mut max) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
     let mut batches: Vec<(String, [f32; 2], Vec<[f32; 8]>)> = Vec::new();
-    for part in &ch.parts {
-        let skinned = skin(part, world);
+    let mut mirrored = Vec::new();
+    let sides = super::face_sides(ch);
+    let all: Vec<Vec<(Vec3, Vec3)>> = ch.parts.iter().map(|p| skin(p, world)).collect();
+    let centre = sides.map_or(0.0, |(ax, _)| super::rest_centre(ch, ax));
+    for (pi, part) in ch.parts.iter().enumerate() {
+        let skinned = &all[pi];
         for g in &part.groups {
-            let mut out = Vec::with_capacity(g.triangles.len() * 3);
-            for t in &g.triangles {
-                for c in t {
-                    let (p, n) = skinned[c.vertex as usize];
-                    min = min.min(p);
-                    max = max.max(p);
-                    out.push([p.x, p.y, p.z, n.x, n.y, n.z, c.uv[0], c.uv[1]]);
+            // Timeless XI: a face mesh that isn't mirrored but paints both sides from the same texels: its other
+            // side's triangles in a batch of their own (as SkinMesh::build).
+            let face = ch.face_texture.as_deref() == Some(g.texture.as_str());
+            // A face triangle is on the other side by where it is (a mirrored mesh's own copy can be on either side).
+            let other: Vec<bool> = match sides {
+                Some(sd) if face => super::face_other(ch, part, g, sd, centre),
+                _ => vec![part.mirrored; g.triangles.len()],
+            };
+            let n_other = other.iter().filter(|o| **o).count();
+            let split = n_other > 0 && n_other < g.triangles.len();
+            let all_other = n_other == g.triangles.len() && n_other > 0;
+            for want in [false, true] {
+                if want && !split {
+                    break;
                 }
+                let mut out = Vec::with_capacity(g.triangles.len() * 3);
+                for (t, o) in g.triangles.iter().zip(&other) {
+                    if split && *o != want {
+                        continue;
+                    }
+                    for c in t {
+                        let (p, n) = skinned[c.vertex as usize];
+                        min = min.min(p);
+                        max = max.max(p);
+                        out.push([p.x, p.y, p.z, n.x, n.y, n.z, c.uv[0], c.uv[1]]);
+                    }
+                }
+                batches.push((g.texture.clone(), [g.light, part.cloth as u32 as f32], out));
+                mirrored.push(if split { want } else { all_other });
             }
-            batches.push((g.texture.clone(), [g.light, part.cloth as u32 as f32], out));
         }
     }
-    PosedMesh { batches, min, max }
+    PosedMesh { batches, mirrored, min, max }
 }
 
 pub fn render_png(

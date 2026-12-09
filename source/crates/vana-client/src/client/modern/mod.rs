@@ -74,9 +74,13 @@ mod tlselect;
 mod tlbook;
 // Timeless XI: the Timeless Fishing bar game on screen (every interface).
 mod tlfish;
+mod tlfriends;
 // Timeless XI: Timeless Angler's HUD and school banner (every interface).
 mod tlangler;
 mod tllooks;
+mod tlmirror;
+// Timeless XI: the Director window (timeless/director.rs).
+mod tldirector;
 
 /// The pack's names for mods (lua/skin.rs).
 pub(in crate::client) mod pack {
@@ -470,6 +474,8 @@ impl Modern {
         hud::draw(&mut p, w);
         // Timeless XI: the hotbars and their picker (Interface = Timeless).
         tlbar::draw(&mut p, w);
+        // Timeless XI: the friends list.
+        tlfriends::draw(&mut p, w);
         tltitle::guide(&mut p, w);
         favs::draw(&mut p, w);
         command::draw(&mut p, w);
@@ -556,7 +562,9 @@ impl Modern {
             }
         }
         ctxmenu::draw(self, ctx, w);
-        w.ctx_menu_open = self.ctx_menu.borrow().is_some() || self.chat_menu.borrow().is_some();
+        w.ctx_menu_open = self.ctx_menu.borrow().is_some()
+            || self.chat_menu.borrow().is_some()
+            || w.tl_friends.menu.is_some();
         keyboard::draw(&mut p, w);
         let this = std::mem::take(&mut p.this);
         // Where each panel is, for mods (ui.native.rect, HUD anchors), in window pixels.
@@ -981,6 +989,8 @@ fn default_place(id: &str) -> Place {
         "tl_picker" => at(0.38, 0.30),
         // Timeless XI: the minimized Angler HUD's tab on the right edge, halfway down.
         "tl_angler" => at(-0.001, 0.45),
+        // Timeless XI: the friends list at the right, clear of the minimap and the party.
+        "tl_friends" => at(0.66, 0.18),
         "tl_layout" => at(0.40, 0.28),
         "tl_actions" => at(0.28, 0.16),
         "blklist" => at(0.2, 0.0347),
@@ -1310,9 +1320,7 @@ impl<'a> Panels<'a> {
         self.show(id, Show { title, size: vec2(width, 0.0), frame, ..Default::default() }, |ui, _| add(ui))
     }
 
-    /// Timeless XI: a panel whose close X its owner acts on (`Modern::take_closed` after it is drawn): the Friends
-    /// window (timeless/friends, where that feature is in the tree).
-    #[allow(dead_code)]
+    /// Timeless XI: a panel whose close X its owner acts on (`Modern::take_closed` after it is drawn).
     fn panel_closable(&mut self, id: &str, title: Option<Title>, width: f32, add: impl FnOnce(&mut Ui)) -> Option<Rect> {
         self.show(id, Show { title, size: vec2(width, 0.0), close: Some(true), ..Default::default() }, |ui, _| add(ui))
     }

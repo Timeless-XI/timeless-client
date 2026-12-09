@@ -77,36 +77,56 @@ pub const FACE_TEXTURES: [(&str, u8); 41] = [
 /// Each style's median skin brightness in its base (0..255): markings follow the skin's shading against it.
 const SKIN_MID: [f32; 8] = [90.3, 89.9, 88.7, 86.4, 91.6, 91.9, 87.4, 90.7];
 /// The markings, in mask order (Mithra; the other races have RACE_MARKS in the same nine slots).
-pub const MARKS: [&str; 20] = [
-    "Swept crest",
-    "Cheek stripes",
-    "Brow & cheek line",
-    "Eye arc",
-    "Claw slashes",
-    "Freckles",
-    "Crescent & tears",
-    "War chevrons",
-    "Constellation",
-    // 2026-11-23 owner picks: m2 R (the old nose channel), m4 B, m4 A.
-    "Whisker marks",
-    "Fang tears",
-    "Sunset band",
-    // 2026-11-28 owner picks: the retail Mithra marks redrawn in HD, and new subtle ones (x1 RGBA, x2 RGBA).
+pub const MARKS: [&str; 31] = [
+    // 2026-12-06 tattoo-style redo (owner): the retail Mithra marks redrawn (faces 2-8), then new ones; x2 the natural ones.
+    "Chalk stripes",
     "Tear streaks",
     "Brow sunburst",
     "Cheek swoops",
     "Tiger stripes",
+    "Whisker flicks",
+    "Crown chevrons",
+    "Hunter's bands",
+    "Whisker stripes",
+    "Moon tears",
+    "Forehead fang",
+    "Sunset cheeks",
+    "Claw rake",
+    "Brow embers",
+    "Bridge chevrons",
+    "Jaw triad",
     "Tabby shading",
-    "Pale muzzle",
+    // 2026-12-08 (owner: "I don't like the idea of the Pale muzzle shading. Find a better replacement"): the dark
+    // follicle dots on a cat's muzzle pads.
+    "Whisker dots",
     "Leopard spots",
     "Ear scar",
+    // 2026-12-06 (owner): constellations and a crescent moon (x3 R G B).
+    "Hunt stars",
+    "Night stars",
+    "Cat's moon",
+    // 2026-12-06 (owner): more skin details (x3 A, x4 RGBA, x5 RGB), in the Skin tab with the natural marks above.
+    "Nose freckles",
+    "Cheek freckles",
+    "Beauty mark",
+    "Cheek scar",
+    "Brow scar",
+    // 2026-12-08 (owner): the lip scar removed ("never hits the lips anyway"), then its replacement, a nose ring, too
+    // ("Remove the nose ring idea"). The slot stays (saved looks keep their numbering) with an empty mask, unlisted.
+    "Lip scar",
+    "Rosy cheeks",
+    "Under-eye shadows",
 ];
 /// The markings that can go on one side only (under one eye).
-pub const SIDED: [bool; 20] =
-    [false, true, true, true, true, false, true, true, true, false, false, false, true, false, true, true, true, false, true, true];
+/// Every marking can be on the left, the right or both (owner 2026-12-06; Mithra's own were sided since 2026-11-24).
+pub const SIDED: [bool; 31] = [true; 31];
+/// Mithra's unlisted slot (the lip scar, then a nose ring, both removed by the owner on 2026-12-08).
+const MITHRA_UNUSED: usize = 28;
 /// Mithra's markings drawn as (MARKS order).
-const MITHRA_KINDS: [Kind; 20] =
-    [Ink, Ink, Ink, Ink, Ink, Ink, Ink, Ink, Ink, Ink, Ink, Ink, Ink, Ink, Ink, Ink, Shade, Pale, Freckle, Scar];
+const MITHRA_KINDS: [Kind; 31] = [
+    Ink, Ink, Ink, Ink, Ink, Ink, Ink, Ink, Ink, Ink, Ink, Ink, Ink, Ink, Ink, Ink, Shade, Mole, Freckle, Scar, Ink, Ink, Ink,
+    Freckle, Freckle, Mole, Scar, Scar, Scar, Flush, Shade,
+];
 
 /// How a race marking is drawn: in the marking colour, as darker skin (freckles), as a raised pink scar, or as the
 /// skin itself shaded darker, paler or flushed (2026-11-28: subtle, believable marks that follow every skin tone).
@@ -118,91 +138,196 @@ pub enum Kind {
     Shade,
     Pale,
     Flush,
+    /// 2026-12-08: a dark mole or dot (Mithra's Beauty mark, Whisker dots): the skin much darker, not a light freckle.
+    Mole,
 }
-use Kind::{Flush, Freckle, Ink, Pale, Scar, Shade};
+use Kind::{Flush, Freckle, Ink, Mole, Pale, Scar, Shade};
 
-/// Each race's own markings (owner picks 2026-11-23), in mask slot order (m2 G B A, m3 R G B A, m4 R G); drawn on both
+/// Each race's own markings (owner picks 2026-11-23), in mask slot order (m2 G B A, m3 R G B A, m4 R G, m2 R, m4 B A); drawn on both
 /// sides. Made by Custom_Faces/looks/race_marks.py - keep the two lists the same.
 pub fn race_marks(race: u8) -> &'static [(&'static str, Kind)] {
     match race {
         1 => &[
-            ("Freckles", Freckle),
-            ("Steam line", Ink),
-            ("Smelter's soot", Ink),
-            ("Cartographer's cross", Ink),
-            ("Foreman's chevrons", Ink),
+            ("Cheekbone bars", Ink),
+            ("Highlander chin", Ink),
+            ("War stripe", Ink),
+            ("Jaw line", Ink),
+            ("Brow hook", Ink),
+            ("Brow notches", Ink),
+            ("Under-eye dashes", Ink),
+            ("Bridge band", Ink),
+            ("Forehead seal", Ink),
+            ("Hunter stars", Ink),
+            ("Temple stars", Ink),
+            ("Warrior moon", Ink),
             ("Nose freckles", Freckle),
             ("Brow scar", Scar),
             ("Sun flush", Flush),
             ("Beauty mark", Freckle),
+            ("Cheek freckles", Freckle),
+            ("Freckle dusting", Freckle),
+            ("Lip mole", Freckle),
+            ("Birthmark", Freckle),
+            ("Cheek scar", Scar),
+            ("Lip scar", Scar),
+            ("Under-eye shadows", Shade),
+            ("Laugh lines", Shade),
         ],
         2 => &[
-            ("Freckles", Freckle),
-            ("Steam line", Ink),
-            ("Cartographer's cross", Ink),
-            ("Filigree scroll", Ink),
-            ("Envoy's crescent", Ink),
+            ("Cheekbone filigree", Ink),
+            ("Tear & brow", Ink),
+            ("Cheek swirl", Ink),
+            ("Forehead drop", Ink),
+            ("Eye wings", Ink),
+            ("Chin line", Ink),
+            ("Cheek petals", Ink),
+            ("Moon arc", Ink),
+            ("Star freckles", Ink),
+            ("Cheek dipper", Ink),
+            ("Star wing", Ink),
+            ("Tear moon", Ink),
             ("Nose freckles", Freckle),
             ("Brow scar", Scar),
             ("Sun flush", Flush),
             ("Beauty mark", Freckle),
+            ("Cheek freckles", Freckle),
+            ("Freckle dusting", Freckle),
+            ("Lip mole", Freckle),
+            ("Birthmark", Freckle),
+            ("Cheek scar", Scar),
+            ("Lip scar", Scar),
+            ("Under-eye shadows", Shade),
+            ("Laugh lines", Shade),
         ],
         3 => &[
+            ("Knight's brand", Ink),
+            ("Twin lances", Ink),
+            ("Crest chevron", Ink),
+            ("Jaw guard", Ink),
+            ("Brow spikes", Ink),
+            ("Cheek shield", Ink),
+            ("Battle tears", Ink),
+            ("Cheek blades", Ink),
+            ("Chin spear", Ink),
+            ("Knight's stars", Ink),
+            ("Crest stars", Ink),
+            ("Lance moon", Ink),
             ("Freckles", Freckle),
-            ("Fleur sigil", Ink),
-            ("Shield bars", Ink),
-            ("Sword scar", Scar),
-            ("Claw rake", Scar),
-            ("Iron jaw", Ink),
-            ("Lance stripes", Ink),
-            ("Knight's chevron", Ink),
-            ("Silver tracery", Ink),
             ("Jaw scar", Scar),
             ("Cheekbone shade", Shade),
-            ("House sigil", Ink),
+            ("Beauty mark", Freckle),
+            ("Nose freckles", Freckle),
+            ("Freckle dusting", Freckle),
+            ("Cheek mole", Freckle),
+            ("Brow scar", Scar),
+            ("Cheek scar", Scar),
+            ("Rosy cheeks", Flush),
+            ("Under-eye shadows", Shade),
+            ("Birthmark", Freckle),
         ],
         4 => &[
+            ("Royal filigree", Ink),
+            ("Lance tears", Ink),
+            ("Crown point", Ink),
+            ("Rose thorn", Ink),
+            ("Winged brow", Ink),
+            ("Pearl chain", Ink),
+            ("Chin drop", Ink),
+            ("Sigil crescent", Ink),
+            ("Blade flick", Ink),
+            ("Pearl stars", Ink),
+            ("Brow crown", Ink),
+            ("Brow moon", Ink),
             ("Freckles", Freckle),
-            ("Fleur sigil", Ink),
-            ("Shield bars", Ink),
-            ("Lance stripes", Ink),
-            ("Blade tear", Ink),
-            ("Knight's chevron", Ink),
-            ("Silver tracery", Ink),
             ("Jaw scar", Scar),
             ("Cheekbone shade", Shade),
-            ("House sigil", Ink),
+            ("Beauty mark", Freckle),
+            ("Nose freckles", Freckle),
+            ("Freckle dusting", Freckle),
+            ("Cheek mole", Freckle),
+            ("Brow scar", Scar),
+            ("Cheek scar", Scar),
+            ("Rosy cheeks", Flush),
+            ("Under-eye shadows", Shade),
+            ("Birthmark", Freckle),
         ],
         5 => &[
+            ("Sage swirl", Ink),
             ("Mana drop", Ink),
-            ("Freckles", Freckle),
-            ("Star map", Ink),
-            ("Cheek freckles", Freckle),
+            ("Rune dots", Ink),
+            ("Cheek bars", Ink),
             ("Star mark", Ink),
-            ("Eye dots", Ink),
-            ("Paint stripes", Pale),
+            ("Nose band", Ink),
+            ("Cheek ticks", Ink),
+            ("Leaf vein", Ink),
+            ("Chin rune", Ink),
+            ("Sage stars", Ink),
+            ("Wizard stars", Ink),
+            ("Sage moon", Ink),
+            ("Cheek freckles", Freckle),
+            ("Rosy cheeks", Flush),
+            ("Brow nick", Scar),
+            ("Beauty mark", Freckle),
+            ("Nose freckles", Freckle),
+            ("Freckle dusting", Freckle),
+            ("Button nose blush", Flush),
+            ("Dimples", Shade),
+            ("Chin scar", Scar),
+            ("Cheek scar", Scar),
+            ("Sleepy shadows", Shade),
+            ("Birthmark", Freckle),
         ],
         6 => &[
+            ("Clover cheek", Ink),
             ("Mana drop", Ink),
-            ("Freckles", Freckle),
-            ("Crescent moon", Ink),
             ("Petal spray", Ink),
-            ("Comet trail", Ink),
+            ("Rosy swirl", Ink),
             ("Twin stars", Ink),
-            ("Cheek freckles", Freckle),
-            ("Star mark", Ink),
+            ("Nose band", Ink),
+            ("Crescent moon", Ink),
             ("Eye dots", Ink),
-            ("Paint stripes", Pale),
+            ("Heart chin", Ink),
+            ("Cheek sparkles", Ink),
+            ("Little bear", Ink),
+            ("Star cradle", Ink),
+            ("Cheek freckles", Freckle),
+            ("Rosy cheeks", Flush),
+            ("Brow nick", Scar),
+            ("Beauty mark", Freckle),
+            ("Nose freckles", Freckle),
+            ("Freckle dusting", Freckle),
+            ("Button nose blush", Flush),
+            ("Dimples", Shade),
+            ("Chin scar", Scar),
+            ("Cheek scar", Scar),
+            ("Sleepy shadows", Shade),
+            ("Birthmark", Freckle),
         ],
         8 => &[
-            ("Freckles", Freckle),
+            ("Tide stripes", Ink),
+            ("Jaw fangs", Ink),
+            ("Eye slash", Ink),
+            ("Chin bars", Ink),
             ("Ember streak", Ink),
-            ("Ash stripes", Ink),
-            ("Brow band", Ink),
+            ("Ridge marks", Ink),
+            ("Tusk lines", Ink),
+            ("Cheek wave", Ink),
+            ("Bear paw", Ink),
+            ("Bear stars", Ink),
+            ("Ridge stars", Ink),
+            ("Hunter moon", Ink),
             ("Weathered scars", Scar),
             ("Ridge shading", Shade),
-            ("Faded band", Ink),
             ("Deep creases", Shade),
+            ("Battle scar", Scar),
+            ("Claw scars", Scar),
+            ("Lip scar", Scar),
+            ("Nose scar", Scar),
+            ("Burn scar", Scar),
+            ("Sun spots", Freckle),
+            ("Tired eyes", Shade),
+            ("Brow scar", Scar),
+            ("Pockmarks", Shade),
         ],
         _ => &[],
     }
@@ -212,11 +337,9 @@ pub fn race_marks(race: u8) -> &'static [(&'static str, Kind)] {
 /// slots 12..).
 fn race_old(race: u8) -> usize {
     match race {
-        1 | 2 => 5,
-        3 => 8,
-        4 | 6 => 6,
-        5 => 3,
-        8 => 4,
+        // 2026-12-06: twelve tattoos in m2..m4 for every race (the last three: constellations and a crescent moon); x1
+        // holds the four natural marks.
+        1..=6 | 8 => 12,
         _ => 0,
     }
 }
@@ -230,24 +353,84 @@ fn mark_slot(race: u8, k: usize) -> usize {
 /// A marking's colour over the skin `c` (all 0..1): `mc` the marking colour at this texel's shading, `a` its weight.
 fn mark_blend(kind: Kind, c: [f32; 3], mc: [f32; 3], a: f32, rosy: bool) -> [f32; 3] {
     match kind {
-        Ink => mix(c, mc, a),
-        // The skin itself, darker and warmer (Tarutaru: rosy).
+        // 2026-12-06 (owner: markings "too overlayed and sharp" - "painted onto the skin"): tattoo ink in the skin. The
+        // marking colour keeps the skin's own shading and pores (mc), takes some of the skin's hue at its own
+        // brightness, and never fully covers the skin. Edge, grain and soak halo are in the mask.
+        Ink => {
+            let lum = |v: [f32; 3]| 0.299 * v[0] + 0.587 * v[1] + 0.114 * v[2];
+            let (lc, lm) = (lum(c).max(1e-3), lum(mc));
+            let hued = [c[0] / lc * lm, c[1] / lc * lm, c[2] / lc * lm];
+            // An ink darker than the skin soaks in deeper (pigment absorbs): dark inks read on dark skin too.
+            let dark = ((lc - lm) / lc).clamp(0.0, 1.0);
+            let t = mix(mc, hued, 0.3).map(|v| v * (1.0 - 0.35 * dark));
+            mix(c, t, a * 0.82)
+        }
+        // The skin itself, darker and warmer (Tarutaru: rosy). A skin detail's weight runs past 1 when its intensity
+        // is turned up (owner 2026-12-06 evening: "a stronger intensity slider"): then it covers more and goes deeper.
         Freckle => {
             let t = if rosy { [0.78, 0.6, 0.55] } else { [0.66, 0.55, 0.48] };
-            mix(c, [c[0] * t[0], c[1] * t[1], c[2] * t[2]], a * 0.75)
+            let t = t.map(|v: f32| v.powf(1.0 + 1.3 * (a - 1.0).max(0.0)));
+            mix(c, [c[0] * t[0], c[1] * t[1], c[2] * t[2]], (a * 0.6).min(0.95))
         }
         // A healed scar: raised, lighter and pinker than the skin round it.
-        Scar => mix(c, [(c[0] * 1.3 + 0.16).min(1.0), (c[1] * 1.3 + 0.03).min(1.0), (c[2] * 1.3 + 0.04).min(1.0)], a * 0.9),
+        // 2026-12-06 (owner: scars that "look and feel like skin", subtle): the skin a little lighter and pinker, its own
+        // shading and pores kept; the mask carries the tattoo-style pore edge.
+        Scar => {
+            let x = 1.0 + 1.8 * (a - 1.0).max(0.0);
+            // 2026-12-07 (owner: "I don't see anything for lip scar"): a touch lighter and pinker at the default level.
+            let t = [c[0] * (1.0 + 0.14 * x) + 0.05 * x, c[1] * (1.0 + 0.06 * x) + 0.014 * x, c[2] * (1.0 + 0.06 * x) + 0.022 * x];
+            mix(c, t.map(|v| v.min(1.0)), (a * 0.8).min(0.95))
+        }
         // The skin in shadow (hollows, creases, tabby bands).
-        Shade => mix(c, [c[0] * 0.74, c[1] * 0.70, c[2] * 0.69], a * 0.75),
+        Shade => {
+            let e = 1.0 + 1.3 * (a - 1.0).max(0.0);
+            mix(c, [c[0] * 0.78f32.powf(e), c[1] * 0.74f32.powf(e), c[2] * 0.73f32.powf(e)], (a * 0.75).min(0.95))
+        }
         // The skin paler (a muzzle, chalk stripes).
-        Pale => mix(c, c.map(|v| (v * 1.16 + 0.05).min(1.0)), a * 0.7),
+        Pale => mix(c, c.map(|v| (v * (1.16 + 0.08 * (a - 1.0).max(0.0)) + 0.06).min(1.0)), (a * 0.85).min(0.95)),
         // Sun-warmed skin, as the cheek blush.
         Flush => blush(c, a),
+        // 2026-12-08 (owner: "Beauty mark isn't visible"): a mole, deep brown in the skin's own shading.
+        Mole => {
+            let e = 1.0 + 0.6 * (a - 1.0).max(0.0);
+            let t = [0.40f32.powf(e), 0.31f32.powf(e), 0.27f32.powf(e)];
+            mix(c, [c[0] * t[0], c[1] * t[1], c[2] * t[2]], (a * 0.9).min(0.97))
+        }
     }
 }
 
 /// The marking names the window lists for a race.
+/// The marking list's sections, in the order shown (indices into `mark_names`): Mithra's retail markings apart as
+/// "Classic" (owner 2026-12-06), then the Timeless ones (the constellations and moon with them), then the natural marks.
+pub fn mark_groups(race: u8) -> Vec<(&'static str, Vec<usize>)> {
+    if race == 7 {
+        return vec![("Classic", (0..7).collect()), ("Timeless", (7..16).chain(20..23).collect())];
+    }
+    let n = mark_names(race).len();
+    vec![("Timeless", (0..n).filter(|k| mark_kind(race, *k) == Some(Ink)).collect())]
+}
+
+/// How a race's k-th marking (`mark_names` order) is drawn.
+pub fn mark_kind(race: u8, k: usize) -> Option<Kind> {
+    // Mithra 28 (the old lip scar slot) is unlisted: empty since 2026-12-08.
+    if race == 7 {
+        if k == MITHRA_UNUSED { None } else { MITHRA_KINDS.get(k).copied() }
+    } else {
+        race_marks(race).get(k).map(|m| m.1)
+    }
+}
+
+/// The Skin tab's details (every marking not drawn in ink: freckles, moles, scars, shading, a flush), in sections
+/// (owner 2026-12-06: out of Markings into the old Blush tab).
+pub fn skin_groups(race: u8) -> Vec<(&'static str, Vec<usize>)> {
+    let n = mark_names(race).len();
+    let of = |want: &[Kind]| (0..n).filter(|k| mark_kind(race, *k).is_some_and(|x| want.contains(&x))).collect::<Vec<_>>();
+    [("Freckles & Moles", of(&[Freckle, Mole])), ("Scars", of(&[Scar])), ("Shading & Glow", of(&[Shade, Pale, Flush]))]
+        .into_iter()
+        .filter(|g| !g.1.is_empty())
+        .collect()
+}
+
 pub fn mark_names(race: u8) -> Vec<&'static str> {
     if race == 7 { MARKS.to_vec() } else { race_marks(race).iter().map(|m| m.0).collect() }
 }
@@ -277,9 +460,21 @@ pub struct Settings {
     #[serde(deserialize_with = "marks_de")]
     pub marks: Vec<u8>,
     pub mark_colour: [u8; 3],
+    /// A marking's own colour (same order as `marks`), None: `mark_colour` (owner 2026-12-06: "each marking colored
+    /// independently if they choose").
+    #[serde(default)]
+    pub mark_colours: Vec<Option<[u8; 3]>>,
+    /// A skin detail's own intensity (same order as `marks`), None: 1 (owner 2026-12-06: "truly customizable").
+    #[serde(default)]
+    pub mark_levels: Vec<Option<f32>>,
     pub mark_strength: f32,
     /// Cheek blush, 0 none .. 1 a soft flush (owner 2026-11-28: "subtle and realistic").
     pub blush: f32,
+    /// The race's original (retail) face from the install, no HD face and no custom colours (owner 2026-12-09:
+    /// "the option ... to select the original retail variants if they don't want the HD versions"). A or B is the
+    /// face itself (face & 1).
+    #[serde(default)]
+    pub retail: bool,
 }
 
 impl Default for Settings {
@@ -296,10 +491,13 @@ impl Default for Settings {
             eyes: [111, 143, 168],
             lips: [154, 106, 90],
             nose: 0.6,
-            marks: vec![BOTH, BOTH, 0, 0, 0, 0, 0, 0, 0],
-            mark_colour: [90, 52, 32],
+            marks: vec![0; 9],   // 2026-12-06: no markings until picked (the slots were renumbered)
+            mark_colour: [62, 36, 24],   // 2026-12-06: deep umber reads on every skin with the tattoo blend
+            mark_colours: Vec::new(),
+            mark_levels: Vec::new(),
             mark_strength: 0.85,
             blush: 0.0,
+            retail: false,
         }
     }
 }
@@ -344,6 +542,7 @@ pub fn seed(face: u16, keep: &Settings) -> Option<Settings> {
     Some(Settings {
         on: keep.on,
         try_on: keep.try_on,
+        retail: keep.retail,
         hair: f.hair,
         two_tone: f.two_tone,
         tip: f.tip,
@@ -365,8 +564,18 @@ pub fn model_face(race: u8, face: u16) -> u16 {
     }
 }
 
+/// Marketing before / after takes (TIMELESS_CLASSIC_FACES=1, with a mod of the stock face files): no custom looks,
+/// the face file's own texture (the try-on still picks the race and face).
+pub fn classic_faces() -> bool {
+    static CLASSIC: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *CLASSIC.get_or_init(|| std::env::var("TIMELESS_CLASSIC_FACES").is_ok_and(|v| v == "1"))
+}
+
 /// The faces with a custom look (Mithra 0-24, the other races 0-15).
 pub fn supported(race: u8, face: u16) -> bool {
+    if classic_faces() {
+        return false;
+    }
     match race {
         7 => face <= 24,
         1..=6 | 8 => face <= 15,
@@ -466,7 +675,22 @@ impl Settings {
     /// A marking's sides, a both-sides-only one never one-sided.
     pub fn mark(&self, k: usize) -> u8 {
         let v = self.marks.get(k).copied().unwrap_or(0) & BOTH;
-        if v != 0 && !SIDED[k] { BOTH } else { v }
+        if v != 0 && !SIDED.get(k).copied().unwrap_or(false) { BOTH } else { v }
+    }
+
+    /// A marking's colour: its own if it has one, else the markings' colour.
+    pub fn mark_colour_of(&self, k: usize) -> [u8; 3] {
+        self.mark_colours.get(k).copied().flatten().unwrap_or(self.mark_colour)
+    }
+
+    /// How strongly a marking is drawn: a tattoo at the markings' strength; a skin detail (freckles, scars, shading, a
+    /// flush) at its own intensity (default 1, already subtle).
+    pub fn level_of(&self, k: usize, kind: Kind) -> f32 {
+        if kind == Ink {
+            self.mark_strength.clamp(0.0, 1.0)
+        } else {
+            self.mark_levels.get(k).copied().flatten().unwrap_or(1.0).clamp(0.0, 3.0)
+        }
     }
 
     /// Some marking is on one side only: the two sides need textures of their own.
@@ -593,6 +817,10 @@ struct Layers {
     /// The added markings (x1, x2: MARKS 12..20).
     x1: Vec<u8>,
     x2: Vec<u8>,
+    /// Constellations and the crescent (x3 R G B: MARKS 20..23), skin details (x3 A, x4, x5 R G B: MARKS 23..31).
+    x3: Vec<u8>,
+    x4: Vec<u8>,
+    x5: Vec<u8>,
 }
 
 fn png(bytes: &[u8]) -> Vec<u8> {
@@ -698,9 +926,9 @@ pub struct Prep {
     g: Vec<u8>,
     /// The cheek blush weight at each texel (empty: none).
     bl: Vec<u8>,
-    /// The texels with any marking: index, every slot's cover (m2..m4's twelve, then x1 / x2's eight) and the
-    /// right-side masks' seven.
-    marks: Vec<(u32, [u8; 20], [u8; 7])>,
+    /// The texels with any marking: index, every slot's cover (m2..m4's twelve, then x1 / x2's eight), the
+    /// right-side masks' seven, and (a face with sides of its own) the texel's side: LEFT, RIGHT or 0 not known.
+    marks: Vec<(u32, [u8; 32], [u8; 7], u8)>,
 }
 
 impl Prep {
@@ -763,22 +991,26 @@ impl Prep {
         let (m3, m4, m5, m6) = (rl.m.get(2), rl.m.get(3), rl.m.get(4), rl.m.get(5));
         if let (Some(m3), Some(m4)) = (m3, m4) {
             let ks = mask_scale(rl, w, f.race);
-            let p_x = &rl.x;
+            // Mithra's x1..x5 are markings; another race's x1..x3 are, and its fourth (sd) is each texel's side.
+            let p_x = &rl.x[..rl.x.len().min(if f.race == 7 { 5 } else { 3 })];
+            let sd: Option<&Vec<u8>> = None;
             for i in 0..n {
                 let (x, y) = (i % w as usize, i / w as usize);
                 let (u, v) = (ks * (x as f32 + 0.5) / w as f32, ks * (y as f32 + 0.5) / h as f32);
                 let (c3, d) = (sample(m3, u, v), sample(m4, u, v));
                 let bb = b[i];
                 let q = |v: f32| (v * 255.0 + 0.5) as u8;
-                // MARKS order; Mithra's last three (whisker marks, fang tears, sunset band) in m2 R, m4 B, m4 A.
-                let (x0, x1, x2) = if f.race == 7 { (bb[0], q(d[2]), q(d[3])) } else { (0, 0, 0) };
-                let mut left = [0u8; 20];
+                // MARKS order; slots 9..12 in m2 R, m4 B, m4 A (every race since 2026-12-06).
+                let (x0, x1, x2) = (bb[0], q(d[2]), q(d[3]));
+                let mut left = [0u8; 32];
                 left[..12].copy_from_slice(&[bb[1], bb[2], bb[3], q(c3[0]), q(c3[1]), q(c3[2]), q(c3[3]), q(d[0]), q(d[1]), x0, x1, x2]);
-                for (j, xm) in p_x.iter().enumerate().take(2) {
+                for (j, xm) in p_x.iter().enumerate() {
                     if !xm.is_empty() {
                         let e = sample(xm, u, v);
                         for c in 0..4 {
-                            left[12 + j * 4 + c] = q(e[c]);
+                            if let Some(l) = left.get_mut(12 + j * 4 + c) {
+                                *l = q(e[c]);
+                            }
                         }
                     }
                 }
@@ -788,7 +1020,12 @@ impl Prep {
                     right = [q(e[0]), q(e[1]), q(e[2]), q(e[3]), q(g6[0]), q(g6[1]), q(g6[2])];
                 }
                 if left.iter().chain(&right).any(|v| *v > 0) {
-                    marks.push((i as u32, left, right));
+                    let ts = sd.map_or(0, |m| match sample(m, u, v)[0] {
+                        x if x > 0.75 => LEFT,
+                        x if x > 0.25 => RIGHT,
+                        _ => 0,
+                    });
+                    marks.push((i as u32, left, right, ts));
                 }
             }
         }
@@ -828,7 +1065,72 @@ pub fn compose_prep(p: &Prep, s: &Settings, side: u8) -> Vec<u8> {
         }
     });
     marks_pass(p, &mut out, s, side);
+    bleed_edges(&mut out, p.w as usize, p.h as usize);
+    if hair_debug() {
+        dump_look(p, &out, side);
+    }
     out
+}
+
+/// Texels the alpha test drops (cut-outs around strands) take the colour of the drawn texels next to them, four rings
+/// deep. The sampler filters across the cut: an invisible texel's old paint (dark brown, skin) was blended into every
+/// strand's edge, giving the bang tips a dark outline whatever the colour (owner 12-01, found with TIMELESS_HAIR_DEBUG).
+fn bleed_edges(px: &mut [u8], w: usize, h: usize) {
+    const CUT: u8 = 77; // zone.wgsl actor_colour discards alpha < 0.3
+    let mut done: Vec<bool> = px.chunks_exact(4).map(|c| c[3] >= CUT).collect();
+    for _ in 0..4 {
+        let mut next = Vec::new();
+        for y in 0..h {
+            for x in 0..w {
+                let i = y * w + x;
+                if done[i] {
+                    continue;
+                }
+                let (mut sum, mut n) = ([0u32; 3], 0u32);
+                for (dx, dy) in [(-1i32, 0i32), (1, 0), (0, -1), (0, 1), (-1, -1), (1, -1), (-1, 1), (1, 1)] {
+                    let (xx, yy) = (x as i32 + dx, y as i32 + dy);
+                    if xx < 0 || yy < 0 || xx >= w as i32 || yy >= h as i32 {
+                        continue;
+                    }
+                    let j = yy as usize * w + xx as usize;
+                    if done[j] {
+                        for c in 0..3 {
+                            sum[c] += px[j * 4 + c] as u32;
+                        }
+                        n += 1;
+                    }
+                }
+                if n > 0 {
+                    next.push((i, sum.map(|v| (v / n) as u8)));
+                }
+            }
+        }
+        if next.is_empty() {
+            break;
+        }
+        for (i, c) in next {
+            px[i * 4..i * 4 + 3].copy_from_slice(&c);
+            done[i] = true;
+        }
+    }
+}
+
+/// Test builds (TIMELESS_HAIR_DEBUG=1): each composed look and its source texture as PNGs in %TEMP%\timeless-looks
+/// (race, face size, side), to compare with the offline tools.
+fn dump_look(p: &Prep, out: &[u8], side: u8) {
+    let dir = crate::config::config_path().with_file_name("timeless-looks");
+    let _ = std::fs::create_dir_all(&dir);
+    let save = |name: String, px: &[u8]| -> std::io::Result<()> {
+        let f = std::fs::File::create(dir.join(name))?;
+        let mut e = png::Encoder::new(std::io::BufWriter::new(f), p.w, p.h);
+        e.set_color(png::ColorType::Rgba);
+        e.write_header().map_err(std::io::Error::other)?.write_image_data(px).map_err(std::io::Error::other)
+    };
+    let key = format!("r{}_f{}_s{}_{}x{}_side{}", p.f.race, p.f.face, p.f.style, p.w, p.h, side);
+    let _ = save(format!("{key}_look.png"), out);
+    let _ = save(format!("{key}_src.png"), &p.tex);
+    let mask: Vec<u8> = p.a.iter().flat_map(|a| [a[0], a[1], a[2], 255]).collect();
+    let _ = save(format!("{key}_mask.png"), &mask);
 }
 
 /// The markings over a composed look (only the texels they touch).
@@ -836,31 +1138,37 @@ fn marks_pass(p: &Prep, out: &mut [u8], s: &Settings, side: u8) {
     let f = p.f;
     // Each race's own markings (2026-11-23): drawn on both sides, in the nine slots; no right-side masks.
     // Mithra (on its own HD face, 2026-11-24): every marking, each on the sides picked.
-    // Per slot: the marking's kind when it is on.
-    let mut on: [Option<Kind>; 20] = [None; 20];
+    // Per slot: the marking's kind, its sides and its colour when it is on (every marking sided, each its own colour
+    // if picked: owner 2026-12-06).
+    let mut on: [Option<Kind>; 32] = [None; 32];
+    let mut sides = [0u8; 32];
+    let mut cols = [[0f32; 3]; 32];
+    let mut lv = [1f32; 32];
     if f.race == 7 {
         for k in 0..MARKS.len() {
-            if s.mark(k) & side != 0 {
-                on[k] = Some(MITHRA_KINDS[k]);
+            if s.mark(k) != 0 {
+                (on[k], sides[k], cols[k], lv[k]) = (Some(MITHRA_KINDS[k]), s.mark(k), unit(s.mark_colour_of(k)), s.level_of(k, MITHRA_KINDS[k]));
             }
         }
     } else {
         for (k, m) in race_marks(f.race).iter().enumerate() {
-            if s.marks.get(k).copied().unwrap_or(0) != 0 {
-                on[mark_slot(f.race, k)] = Some(m.1);
+            if s.mark(k) != 0 {
+                let j = mark_slot(f.race, k);
+                (on[j], sides[j], cols[j], lv[j]) = (Some(m.1), s.mark(k), unit(s.mark_colour_of(k)), s.level_of(k, m.1));
             }
         }
     }
     let right_on = [false; 12];
     let right = false;
-    if !(on.iter().any(|o| o.is_some()) && s.mark_strength > 0.0) {
+    if !on.iter().any(|o| o.is_some()) {
         return;
     }
     let rosy = matches!(f.race, 5 | 6);
     let strength = s.mark_strength.clamp(0.0, 1.0);
+    let _ = strength;
     let msk = f.med[4].max(20.0) / 255.0;
     let mark = unit(s.mark_colour);
-    for (i, left, rt) in &p.marks {
+    for (i, left, rt, ts) in &p.marks {
         let i = *i as usize;
         let t = &p.tex[i * 4..i * 4 + 3];
         let l = (0.299 * t[0] as f32 + 0.587 * t[1] as f32 + 0.114 * t[2] as f32) / 255.0;
@@ -868,11 +1176,17 @@ fn marks_pass(p: &Prep, out: &mut [u8], s: &Settings, side: u8) {
         let mut c = [px[0] as f32 / 255.0, px[1] as f32 / 255.0, px[2] as f32 / 255.0];
         let sk = l / msk;
         let mc = mark.map(|x| (x * sk).min(1.0));
-        for (kind, v) in on.iter().zip(left) {
+        // This texture's side: the mirrored copy draws with the right one; a face that paints both sides from the same
+        // texels has its other side's triangles drawn as that copy too (render SkinMesh::build, 2026-12-06).
+        let _ = ts;
+        let here = side;
+        for (j, (kind, v)) in on.iter().zip(left).enumerate() {
             if let Some(kind) = kind
                 && *v > 0
+                && sides[j] & here != 0
             {
-                c = mark_blend(*kind, c, mc, *v as f32 / 255.0 * strength, rosy);
+                let mcj = cols[j].map(|x| (x * sk).min(1.0));
+                c = mark_blend(*kind, c, mcj, (*v as f32 / 255.0 * lv[j]).min(3.0), rosy);
             }
         }
         if right {
@@ -892,7 +1206,7 @@ fn marks_pass(p: &Prep, out: &mut [u8], s: &Settings, side: u8) {
 #[allow(clippy::too_many_arguments)]
 /// The hair's local brightness (LEVEL x LEVEL cells over the texture, hair-weighted mean luma; cells without hair take
 /// their neighbours'), so near-black parts of a mane (Galka 1A's back) recolour as hair, not as black.
-const LEVEL: usize = 32;
+const LEVEL: usize = 128;
 /// A 1024 mask set is laid out for a remapped 2048 face (the old layout in its top-left quarter); on a face that isn't
 /// remapped (the stock 128 face, an older HD one) the masks are read from that quarter: (u, v) x 0.5.
 /// Mithra's masks are 1024 in the face's own layout (no remap): read whole.
@@ -970,6 +1284,12 @@ fn hair_med(mh: f32, local: f32) -> f32 {
     (mh.ln() * 0.3 + local.max(0.012).ln() * 0.7).exp()
 }
 
+/// TIMELESS_HAIR_DEBUG=1 in the environment (test builds): hair drawn flat magenta (compose_race_rows).
+fn hair_debug() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("TIMELESS_HAIR_DEBUG").is_ok_and(|v| v == "1"))
+}
+
 fn compose_race_rows(p: &Prep, out: &mut [u8], at: usize, s: &Settings, _side: u8) {
     let f = p.f;
     if p.rl.m.first().is_none_or(|m| m.is_empty()) {
@@ -997,7 +1317,11 @@ fn compose_race_rows(p: &Prep, out: &mut [u8], at: usize, s: &Settings, _side: u
         }
         let mut c = [px[0] as f32 / 255.0, px[1] as f32 / 255.0, px[2] as f32 / 255.0];
         let l = 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2];
-        if a[0] > 0 {
+        if a[0] > 0 && hair_debug() {
+            // Test builds only (TIMELESS_HAIR_DEBUG=1): every texel the hair mask reaches drawn flat magenta, by its
+            // mask weight, so what isn't taking the colour shows in game.
+            c = mix(c, [1.0, 0.0, 1.0], un(a[0]));
+        } else if a[0] > 0 {
             let hc = if two {
                 hair_shade(un(p.g[k]), mix(hair, tip, smoothstep(t0, t1, un(a[1]))))
             } else {
@@ -1008,13 +1332,14 @@ fn compose_race_rows(p: &Prep, out: &mut [u8], at: usize, s: &Settings, _side: u
         // Iris, lips, nose: their highlights eased (a dark layer's median would blow them to white).
         let knee = |g: f32| if g > 0.5 { 0.5 + (g - 0.5) * 0.4 } else { g };
         if a[2] > 0 {
-            c = mix(c, shade(hw(knee(l * 0.5 / mi)), eyes), un(a[2]));
+            c = mix(c, iris_shade(hw(knee(l * 0.5 / mi)), l, eyes), un(a[2]));
         }
         if a[3] > 0 {
-            c = mix(c, shade(hw(knee(l * 0.5 / ml)), lips), un(a[3]));
+            // 2026-12-07: capped, so the mask's edge on lighter skin (the mouth corners) doesn't lift to white specks.
+            c = mix(c, shade(hw(knee(l * 0.5 / ml).min(0.6)), lips), un(a[3]));
         }
         if bw > 0 {
-            c = blush(c, un(bw) * s.blush.clamp(0.0, 1.0));
+            c = blush(c, un(bw) * s.blush.clamp(0.0, 1.0) * 1.8);
         }
         // Nose: left as the model's own (owner 2026-11-23, every race) - no recolour.
         let _ = (n0, mn, nose);
@@ -1048,9 +1373,12 @@ fn hair_shade(g: f32, col: [f32; 3]) -> [f32; 3] {
 
 /// Cheek blush: the skin itself a little warmer and rosier (red kept, green and blue drawn down), never a paint over
 /// it, so it follows every skin tone and the face's own shading. `a` 0..1 (map weight x the slider).
+// 2026-12-07 (owner: "cheek blush doesn't seem to do anything", rosy cheeks unseen): a real rose, with a little red
+// added outright so it reads on dark skin too; past 1 (a skin detail turned up) it goes deeper.
 fn blush(c: [f32; 3], a: f32) -> [f32; 3] {
-    let t = [c[0] * 1.04 + 0.015, c[1] * 0.86, c[2] * 0.88];
-    mix(c, t, (a * 0.6).clamp(0.0, 1.0))
+    let e = 1.0 + 0.45 * (a - 1.0).max(0.0);
+    let t = [c[0] * (1.0 + 0.06 * e) + 0.04 * e, c[1] * 0.81f32.powf(e), c[2] * 0.83f32.powf(e)];
+    mix(c, t.map(|v| v.min(1.0)), (a * 0.9).min(0.95))
 }
 
 /// A grey PNG as RGBA (the grey in R), any square size; empty if it can't be read.
@@ -1086,7 +1414,10 @@ impl Tone {
         match self {
             Tone::Hair => (0.40, 0.72, 0.50),
             Tone::Lips => (0.34, 0.66, 0.46),
-            Tone::Eyes => (0.22, 0.56, 0.40),
+            // 2026-12-08 (owner: lighter eyes "too unnatural with how bright they are"): brightness capped lower,
+            // and a little more colour kept so browns and greens read as brown and green rather than grey
+            // 12-08 01:41 (owner, with the new Mithra iris): "let eye color be a little brighter again"
+            Tone::Eyes => (0.28, 0.54, 0.40),
         }
     }
 }
@@ -1108,7 +1439,7 @@ pub fn tone(c: [f32; 3], kind: Tone) -> [f32; 3] {
     if kind == Tone::Eyes {
         // irises are never near-black or near-white: keep their brightness in a believable band
         let l = luma(c).max(1e-4);
-        let want = l.clamp(0.10, 0.50);
+        let want = l.clamp(0.08, 0.45);
         c = c.map(|v| v * want / l);
     }
     let mx = c[0].max(c[1]).max(c[2]);
@@ -1137,6 +1468,9 @@ macro_rules! style_layers {
             blush: png_grey(include_bytes!(concat!("../../../assets/timeless/looks/blush/mithra", $n, "_blush.png"))),
             x1: png(include_bytes!(concat!("../../../assets/timeless/looks/mithra", $n, "_x1.png"))),
             x2: png(include_bytes!(concat!("../../../assets/timeless/looks/mithra", $n, "_x2.png"))),
+            x3: png(include_bytes!(concat!("../../../assets/timeless/looks/mithra", $n, "_x3.png"))),
+            x4: png(include_bytes!(concat!("../../../assets/timeless/looks/mithra", $n, "_x4.png"))),
+            x5: png(include_bytes!(concat!("../../../assets/timeless/looks/mithra", $n, "_x5.png"))),
         }
     };
 }
@@ -1160,6 +1494,24 @@ fn layers(style: u8) -> &'static Layers {
 fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
     let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
+}
+
+/// The iris: a grey `g` (0..1, middle tone 0.5) in eye colour `c`. 2026-12-08 (owner: the lighter eyes are "too
+/// unnatural with how bright they are", make them "not appear fake"): the lighter the colour, the deeper the iris's own
+/// dark fibres and rim (a light iris in life keeps a dark ring and dark crypts), and highlights go to a lighter shade
+/// of the colour with a little white, not to white, so the fibres stay coloured. Only the catchlight (`raw`, the
+/// texel's own grey, near white) stays white.
+fn iris_shade(g: f32, raw: f32, c: [f32; 3]) -> [f32; 3] {
+    let k = smoothstep(0.12, 0.40, luma(c));
+    let out = if g <= 0.5 {
+        let gd = (2.0 * g).max(0.0).powf(1.0 + 1.4 * k) * 0.5;
+        c.map(|v| v * gd * 2.0)
+    } else {
+        let t = ((g - 0.5) * 2.0).min(1.0) * (0.75 - 0.25 * k);
+        c.map(|v| v + ((v * 2.0 + 0.12).min(1.0) - v) * t)
+    };
+    let cl = smoothstep(0.985, 0.997, raw);
+    out.map(|v| v + (0.92 - v) * cl)
 }
 
 /// A neutral grey `g` (0..1, middle tone 0.5) in colour `c` (0..1).
@@ -1205,6 +1557,7 @@ pub fn compose(style: u8, s: &Settings, side: u8) -> Vec<u8> {
 
 fn compose_into(l: &Layers, s: &Settings, side: u8, skin_mid: f32, at: usize, out: &mut [u8]) {
     let on: Vec<bool> = (0..MARKS.len()).map(|k| s.mark(k) & side != 0).collect();
+    let cols: Vec<[f32; 3]> = (0..MARKS.len()).map(|k| unit(s.mark_colour_of(k))).collect();
     let (hair, tip, eyes, lips, mark) =
         (tone(unit(s.hair), Tone::Hair), tone(unit(s.tip), Tone::Hair), tone(unit(s.eyes), Tone::Eyes), tone(unit(s.lips), Tone::Lips), unit(s.mark_colour));
     let ng = nose_grey(s.nose);
@@ -1222,28 +1575,29 @@ fn compose_into(l: &Layers, s: &Settings, side: u8, skin_mid: f32, at: usize, ou
             c = mix(c, hair_shade(g, col), w(m1[0]));
         }
         if m1[2] > 0 {
-            c = mix(c, shade(g, eyes), w(m1[2]));
+            c = mix(c, iris_shade(g, g, eyes), w(m1[2]));
         }
         if m1[3] > 0 {
             c = mix(c, shade(g, lips), w(m1[3]));
         }
         if s.blush > 0.0 {
             if let Some(bw) = l.blush.get(o).filter(|v| **v > 0) {
-                c = blush(c, w(*bw) * s.blush.clamp(0.0, 1.0));
+                c = blush(c, w(*bw) * s.blush.clamp(0.0, 1.0) * 1.8);
             }
         }
         // Nose: left as the model's own (owner 2026-11-23, every race) - no recolour.
         let _ = nose;
-        let (x1, x2) = (&l.x1[o..o + 4], &l.x2[o..o + 4]);
+        let (x1, x2, x3, x4, x5) = (&l.x1[o..o + 4], &l.x2[o..o + 4], &l.x3[o..o + 4], &l.x4[o..o + 4], &l.x5[o..o + 4]);
         let cover = [
             m2[1], m2[2], m2[3], m3[0], m3[1], m3[2], m3[3], m4[0], m4[1], m2[0], m4[2], m4[3], x1[0], x1[1], x1[2], x1[3], x2[0], x2[1],
-            x2[2], x2[3],
+            x2[2], x2[3], x3[0], x3[1], x3[2], x3[3], x4[0], x4[1], x4[2], x4[3], x5[0], x5[1], x5[2],
         ];
         let sk = g * 255.0 / skin_mid;
-        let mc = mark.map(|x| (x * sk).min(1.0));
-        for ((on, v), kind) in on.iter().zip(cover).zip(MITHRA_KINDS) {
+        let _ = mark;
+        for (k, ((on, v), kind)) in on.iter().zip(cover).zip(MITHRA_KINDS).enumerate() {
             if *on && v > 0 {
-                c = mark_blend(kind, c, mc, w(v) * s.mark_strength.clamp(0.0, 1.0), false);
+                let mc = cols[k].map(|x| (x * sk).min(1.0));
+                c = mark_blend(kind, c, mc, (w(v) * s.level_of(k, kind)).min(3.0), false);
             }
         }
         for k in 0..3 {
@@ -1266,6 +1620,7 @@ impl Looks {
         if let Ok(s) = serde_json::to_string_pretty(&self.settings) {
             let _ = std::fs::write(path(&self.name), s);
         }
+        note_retail(&self.name, self.settings.retail);
     }
 
     /// Back to our face's own look (or the defaults), keeping on / try-on.
@@ -1275,16 +1630,24 @@ impl Looks {
             .preview
             .or(self.face)
             .and_then(|(r, f)| seed_any(r, f, &keep))
-            .unwrap_or(Settings { on: keep.on, try_on: keep.try_on, ..Settings::default() });
+            .unwrap_or(Settings { on: keep.on, try_on: keep.try_on, retail: keep.retail, ..Settings::default() });
     }
 
     /// The settings changed (the window): saved a moment later; a try-on change reloads our look.
     pub fn changed(&mut self, before: &Settings) {
-        if before.try_on != self.settings.try_on || before.on != self.settings.on {
+        if before.try_on != self.settings.try_on || before.on != self.settings.on || before.retail != self.settings.retail {
             self.try_on_ver = self.try_on_ver.wrapping_add(1);
         }
         self.dirty_save = Some(std::time::Instant::now());
     }
+}
+
+/// The look window is a developer test tool, not a player feature (owner 2026-12-09: "only for me for testing purposes").
+/// `/look` works only when a file named `timeless-dev.txt` sits next to the client's config; for everyone else the
+/// command does nothing and nothing advertises it. Players change their look at the Vanity Mirror.
+pub fn dev_enabled() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| crate::config::config_path().with_file_name("timeless-dev.txt").is_file())
 }
 
 /// `/look` (also `/appearance`): opens or closes the window; `/look on|off`, `/look reset`, `/look light [on|off]`.
@@ -1315,6 +1678,10 @@ pub fn command(w: &mut World, args: &[&str]) {
 
 /// Our look with the try-on: a Mithra face without a custom look (25-31) shows face 6A here.
 pub fn try_on(l: &Looks, look: crate::dat::character::Look) -> crate::dat::character::Look {
+    // A retail face: the install's own face file, no custom look (the preview still shows what it shows).
+    if l.preview.is_none() && l.settings.retail {
+        return crate::dat::character::Look { face: look.face | crate::dat::character::RETAIL_FACE, ..look };
+    }
     if let Some((race, face)) = l.preview {
         return crate::dat::character::Look { race, face: model_face(race, face), ..look };
     }
@@ -1432,6 +1799,9 @@ pub fn apply(gpu: &crate::render::Gpu, w: &mut World, r: &crate::render::ZoneRen
             l.reset();
         }
     }
+    if classic_faces() || (l.settings.retail && l.preview.is_none()) {
+        return;
+    }
     let Some(a) = w.actors.get_mut(&w.my_id) else { return };
     let Some(g) = a.gpu.as_mut() else { return };
     let (race, face) = l.shown.unwrap_or((0, 0));
@@ -1500,7 +1870,7 @@ pub fn apply(gpu: &crate::render::Gpu, w: &mut World, r: &crate::render::ZoneRen
             let key: PrepKey = (race, face, tex_name.clone(), w0, h0);
             let have = l.prep.as_ref().filter(|p| p.0 == key).map(|p| p.1.clone());
             // A face with sides of its own carries both sides in one texture.
-            let right_too = one_sided && !f.sides;
+            let right_too = one_sided;
             let tex = if have.is_none() { Some(t.rgba().to_vec()) } else { None };
             let w2 = want.clone();
             std::thread::spawn(move || {
@@ -1546,6 +1916,14 @@ impl ActorLook {
     /// The look is on the model (made and uploaded).
     pub fn shown(&self) -> bool {
         self.current.is_some() && self.job.is_none() && self.pending.is_none()
+    }
+
+    /// Drops the face's Prep once the look is drawn (another character's: it rarely changes, and a Prep is
+    /// about 18 MB at 1024); a new look makes it again.
+    pub fn lighten(&mut self) {
+        if self.shown() {
+            self.prep = None;
+        }
     }
 
     /// A new model on the actor: what was made for the old one goes.
@@ -1622,7 +2000,7 @@ impl ActorLook {
                 let (w0, h0) = (t.width, t.height);
                 let key: PrepKey = (race, face, tex_name.clone(), w0, h0);
                 let have = self.prep.as_ref().filter(|p| p.0 == key).map(|p| p.1.clone());
-                let right_too = one_sided && !f.sides;
+                let right_too = one_sided;
                 let tex = if have.is_none() { Some(t.rgba().to_vec()) } else { None };
                 let w2 = want.clone();
                 std::thread::spawn(move || {
@@ -1693,7 +2071,7 @@ pub fn premake(ch: &crate::dat::character::Character, race: u8, face: u16, s: &S
     let (w0, h0) = (t.width, t.height);
     let prep = std::sync::Arc::new(Prep::new(rl, f, t.rgba().to_vec(), w0, h0));
     let left = compose_prep(&prep, s, LEFT);
-    let right = (one_sided && !f.sides).then(|| compose_prep(&prep, s, RIGHT));
+    let right = one_sided.then(|| compose_prep(&prep, s, RIGHT));
     Some(Premade(Made { want, w: w0, h: h0, left, right, prep: Some(((race, face, tex_name, w0, h0), prep)) }))
 }
 
@@ -1709,6 +2087,39 @@ pub fn save_for(name: &str, s: &Settings) {
     if let Ok(t) = serde_json::to_string_pretty(s) {
         let _ = std::fs::write(path(name), t);
     }
+    note_retail(name, s.retail);
+}
+
+/// Whether each character on this PC wears its retail face (read from its saved look once, kept up to date by saves).
+fn retail_cache() -> &'static std::sync::Mutex<HashMap<String, bool>> {
+    static C: OnceLock<std::sync::Mutex<HashMap<String, bool>>> = OnceLock::new();
+    C.get_or_init(Default::default)
+}
+
+fn note_retail(name: &str, on: bool) {
+    if let Ok(mut c) = retail_cache().lock() {
+        c.insert(name.to_ascii_lowercase(), on);
+    }
+}
+
+/// The character `name` wears its race's retail face (its saved look says so).
+pub fn retail_saved(name: &str) -> bool {
+    let key = name.to_ascii_lowercase();
+    if let Some(v) = retail_cache().lock().ok().and_then(|c| c.get(&key).copied()) {
+        return v;
+    }
+    let on = std::fs::read_to_string(path(name))
+        .ok()
+        .and_then(|t| serde_json::from_str::<Settings>(&t).ok())
+        .is_some_and(|s| s.retail);
+    note_retail(name, on);
+    on
+}
+
+/// The face to load for the character `name` with the server's `face` (the Select screen): with the retail bit when its
+/// saved look wears the retail face.
+pub fn face_for(name: &str, face: u16) -> u16 {
+    if retail_saved(name) { face | crate::dat::character::RETAIL_FACE } else { face }
 }
 
 #[cfg(test)]
@@ -1776,7 +2187,7 @@ mod tests {
             assert_eq!(&rt[k..k + 3], &l.base[k..k + 3]);
         }
         // A both-sides-only marking is never one-sided; the first proof's ticks still load.
-        assert_eq!(Settings { marks: vec![LEFT], ..Settings::default() }.mark(0), BOTH);
+        assert_eq!(Settings { marks: vec![LEFT], ..Settings::default() }.mark(0), LEFT);
         assert_eq!(Settings { marks: vec![0, RIGHT], ..Settings::default() }.mark(1), RIGHT);
         let old: Settings = serde_json::from_str(r#"{"marks":[true,false,true,false,false,false]}"#).unwrap();
         assert_eq!(old.marks.len(), MARKS.len());
@@ -1811,7 +2222,7 @@ mod tests {
         // Every race's own markings (owner 2026-11-23): each one changes the face, freckles darken the skin.
         for race in [1u8, 2, 3, 4, 5, 6, 8] {
             let list = race_marks(race);
-            assert!(!list.is_empty() && list.len() <= 12 && race_old(race) <= 9);
+            assert!(!list.is_empty() && list.len() <= 24 && race_old(race) <= 12);
             assert!(layers_of(race, 0).marks);
             let mut shown = vec![0; list.len()];
             for style in 1..=8u8 {
@@ -1916,6 +2327,66 @@ mod tests {
             let t = std::time::Instant::now();
             let _ = hair_level(rl, &tex, n, n, mask_scale(rl, n, f.race));
             eprintln!("  hair_level {:?}", t.elapsed());
+        }
+    }
+}
+
+// Timeless XI hair check (2026-12-02): every race / style's look made the way the game makes it (Prep + compose_prep)
+// with pure black and pure white hair, so any texel the hair colour misses (or catches wrongly) shows. Run with
+// HAIRCHECK_DIR=<dir with in/r<race>_s<style>.png> cargo test --release haircheck -- --ignored --nocapture
+#[cfg(test)]
+mod haircheck {
+    use super::*;
+
+    fn read_png(p: &std::path::Path) -> Option<(Vec<u8>, u32, u32)> {
+        let dec = png::Decoder::new(std::io::BufReader::new(std::fs::File::open(p).ok()?));
+        let mut r = dec.read_info().ok()?;
+        let mut buf = vec![0; r.output_buffer_size()?];
+        let info = r.next_frame(&mut buf).ok()?;
+        buf.truncate(info.buffer_size());
+        (info.color_type == png::ColorType::Rgba).then_some((buf, info.width, info.height))
+    }
+
+    fn write_png(p: &std::path::Path, rgba: &[u8], w: u32, h: u32) {
+        let f = std::io::BufWriter::new(std::fs::File::create(p).expect("create"));
+        let mut e = png::Encoder::new(f, w, h);
+        e.set_color(png::ColorType::Rgba);
+        e.set_depth(png::BitDepth::Eight);
+        e.write_header().expect("header").write_image_data(rgba).expect("data");
+    }
+
+    #[test]
+    #[ignore]
+    fn haircheck() {
+        let Ok(dir) = std::env::var("HAIRCHECK_DIR") else { return };
+        let dir = std::path::PathBuf::from(dir);
+        std::fs::create_dir_all(dir.join("out")).expect("out dir");
+        for race in 1..=8u8 {
+            for st in 0..8u16 {
+                let face = st * 2;
+                let Some((tex, w, h)) = read_png(&dir.join(format!("in/r{race}_s{}.png", st + 1))) else {
+                    eprintln!("r{race} s{}: no input", st + 1);
+                    continue;
+                };
+                let Some(f) = race_face(race, face) else {
+                    eprintln!("r{race} s{}: no race face", st + 1);
+                    continue;
+                };
+                let Some(rl) = race_layers(race, f.style) else {
+                    eprintln!("r{race} s{}: no layers", st + 1);
+                    continue;
+                };
+                let prep = Prep::new(rl, f, tex, w, h);
+                for (name, c) in [("black", [0u8, 0, 0]), ("white", [255u8, 255, 255])] {
+                    let mut s = seed_any(race, face, &Settings { on: true, ..Settings::default() }).expect("seed");
+                    s.hair = c;
+                    s.tip = c;
+                    s.two_tone = false;
+                    let out = compose_prep(&prep, &s, LEFT);
+                    write_png(&dir.join(format!("out/r{race}_s{}_{name}.png", st + 1)), &out, w, h);
+                }
+                eprintln!("r{race} s{}: done {w}x{h}", st + 1);
+            }
         }
     }
 }

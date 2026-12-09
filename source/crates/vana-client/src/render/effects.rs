@@ -1577,6 +1577,73 @@ impl EffectsGpu {
         self.draw_with_breaks(gpu, encoder, target, color_tex, fx, cam, clip, fog_color, fog, &[], &mut |_, _| {});
     }
 
+    /// Timeless XI (the Vanity Mirror's reflection, client/timeless/mirror.rs): the update pass again with time stopped
+    /// (dt and the frame's seconds 0: nothing moves, lives, frames and colours stay), the elements placed for `view` and
+    /// `eye` instead (the pass writes them in view space). `depth`: the depth and projection op 0x53's occlusion
+    /// test reads for this view (None: the frame's own). Run for the reflection's camera before its draw, then for the
+    /// frame's own before the frame's draw.
+    pub fn reproject(
+        &mut self,
+        gpu: &Gpu,
+        encoder: &mut wgpu::CommandEncoder,
+        fx: &Effects,
+        f: &Frame,
+        view: Mat4,
+        eye: glam::Vec3,
+        depth: Option<(&wgpu::TextureView, Mat4)>,
+    ) {
+        if self.count == 0 || self.update_group.is_none() {
+            return;
+        }
+        let [b90, d10, d50, c10] = view_set(view);
+        let m = |x: Mat4| x.to_cols_array_2d();
+        // Op 0x53's occlusion test against this view's own depth (the reflection's), or the frame's.
+        let (proj, test) = match depth {
+            Some((_, p)) => (p, true),
+            None => (self.depth.as_ref().map_or(Mat4::IDENTITY, |d| d.1), self.depth.is_some()),
+        };
+        let p = Params {
+            time: [0.0, 0.0, f.dayfrac, self.count as f32],
+            view: m(view),
+            view_rot: m(b90),
+            d10: m(d10),
+            d50: m(d50),
+            c10: m(c10),
+            inv_view_rot: m(b90.inverse()),
+            eye: [eye.x, eye.y, eye.z, 1.0],
+            extra: [f.moon_phase as f32, f.weekday as f32, fx.weather_density, 0.0],
+            area: [f.area_light.x, f.area_light.y, f.area_light.z, 0.0],
+            light: self.light.map_or([0.0; 4], |(d, _, _)| [d.x, d.y, d.z, 1.0]),
+            proj: m(proj),
+            screen: [f.focal, if test { 1.0 } else { 0.0 }, 0.0, 0.0],
+        };
+        gpu.queue.put(&self.params, 0, bytemuck::bytes_of(&p));
+        let own = depth.map(|(dv, _)| {
+            gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("effects reproject"),
+                layout: &self.update_layout,
+                entries: &[
+                    wgpu::BindGroupEntry { binding: 0, resource: self.params.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 1, resource: self.elems.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 2, resource: self.ops.0.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 3, resource: self.keys.0.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 4, resource: self.key_desc.0.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 5, resource: self.slots.0.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 6, resource: self.outs.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 7, resource: self.back.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 8, resource: self.paths.0.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 9, resource: self.lights.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 10, resource: wgpu::BindingResource::TextureView(dv) },
+                ],
+            })
+        });
+        let mut pass =
+            encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("effects reproject"), timestamp_writes: None });
+        pass.set_pipeline(&self.update);
+        pass.set_bind_group(0, own.as_ref().or(self.update_group.as_ref()).unwrap(), &[]);
+        pass.dispatch_workgroups(self.count.div_ceil(64), 1, 1);
+    }
+
     /// As draw, with other transparent things in the sorted list: `breaks` are their keys (view depth, as the
     /// elements', back to front); before the first element nearer than break i, the pass ends, `on_break(encoder, i)`
     /// draws it, and a new pass goes on. Returns how many breaks it ran (the caller draws the rest, all nearer).

@@ -171,6 +171,8 @@ mod tilt;
 mod timeless;
 /// Timeless XI: the Timeless Aquarium, for the item and furniture tables (dat/items.rs, dat/furniture.rs).
 pub(crate) use timeless::aquarium;
+// Timeless XI: the Vanity Mirror's item, for the item and furniture tables (dat/items.rs, dat/furniture.rs).
+pub(crate) use timeless::mirror::{FURN as MIRROR_FURN, ITEM as MIRROR_ITEM, icon_record as mirror_icon};
 // Timeless XI: the title reel, for main.rs's reel-shot (tlreel.rs).
 pub(crate) use timeless::title as tl_title;
 // Timeless XI: the Select screen's ring, for main.rs's ring-shot.
@@ -385,6 +387,8 @@ fn typing_elsewhere(w: &World) -> bool {
         || modern::pad_takes_keys(w)
         || modern::mods_takes_keys(w)
         || modern::config_finding(w)
+        // Timeless XI: the friends list's line being typed.
+        || w.tl_friends.typing
         // Timeless XI: a hotbar slot's command line being edited in its menu.
         || w.tl_bar.menu_edit.is_some()
         || w.tl_bar.import_text.is_some()
@@ -2750,7 +2754,7 @@ fn anchor_point(world: &World, id: u32, which: usize) -> Option<Vec3> {
     }
     // A door's screen point (XiDoorActor vtable +0x27c, FUN_100ac390) is its position (+0x1bc), unlifted; the
     // Mog House door is one too (FUN_101d2ff0, at its `_720` box centre).
-    if let Some(e) = world.entities.get(&id).filter(|e| e.door != 0 || id == myroom::DOOR_ID) {
+    if let Some(e) = world.entities.get(&id).filter(|e| e.door != 0 || id == myroom::DOOR_ID || id == timeless::mirror::ID) {
         return Some(e.pos);
     }
     let (pos, status) = if id == world.my_id {
@@ -2970,6 +2974,10 @@ fn world_hud(
     if world.angler.guide.typing && world.angler.guide.open {
         keys.clear();
     }
+    // Timeless XI: the friends list's line has the keyboard.
+    if world.tl_friends.typing {
+        keys.clear();
+    }
     // The modern full log's find takes the text, Backspace and Escape while the log is open.
     let find_typing = log_find_events(world, &input.events);
     if find_typing {
@@ -3133,6 +3141,8 @@ fn world_hud(
                 egui::Key::V if modifiers.ctrl && modifiers.alt && modifiers.shift => voicechat::toggle(world),
                 // The auto-translate list takes its keys first (FUN_101b5d10).
                 k if world.typing && world.fep.is_some() && fep::key(world, *k, modifiers.shift) => {}
+                // Timeless XI: Director Mode's Ctrl+Shift keys (timeless/director.rs), with the chat line closed.
+                k if !world.typing && timeless::director::key(world, physical_key.unwrap_or(*k), *modifiers) => {}
                 // Ours: Tab on a command's name completes it (cmdhint.rs); elsewhere the auto-translate list.
                 egui::Key::Tab if world.typing && cmdhint::tab(world, modifiers.shift) => {}
                 egui::Key::Tab if world.typing => fep::open(world),
@@ -3532,6 +3542,10 @@ fn world_hud(
                 }
                 _ if world.moogle.is_some() => {
                     moogle::key(world, gu, *key);
+                }
+                // Timeless XI: the Vanity Mirror's prompt and Change Look (timeless/mirror.rs).
+                _ if world.tl_mirror.prompt.is_some() || world.tl_mirror.edit.is_some() => {
+                    timeless::mirror::key(world, *key);
                 }
                 // FUN_101d6540: the Mog House door menu.
                 _ if world.mogdoor.is_some() => {
@@ -6140,6 +6154,101 @@ fn place_mogdoor(w: &mut World) {
     );
 }
 
+/// Timeless XI: a client-made NPC like the Mog House door (no model, no plate, never sent to the server): the
+/// Vanity Mirror's (timeless/mirror.rs).
+fn door_like_entity(name: &str, pos: Vec3, index: u16) -> Entity {
+    Entity {
+        name: name.into(),
+        pos,
+        kind: EntityKind::Npc,
+        hpp: 100,
+        dir: 0,
+        target: pos,
+        motion: Default::default(),
+        ratio: 0.0,
+        last_pos: pos,
+        claim: 0,
+        mob: false,
+        index,
+        named: false,
+        plural: false,
+        slide: pos,
+        remain: 0.0,
+        counter: 0,
+        yaw: 0.0,
+        dir_seen: 0,
+        grounded: false,
+        flags: 0,
+        no_gauge: false,
+        // Kind 3 makes an XiDoorActor (FUN_1008f740), whose plate draw (vtable +0x284, FUN_100ac380) is empty.
+        no_plate: true,
+        gens_off: false,
+        mouth_off: false,
+        race: None,
+        steps_always: false,
+        steps_off: false,
+        quiet_status: false,
+        status_held: false,
+        area_frozen: None,
+        area_override: 0,
+        untargetable: false,
+        target_off: false,
+        listed_only: false,
+        unlisted: false,
+        invisible: false,
+        radar_off: false,
+        plate: net::PlateExtra::default(),
+        sync: 0,
+        monstrosity: 0,
+        mon_prefix: [0; 2],
+        mon_name: None,
+        mon_key: (0, [0; 2]),
+        sub: [0, 8, 0],
+        sub_prev: 8,
+        sub_flag: false,
+        mon_stat: 0,
+        ev_mon_stat: None,
+        idle_swap: 0.0,
+        server_y: 0.0,
+        raw_y: 0.0,
+        floor_noted: false,
+        master: 0,
+        init_done: false,
+        motion_bases: Vec::new(),
+        reset_bases: false,
+        ev_reserved: false,
+        awaiting_full: false,
+        keep_event_pos: false,
+        no_occlusion: false,
+        no_near_fade: false,
+        half_fade: false,
+        no_snap: false,
+        door: 0,
+        lift: None,
+        ship: None,
+        ship_rebuild: false,
+        active: 0.0,
+        no_bump: false,
+        model: 0,
+        appearance: None,
+        object: true,
+        face: 0,
+        spawn_fx: false,
+        shadowless: false,
+        ev_shadowless: false,
+        noblob: false,
+        hitbox: 0.0,
+        ride: Default::default(),
+        aura: Default::default(),
+        gate: 0,
+        name_ncol: 0x17,
+        marks: net::Marks::default(),
+        female: false,
+        // +0xee 3 is SubKind 2 + 1 (MODLOG "0x00E SubKind 5 / 6"): a door, kind bit 0x20 (FUN_1008e290).
+        sub_kind: 2,
+    }
+}
+
 /// Placed narration (rem4line opened by FUN_10131c10 at the FUN_10132030 place: ops 0x67 / 0x68, text codes
 /// 02 / 03): the open message's current page without a frame. Other event text is in the log; rem4line's overflow
 /// case (FUN_10131d20: the log full and its oldest row the message's) is not modelled. Returns its rect.
@@ -8092,10 +8201,16 @@ struct World {
     tl_fish: timeless::fishing::TlFish,
     /// Timeless XI: Timeless Angler, the fishing HUD and school banner (timeless/angler.rs).
     angler: timeless::angler::Angler,
+    /// Timeless XI: the friends list (timeless/friends.rs, drawn by modern/tlfriends.rs).
+    tl_friends: timeless::friends::Friends,
     /// Timeless XI: /titlecam, recording the Timeless title's shots (timeless/title.rs).
     tl_cam: timeless::title::CamState,
     /// Timeless XI: custom looks (timeless/looks.rs): our recoloured face and the Appearance window.
     looks: timeless::looks::Looks,
+    /// Timeless XI: the Vanity Mirror and everyone's custom looks (timeless/mirror.rs).
+    tl_mirror: timeless::mirror::Mirror,
+    /// Timeless XI: Director Mode, the filming toolkit (timeless/director.rs, the window in modern/tldirector.rs).
+    director: timeless::director::Director,
     /// Config `modern_condense` (with `modern`): an action's battle lines merge (combat::condense).
     condense: bool,
     /// The lines later records of their action merge into, and the last action's serial.
@@ -9089,6 +9204,8 @@ pub struct App {
     tasks_tx: Sender<Task>,
     tasks: Receiver<Task>,
     keys: HashSet<KeyCode>,
+    /// Timeless XI: the keys held down now (Director Mode's free camera reads them).
+    held_keys: HashSet<KeyCode>,
     dragging: bool,
     left_down: bool,
     middle_down: bool,
@@ -9210,6 +9327,8 @@ pub struct App {
     /// race and face they were made for).
     tl_studio: timeless::studio::Studio,
     tl_look: Option<((u8, u16), timeless::looks::Settings)>,
+    /// Timeless XI: the new character wears its style's retail face (Customize's Retail menu; owner 2026-12-09).
+    tl_retail: bool,
     /// R on the Create Character screen: the seed for the new character's colours (applied once its face is in).
     tl_surprise: Option<u64>,
     /// Timeless XI: the Timeless login shows Server Type and Server (no server was set when it opened).
@@ -9460,6 +9579,7 @@ impl App {
             tasks_tx,
             tasks,
             keys: HashSet::new(),
+            held_keys: HashSet::new(),
             dragging: false,
             left_down: false,
             middle_down: false,
@@ -9534,6 +9654,7 @@ impl App {
             tl_title: Default::default(),
             tl_studio: Default::default(),
             tl_look: None,
+            tl_retail: false,
             tl_surprise: None,
             tl_server_rows: false,
             tl_otp_shown: false,
@@ -10844,8 +10965,11 @@ impl App {
                             tl_bar: Default::default(),
                             tl_fish: Default::default(),
                             angler: Default::default(),
+                            tl_friends: Default::default(),
                             tl_cam: Default::default(),
                             looks: Default::default(),
+                            tl_mirror: Default::default(),
+                            director: Default::default(),
                             condense: self.cfg.modern_condense,
                             condensed: Vec::new(),
                             condensed_targets: Vec::new(),
@@ -12791,6 +12915,16 @@ impl App {
                     }
                 }
                 NetEvent::Chat { kind, attr, data, from, text } => {
+                    // Timeless XI: shared looks and the Vanity Mirror's answers (timeless/mirror.rs), kept out of the log.
+                    if kind == timeless::mirror::KIND && text.starts_with(timeless::mirror::MARK) {
+                        timeless::mirror::line(world, &text);
+                        continue;
+                    }
+                    // Timeless XI: the friends list's lines from the server, kept out of the log.
+                    if kind == timeless::friends::KIND && text.starts_with(timeless::friends::MARK) {
+                        timeless::friends::line(world, &text);
+                        continue;
+                    }
                     // The block list (LAB_100e37a0 step 6): a blacklisted sender's line goes, but kind 0x19 and GM lines.
                     if kind != 0x19 && attr & 1 == 0 && partyreq::blacklisted(world, &from) == 1 {
                         continue;
@@ -13124,8 +13258,11 @@ impl App {
                         world.weather_chain.push((w, Instant::now(), secs));
                     }
                     world.weather = w;
-                    // One Vana'diel minute is 2.4 s (FUN_101804d0's duration is u16 @0x0a x 3600 units).
-                    world.effects.set_weather(crate::dat::weather::weather_tag(w), minutes as f32 * 2.4);
+                    // One Vana'diel minute is 2.4 s (FUN_101804d0's duration is u16 @0x0a x 3600 units). Not while
+                    // Director Mode holds a weather of its own (it puts the server's back when it lets go).
+                    if timeless::director::weather(world).is_none() {
+                        world.effects.set_weather(crate::dat::weather::weather_tag(w), minutes as f32 * 2.4);
+                    }
                 }
                 NetEvent::Assist { player, target: t } => target::assist(world, player, t),
                 // FUN_10098710: tables 0..7 only; the owned bits, then the seen bits (keyitems::Seen).
@@ -13410,6 +13547,12 @@ impl App {
                 looks.push((world.my_id, Source::Pc(*l)));
             }
         }
+        // Timeless XI: other characters whose look arrived or changed (timeless/mirror.rs): their model again.
+        for id in std::mem::take(&mut world.tl_mirror.reload) {
+            if let Some(l) = world.look_base.get(&id) {
+                looks.push((id, Source::Pc(*l)));
+            }
+        }
         // Load a character model whenever an actor's look is new or changed.
         let mut wanted = Vec::new();
         for (id, source) in looks {
@@ -13423,7 +13566,7 @@ impl App {
                     world.look_base.insert(id, l);
                     let l = world.lua.model(id).map_or(l, |m| m.applied(l));
                     // Timeless XI: the custom looks' try-on (timeless/looks.rs), our own model only.
-                    Source::Pc(if id == world.my_id { timeless::looks::try_on(&world.looks, l) } else { l })
+                    Source::Pc(if id == world.my_id { timeless::looks::try_on(&world.looks, l) } else { timeless::mirror::try_on_other(&world.tl_mirror, id, l) })
                 }
                 other => {
                     world.look_base.remove(&id);
@@ -14393,9 +14536,37 @@ impl App {
         if resting || move_locked {
             (ax, ay) = (0.0, 0.0);
         }
+        // Timeless XI: the Vanity Mirror's prompt and Change Look hold the walk (timeless/mirror.rs).
+        if timeless::mirror::holds_movement(world) {
+            (ax, ay) = (0.0, 0.0);
+        }
         // Timeless XI: the movement keys steer the Timeless Fishing bar game; none of it reaches the character.
         if world.tl_fish.active() {
             (ax, ay) = (0.0, 0.0);
+        }
+        // Timeless XI: Director Mode's free camera flies on WASD, E / Page Up and Q / Page Down (Shift fast, Ctrl slow,
+        // the arrows turn it); the character stays put meanwhile unless the window lets it walk too.
+        // Timeless XI: a take list dropped by a script (timeless/director.rs) films itself.
+        timeless::director::poll(world);
+        if world.director.open {
+            use KeyCode as Kc;
+            let held = |k: &[Kc]| k.iter().any(|k| self.held_keys.contains(k));
+            let axis = |a: &[Kc], b: &[Kc]| held(a) as i32 as f32 - held(b) as i32 as f32;
+            let fly = timeless::director::FlyInput {
+                forward: axis(&[Kc::KeyW], &[Kc::KeyS]),
+                right: axis(&[Kc::KeyD], &[Kc::KeyA]),
+                up: axis(&[Kc::KeyE, Kc::PageUp], &[Kc::KeyQ, Kc::PageDown]),
+                fast: held(&[Kc::ShiftLeft, Kc::ShiftRight]),
+                slow: held(&[Kc::ControlLeft, Kc::ControlRight]),
+                turn: axis(&[Kc::ArrowRight], &[Kc::ArrowLeft]),
+                tilt: axis(&[Kc::ArrowUp], &[Kc::ArrowDown]),
+            };
+            timeless::director::step(world, dt, fly);
+        }
+        let director_holds = timeless::director::holds_movement(world);
+        if director_holds {
+            (ax, ay) = (0.0, 0.0);
+            world.autorun = false;
         }
         // Camera axes 6 / 7: the arrows (with Shift in a window) or the compact I / J / K / L stick.
         let (mut cx, mut cy) = (self.input.axis(6), self.input.axis(7));
@@ -14442,7 +14613,7 @@ impl App {
             let f = Vec3::new(h.sin(), 0.0, h.cos());
             -f * ay + if fp_side { f.cross(Vec3::NEG_Y) * ax } else { Vec3::ZERO }
         };
-        let turn = if type2 && !face_cam && cx == 0.0 && cy == 0.0 && px == 0.0 && py == 0.0 && ax == 0.0 {
+        let turn = if type2 && !face_cam && !director_holds && cx == 0.0 && cy == 0.0 && px == 0.0 && py == 0.0 && ax == 0.0 {
             self.input.test(0xaa, input::mode::HELD) as i32 as f32
                 - self.input.test(0xa9, input::mode::HELD) as i32 as f32
         } else {
@@ -14674,6 +14845,10 @@ impl App {
             // Timeless XI: the free camera takes the wheel.
             wheel: if world.looks.cam.on {
                 timeless::looks::cam_wheel(world, std::mem::take(&mut self.wheel));
+                0.0
+            } else if timeless::director::wheel(world, self.wheel) {
+                // Timeless XI: Director Mode's camera takes the wheel while it has the view.
+                self.wheel = 0.0;
                 0.0
             } else {
                 std::mem::take(&mut self.wheel)
@@ -15104,6 +15279,8 @@ impl App {
         }
         fishing::update(world, &mut self.input, dt, window);
         timeless::angler::tick(world, dt);
+        timeless::mirror::tick(world);
+        timeless::friends::tick(world);
         primer::update(world, dt * 60.0);
         if world.layout.is_some() && !world_window_open(world) {
             layout::update(world, &mut self.input, dt);
@@ -15535,6 +15712,10 @@ impl App {
             _ if world.map.is_some() || world.cnq.is_some() => {}
             // Timeless XI: the custom looks' free camera takes the drag (middle button: up / down).
             _ if world.looks.cam.on => timeless::looks::cam_drag(world, dx, dy, self.middle_down),
+            // Timeless XI: Director Mode's camera takes the drag while it has the view.
+            _ if world.director.open
+                && world.director.mode != timeless::director::GAME
+                && timeless::director::drag(world, dx, dy, self.middle_down) => {}
             // Mouse/Cam. 0x8b / 0x8c invert the third-person camera's X / Y (FUN_1001e030).
             // Down is positive as retail's mode-5 axis 7 (FUN_10122590, the pointer below the drag's start); with
             // 0x8c on, the default, down raises the eye as the camera keys do.
@@ -15710,7 +15891,9 @@ impl App {
 
     fn camera(world: &World) -> Camera {
         // Timeless XI: the custom looks' free camera (timeless/looks.rs) first.
+        // Then Director Mode's (timeless/director.rs) when it has the view.
         let mut c = timeless::looks::free_camera(world)
+            .or_else(|| timeless::director::camera(world))
             .or_else(|| rig_camera(world))
             .or_else(|| event::camera(world))
             .unwrap_or_else(|| camera::view(world));
@@ -15775,7 +15958,7 @@ impl App {
         for (id, e) in world
             .entities
             .iter()
-            .filter(|(id, e)| (e.door != 0 || **id == myroom::DOOR_ID) && target::mouse_candidate(world, &hidden, **id))
+            .filter(|(id, e)| (e.door != 0 || **id == myroom::DOOR_ID || **id == timeless::mirror::ID) && target::mouse_candidate(world, &hidden, **id))
         {
             let rid = (e.door != 0)
                 .then(|| world.sub.regions.iter().find(|r| r.name.starts_with('_') && r.tag() == e.door))
@@ -15901,6 +16084,7 @@ impl App {
         let mine = !(matches!(&self.phase, Phase::World(w) if w.modern
             || w.angler.prefs.hud
             || w.angler.guide.open
+            || w.tl_friends.prefs.open
             || w.angler.ask.is_some())
             && (ctx.is_pointer_over_egui() || ctx.egui_is_using_pointer()));
         let mut input = ctx.input(|i| UiInput {
@@ -17141,6 +17325,7 @@ impl App {
                                 *screen = LobbyScreen::Create;
                                 self.creator_step = 0;
                                 self.tl_look = None;
+                                self.tl_retail = false;
                                 (self.creator_simple, self.portrait) = (self.cfg.tool("0023") != 0, Default::default());
                                 (self.creator_world, self.creator_passed, self.creator_refused) = (None, None, None);
                                 // FUN_102435f0 → FUN_101ba220 loads the name filter as the creator opens.
@@ -17511,6 +17696,15 @@ impl App {
                                     if ptr.reset_colours {
                                         self.tl_look = None;
                                     }
+                                    // Retail A / B: the style's own original face (face & 1), or back to the HD look.
+                                    match ptr.retail {
+                                        Some(Some(v)) => {
+                                            self.tl_retail = true;
+                                            *face = (*face & !1) | (v & 1);
+                                        }
+                                        Some(None) => self.tl_retail = false,
+                                        None => {}
+                                    }
                                     if let Some(k) = ptr.goto.filter(|k| modern::tl_place_of(*k) < modern::tl_place_of(step)) {
                                         self.creator_step = k;
                                         self.creator_yes = false;
@@ -17580,7 +17774,8 @@ impl App {
                             0 => *race = sel,
                             // Timeless XI: one model per style (the A face); the custom look covers the colours.
                             1 => *face = (sel * 2) as u8,
-                            2 => *face = (*face as usize / 2 * 2) as u8,
+                            // (a retail face keeps the A / B the Retail menu picked)
+                            2 if !self.tl_retail => *face = (*face as usize / 2 * 2) as u8,
                             3 => *size = sel as u8,
                             4 => *job = sel,
                             6 => *nation = sel,
@@ -17998,6 +18193,13 @@ impl App {
                         gu.modern_order.borrow_mut().clear();
                     }
                 }
+                // Timeless XI: our map square, for the friends list's "still here".
+                if let Some(gu) = self.game_ui.as_ref()
+                    && world.tl_friends.grid_at.is_none_or(|t| t.elapsed().as_secs() >= 1)
+                {
+                    world.tl_friends.grid_at = Some(std::time::Instant::now());
+                    world.tl_friends.grid = map::grid_text(world, gu.map_regions());
+                }
                 // Timeless XI: the Timeless Fishing bar game, in every interface (not hidden with the UI: a round
                 // that can't be seen can't be played).
                 if !event::cinema(world) {
@@ -18005,8 +18207,18 @@ impl App {
                     if !world.ui_hidden {
                         m.tl_angler(ctx, world);
                         m.tl_looks(ctx, world);
+                        m.tl_mirror(ctx, world);
+                        if !world.modern {
+                            m.tl_friends_classic(ctx, world);
+                        }
                     }
                     m.tl_fishing(ctx, world);
+                }
+                // Timeless XI: Director Mode's window and overlays, with the HUD hidden too (the window has its own
+                // hide, Ctrl+Shift+H).
+                if world.director.open {
+                    let m = self.modern.get_or_insert_with(|| modern::Modern::new(ctx));
+                    m.tl_director(ctx, world);
                 }
                 // What the Config windows and the settings screen hand to the app.
                 let keys = [world.cam_keys[1] as u32, world.cam_keys[0] as u32];
@@ -18755,7 +18967,7 @@ impl App {
                             name: c.name.clone(),
                             look: Look {
                                 race: c.race as u8,
-                                face: c.face,
+                                face: timeless::looks::face_for(&c.name, c.face),
                                 head: l[1],
                                 body: l[2],
                                 hands: l[3],
@@ -18796,12 +19008,17 @@ impl App {
             // the monk's White Belt shows nothing). Model ids from item_equipment.
             const WEAPONS: [u16; 6] = [264, 0, 220, 291, 164, 159];
             let main = WEAPONS.get(*job).copied().unwrap_or(0);
+            // A retail face (Customize's Retail menu): the install's own face file, no custom look on it.
+            let shown_face = if self.tl_retail { f | crate::dat::character::RETAIL_FACE } else { f };
             let want = timeless::studio::Want {
-                look: Look { race: r, face: f, head: 0, body: 8, hands: 8, legs: 8, feet: 8, main, sub: 0, range: 0 },
+                look: Look { race: r, face: shown_face, head: 0, body: 8, hands: 8, legs: 8, feet: 8, main, sub: 0, range: 0 },
                 size: *size,
             };
             if self.tl_look.as_ref().is_none_or(|l| l.0 != (r, f)) {
                 self.tl_look = timeless::looks::start_for(r, f).map(|s| ((r, f), s));
+            }
+            if let Some((_, s)) = self.tl_look.as_mut() {
+                s.retail = self.tl_retail;
             }
             // R: the whole character surprised: its colours too, once the new face's own are in.
             if let (Some(seed), Some((_, s))) = (self.tl_surprise.take(), self.tl_look.as_mut()) {
@@ -18809,7 +19026,7 @@ impl App {
             }
             let data = if self.tl_studio.ready() { None } else { self.game_data().ok() };
             // The look first: a new style's model loads with it, made on the loading thread.
-            self.tl_studio.set_look(self.tl_look.as_ref().map(|l| l.1.clone()));
+            self.tl_studio.set_look(self.tl_look.as_ref().filter(|_| !self.tl_retail).map(|l| l.1.clone()));
             self.tl_studio.want(want, || data);
             self.tl_studio.on_step(self.creator_step);
         } else if !tl_create {
@@ -18819,6 +19036,7 @@ impl App {
             }
             if !matches!(&self.phase, Phase::Characters { .. }) {
                 self.tl_look = None;
+                self.tl_retail = false;
             }
         }
         if let (true, false, Phase::Characters { chars, .. }) = (in_select, tl_select, &self.phase) {
@@ -18836,7 +19054,7 @@ impl App {
                             (
                                 Look {
                                     race: c.race as u8,
-                                    face: c.face,
+                                    face: timeless::looks::face_for(&c.name, c.face),
                                     head: l[1],
                                     body: l[2],
                                     hands: l[3],
@@ -19337,6 +19555,17 @@ impl App {
         }
         // A Print Screen shot from the game (key function 0x55).
         let mut game_shot = false;
+        // Timeless XI: Director Mode's photo, full size, once its window and the HUD are out of the frame.
+        if script_shot.is_none()
+            && let Phase::World(w) = &mut self.phase
+            && let Some(p) = timeless::director::photo_due(w)
+        {
+            if let Some(dir) = p.parent() {
+                let _ = std::fs::create_dir_all(dir);
+            }
+            *script_shot = Some(p);
+            return false;
+        }
         if script_shot.is_none()
             && let Phase::World(w) = &mut self.phase
             && let Some(p) = w.shot_request.take()
@@ -20001,7 +20230,13 @@ impl App {
             Phase::World(w) => w.lua.mod_ids(),
             _ => self.lobby_mods.mod_ids(),
         };
-        if self.recorder.as_ref().is_some_and(|r| r.size != size || !ids.contains(&r.owner))
+        // Timeless XI: Director Mode's takes (timeless/director.rs) belong to no mod: one ends when the Director lets
+        // it go (or the world it was filming is gone).
+        let director_takes = matches!(&self.phase, Phase::World(w) if w.director.recording.is_some());
+        if self.recorder.as_ref().is_some_and(|r| {
+            r.size != size
+                || if r.owner == timeless::director::OWNER { !director_takes } else { !ids.contains(&r.owner) }
+        })
             && let Some(r) = self.recorder.take()
         {
             r.stop();
@@ -20401,7 +20636,7 @@ fn world_prepare(cx: &mut WorldDraw, gfx: &Gfx, fg: &mut FrameGpu, w: &mut World
         }
         let t =
             if *id == w.my_id { w.target? } else { by_index(w.entities.get(id).map(|e| e.face).filter(|f| *f != 0)?)? };
-        if t == *id || t == myroom::DOOR_ID || w.entities.get(&t).is_some_and(|e| e.door != 0) {
+        if t == *id || t == myroom::DOOR_ID || t == timeless::mirror::ID || w.entities.get(&t).is_some_and(|e| e.door != 0) {
             return None;
         }
         let mut q = attach_point(w, places, t, 3)?;
@@ -20469,7 +20704,9 @@ fn world_prepare(cx: &mut WorldDraw, gfx: &Gfx, fg: &mut FrameGpu, w: &mut World
             }
         }
     }
-    let lines = layout::overlay(w);
+    let mut lines = layout::overlay(w);
+    // Timeless XI: Director Mode's shot drawn in the world while it is being set up.
+    lines.extend(timeless::director::path_lines(w));
     let ceiling = !w.layout.as_ref().is_some_and(|l| l.view == 0);
     let shapes = lua::world_shapes(w);
     if let Some(r) = w.renderer.as_mut() {
@@ -20482,7 +20719,8 @@ fn world_prepare(cx: &mut WorldDraw, gfx: &Gfx, fg: &mut FrameGpu, w: &mut World
     } else {
         None
     };
-    let ev_clock = event::clock(w);
+    // Timeless XI: Director Mode's hour and moon are held as an event's clock is (timeless/director.rs).
+    let ev_clock = timeless::director::clock(w).or_else(|| event::clock(w));
     // The Lua HUD's portraits: each wanted actor's face camera, or its whole body (client/portrait.rs).
     portrait_cams.extend(w.lua.portraits_wanted().into_iter().take(portrait::SLOTS).filter_map(|p| {
         let cam = if p.body || preview::is(p.entity) {
@@ -20602,6 +20840,8 @@ fn world_lighting(cx: &WorldDraw, w: &mut World, r: &mut ZoneRenderer, wf: &Worl
     if let (Some(zw), Some((t, at))) = (zw, w.clock) {
         // Op 0x77 sets the hour and weather while an event runs.
         let ev_weather = w.event.as_ref().and_then(|l| l.st.weather);
+        // Timeless XI: Director Mode's weather, as an event's.
+        let ev_weather = timeless::director::weather(w).or(ev_weather);
         let clock = crate::dat::weather::vana_minute(t, at.elapsed().as_secs_f32());
         let minute = ev_clock.map_or(clock, |c| c.minute as f32);
         // An area's `@ini` op 0xc0 fixes its lighting's time (FUN_10182c40, online).
@@ -20907,6 +21147,9 @@ fn pose_actors(gfx: &Gfx, fg: &mut FrameGpu, w: &mut World, r: &mut ZoneRenderer
     // The Mog House door (entity +0x12c bit 17, vtable +0x148) is never culled.
     if w.entities.contains_key(&myroom::DOOR_ID) {
         visible.insert(myroom::DOOR_ID);
+    }
+    if w.entities.contains_key(&timeless::mirror::ID) {
+        visible.insert(timeless::mirror::ID);
     }
     for (id, e) in w.entities.iter().filter(|(_, e)| e.door != 0) {
         if let Some((rect, z)) = box_on_screen(cview, cproj, glam::Mat4::from_translation(e.pos), &cube) {
@@ -21621,6 +21864,8 @@ fn pose_actors(gfx: &Gfx, fg: &mut FrameGpu, w: &mut World, r: &mut ZoneRenderer
     }
     // Timeless XI: our custom look's face texture (timeless/looks.rs).
     timeless::looks::apply(&gfx.gpu, w, r);
+    // Timeless XI: everyone else's custom look (timeless/mirror.rs).
+    timeless::mirror::apply_others(&gfx.gpu, w, r);
     // Test 6: the occlusion results, a frame or two late, drop actors hidden behind scenery.
     r.occl.results.retain(|id, _| visible.contains(id));
     visible.retain(|id| r.occl.results.get(id) != Some(&false));
@@ -21804,7 +22049,8 @@ fn draw_scene(
     fg.mark("mips");
     // FUN_10179390: the camera list under the eye (render/cull.rs); past Retail it holds within retail's
     // distance and the rest draws beyond it.
-    let list = w.ground.as_ref().map_or(0, |g| g.camera_list(camera.eye));
+    // Timeless XI: Director Mode's "all of the zone's scenery" draws list 0 (no mask), as the title reel's shots can.
+    let list = if timeless::director::all_scenery(w) { 0 } else { w.ground.as_ref().map_or(0, |g| g.camera_list(camera.eye)) };
     let far = (cx.cfg.draw_distance != 100).then_some(r.retail_reach).filter(|d| *d > 0.0);
     r.set_camera_list(&gfx.gpu, list, far);
     // Config 0017: bump mapping's lighting (one eased light, vertex fog) or the two-light model; never in 182.
@@ -21841,6 +22087,9 @@ fn draw_scene(
     r.defer_faded = true;
     // The point-light slot leak for this view (render/leak.rs).
     r.update_leak(&gfx.gpu, camera, aspect);
+    // Timeless XI: the Vanity Mirror's reflection, the room drawn again from the reflected camera in a submission of
+    // its own before this frame's (timeless/mirror.rs, render/mirror.rs).
+    timeless::mirror::reflect(&gfx.gpu, w, r, camera, aspect, &actors, scene_fmt, [scene_tex.width(), scene_tex.height()], &mut fg.encoder);
     perf::timed(
         || "zone render".into(),
         || r.render(&gfx.gpu, &mut fg.encoder, &scene_raw, &scene_depth, camera, aspect, &actors),
@@ -22061,6 +22310,10 @@ fn draw_effects(
         fg.mark("fx update");
         let (fog_color, fog) =
             r.lighting.as_ref().map_or(([0.0; 3], [150.0, 600.0]), |l| (l.fog.to_array(), [l.fog_start, l.fog_end]));
+        // Timeless XI: the Vanity Mirror: the effects in its reflection, then its glass, before the frame's effects
+        // (timeless/mirror.rs).
+        timeless::mirror::reflect_effects(&gfx.gpu, eg, &w.effects, &f, &mut fg.encoder, fog_color, fog);
+        timeless::mirror::draw_glass(&gfx.gpu, w, &mut fg.encoder, &scene_raw, &scene_depth, camera, aspect, [scene_tex.width(), scene_tex.height()]);
         let keys: Vec<f32> = late.iter().map(|p| p.0).collect();
         late_done = eg.draw_with_breaks(
             &gfx.gpu,
@@ -22081,6 +22334,8 @@ fn draw_effects(
     for (_, l) in late.iter().skip(late_done) {
         late_one(&mut *r, &mut fg.encoder, l);
     }
+    // Timeless XI: the Vanity Mirror's glass, when the effects didn't draw this frame (a no-op when it was drawn).
+    timeless::mirror::draw_glass(&gfx.gpu, w, &mut fg.encoder, &scene_raw, &scene_depth, camera, aspect, [scene_tex.width(), scene_tex.height()]);
     r.defer_faded = false;
     // Settings' Weather Modern: breath in the cold, the falling snow, then the frost at the screen's edges
     // (render/snow.rs).
@@ -22181,6 +22436,12 @@ fn world_overlays(
             w.started.elapsed().as_secs_f32(),
             &want,
         );
+    }
+    // Timeless XI: Director Mode's look (the nostalgia filter's grade, render/nostalgia.rs) over the scene, under the
+    // fades and the 2D layer.
+    if let Some(g) = timeless::director::grade(w) {
+        let pass = w.director.pass.get_or_insert_with(|| crate::render::nostalgia::Nostalgia::new(&gfx.gpu, scene_fmt));
+        pass.draw(&gfx.gpu, &mut fg.encoder, &scene_raw, &scene_tex, bg, &g, [0.0; 3]);
     }
     // A zone change's held frame under the fade to black (the camera has moved on); soft (ours): the held frame alone,
     // dimmed almost to black, while the new zone loads, then (still that dark) over it as the new zone fades in.
@@ -22392,7 +22653,10 @@ impl ApplicationHandler for App {
             WindowEvent::MouseInput { state, button, .. } => {
                 crate::voice::raw_button(*button, *state == ElementState::Pressed)
             }
-            WindowEvent::Focused(false) => crate::voice::release(),
+            WindowEvent::Focused(false) => {
+                crate::voice::release();
+                self.held_keys.clear();
+            }
             _ => {}
         }
         // Lua mods see keys and the mouse first, and may take them; a press over a window (a mod's pop-up, a panel) is
@@ -22497,6 +22761,12 @@ impl ApplicationHandler for App {
             }
             WindowEvent::KeyboardInput { event, .. } => {
                 if let PhysicalKey::Code(code) = event.physical_key {
+                    // Timeless XI: what is held, for Director Mode's free camera.
+                    if event.state == ElementState::Pressed {
+                        self.held_keys.insert(code);
+                    } else {
+                        self.held_keys.remove(&code);
+                    }
                     // Other key functions hide the cursor (FUN_10125f70(0)), except during a drag; Keys Hide the Cursor
                     // off keeps it shown (ours).
                     let modifier = matches!(

@@ -485,8 +485,18 @@ pub fn load(index: &DatIndex, keys: &Keys, seq: u64, want: &[Key], map: u16, flo
     let mut skinned = Vec::new();
     // Timeless XI: Timeless Aquariums by fill (exdata byte 2, client/timeless/aquarium.rs).
     let mut aquariums: BTreeMap<u8, Vec<((u8, u8), Furn, Vec3, f32, bool)>> = BTreeMap::new();
+    // Timeless XI: Vanity Mirrors (client/timeless/mirror.rs).
+    let mut mirrors: Vec<((u8, u8), Furn, Vec3, f32, bool)> = Vec::new();
     for &(c, slot, item, ext) in want {
         let Some(f) = table.entry(item) else { continue };
+        // Timeless XI: the Vanity Mirror (client/timeless/mirror.rs): our own groups, placed below.
+        if item == super::timeless::mirror::ITEM {
+            if let Some((pos, yaw)) = place(&f, map, floor, ext[6] as i8, ext[7] as i8, ext[8] as i8, ext[9]) {
+                log::info!("furniture {item:#x}: Vanity Mirror, {pos:?} yaw {yaw:.2}");
+                mirrors.push(((c, slot), f, pos, yaw, false));
+            }
+            continue;
+        }
         if item == aquarium::ITEM {
             if let Some((pos, yaw)) = place(&f, map, floor, ext[6] as i8, ext[7] as i8, ext[8] as i8, ext[9]) {
                 log::info!(
@@ -532,6 +542,15 @@ pub fn load(index: &DatIndex, keys: &Keys, seq: u64, want: &[Key], map: u16, flo
                 (aquarium::file_id(p.group, mask), false, places.clone(), Ok(p.scene), anim)
             })),
             Err(e) => log::warn!("Timeless Aquarium {mask:#010b}: {e:#}"),
+        }
+    }
+    if !mirrors.is_empty() {
+        match super::timeless::mirror::parts() {
+            Ok(parts) => ours.extend(parts.into_iter().map(|p| {
+                let anim = p.anim.moves().then_some(p.anim);
+                (super::timeless::mirror::file_id(p.group), false, mirrors.clone(), Ok(p.scene), anim)
+            })),
+            Err(e) => log::warn!("Vanity Mirror: {e:#}"),
         }
     }
     for (file, init, places, scene, anim) in dat_files.chain(ours) {

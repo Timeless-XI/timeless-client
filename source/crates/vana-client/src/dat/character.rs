@@ -988,6 +988,24 @@ const SLOT_RANGES: [[[(u32, u32); 6]; 9]; 8] = [
     ],
 ];
 
+/// Timeless XI (owner 2026-12-09: "Retail" in Create Character, every style): a face id with this bit is the race's
+/// stock face from the install's own file, not the HD face the face patch (timeless-tools Custom_Faces) points the
+/// face file id at. Client side only: the server keeps the face without the bit (client/timeless/looks.rs `retail`).
+pub const RETAIL_FACE: u16 = 0x4000;
+/// Per race 1..8: the stock FTABLE entry (ROM dir << 7 | file) of face 0 before the face patch pointed the face files
+/// at ROM\450 and ROM\451 (Custom_Faces/client/patches*.json "old"); faces 0..15 follow on in order.
+const STOCK_FACE: [u16; 8] = [3543, 4159, 4772, 5385, 5986, 6583, 6622, 7232];
+
+/// The install's own (stock, retail) file of a player race's face 0..15: ROM dir and file.
+pub fn stock_face(race: u8, face: u16) -> Option<(u16, u16)> {
+    let r = pc_race(race)?;
+    let face = face & !RETAIL_FACE;
+    (face <= 15).then(|| {
+        let e = STOCK_FACE[r] + face;
+        (e >> 7, e & 0x7F)
+    })
+}
+
 /// File id of a model id in a slot, or None past the last range.
 pub fn part_file(race: u8, slot: usize, id: u16) -> Option<u32> {
     let Some(r) = pc_race(race) else {
@@ -1009,7 +1027,8 @@ pub fn part_file(race: u8, slot: usize, id: u16) -> Option<u32> {
 pub fn file_ids(look: &Look) -> Result<(u32, Vec<(&'static str, u16, u32)>)> {
     let Some(skel) = skeleton_file(look.race) else { bail!("race {} has no model tables (0..8, 29..36)", look.race) };
     let npc = pc_race(look.race).is_none();
-    let ids = [look.face, look.head, look.body, look.hands, look.legs, look.feet, look.main, look.sub, look.range];
+    let ids =
+        [look.face & !RETAIL_FACE, look.head, look.body, look.hands, look.legs, look.feet, look.main, look.sub, look.range];
     let mut parts = Vec::new();
     for (slot, &id) in ids.iter().enumerate() {
         // Weapon id 0 is an empty dummy mesh; skip it rather than draw it. The range slot always loads, id 0 too
@@ -1254,7 +1273,12 @@ fn load_look(index: &DatIndex, look: &Look) -> Result<Character> {
     ch.merge_size_info(base.info);
     let (mut body_info, mut sub_info, mut main_info) = (None, None, None);
     for (slot, model, id) in part_ids {
-        let f = match index.read(id).and_then(|b| load_file(&b)) {
+        // Timeless XI: a retail face reads the install's own face file, past the HD face patch and the mods.
+        let bytes = match (slot, stock_face(look.race, look.face)) {
+            ("face", Some((dir, file))) if look.face & RETAIL_FACE != 0 => index.read_rom1(dir, file).or_else(|_| index.read(id)),
+            _ => index.read(id),
+        };
+        let f = match bytes.and_then(|b| load_file(&b)) {
             Ok(f) => f,
             Err(e) => {
                 ch.log.push(format!("{slot} {model} -> file {id}: {e}"));

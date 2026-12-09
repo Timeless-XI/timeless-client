@@ -406,7 +406,7 @@ fn skin(v: SkinIn) -> VertexOut {
     var p = qrot(pose[a], pose[a + 2u].xyz * v.p0) + pose[a + 1u].xyz * v.w.x + qrot(pose[b], pose[b + 2u].xyz * v.p1) + pose[b + 1u].xyz * v.w.y;
     var n = qrot(pose[a], v.n0) + qrot(pose[b], v.n1);
     // A cloth particle (client/cloth.rs): the simulation's normal, and its position when free (w 1 = set).
-    let c = v.cloth & 0x00ffffffu;   // bits 24-30: the texture's number (Timeless XI debug colours)
+    let c = v.cloth & 0x00ffffffu;   // bits 24-29: the texture's number (Timeless XI debug colours), 30: the face texture
     if (c != 0u) {
         let cp = pose[c];
         let cn = pose[c + 1u];
@@ -436,7 +436,8 @@ fn skin(v: SkinIn) -> VertexOut {
     out.snow = fract(pose[5].x) / 0.98;
     out.tint = pose[5].yzw;
     out.nscale = 1.0;
-    out.piece = (v.cloth >> 24u) & 0x7fu;
+    // bits 24-29: the texture's number; bit 30: the face texture (Timeless XI, SkinMesh::build) -> piece bit 8.
+    out.piece = ((v.cloth >> 24u) & 0x3fu) | (((v.cloth >> 30u) & 1u) << 8u);
     return out;
 }
 
@@ -624,7 +625,8 @@ fn debug_piece(in: VertexOut, ff: bool) -> vec4<f32> {
     let pal = array<vec3<f32>, 8>(vec3<f32>(0.95, 0.25, 0.25), vec3<f32>(0.25, 0.85, 0.3), vec3<f32>(0.3, 0.45, 1.0),
         vec3<f32>(1.0, 0.85, 0.2), vec3<f32>(0.9, 0.3, 0.95), vec3<f32>(0.2, 0.9, 0.95), vec3<f32>(1.0, 0.55, 0.15),
         vec3<f32>(0.85, 0.85, 0.85));
-    let c = pal[in.piece % 8u] * select(1.0, 0.55, in.piece >= 8u);
+    let pc = in.piece & 0xffu;
+    let c = pal[pc % 8u] * select(1.0, 0.55, pc >= 8u);
     let nv = abs(dot(normalize(in.normal), normalize(u.eye.xyz - in.world)));
     var k = 0.45 + 0.55 * nv;
     if (!ff && fract((in.clip.x + in.clip.y) * 0.125) < 0.5) {
@@ -636,21 +638,23 @@ fn debug_piece(in: VertexOut, ff: bool) -> vec4<f32> {
 // Timeless XI (modes.z = 1, `/look` "Soft fill light"): a surface whose normal points away from the camera is seen from
 // behind (the inside of a mane, a cape): its normal is turned toward the camera (by the view, not the triangle's
 // winding, which the models don't keep consistently). Retail lights it by the stored normal (near black).
-fn actor_normal(in: VertexOut, ff: bool) -> vec3<f32> {
+// Timeless XI (owner 2026-12-02: "polygonal shadowing around his eyes / forehead"): no fill and no turned normal on the
+// face texture (`fw` 0, see `fill_of`), so the low-poly head is lit as retail lights it.
+fn actor_normal(in: VertexOut, ff: bool, fw: f32) -> vec3<f32> {
     let n = normalize(in.normal);
     let v = normalize(u.eye.xyz - in.world);
-    return select(n, -n, u.modes.z > 0.5 && dot(n, v) < 0.0);
+    return select(n, -n, u.modes.z > 0.5 && fw > 0.5 && dot(n, v) < 0.0);
 }
 
 // The sun term with the fill (modes.z = 1): every surface we see gets at least half the light of one facing the sun,
 // by how much it faces us, so nothing visible is left at the ambient level (black at night). 0 off: retail's N.L.
-fn actor_ndl(in: VertexOut, ff: bool, l: vec3<f32>) -> f32 {
-    let n = actor_normal(in, ff);
+fn actor_ndl(in: VertexOut, ff: bool, l: vec3<f32>, fw: f32) -> f32 {
+    let n = actor_normal(in, ff, fw);
     let ndl = max(dot(n, l), 0.0);
     if (u.modes.z < 0.5) {
         return ndl;
     }
-    return max(ndl, 0.5 * max(dot(n, normalize(u.eye.xyz - in.world)), 0.0));
+    return max(ndl, 0.5 * fw * max(dot(n, normalize(u.eye.xyz - in.world)), 0.0));
 }
 
 // Timeless XI (`/look` "Soft skin lighting", owner 2026-11-29: "softer, warmer skin shading so faces look less like
@@ -658,10 +662,21 @@ fn actor_ndl(in: VertexOut, ff: bool, l: vec3<f32>) -> f32 {
 // (timeless-tools looks/skin_tag.py); hair keeps retail's shading exactly (owner: the hair must not change).
 // Build 20: linear between the hair tag (14/15) and opaque skin (15/15), so the filtered alpha at the hair's edge gives a
 // soft change of lighting instead of a hard, pixel-stepped one; texels well below the tag (136, cutouts) are skin.
-fn soft_skin(t: vec4<f32>) -> f32 {
+fn hair_tag(t: vec4<f32>) -> f32 {
     let lin = clamp((1.0 - t.a) * 15.0, 0.0, 1.0);
-    let hair = select(1.0 - smoothstep(0.006, 0.02, abs(t.a - 14.0 / 15.0)), lin, t.a > 14.0 / 15.0);
-    return u.looks.x * (1.0 - hair);
+    return select(1.0 - smoothstep(0.006, 0.02, abs(t.a - 14.0 / 15.0)), lin, t.a > 14.0 / 15.0);
+}
+// Build 20 (owner 2026-12-02, polygonal shadows on the HD faces): not on the face texture itself; bodies keep it.
+fn soft_skin(in: VertexOut, t: vec4<f32>) -> f32 {
+    return u.looks.x * (1.0 - hair_tag(t)) * select(1.0, 0.0, on_face(in));
+}
+fn on_face(in: VertexOut) -> bool {
+    return ((in.piece >> 8u) & 1u) != 0u;
+}
+// How much of the fill a texel takes: none on the face texture (skin and hair: the fill faceted both on the low-poly
+// head; owner preferred the head lit as retail lights it), all elsewhere.
+fn fill_of(in: VertexOut, t: vec4<f32>) -> f32 {
+    return select(1.0, 0.0, on_face(in));
 }
 
 // The sun term wrapped round the terminator (light carried a little under the skin), and the factor that leans the
@@ -686,8 +701,8 @@ fn actor_colour(in: VertexOut, ff: bool) -> vec4<f32> {
     if (u.sun.w > 0.5) {
         return vec4<f32>(lit_actor(in, texel, ff).rgb, alpha);
     }
-    let s = soft_skin(texel);
-    let diffuse = wrap_ndl(actor_ndl(in, ff, normalize(-u.light.xyz)), s);
+    let s = soft_skin(in, texel);
+    let diffuse = wrap_ndl(actor_ndl(in, ff, normalize(-u.light.xyz), fill_of(in, texel)), s);
     let lit = texel.rgb * (u.light.w + (1.0 - u.light.w) * diffuse) * in.tint * warm(diffuse, s);
     return vec4<f32>(shade(in, vec4<f32>(lit, 1.0)).rgb, alpha);
 }
@@ -912,8 +927,8 @@ fn lit_actor(in: VertexOut, t: vec4<f32>, ff: bool) -> vec4<f32> {
         fog = a.fog.xy;
     }
     color = boost(color);
-    let s = soft_skin(t);
-    let ndl = wrap_ndl(actor_ndl(in, ff, -sun), s);
+    let s = soft_skin(in, t);
+    let ndl = wrap_ndl(actor_ndl(in, ff, -sun, fill_of(in, t)), s);
     // D3DRS_AMBIENT (ambient_rs); the target flash mixes those bytes toward 220 and scales the fog colour
     // (FUN_100c94a0).
     let amb = floor(mix(ambient_rs(ambient), vec3<f32>(220.0), in.flash.x)) / 255.0;
