@@ -1,7 +1,7 @@
 //! Timeless XI: the Vanity Mirror's windows (client/timeless/mirror.rs), in every interface.
 //!
 //! - The prompt when the mirror is talked to: "Change your look?" with Change Look / Cancel.
-//! - Change Look: Create Character's Likeness and Colors steps (modern/tlcreate.rs) on our own character, framed by
+//! - Change Look: Create Character's Style and Customize steps (modern/tlcreate.rs) on our own character, framed by
 //!   the camera from the mirror's side; the race stays. Save Look sends it to the server; Cancel puts it all back.
 //!
 //! Its words are Timeless View's: spaced serif capitals over a glinting rule, steel blue for focus, the hourglass's
@@ -18,7 +18,8 @@ use super::Modern;
 use egui::{Align2, Color32, Context, FontFamily, FontId, Id, Order, Rect, Sense, Stroke, pos2, vec2};
 
 const W: f32 = 440.0;
-const STEPS: [&str; 2] = ["Likeness", "Colors"];
+/// The creator's own names for its Style and Customize steps (they stay in step with Create Character).
+const STEPS: [&str; 2] = [super::tlcreate::STEPS[1].0, super::tlcreate::STEPS[2].0];
 
 fn frame(m: &Modern) -> egui::Frame {
     egui::Frame::new()
@@ -140,7 +141,7 @@ impl Modern {
                 spaced(ui, pos2(r.center().x, r.min.y + 10.0), Align2::CENTER_CENTER, "Drag  Turn     Wheel  Zoom     Esc  Cancel",
                     m.theme.small * 0.9, m.theme.color("muted"), 1.4);
             });
-        // What the Colors step asked for.
+        // What the Customize step asked for.
         let face = e.face();
         if out.surprise {
             let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(7, |d| d.as_nanos() as u64);
@@ -214,7 +215,7 @@ fn header(ui: &mut egui::Ui, m: &Modern, e: &mut mirror::Edit) {
     );
 }
 
-/// Likeness: the eight styles and the size.
+/// Style: the eight styles and the size.
 fn likeness(ui: &mut egui::Ui, m: &Modern, e: &mut mirror::Edit) {
     let w = ui.available_width();
     let gap = 8.0;

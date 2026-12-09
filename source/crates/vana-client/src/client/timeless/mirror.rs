@@ -40,8 +40,9 @@ pub const MESH: &str = "tlmirror";
 pub const ID: u32 = 0x0100_0001;
 pub const INDEX: u16 = 0x901;
 pub const NAME: &str = "Vanity Mirror";
-/// The glass's middle above its wall slot (the slot is 3.0 above a 1F floor, the glass's middle 1.78; -y up).
-const GLASS_LIFT: f32 = 1.22;
+/// The glass's middle above its wall slot (the slot is 3.0 above a 1F floor, the glass's middle 2.58 since it was
+/// raised clear of Bastok's wall ledge; -y up).
+const GLASS_LIFT: f32 = 0.42;
 /// The server's markers.
 pub const KIND: u8 = 29;
 pub const MARK: &str = "LK1|";
@@ -253,7 +254,7 @@ pub struct Edit {
     pub size: u8,
     pub settings: Settings,
     pub before: Settings,
-    /// 0 Likeness, 1 Colors.
+    /// 0 Style, 1 Customize.
     pub step: u8,
     cam: looks::FreeCam,
     /// Sent; waiting for the server's word.
@@ -382,14 +383,21 @@ pub fn open(w: &mut World) {
     };
     w.tl_mirror.edit = Some(edit);
     w.tl_mirror.note = None;
-    // The camera stands where the mirror is, looking back at us (the drag turns it, the wheel brings it nearer).
-    let mut c = looks::FreeCam { on: true, dist: 2.6, height: 0.55, pitch: 0.08, ..looks::FreeCam::default() };
-    if let (Some(me), Some(m)) = (super::super::actor_place(w, w.my_id, my_dir(w)), w.entities.get(&ID)) {
+    // The camera stands between us and the mirror, a little to one side, looking back at us. It never goes past the
+    // wall (owner 2026-12-09: straight toward the mirror from the default distance it was inside the wall, all black).
+    let mut c = looks::FreeCam { on: true, dist: 1.6, height: 0.6, pitch: 0.1, ..looks::FreeCam::default() };
+    if let (Some(me), Some((slot, _))) = (super::super::actor_place(w, w.my_id, my_dir(w)), hung_at(w)) {
         let f = Vec3::new(me.forward.x, 0.0, me.forward.z).try_normalize().unwrap_or(Vec3::Z);
         let side = Vec3::new(-f.z, 0.0, f.x);
-        if let Some(to) = Vec3::new(m.pos.x - me.pos.x, 0.0, m.pos.z - me.pos.z).try_normalize() {
-            c.yaw = to.dot(side).atan2(to.dot(f));
-        }
+        let inward = Vec3::new(-slot.x, 0.0, -slot.z).try_normalize().unwrap_or(Vec3::Z);
+        // How far we stand out from the wall, and a view 40 degrees off straight-on toward the wall.
+        let off_wall = (Vec3::new(me.pos.x - slot.x, 0.0, me.pos.z - slot.z)).dot(inward);
+        let a = 40f32.to_radians();
+        let to_wall = -inward;
+        let across = Vec3::new(-to_wall.z, 0.0, to_wall.x);
+        let d = to_wall * a.cos() + across * a.sin();
+        c.yaw = d.dot(side).atan2(d.dot(f));
+        c.dist = ((off_wall - 0.45) / a.cos()).clamp(0.7, 2.4);
     }
     w.looks.cam = c;
     show(w);

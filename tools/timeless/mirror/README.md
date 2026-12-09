@@ -12,10 +12,10 @@ Owner, 2026-12-09:
   - an oval of silvered glass (its reflection is baked: the warm room, a window's glow, a soft sheen);
   - a gilt frame with a pearl bead, carved acanthus leaves and a starry night-blue enamel band;
   - a sunburst crest with the logo hourglass and a spinning star crystal;
-  - C-scrolls and rosettes, a scallop apron with a crystal drop;
+  - C-scrolls and rosettes, a scallop apron with a star crystal;
   - two sconces with flickering candle flames.
 - **Getting it.** Every character gets one the first time they enter their own Mog House (timeless-server `modules/timeless_mirror`). The client then hangs it on a free wall slot, using the game's own Mog Safe move and layout packets. After that, where it hangs is the player's choice, through Layout.
-- **Change Look.** Talking to the mirror asks "Change your look?". **Change Look** opens Create Character's Likeness step (style 1–8, size) and Colors step on the player's own character. The camera stands at the mirror and the race stays as it is. **Save Look** sends the look to the server:
+- **Change Look.** Talking to the mirror asks "Change your look?". **Change Look** opens Create Character's Style step (style 1–8, size) and Customize step on the player's own character. The camera stands at the mirror and the race stays as it is. **Save Look** sends the look to the server:
   - a new style or size goes to `char_look` and the room reloads;
   - colours only are told to the zone at once.
 - **Everyone's looks.** Each character's look is a short code (`lookcode.rs`). The server keeps it in char vars. Every client asks for the looks of the players in view and draws each on its model (`ActorLook`, two made at a time, the nearest 32). A look made at Create Character on a PC goes up once, when the server has none for that character.

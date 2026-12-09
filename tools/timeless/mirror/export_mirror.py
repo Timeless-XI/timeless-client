@@ -94,7 +94,7 @@ def group_bytes(gname, mesh, anim, back):
 def icon(path32):
     mesh = A.scene()
     lights = [((-0.3, 0.9, 0.8), (1.3, 1.18, 1.0)), ((0.8, 0.2, 0.6), (0.35, 0.38, 0.45))]
-    img = render(mesh, A.material, 512, 512, eye=(0.0, 1.95, 6.4), target=(0.0, 1.95, 0.0), fov=36, bloom=0.4, ss=2,
+    img = render(mesh, A.material, 512, 512, eye=(0.0, 2.75, 6.4), target=(0.0, 2.75, 0.0), fov=36, bloom=0.4, ss=2,
                  lights=lights, env_up=(0.45, 0.42, 0.38))
     master = path32.replace('32.png', '_master.png')
     save(img, master)

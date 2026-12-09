@@ -6,7 +6,7 @@ pewter, the logo hourglass and its star crystal.
 - An arched oval of silvered glass (its reflection baked: the warm room behind you, a window's glow, a soft sheen).
 - A gilt frame swept round it: an inner bead, a carved ogee with acanthus leaves, a pewter cove and an outer rim.
 - The crest: a gilt sunburst behind a pewter hourglass medallion, the star crystal above it spinning slowly.
-- C-scrolls at either side, a scrolled apron below with a small star crystal.
+- C-scrolls at either side, a scallop apron below with a small star crystal.
 - Two sconces on curling arms, their candle flames bobbing.
 
 Art space: y up from the floor, x across, z out of the wall toward the room; the wall is z = 0. Furniture space (what
@@ -27,11 +27,11 @@ NAMES = {GLASS: 'glass', GILT: 'gilt', PEWTER: 'pewter', CRYSTAL: 'crystal', WAX
          HGGLASS: 'hgglass', HGSAND: 'hgsand', BACKBOARD: 'back', CARVED: 'carved', BEAD: 'bead', STARBAND: 'stars'}
 
 SLOT_H = 3.0                    # the 1F wall slots' height above the floor (client furniture.rs WALL_1F)
-CY = 1.78                       # the glass's centre height
+CY = 2.58                       # the glass's centre height (owner 2026-12-09: raised 0.8 so it clears Bastok's wall ledge, about 1.0 high)
 GA, GB = 0.53, 1.02             # the glass's half width and half height (an oval)
 CREST_Y = CY + GB + 0.33        # the crest medallion's centre
 CRYSTAL_Y = CREST_Y + 0.36      # the spinning star crystal's centre
-SCONCE_X, SCONCE_Y = 0.98, 1.52 # the candle cups
+SCONCE_X, SCONCE_Y = 0.98, CY - 0.26  # the candle cups
 
 
 # ----------------------------------------------------------------------------- shapes
@@ -205,14 +205,12 @@ def group_frame():
         scroll(m, (sgn * (GA + 0.27), CY - 0.42), sgn, 0.16, GILT, turns=1.3)
         rosette(m, (sgn * (GA + 0.285), CY + 0.02), 0.075, 0.09)
         rosette(m, (sgn * 0.2, CREST_Y - 0.2), 0.05, 0.1)
-    # the apron below: a scallop shell, a pewter cartouche with a star crystal, and a crystal drop hanging from it
+    # the apron below: a scallop shell and a pewter cartouche with a star crystal (no hanging drop: it would reach the ledge)
     ac = np.array([0.0, CY - GB - 0.25])
     scallop(m, (0.0, CY - GB - 0.2), 0.26, 0.03)
     ring_sweep(m, [(-0.005, 0.07), (0.015, 0.1), (0.03, 0.07)], GILT, a=0.085, b=0.07, cy=ac[1], n=_n(48))
     oval_disc(m, 0.085, 0.07, 0.08, STARBAND, cy=ac[1], n_t=_n(48))
     star_crystal(m, (0.0, ac[1], 0.12), 0.04, CRYSTAL)
-    lathe(m, lambda q: np.full_like(q, 0.006), ac[1] - 0.15, ac[1] - 0.07, GILT, n=4, nr=8, cz=0.08)
-    octa(m, (0.0, ac[1] - 0.21, 0.08), 0.035, 0.075, 0.035, CRYSTAL, 45)
     # the sconces
     for sgn in (-1, 1):
         candle(m, sgn * SCONCE_X, SCONCE_Y)
@@ -364,9 +362,9 @@ if __name__ == '__main__':
     os.makedirs(out, exist_ok=True)
     mesh = scene()
     lights = [((-0.4, 0.9, 0.8), (1.15, 1.02, 0.85)), ((0.8, 0.2, 0.6), (0.3, 0.32, 0.4)), ((0.0, 0.3, 1.0), (0.35, 0.3, 0.25))]
-    for tag, eye, target, fov in (('front', (0.0, 1.9, 5.2), (0.0, 1.9, 0.0), 38),
-                                  ('three_quarter', (2.6, 2.1, 4.2), (0.0, 1.85, 0.0), 40),
-                                  ('crest', (0.6, 3.2, 1.6), (0.0, 3.0, 0.0), 34)):
+    for tag, eye, target, fov in (('front', (0.0, 2.7, 5.2), (0.0, 2.7, 0.0), 38),
+                                  ('three_quarter', (2.6, 2.9, 4.2), (0.0, 2.65, 0.0), 40),
+                                  ('crest', (0.6, 4.0, 1.6), (0.0, 3.8, 0.0), 34)):
         img = render(mesh, material, 900, 1100 if tag != 'crest' else 700, eye=eye, target=target, fov=fov, bloom=0.5,
                      ss=2, lights=lights, bg=wall_bg, env_up=(0.42, 0.36, 0.3), env_down=(0.18, 0.13, 0.1))
         save(img, f'{out}/mirror_{tag}.png')
