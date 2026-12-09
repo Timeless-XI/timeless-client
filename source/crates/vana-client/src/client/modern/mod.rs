@@ -2154,8 +2154,12 @@ thread_local! {
 /// Timeless XI: whether panel `id` has a close X (owner, 2026-12-09: "an X in the top right of every HUD element so
 /// players can easily close anything they no longer want open").
 fn closable(id: &str) -> bool {
-    modes::PANELS.iter().any(|p| p.0 == id) || CLOSE_WINDOWS.contains(&id)
+    !KEEP_OPEN.contains(&id) && (modes::PANELS.iter().any(|p| p.0 == id) || CLOSE_WINDOWS.contains(&id))
 }
+
+/// Timeless XI: the core HUD keeps no close X (owner, 2026-12-09: "Remove the X from the core UI elements (Chat, party
+/// list, and zone/time)"); UI Modes can still hide them.
+const KEEP_OPEN: [&str; 5] = ["chat", "party", "alliance1", "alliance2", "where"];
 
 /// Timeless XI: a close X centred on `at` (Pewter Hairline: two engraved hairlines, lit with a faint disc under the
 /// pointer); true when clicked.
