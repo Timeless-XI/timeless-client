@@ -284,13 +284,66 @@ if old in s:
 edit('client/mod.rs', '''        let keys: Vec<f32> = late.iter().map(|p| p.0).collect();
         late_done = eg.draw_with_breaks(''', '''        // Timeless XI: the Vanity Mirror: the effects in its reflection, then its glass, before the frame's effects
         // (timeless/mirror.rs).
-        timeless::mirror::reflect_effects(&gfx.gpu, eg, &w.effects, &mut fg.encoder, fog_color, fog);
+        timeless::mirror::reflect_effects(&gfx.gpu, eg, &w.effects, &f, &mut fg.encoder, fog_color, fog);
         timeless::mirror::draw_glass(&gfx.gpu, w, &mut fg.encoder, &scene_raw, &scene_depth, camera, aspect, [scene_tex.width(), scene_tex.height()]);
 ''', after=False)
 edit('client/mod.rs', '''    r.defer_faded = false;
     // Settings' Weather Modern''', '''    // Timeless XI: the Vanity Mirror's glass, when the effects didn't draw this frame (a no-op when it was drawn).
     timeless::mirror::draw_glass(&gfx.gpu, w, &mut fg.encoder, &scene_raw, &scene_depth, camera, aspect, [scene_tex.width(), scene_tex.height()]);
 ''', after=False)
+
+# the effects' update again with time stopped, for the reflection's camera and then the frame's (effects are placed
+# in view space by the update pass, so the reflection needs its own)
+edit('render/effects.rs', '''    /// As draw, with other transparent things in the sorted list:''', '''    /// Timeless XI (the Vanity Mirror's reflection, client/timeless/mirror.rs): the update pass again with time stopped
+    /// (dt and the frame's seconds 0: nothing moves, lives, frames and colours stay), the elements placed for `view` and
+    /// `eye` instead (the pass writes them in view space). Without `depth_test` op 0x53's occlusion test is off (the
+    /// scene depth bound is the frame's, not this view's). Run for the reflection's camera before its draw, then for the
+    /// frame's own before the frame's draw.
+    pub fn reproject(
+        &mut self,
+        gpu: &Gpu,
+        encoder: &mut wgpu::CommandEncoder,
+        fx: &Effects,
+        f: &Frame,
+        view: Mat4,
+        eye: glam::Vec3,
+        depth_test: bool,
+    ) {
+        if self.count == 0 || self.update_group.is_none() {
+            return;
+        }
+        let [b90, d10, d50, c10] = view_set(view);
+        let m = |x: Mat4| x.to_cols_array_2d();
+        let p = Params {
+            time: [0.0, 0.0, f.dayfrac, self.count as f32],
+            view: m(view),
+            view_rot: m(b90),
+            d10: m(d10),
+            d50: m(d50),
+            c10: m(c10),
+            inv_view_rot: m(b90.inverse()),
+            eye: [eye.x, eye.y, eye.z, 1.0],
+            extra: [f.moon_phase as f32, f.weekday as f32, fx.weather_density, 0.0],
+            area: [f.area_light.x, f.area_light.y, f.area_light.z, 0.0],
+            light: self.light.map_or([0.0; 4], |(d, _, _)| [d.x, d.y, d.z, 1.0]),
+            proj: m(self.depth.as_ref().map_or(Mat4::IDENTITY, |d| d.1)),
+            screen: [f.focal, if depth_test && self.depth.is_some() { 1.0 } else { 0.0 }, 0.0, 0.0],
+        };
+        gpu.queue.put(&self.params, 0, bytemuck::bytes_of(&p));
+        let mut pass =
+            encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("effects reproject"), timestamp_writes: None });
+        pass.set_pipeline(&self.update);
+        pass.set_bind_group(0, self.update_group.as_ref().unwrap(), &[]);
+        pass.dispatch_workgroups(self.count.div_ceil(64), 1, 1);
+    }
+
+''', after=False)
+# reflect_effects takes the frame's inputs (the reproject passes)
+p = os.path.join(ROOT, 'client/mod.rs'); s = open(p, encoding='utf-8').read()
+old = 'timeless::mirror::reflect_effects(&gfx.gpu, eg, &w.effects, &mut fg.encoder, fog_color, fog);'
+if old in s:
+    s = s.replace(old, 'timeless::mirror::reflect_effects(&gfx.gpu, eg, &w.effects, &f, &mut fg.encoder, fog_color, fog);')
+    open(p, 'w', encoding='utf-8').write(s); done.append('client/mod.rs: reflect_effects takes the frame')
 
 # /look: a developer tool only (owner 2026-12-09)
 edit('client/timeless/looks.rs', '/// `/look` (also `/appearance`): opens or closes the window;', '''/// The look window is a developer test tool, not a player feature (owner 2026-12-09: "only for me for testing purposes").

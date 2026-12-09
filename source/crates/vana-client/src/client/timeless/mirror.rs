@@ -853,12 +853,15 @@ pub fn reflect(
 
 /// After the effects' update and before their draw: the effects (the lamps' and the hearth's flames, sparkles, glows)
 /// drawn into this frame's reflection too, from the reflected camera, in a submission of their own after the frame's
-/// commands so far (the update made this frame's elements; the draw writes its uniforms, then the frame's draw does).
+/// commands so far. The update pass places the elements in view space, so it runs again with time stopped for the
+/// reflected camera, then once more for the frame's camera (owner 2026-12-09: drawn with the frame's placement the
+/// flames showed in the wrong place, then not at all).
 #[allow(clippy::too_many_arguments)]
 pub fn reflect_effects(
     gpu: &crate::render::Gpu,
     eg: &mut crate::render::effects::EffectsGpu,
     fx: &crate::fx::Effects,
+    f: &crate::fx::Frame,
     frame: &mut wgpu::CommandEncoder,
     fog_color: [f32; 3],
     fog: [f32; 2],
@@ -874,6 +877,8 @@ pub fn reflect_effects(
         let (color, depth) = mg.target(gpu, size);
         let mut enc =
             gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("mirror reflection effects") });
+        // The update pass places the elements in view space: again for the reflected camera, time stopped.
+        eg.reproject(gpu, &mut enc, fx, f, rc.view(), rc.eye, false);
         eg.draw(
             gpu,
             &mut enc,
@@ -886,6 +891,8 @@ pub fn reflect_effects(
             fog,
         );
         gpu.queue.submit([enc.finish()]);
+        // And back for the frame's own camera before its draw (its params written after the submission above).
+        eg.reproject(gpu, frame, fx, f, f.view, f.eye, true);
     });
 }
 
