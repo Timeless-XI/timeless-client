@@ -75,7 +75,7 @@ pub fn render(index: &DatIndex, shot: &Shot, out: &std::path::Path) -> Result<()
     let fr =
         |c: &dancer::Channels| if idle { shot.frame % c.frames as f32 } else { shot.frame.min(c.frames as f32 - 1.0) };
     let (bf, hf) = (bc.sample(fr(&bc)), hc.sample(fr(&hc)));
-    let mut mesh = PosedMesh { batches: Vec::new(), min: Vec3::splat(f32::MAX), max: Vec3::splat(f32::MIN) };
+    let mut mesh = PosedMesh { batches: Vec::new(), mirrored: Vec::new(), min: Vec3::splat(f32::MAX), max: Vec3::splat(f32::MIN) };
     dancer::skin_model(&body, Some(&bf), &mut mesh);
     dancer::skin_model(&head, Some(&hf), &mut mesh);
 

@@ -20,7 +20,7 @@ use egui::{Align2, Color32, FontFamily, FontId, Id, Pos2, Rect, Sense, Stroke, U
 
 /// The steps as shown (owner: "Spell Colors right. Calling = Job"): their names and retail's step numbers.
 pub const STEPS: [(&str, usize); 6] =
-    [("Race", 0), ("Likeness", 1), ("Colors", 2), ("Job", 4), ("Homeland", 6), ("Name", 5)];
+    [("Race", 0), ("Style", 1), ("Customize", 2), ("Job", 4), ("Nation", 6), ("Name", 5)];
 const ROMAN: [&str; 6] = ["I", "II", "III", "IV", "V", "VI"];
 
 /// Where retail's step `step` is on the path (the confirm and the create: past the end).
@@ -81,33 +81,35 @@ fn rows(gu: Option<&GameUi>, step: usize) -> Vec<String> {
     l.iter().map(|s| s.to_string()).collect()
 }
 
+/// 2026-12-08 (owner): natural browns, black, reds and blondes, one white and one moderate blue.
 const HAIR: [[u8; 3]; 12] = [
-    [24, 22, 26],
-    [58, 40, 30],
-    [86, 52, 30],
-    [150, 92, 48],
-    [222, 186, 120],
-    [232, 226, 216],
-    [150, 150, 158],
-    [168, 44, 36],
-    [226, 120, 60],
-    [60, 84, 150],
-    [70, 150, 120],
-    [170, 110, 190],
+    [22, 20, 22],
+    [50, 36, 28],
+    [74, 48, 32],
+    [106, 68, 42],
+    [142, 98, 62],
+    [196, 180, 148],
+    [118, 46, 30],
+    [168, 84, 46],
+    [204, 142, 96],
+    [216, 178, 112],
+    [234, 232, 226],
+    [72, 96, 150],
 ];
+/// 2026-12-08 (owner): natural, darker shades - browns, hazel, greens, blues, grey.
 const EYES: [[u8; 3]; 12] = [
-    [111, 143, 168],
-    [74, 138, 208],
-    [40, 80, 150],
-    [64, 176, 112],
-    [90, 120, 70],
-    [216, 160, 56],
-    [176, 92, 40],
-    [92, 58, 36],
-    [190, 60, 60],
-    [150, 100, 200],
-    [200, 200, 210],
-    [40, 36, 40],
+    [58, 38, 26],
+    [92, 60, 36],
+    [124, 86, 48],
+    [112, 100, 58],
+    [140, 100, 44],
+    [88, 98, 56],
+    [48, 80, 56],
+    [70, 110, 72],
+    [72, 104, 110],
+    [44, 64, 100],
+    [70, 100, 140],
+    [104, 112, 120],
 ];
 const LIPS: [[u8; 3]; 8] = [
     [154, 106, 90],
@@ -169,7 +171,7 @@ fn from_hsv([h, s, v]: [f32; 3]) -> [u8; 3] {
 }
 
 /// A small spaced caption.
-fn caption(ui: &mut Ui, m: &Modern, text: &str) {
+pub(super) fn caption(ui: &mut Ui, m: &Modern, text: &str) {
     let w = ui.available_width();
     let (r, _) = ui.allocate_exact_size(vec2(w, 20.0), Sense::hover());
     spaced(
@@ -183,7 +185,7 @@ fn caption(ui: &mut Ui, m: &Modern, text: &str) {
     );
 }
 
-fn words(ui: &mut Ui, m: &Modern, text: &str, colour: Color32) {
+pub(super) fn words(ui: &mut Ui, m: &Modern, text: &str, colour: Color32) {
     ui.label(egui::RichText::new(text).size(m.theme.small).color(colour));
 }
 
@@ -223,7 +225,7 @@ fn choice(ui: &mut Ui, m: &Modern, text: &str, under: Option<&str>, on: bool, li
     resp
 }
 
-fn diamond(p: &egui::Painter, c: Pos2, r: f32, fill: Color32) {
+pub(super) fn diamond(p: &egui::Painter, c: Pos2, r: f32, fill: Color32) {
     p.add(egui::Shape::convex_polygon(
         vec![pos2(c.x, c.y - r), pos2(c.x + r, c.y), pos2(c.x, c.y + r), pos2(c.x - r, c.y)],
         fill,
@@ -355,12 +357,12 @@ fn card(ui: &mut Ui, m: &Modern, gu: Option<&GameUi>, c: &Page) {
         ui.add_space(10.0);
         let sizes = rows(gu, 3);
         let mut facts =
-            vec![("Likeness", format!("Style {}  ·  {}", v.face + 1, sizes.get(v.size).cloned().unwrap_or_default()))];
+            vec![("Style", format!("{}  ·  {}", v.face + 1, sizes.get(v.size).cloned().unwrap_or_default()))];
         if here >= 4 {
             facts.push(("Job", rows(gu, 4).get(v.job).cloned().unwrap_or_default()));
         }
         if here >= 5 {
-            facts.push(("Homeland", rows(gu, 6).get(v.nation).cloned().unwrap_or_default()));
+            facts.push(("Nation", rows(gu, 6).get(v.nation).cloned().unwrap_or_default()));
         }
         for (label, value) in facts {
             let (r, _) = ui.allocate_exact_size(vec2(width, 22.0), Sense::hover());
@@ -505,7 +507,7 @@ fn slider(ui: &mut Ui, m: &Modern, id: &str, v: &mut f32, range: (f32, f32), end
 }
 
 /// A row of small toggles; the one lit is `v`'s.
-fn toggles<T: PartialEq + Copy>(ui: &mut Ui, m: &Modern, id: &str, v: &mut T, opts: &[(T, &str)], width: f32) {
+pub(super) fn toggles<T: PartialEq + Copy>(ui: &mut Ui, m: &Modern, id: &str, v: &mut T, opts: &[(T, &str)], width: f32) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
         for (k, (val, label)) in opts.iter().enumerate() {
@@ -547,15 +549,60 @@ fn toggles<T: PartialEq + Copy>(ui: &mut Ui, m: &Modern, id: &str, v: &mut T, op
     });
 }
 
+/// The Skin tab's details (owner 2026-12-06): every race's freckles, moles, scars and shading, each on the left, the
+/// right or both, each at its own intensity (click a detail's dial to set it).
+fn skin_details(ui: &mut Ui, m: &Modern, s: &mut Settings, has: looks::Has) {
+    s.marks.resize(MARKS.len(), 0);
+    s.mark_levels.resize(MARKS.len(), None);
+    let names = looks::mark_names(has.race);
+    ui.add_space(4.0);
+    words(ui, m, "Small touches of personality. Left and right are your character's own.", m.theme.color("muted"));
+    for (title, list) in looks::skin_groups(has.race) {
+        ui.add_space(6.0);
+        caption(ui, m, title);
+        for k in list {
+            let Some(name) = names.get(k) else { continue };
+            ui.horizontal(|ui| {
+                let (r, _) = ui.allocate_exact_size(vec2(150.0, 24.0), Sense::hover());
+                let on = s.marks[k] != 0;
+                ui.painter().text(
+                    pos2(r.min.x + 2.0, r.center().y),
+                    Align2::LEFT_CENTER,
+                    *name,
+                    FontId::proportional(m.theme.small),
+                    if on { m.theme.color("text") } else { m.theme.color("muted") },
+                );
+                let v = &mut s.marks[k];
+                toggles(ui, m, name, v, &[(0, "Off"), (LEFT, "L"), (BOTH, "Both"), (RIGHT, "R")], 46.0);
+            });
+            if s.marks[k] != 0 {
+                // 2026-12-07 (owner: no dial; "just make the intensity slider always available"): under every detail
+                // that is on, its intensity.
+                let mut lv = s.mark_levels[k].unwrap_or(1.0);
+                slider(ui, m, &format!("skin level {k}"), &mut lv, (0.25, 3.0), ("Faint", "Strong"));
+                if (lv - 1.0).abs() > 0.01 || s.mark_levels[k].is_some() {
+                    s.mark_levels[k] = Some(lv);
+                }
+            }
+        }
+    }
+}
+
 /// The Colors step: tabs for each part the likeness has, its colours, and a reset to the style's own.
-fn colors(
+pub(super) fn colors(
     ui: &mut Ui,
     m: &Modern,
     s: &mut Settings,
     has: looks::Has,
+    variant: usize,
     original: impl Fn() -> Option<Settings>,
     out: &mut Pointer,
 ) {
+    // Owner 2026-12-09: a style's retail faces (A / B, the original files, no HD, no custom colours) beside the HD look.
+    if s.retail {
+        retail_panel(ui, m, variant, out);
+        return;
+    }
     let mut tabs = vec![("Hair", 0usize)];
     if has.iris {
         tabs.push(("Eyes", 1));
@@ -566,7 +613,8 @@ fn colors(
     if has.lips {
         tabs.push(("Lips", 3));
     }
-    tabs.push(("Blush", 5));
+    // Blush and every race's natural details (freckles, moles, scars, shading): owner 2026-12-06.
+    tabs.push(("Skin", 5));
     // Nose colour removed (owner 2026-11-23: noses stay the original look on every race).
     let id = Id::unique("tl create colours tab");
     let mut tab = ui.ctx().data(|d| d.get_temp::<usize>(id)).unwrap_or(0);
@@ -635,38 +683,101 @@ fn colors(
         1 => colour(ui, m, "eyes", &mut s.eyes, &EYES),
         2 => {
             s.marks.resize(MARKS.len(), 0);
-            // Each race's own markings (2026-11-23); only Mithra's have sides.
+            // Each race's own markings (2026-11-23); every marking sided, each its own colour if picked (2026-12-06).
             let mithra = has.race == 7;
-            if mithra {
-                words(ui, m, "Left and right are your character's own.", m.theme.color("muted"));
+            let _ = mithra;
+            words(ui, m, "Left and right are your character's own.", m.theme.color("muted"));
+            s.mark_colours.resize(MARKS.len(), None);
+            // Which marking the colour below is for (None: every marking without a colour of its own).
+            let pick_id = Id::unique("tl mark colour for");
+            let mut pick: Option<usize> = ui.ctx().data(|d| d.get_temp(pick_id)).flatten();
+            if pick.is_some_and(|k| s.marks.get(k).copied().unwrap_or(0) == 0) {
+                pick = None;
             }
-            ui.add_space(4.0);
-            for (k, name) in looks::mark_names(has.race).iter().enumerate() {
-                ui.horizontal(|ui| {
-                    let (r, _) = ui.allocate_exact_size(vec2(150.0, 24.0), Sense::hover());
-                    let on = s.marks[k] != 0;
-                    ui.painter().text(
-                        pos2(r.min.x + 2.0, r.center().y),
-                        Align2::LEFT_CENTER,
-                        *name,
-                        FontId::proportional(m.theme.small),
-                        if on { m.theme.color("text") } else { m.theme.color("muted") },
-                    );
-                    let v = &mut s.marks[k];
-                    if mithra && SIDED[k] {
-                        toggles(ui, m, name, v, &[(0, "Off"), (LEFT, "L"), (BOTH, "Both"), (RIGHT, "R")], 46.0);
-                    } else {
-                        if *v != 0 {
-                            *v = BOTH;
-                        }
-                        toggles(ui, m, name, v, &[(0, "Off"), (BOTH, "On")], 46.0);
-                    }
-                });
-            }
-            if s.marks.iter().any(|m| *m != 0) {
+            let names = looks::mark_names(has.race);
+            for (title, list) in looks::mark_groups(has.race) {
                 ui.add_space(6.0);
-                caption(ui, m, "Marking Color");
-                colour(ui, m, "marks", &mut s.mark_colour, &MARK);
+                caption(ui, m, title);
+                for k in list {
+                    let Some(name) = names.get(k) else { continue };
+                    ui.horizontal(|ui| {
+                        let (r, _) = ui.allocate_exact_size(vec2(150.0, 24.0), Sense::hover());
+                        let on = s.marks[k] != 0;
+                        ui.painter().text(
+                            pos2(r.min.x + 2.0, r.center().y),
+                            Align2::LEFT_CENTER,
+                            *name,
+                            FontId::proportional(m.theme.small),
+                            if on { m.theme.color("text") } else { m.theme.color("muted") },
+                        );
+                        let v = &mut s.marks[k];
+                        if SIDED[k] {
+                            toggles(ui, m, name, v, &[(0, "Off"), (LEFT, "L"), (BOTH, "Both"), (RIGHT, "R")], 46.0);
+                        } else {
+                            if *v != 0 {
+                                *v = BOTH;
+                            }
+                            toggles(ui, m, name, v, &[(0, "Off"), (BOTH, "On")], 46.0);
+                        }
+                        // The marking's colour: a chip; click it to colour this marking on its own.
+                        if s.marks[k] != 0 {
+                            let (r, resp) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::click());
+                            let chip = r.shrink(3.0);
+                            let p = ui.painter();
+                            p.rect_filled(chip, 3.0, c32(s.mark_colour_of(k)));
+                            let lit = pick == Some(k);
+                            p.rect_stroke(
+                                chip,
+                                3.0,
+                                Stroke::new(
+                                    if lit { 2.0 } else { 1.0 },
+                                    if lit {
+                                        m.theme.color("text")
+                                    } else if resp.hovered() {
+                                        m.theme.color("focus")
+                                    } else {
+                                        m.theme.color("gold").gamma_multiply(0.3)
+                                    },
+                                ),
+                                egui::StrokeKind::Outside,
+                            );
+                            if s.mark_colours[k].is_some() {
+                                p.circle_filled(pos2(chip.max.x, chip.min.y), 3.0, m.theme.color("focus"));
+                            }
+                            if resp.clicked() {
+                                pick = if lit { None } else { Some(k) };
+                            }
+                            resp.on_hover_text("This marking's own colour");
+                        }
+                    });
+                }
+            }
+            ui.ctx().data_mut(|d| d.insert_temp(pick_id, pick));
+            if (0..MARKS.len()).any(|k| s.marks[k] != 0 && looks::mark_kind(has.race, k) == Some(looks::Kind::Ink)) {
+                ui.add_space(6.0);
+                match pick {
+                    Some(k) => {
+                        caption(ui, m, &format!("Color: {}", names.get(k).copied().unwrap_or("")));
+                        let mut c = s.mark_colour_of(k);
+                        colour(ui, m, "marks one", &mut c, &MARK);
+                        if s.mark_colours[k].is_some() || c != s.mark_colour {
+                            s.mark_colours[k] = Some(c);
+                        }
+                        ui.horizontal(|ui| {
+                            if button(ui, m, "Same as All", 150.0, false, false) {
+                                s.mark_colours[k] = None;
+                            }
+                            if button(ui, m, "Done", 150.0, false, false) {
+                                ui.ctx().data_mut(|d| d.insert_temp::<Option<usize>>(pick_id, None));
+                            }
+                        });
+                    }
+                    None => {
+                        caption(ui, m, "Marking Color (All)");
+                        colour(ui, m, "marks", &mut s.mark_colour, &MARK);
+                        words(ui, m, "Click a marking's color chip to color it on its own.", m.theme.color("muted"));
+                    }
+                }
                 slider(ui, m, "mark strength", &mut s.mark_strength, (0.2, 1.0), ("Faint", "Bold"));
             }
         }
@@ -674,6 +785,9 @@ fn colors(
         5 => {
             caption(ui, m, "Cheek Blush");
             slider(ui, m, "blush", &mut s.blush, (0.0, 1.0), ("None", "Flushed"));
+            if has.marks {
+                skin_details(ui, m, s, has);
+            }
         }
         _ => slider(ui, m, "nose", &mut s.nose, (0.0, 1.0), ("Gray", "Black")),
     }
@@ -689,9 +803,29 @@ fn colors(
                     (s.tip_start, s.tip_blend) = (o.tip_start, o.tip_blend);
                 }
                 1 => s.eyes = o.eyes,
-                2 => (s.marks, s.mark_colour, s.mark_strength) = (o.marks.clone(), o.mark_colour, o.mark_strength),
+                2 => {
+                    // The markings only (the Skin tab's details keep theirs).
+                    let ink = |k: usize| looks::mark_kind(has.race, k) == Some(looks::Kind::Ink);
+                    s.marks.resize(MARKS.len(), 0);
+                    for k in 0..MARKS.len() {
+                        if ink(k) {
+                            s.marks[k] = o.marks.get(k).copied().unwrap_or(0);
+                        }
+                    }
+                    (s.mark_colour, s.mark_strength) = (o.mark_colour, o.mark_strength);
+                    s.mark_colours = o.mark_colours.clone();
+                }
                 3 => s.lips = o.lips,
-                5 => s.blush = o.blush,
+                5 => {
+                    s.blush = o.blush;
+                    s.marks.resize(MARKS.len(), 0);
+                    for k in 0..MARKS.len() {
+                        if looks::mark_kind(has.race, k).is_some_and(|x| x != looks::Kind::Ink) {
+                            s.marks[k] = o.marks.get(k).copied().unwrap_or(0);
+                        }
+                    }
+                    s.mark_levels = o.mark_levels.clone();
+                }
                 _ => s.nose = o.nose,
             }
         }
@@ -699,6 +833,63 @@ fn colors(
             out.surprise = true;
         }
     });
+    // Retail: a menu of the style's two original faces.
+    let menu_id = Id::unique("tl create retail menu");
+    let mut open = ui.ctx().data(|d| d.get_temp::<bool>(menu_id)).unwrap_or(false);
+    ui.add_space(6.0);
+    // (plain text: the UI font has no arrow glyphs - they drew as an empty box)
+    if button(ui, m, "Retail", 150.0, open, false) {
+        open = !open;
+    }
+    if open {
+        ui.add_space(6.0);
+        egui::Frame::NONE
+            .fill(Color32::from_rgba_unmultiplied(0x0e, 0x11, 0x18, 220))
+            .stroke(Stroke::new(1.0, m.theme.color("gold").gamma_multiply(0.3)))
+            .corner_radius(3.0)
+            .inner_margin(10.0)
+            .show(ui, |ui| {
+                caption(ui, m, "Retail Faces");
+                words(
+                    ui,
+                    m,
+                    "This style's two original faces, as the game first drew them: no HD and no custom colors.",
+                    m.theme.color("muted"),
+                );
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    for (v, name) in [(0u8, "Retail A"), (1u8, "Retail B")] {
+                        if button(ui, m, name, 120.0, false, false) {
+                            out.retail = Some(Some(v));
+                            open = false;
+                        }
+                    }
+                });
+            });
+    }
+    ui.ctx().data_mut(|d| d.insert_temp(menu_id, open));
+}
+
+/// The Customize step on a retail face: which of the style's two (A / B), and back to the HD look.
+fn retail_panel(ui: &mut Ui, m: &Modern, variant: usize, out: &mut Pointer) {
+    caption(ui, m, "Retail Face");
+    words(
+        ui,
+        m,
+        "The style's original face from the game files: no HD and no custom colors. Choose HD Look to customize again.",
+        m.theme.color("muted"),
+    );
+    ui.add_space(8.0);
+    let mut v = variant.min(1);
+    let w = ui.available_width();
+    toggles(ui, m, "retail variant", &mut v, &[(0, "Retail A"), (1, "Retail B")], (w - 8.0) / 2.0 - 1.0);
+    if v != variant.min(1) {
+        out.retail = Some(Some(v as u8));
+    }
+    ui.add_space(10.0);
+    if button(ui, m, "HD Look", 150.0, false, false) {
+        out.retail = Some(None);
+    }
 }
 
 /// Random colours for a look (R, Surprise Me): hair from the palettes half the time and any colour the rest, now
@@ -720,7 +911,7 @@ pub fn surprise(s: &mut Settings, has: looks::Has, seed: u64, mithra: bool) {
         from_hsv([h, s_lo + (s_hi - s_lo) * sat, v_lo + (v_hi - v_lo) * v])
     };
     let pick = |n: usize| (next() % n as u64) as usize;
-    s.hair = if pick(2) == 0 { HAIR[pick(HAIR.len())] } else { any(0.15, 0.85, 0.12, 0.95) };
+    s.hair = if pick(4) != 0 { HAIR[pick(HAIR.len())] } else { any(0.15, 0.85, 0.12, 0.95) };
     s.two_tone = pick(4) == 0;
     if s.two_tone {
         s.tip = any(0.2, 0.9, 0.3, 1.0);
@@ -728,23 +919,37 @@ pub fn surprise(s: &mut Settings, has: looks::Has, seed: u64, mithra: bool) {
         s.tip_blend = 0.05 + (pick(30) as f32) / 100.0;
     }
     if has.iris {
-        s.eyes = any(0.35, 0.9, 0.3, 0.9);
+        s.eyes = EYES[pick(EYES.len())];
     }
     if has.lips {
         s.lips = if pick(3) == 0 { any(0.3, 0.8, 0.3, 0.8) } else { LIPS[pick(LIPS.len())] };
     }
     s.marks.resize(MARKS.len(), 0);
+    let kind = |k: usize| looks::mark_kind(has.race, k);
+    let n = looks::mark_names(has.race).len();
     if !mithra {
         s.marks.iter_mut().for_each(|m| *m = 0);
         // The race's own markings (2026-11-23), on both sides.
-        let n = looks::mark_names(has.race).len();
-        if n > 0 {
+        let ink: Vec<usize> = (0..n).filter(|k| kind(*k) == Some(looks::Kind::Ink)).collect();
+        if !ink.is_empty() {
             for _ in 0..pick(3) {
-                s.marks[pick(n)] = BOTH;
+                s.marks[ink[pick(ink.len())]] = BOTH;
             }
         }
     }
-    if s.marks.iter().any(|m| *m != 0) {
+    // A skin detail or two now and then, on one side or both (2026-12-06).
+    let skin: Vec<usize> = (0..n).filter(|k| kind(*k).is_some_and(|x| x != looks::Kind::Ink)).collect();
+    for k in &skin {
+        s.marks[*k] = 0;
+    }
+    if !skin.is_empty() {
+        for _ in 0..pick(3) {
+            s.marks[skin[pick(skin.len())]] = [LEFT, RIGHT, BOTH, BOTH][pick(4)];
+        }
+    }
+    s.mark_levels.clear();
+    s.mark_colours.clear();
+    if (0..n).any(|k| s.marks[k] != 0 && kind(k) == Some(looks::Kind::Ink)) {
         s.mark_colour = if pick(2) == 0 { MARK[pick(MARK.len())] } else { any(0.3, 0.9, 0.15, 0.9) };
         s.mark_strength = 0.5 + pick(50) as f32 / 100.0;
     }
@@ -769,7 +974,7 @@ fn step_window(
     ui.add_space((1.0 - k) * 8.0);
     let help = match v.step {
         0 => "Five peoples walk Vana'diel. Which blood will carry your legend?",
-        1 => "Choose a likeness and a size. You'll pick the colors next.",
+        1 => "Choose a style and a size. You'll customize the colors next.",
         2 => "Make the colors your own: hair, eyes, markings.",
         4 => "Your first calling. You can learn other jobs in time.",
         6 => "The nation you will serve, and where you will begin.",
@@ -854,9 +1059,9 @@ fn step_window(
         2 => match look {
             Some(s) => {
                 let (race, face) = (v.race as u8 + 1, (v.face * 2) as u16);
-                colors(ui, m, s, has, || looks::start_for(race, face), out)
+                colors(ui, m, s, has, v.hair, || looks::start_for(race, face), out)
             }
-            None => words(ui, m, "This likeness wears its own colors.", m.theme.color("muted")),
+            None => words(ui, m, "This style wears its own colors.", m.theme.color("muted")),
         },
         4 => {
             let names = rows(gu, 4);
@@ -945,7 +1150,7 @@ fn name_step(ui: &mut Ui, m: &Modern, gu: Option<&GameUi>, c: &Page, live: bool,
     if typing {
         ui.add_space(8.0);
         ui.horizontal(|ui| {
-            if button(ui, m, "‹  Homeland", 130.0, false, !live) {
+            if button(ui, m, "‹  Nation", 130.0, false, !live) {
                 out.back = true;
             }
             if button(ui, m, "Random", 110.0, false, !live) {

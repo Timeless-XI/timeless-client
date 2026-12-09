@@ -3580,6 +3580,8 @@ pub fn hide(w: &World, out: &mut HashSet<u32>) {
     if let Some(id) = moogle_gone(w) {
         out.insert(id);
     }
+    // Timeless XI: whoever Director Mode hides (timeless/director.rs).
+    super::timeless::director::hide(w, out);
 }
 
 /// `hidden(w).contains(&id)` for one actor, without building the set.
@@ -4069,6 +4071,11 @@ pub fn talk_with(w: &mut World, target: u32, param: u32) -> bool {
     // LAB_101d6040: the Mog House door is the client's; it opens the exit menu or the prompt.
     if target == super::myroom::DOOR_ID && w.myroom.is_some() {
         super::open_mogdoor(w);
+        return true;
+    }
+    // Timeless XI: the Vanity Mirror is the client's too (timeless/mirror.rs): its prompt.
+    if target == super::timeless::mirror::ID && w.entities.contains_key(&target) {
+        super::timeless::mirror::talk(w);
         return true;
     }
     let Some(e) = w.entities.get(&target) else { return false };

@@ -116,6 +116,13 @@ impl DatIndex {
         }
     }
 
+    /// A file of the install's first ROM folder by its folder and number (`ROM\\dir\\file.DAT`), no mods: a stock file
+    /// that a patched FTABLE no longer points at (Timeless XI's retail faces, dat/character.rs `stock_face`).
+    pub fn read_rom1(&self, dir: u16, file: u16) -> Result<Vec<u8>> {
+        let path = self.root.join("ROM").join(dir.to_string()).join(format!("{file}.DAT"));
+        std::fs::read(&path).with_context(|| format!("reading {}", path.display()))
+    }
+
     pub fn read(&self, id: u32) -> Result<Vec<u8>> {
         let path = self.path(id).with_context(|| format!("file id {id} is not in the index"))?;
         std::fs::read(&path).with_context(|| format!("reading {}", path.display()))

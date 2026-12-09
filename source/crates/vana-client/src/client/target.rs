@@ -859,6 +859,9 @@ pub fn talks_to(w: &World, t: u32) -> bool {
     if t == super::myroom::DOOR_ID && w.myroom.is_some() {
         return true;
     }
+    if t == super::timeless::mirror::ID && w.entities.contains_key(&t) {
+        return true;
+    }
     let Some(e) = w.entities.get(&t) else { return false };
     let m = &e.marks;
     t >> 24 == 1

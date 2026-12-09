@@ -574,6 +574,8 @@ pub struct Pointer {
     pub back: bool,
     pub surprise: bool,
     pub reset_colours: bool,
+    /// The Customize step's Retail menu: Some(Some(0 / 1)) the style's retail face A / B, Some(None) back to HD.
+    pub retail: Option<Option<u8>>,
     pub turn: f32,
     pub zoom: f32,
 }

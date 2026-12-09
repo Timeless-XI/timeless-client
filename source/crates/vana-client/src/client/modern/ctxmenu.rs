@@ -52,6 +52,8 @@ enum Act {
     Check,
     Tell,
     Invite,
+    /// Timeless XI: a friend request.
+    AddFriend,
     Trade,
     Focus,
 }
@@ -316,6 +318,10 @@ fn party_rows(w: &World, slot: usize) -> Option<(Option<String>, Vec<Row>)> {
     ];
     if !me {
         rows.push(("Tell".into(), Act::Tell, !name.is_empty()));
+        // Timeless XI: a friend request (players only: not the companions).
+        if here.and_then(|id| w.entities.get(&id)).is_some_and(player) {
+            rows.push(("Add Friend".into(), Act::AddFriend, !w.tl_friends.knows(&name)));
+        }
     }
     // /focustarget takes our party's slots 1..5 (retail's party menu Focus).
     if (1..6).contains(&slot) {
@@ -347,6 +353,7 @@ fn actor_rows(w: &World, id: u32) -> Option<(Option<String>, Vec<Row>)> {
             ("Check".into(), Act::Check, true),
             ("Tell".into(), Act::Tell, !e.name.is_empty()),
             ("Invite to Party".into(), Act::Invite, !in_party && !e.name.is_empty()),
+            ("Add Friend".into(), Act::AddFriend, !e.name.is_empty() && !w.tl_friends.knows(&e.name)),
             ("Trade".into(), Act::Trade, true),
         ]
     } else {
@@ -378,6 +385,7 @@ fn run(w: &mut World, menu: &Menu, act: Act) {
                     }
                 }
                 Act::Tell => tell(w, &name),
+                Act::AddFriend => super::super::timeless::friends::add(w, &name),
                 Act::Focus => textcmd::run(w, &format!("/focustarget <p{slot}>"), Mode::Internal),
                 _ => {}
             }
@@ -396,6 +404,7 @@ fn run(w: &mut World, menu: &Menu, act: Act) {
                 Act::Attack => textcmd::run(w, &format!("/attack {id}"), Mode::Internal),
                 Act::Check => textcmd::run(w, &format!("/check {id}"), Mode::Internal),
                 Act::Tell => tell(w, &name),
+                Act::AddFriend => super::super::timeless::friends::add(w, &name),
                 Act::Invite => textcmd::run(w, &format!("/pcmd add {name}"), Mode::Internal),
                 Act::Trade => {
                     trade::start_on(w, Some(id));

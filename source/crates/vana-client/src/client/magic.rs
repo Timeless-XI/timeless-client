@@ -1003,7 +1003,8 @@ pub fn key(w: &mut World, key: egui::Key) -> bool {
                         w.emote_path.clear();
                         open_emote(w);
                     }
-                    Some(Cat::Friends) => super::friendlist::open_main(w),
+                    // Timeless XI: our friends list, not PlayOnline's.
+                    Some(Cat::Friends) => super::timeless::friends::toggle(w),
                     None => {}
                 }
                 w.sounds.push(Ui::Select as u32);
