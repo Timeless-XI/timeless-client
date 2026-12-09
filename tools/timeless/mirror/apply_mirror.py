@@ -245,6 +245,33 @@ edit('client/timeless/looks.rs', '''    /// A new model on the actor: what was m
 
 ''', after=False)
 
+# the live reflection (render/mirror.rs): a view-projection override for the reflection's render, then the calls
+edit('render/mod.rs', 'pub mod portrait;\n', 'pub mod mirror;\n', after=False)
+edit('render/mod.rs', '    pub defer_faded: bool,\n',
+     '    /// Timeless XI: a view-projection used instead of the camera\'s (the Vanity Mirror\'s reflection: the reflected\n'
+     '    /// camera with its near plane on the glass, render/mirror.rs).\n    pub vp_override: Option<Mat4>,\n')
+edit('render/mod.rs', '            defer_faded: false,\n', '            vp_override: None,\n')
+edit('render/mod.rs', '''    fn frame_uniforms(&self, camera: &Camera, aspect: f32) -> (Uniforms, [f32; 3]) {
+        let vp = camera.view_proj(aspect);''', '''    fn frame_uniforms(&self, camera: &Camera, aspect: f32) -> (Uniforms, [f32; 3]) {
+        let vp = self.vp_override.unwrap_or_else(|| camera.view_proj(aspect));''', replace=True,
+     marker='let vp = self.vp_override.unwrap_or_else(|| camera.view_proj(aspect));\n        let v4 = |v: Vec3, w: f32| [v.x, v.y, v.z, w];\n        let mut u')
+edit('render/mod.rs', '''        let done = gpu.mips_done();
+        let vp = camera.view_proj(aspect);''', '''        let done = gpu.mips_done();
+        let vp = self.vp_override.unwrap_or_else(|| camera.view_proj(aspect));''', replace=True,
+     marker='let done = gpu.mips_done();\n        let vp = self.vp_override')
+edit('client/mod.rs', '''    perf::timed(
+        || "zone render".into(),
+        || r.render(&gfx.gpu, &mut fg.encoder, &scene_raw, &scene_depth, camera, aspect, &actors),
+    );
+''', '''    // Timeless XI: the Vanity Mirror's reflection, the room drawn again from the reflected camera in a submission of
+    // its own before this frame's (timeless/mirror.rs, render/mirror.rs).
+    timeless::mirror::reflect(&gfx.gpu, w, r, camera, aspect, &actors, scene_fmt, [scene_tex.width(), scene_tex.height()]);
+''', after=False)
+edit('client/mod.rs', '''    fg.mark("scene");
+''', '''    // Timeless XI: the Vanity Mirror's glass with its reflection, over the scene.
+    timeless::mirror::draw_glass(&gfx.gpu, w, &mut fg.encoder, &scene_raw, &scene_depth, camera, aspect, [scene_tex.width(), scene_tex.height()]);
+''', after=False)
+
 # /look: a developer tool only (owner 2026-12-09)
 edit('client/timeless/looks.rs', '/// `/look` (also `/appearance`): opens or closes the window;', '''/// The look window is a developer test tool, not a player feature (owner 2026-12-09: "only for me for testing purposes").
 /// `/look` works only when a file named `timeless-dev.txt` sits next to the client's config; for everyone else the

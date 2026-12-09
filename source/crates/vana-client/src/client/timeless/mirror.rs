@@ -308,6 +308,13 @@ pub struct Mirror {
     hang_room: Option<(u16, u8)>,
     /// A line for the window (and its time).
     pub note: Option<(String, Instant)>,
+    /// A look sent with Save Look and not yet answered: when, the look before it (put back if the server refuses).
+    saving: Option<(Instant, Settings)>,
+}
+
+thread_local! {
+    /// The live reflection's GPU side (render/mirror.rs), on the render thread.
+    static GLASS_GPU: std::cell::RefCell<Option<crate::render::mirror::MirrorGlass>> = const { std::cell::RefCell::new(None) };
 }
 
 /// The prompt or Change Look holds the walk.
@@ -438,40 +445,46 @@ pub fn cancel(w: &mut World) {
     w.my_motion.graph_size = e.size0;
 }
 
-/// Confirm: the look (and a new style / size) to the server. The window waits for its word.
+/// Save Look: the look (and a new style / size) to the server, and Change Look closes at once (owner 2026-12-09: "After
+/// hitting Save Look, revert the camera back to normal and cancel the interaction on the mirror"). The look shows on
+/// our model straight away; the server's word comes in the chat (a refusal puts the old look back).
 pub fn confirm(w: &mut World) {
-    let Some(e) = w.tl_mirror.edit.as_mut() else { return };
-    if e.sent.is_some_and(|t| t.elapsed() < Duration::from_secs(6)) {
-        return;
-    }
-    e.sent = Some(Instant::now());
+    let Some(e) = w.tl_mirror.edit.take() else { return };
     let (face, size) = (e.face(), e.size);
     let code = super::lookcode::encode(&e.settings);
-    let parts: Vec<String> = super::lookcode::pieces(&code, PIECE).into_iter().map(String::from).collect();
-    for (k, p) in parts.iter().enumerate() {
-        packet(w, &format!("part {k} {p}"));
-    }
-    packet(w, &format!("set {face} {size} {}", parts.len()));
-}
-
-/// The server took the look: ours from now on (kept on this PC too), the window closes.
-fn saved(w: &mut World, reload: bool) {
-    let Some(e) = w.tl_mirror.edit.take() else { return };
+    send_code(w, &format!("set {face} {size}"), &code);
+    w.tl_mirror.saving = Some((Instant::now(), e.before.clone()));
     w.looks.settings = e.settings.clone();
     w.looks.preview = None;
     w.looks.try_on_ver = w.looks.try_on_ver.wrapping_add(1);
     w.looks.cam = e.cam;
-    if !reload {
-        w.my_motion.graph_size = e.size0;
+    w.my_motion.graph_size = e.size0;
+    w.tl_mirror.prompt = None;
+    w.tl_mirror.note = None;
+    if w.target == Some(ID) {
+        w.target = None;
     }
-    if !w.name.is_empty() {
-        looks::save_for(&w.name, &e.settings);
-    }
-    let text = if reload {
-        "Your new look is saved. The room is reloading to show it to everyone."
-    } else {
-        "Your new look is saved. Everyone sees it now."
+}
+
+/// The server's word on Save Look: kept (on this PC too), or refused (the old look back).
+fn answered(w: &mut World, word: &str) {
+    let Some((_, before)) = w.tl_mirror.saving.take() else { return };
+    let text = match word {
+        "saved" => "Your new look is saved. Everyone sees it now.",
+        "reload" => "Your new look is saved. The room is reloading to show it to everyone.",
+        "notmog" => "Change your look at the mirror in your own Mog House. Nothing was changed.",
+        "busy" => "One moment, then try the mirror again. Nothing was changed.",
+        "timeout" => "The server didn't answer, so your look wasn't saved. Try the mirror again.",
+        _ => "That look couldn't be saved. Nothing was changed.",
     };
+    if matches!(word, "saved" | "reload") {
+        if !w.name.is_empty() {
+            looks::save_for(&w.name, &w.looks.settings);
+        }
+    } else {
+        w.looks.settings = before;
+        w.looks.try_on_ver = w.looks.try_on_ver.wrapping_add(1);
+    }
     super::angler::chat_note(w, text);
 }
 
@@ -485,6 +498,7 @@ fn packet(w: &World, words: &str) {
     let _ = w.net.commands.send(super::super::net::NetCommand::Packet { id: 0x0b5, body });
 }
 
+/// A look in pieces, then `verb` with the count of pieces (`init 2`, `set 4 1 2`).
 fn send_code(w: &World, verb: &str, code: &str) {
     let parts = super::lookcode::pieces(code, PIECE);
     for (k, p) in parts.iter().enumerate() {
@@ -520,21 +534,7 @@ pub fn line(w: &mut World, text: &str) {
         }
         Some("M") => {
             let word = f.next().unwrap_or("");
-            match word {
-                "saved" => saved(w, false),
-                "reload" => saved(w, true),
-                _ => {
-                    let text = match word {
-                        "notmog" => "Change your look at the mirror in your own Mog House.",
-                        "busy" => "One moment, then try again.",
-                        _ => "That look couldn't be saved. Nothing was changed.",
-                    };
-                    if let Some(e) = w.tl_mirror.edit.as_mut() {
-                        e.sent = None;
-                    }
-                    w.tl_mirror.note = Some((text.into(), Instant::now()));
-                }
-            }
+            answered(w, word);
         }
         _ => {}
     }
@@ -623,12 +623,9 @@ pub fn tick(w: &mut World) {
     if let Some(e) = &w.tl_mirror.edit {
         // The size on our model while it's chosen (the server's updates would put it back).
         w.my_motion.graph_size = e.size;
-        if e.sent.is_some_and(|t| t.elapsed() > Duration::from_secs(8)) {
-            if let Some(e) = w.tl_mirror.edit.as_mut() {
-                e.sent = None;
-            }
-            w.tl_mirror.note = Some(("The server didn't answer. Try again in a moment.".into(), now));
-        }
+    }
+    if w.tl_mirror.saving.as_ref().is_some_and(|s| s.0.elapsed() > Duration::from_secs(10)) {
+        answered(w, "timeout");
     }
     hang(w);
     place(w);
@@ -778,6 +775,87 @@ fn mark_hung(name: &str) {
 }
 
 // ---------------------------------------------------------------------------------------------------------- drawing
+
+/// The glass's middle out from its wall slot (art space z 0.055, the glass's face), a hair proud of it.
+const GLASS_OUT: f32 = 0.062;
+/// Its half width and half height (mirror_art.py GA, GB, plus the bead's lip).
+const GLASS_HALF: [f32; 2] = [0.54, 1.03];
+/// How far the camera may be for the reflection to be drawn.
+const REFLECT_REACH: f32 = 30.0;
+
+/// The live reflection is on (TIMELESS_MIRROR_REFLECT=0 turns it off on a slow PC).
+fn reflections_on() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var("TIMELESS_MIRROR_REFLECT").map_or(true, |v| v != "0"))
+}
+
+/// The glass of the mirror hung in this room (world space), None when none hangs here.
+pub fn glass(w: &World) -> Option<crate::render::mirror::Glass> {
+    let (slot, _) = hung_at(w)?;
+    let normal = Vec3::new(-slot.x, 0.0, -slot.z).try_normalize()?;
+    let right = normal.cross(Vec3::Y).try_normalize()?;
+    Some(crate::render::mirror::Glass {
+        centre: slot + Vec3::new(0.0, GLASS_LIFT, 0.0) + normal * GLASS_OUT,
+        normal,
+        right,
+        up: Vec3::NEG_Y,
+        half: GLASS_HALF,
+    })
+}
+
+/// Before the frame's scene: the room and the actors drawn from the camera reflected through the glass, in a
+/// submission of its own (the zone's uniforms are written for it, then for the frame), when the glass is in view.
+#[allow(clippy::too_many_arguments)]
+pub fn reflect(
+    gpu: &crate::render::Gpu,
+    w: &World,
+    r: &mut crate::render::ZoneRenderer,
+    cam: &crate::render::Camera,
+    aspect: f32,
+    actors: &[&crate::render::ActorGpu],
+    format: wgpu::TextureFormat,
+    size: [u32; 2],
+) {
+    if !reflections_on() || looks::classic_faces() {
+        return;
+    }
+    let Some(g) = glass(w) else { return };
+    if !g.seen(cam, aspect, REFLECT_REACH) {
+        return;
+    }
+    let Some(rc) = g.reflected(cam) else { return };
+    GLASS_GPU.with_borrow_mut(|slot| {
+        let mg = slot.get_or_insert_with(|| crate::render::mirror::MirrorGlass::new(gpu, format));
+        let (color, depth) = mg.target(gpu, [size[0] / 2, size[1] / 2]);
+        let mut enc =
+            gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("mirror reflection") });
+        r.vp_override = Some(g.oblique(&rc, aspect));
+        r.render(gpu, &mut enc, color, depth, &rc, aspect, actors);
+        r.vp_override = None;
+        gpu.queue.submit([enc.finish()]);
+        mg.fresh = true;
+    });
+}
+
+/// After the frame's scene: the glass with this frame's reflection on it.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_glass(
+    gpu: &crate::render::Gpu,
+    w: &World,
+    encoder: &mut wgpu::CommandEncoder,
+    color: &wgpu::TextureView,
+    depth: &wgpu::TextureView,
+    cam: &crate::render::Camera,
+    aspect: f32,
+    size: [u32; 2],
+) {
+    let Some(g) = glass(w) else { return };
+    GLASS_GPU.with_borrow_mut(|slot| {
+        if let Some(mg) = slot.as_mut() {
+            mg.draw(gpu, encoder, color, depth, cam.view_proj(aspect), size, &g, 0.94);
+        }
+    });
+}
 
 /// Another character's model with their look: the face their look draws on (a B face as its style's A model, the
 /// retail face when they wear it).

@@ -15,7 +15,7 @@ Owner, 2026-12-09:
   - C-scrolls and rosettes, a scallop apron with a star crystal;
   - two sconces with flickering candle flames.
 - **Getting it.** Every character gets one the first time they enter their own Mog House (timeless-server `modules/timeless_mirror`). The client then hangs it on a free wall slot, using the game's own Mog Safe move and layout packets. After that, where it hangs is the player's choice, through Layout.
-- **Change Look.** Talking to the mirror asks "Change your look?". **Change Look** opens Create Character's Style step (style 1–8, size) and Customize step on the player's own character. The camera stands at the mirror and the race stays as it is. **Save Look** sends the look to the server:
+- **Change Look.** Talking to the mirror asks "Change your look?". **Change Look** opens Create Character's Style step (style 1–8, size) and Customize step on the player's own character. The camera stands at the mirror and the race stays as it is. **Save Look** closes the window at once (camera back, the mirror untargeted) and sends the look to the server; its answer comes in the chat:
   - a new style or size goes to `char_look` and the room reloads;
   - colours only are told to the zone at once.
 - **Everyone's looks.** Each character's look is a short code (`lookcode.rs`). The server keeps it in char vars. Every client asks for the looks of the players in view and draws each on its model (`ActorLook`, two made at a time, the nearest 32). A look made at Create Character on a PC goes up once, when the server has none for that character.
@@ -48,7 +48,14 @@ The server side is timeless-server `modules/timeless_mirror/lua/timeless_mirror.
   - `LK1|L|<id>|<version>|<code or ->`
   - `LK1|M|saved|reload|notmog|bad|busy`
 
+## The live reflection (`render/mirror.rs`)
+
+- Each frame the glass is in view (within 30), the room and the actors are drawn again from the camera reflected through the glass's plane, at half the scene's size. This is a submission of its own before the frame's, so the zone's uniforms don't collide.
+- The reflected camera's projection is made oblique (Lengyel), so its near plane is the glass: the wall behind the glass never shows.
+- The glass is then an oval over the scene, depth-tested. Each pixel takes the reflection at its own screen place, flipped left to right, a little silvered and darker toward the frame.
+- `ZoneRenderer::vp_override` carries the oblique matrix into `render`.
+- `TIMELESS_MIRROR_REFLECT=0` turns it off. The baked reflection in the model stays underneath.
+
 ## Not yet
 
-- **A live reflection.** The glass's reflection is baked. A live one would mean a second render of the room and the actors from the mirrored camera into a texture the glass samples. It is possible, but needs in-game iteration.
 - **Website portraits.** The server-drawn portraits on the website don't apply custom looks yet (`tools/timeless/portraits`).
