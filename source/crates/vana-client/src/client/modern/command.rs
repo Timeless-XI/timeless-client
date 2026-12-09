@@ -54,6 +54,15 @@ const WORLD: &[Entry] = &[
 const SYSTEM: &[Entry] = &[
     row("Macros", "icons/macro", 1, 6),
     row("Config", "icons/config", 1, 7),
+    row("Help Desk", "icons/help", 1, 8),
+    row("Log Out", "icons/cancel", 1, 12),
+    row("Shut Down", "icons/system", 1, 11),
+];
+/// System with Director Mode, on the developer's PC only (`looks::dev_enabled`; owner 2026-12-09: Director Mode
+/// is for him alone). Players never see the row.
+const SYSTEM_DEV: &[Entry] = &[
+    row("Macros", "icons/macro", 1, 6),
+    row("Config", "icons/config", 1, 7),
     Entry { label: "Director Mode", icon: "icons/map", kind: Kind::Director },
     row("Help Desk", "icons/help", 1, 8),
     row("Log Out", "icons/cancel", 1, 12),
@@ -94,8 +103,13 @@ const GM: Entry = Entry { label: "Game Master", icon: "icons/system", kind: Kind
 /// Master last for a GM.
 fn top(w: &World) -> Vec<&'static Entry> {
     let list = if w.myroom.is_some() && !monstrosity::active(w) { TOP_MH } else { TOP };
-    list.iter().chain((w.gm.level > 0).then_some(&GM)).collect()
+    let dev = crate::client::timeless::looks::dev_enabled();
+    list.iter()
+        .map(|e| if dev && matches!(e.kind, Kind::Sub(_)) && e.label == "System" { &SYSTEM_DEV_ENTRY } else { e })
+        .chain((w.gm.level > 0).then_some(&GM))
+        .collect()
 }
+const SYSTEM_DEV_ENTRY: Entry = Entry { label: "System", icon: "icons/system", kind: Kind::Sub(SYSTEM_DEV) };
 
 /// The top level's and Journal's rows (label, icon, opens a submenu), for modern-shot's row comparison.
 pub(super) fn sample() -> [Vec<(&'static str, &'static str, bool)>; 2] {

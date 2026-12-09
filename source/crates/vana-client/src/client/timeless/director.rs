@@ -762,6 +762,10 @@ pub fn toggle(w: &mut World) {
 }
 
 pub fn open(w: &mut World) {
+    // Director Mode is the owner's tool only (2026-12-09): it opens only beside timeless-dev.txt, as /look does.
+    if !super::looks::dev_enabled() {
+        return;
+    }
     let d = &mut w.director;
     d.load();
     d.open = true;
@@ -812,9 +816,10 @@ fn check_ffmpeg(state: std::sync::Arc<std::sync::atomic::AtomicU8>) {
     });
 }
 
-/// The Director's keys (Ctrl+Shift with a letter), wherever the chat line is closed. True when taken.
+/// The Director's keys (Ctrl+Shift with a letter), wherever the chat line is closed. True when taken. Only on the
+/// developer's PC (`looks::dev_enabled`); for players Ctrl+Shift+D does nothing.
 pub fn key(w: &mut World, key: egui::Key, m: egui::Modifiers) -> bool {
-    if !(m.ctrl || m.command) || !m.shift || m.alt {
+    if !(m.ctrl || m.command) || !m.shift || m.alt || !super::looks::dev_enabled() {
         return false;
     }
     use egui::Key as K;
