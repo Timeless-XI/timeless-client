@@ -878,7 +878,9 @@ pub fn reflect_effects(
         let mut enc =
             gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("mirror reflection effects") });
         // The update pass places the elements in view space: again for the reflected camera, time stopped.
-        eg.reproject(gpu, &mut enc, fx, f, rc.view(), rc.eye, false);
+        // Its occlusion test (op 0x53: a flame behind the stove's grate is hidden, its glow stays) reads the
+        // reflection's own depth.
+        eg.reproject(gpu, &mut enc, fx, f, rc.view(), rc.eye, Some((depth, proj)));
         eg.draw(
             gpu,
             &mut enc,
@@ -892,7 +894,7 @@ pub fn reflect_effects(
         );
         gpu.queue.submit([enc.finish()]);
         // And back for the frame's own camera before its draw (its params written after the submission above).
-        eg.reproject(gpu, frame, fx, f, f.view, f.eye, true);
+        eg.reproject(gpu, frame, fx, f, f.view, f.eye, None);
     });
 }
 

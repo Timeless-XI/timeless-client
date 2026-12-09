@@ -6,6 +6,7 @@ developer-only /look, applied to a client source tree by string anchors. Safe to
 import re, sys, os
 
 ROOT = sys.argv[1]
+NEW_REPROJECT = '    pub fn reproject(\n        &mut self,\n        gpu: &Gpu,\n        encoder: &mut wgpu::CommandEncoder,\n        fx: &Effects,\n        f: &Frame,\n        view: Mat4,\n        eye: glam::Vec3,\n        depth: Option<(&wgpu::TextureView, Mat4)>,\n    ) {\n        if self.count == 0 || self.update_group.is_none() {\n            return;\n        }\n        let [b90, d10, d50, c10] = view_set(view);\n        let m = |x: Mat4| x.to_cols_array_2d();\n        // Op 0x53\'s occlusion test against this view\'s own depth (the reflection\'s), or the frame\'s.\n        let (proj, test) = match depth {\n            Some((_, p)) => (p, true),\n            None => (self.depth.as_ref().map_or(Mat4::IDENTITY, |d| d.1), self.depth.is_some()),\n        };\n        let p = Params {\n            time: [0.0, 0.0, f.dayfrac, self.count as f32],\n            view: m(view),\n            view_rot: m(b90),\n            d10: m(d10),\n            d50: m(d50),\n            c10: m(c10),\n            inv_view_rot: m(b90.inverse()),\n            eye: [eye.x, eye.y, eye.z, 1.0],\n            extra: [f.moon_phase as f32, f.weekday as f32, fx.weather_density, 0.0],\n            area: [f.area_light.x, f.area_light.y, f.area_light.z, 0.0],\n            light: self.light.map_or([0.0; 4], |(d, _, _)| [d.x, d.y, d.z, 1.0]),\n            proj: m(proj),\n            screen: [f.focal, if test { 1.0 } else { 0.0 }, 0.0, 0.0],\n        };\n        gpu.queue.put(&self.params, 0, bytemuck::bytes_of(&p));\n        let own = depth.map(|(dv, _)| {\n            gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {\n                label: Some("effects reproject"),\n                layout: &self.update_layout,\n                entries: &[\n                    wgpu::BindGroupEntry { binding: 0, resource: self.params.as_entire_binding() },\n                    wgpu::BindGroupEntry { binding: 1, resource: self.elems.as_entire_binding() },\n                    wgpu::BindGroupEntry { binding: 2, resource: self.ops.0.as_entire_binding() },\n                    wgpu::BindGroupEntry { binding: 3, resource: self.keys.0.as_entire_binding() },\n                    wgpu::BindGroupEntry { binding: 4, resource: self.key_desc.0.as_entire_binding() },\n                    wgpu::BindGroupEntry { binding: 5, resource: self.slots.0.as_entire_binding() },\n                    wgpu::BindGroupEntry { binding: 6, resource: self.outs.as_entire_binding() },\n                    wgpu::BindGroupEntry { binding: 7, resource: self.back.as_entire_binding() },\n                    wgpu::BindGroupEntry { binding: 8, resource: self.paths.0.as_entire_binding() },\n                    wgpu::BindGroupEntry { binding: 9, resource: self.lights.as_entire_binding() },\n                    wgpu::BindGroupEntry { binding: 10, resource: wgpu::BindingResource::TextureView(dv) },\n                ],\n            })\n        });\n        let mut pass =\n            encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("effects reproject"), timestamp_writes: None });\n        pass.set_pipeline(&self.update);\n        pass.set_bind_group(0, own.as_ref().or(self.update_group.as_ref()).unwrap(), &[]);\n        pass.dispatch_workgroups(self.count.div_ceil(64), 1, 1);\n    }\n'
 done, skipped = [], []
 
 
@@ -296,8 +297,8 @@ edit('client/mod.rs', '''    r.defer_faded = false;
 # in view space by the update pass, so the reflection needs its own)
 edit('render/effects.rs', '''    /// As draw, with other transparent things in the sorted list:''', '''    /// Timeless XI (the Vanity Mirror's reflection, client/timeless/mirror.rs): the update pass again with time stopped
     /// (dt and the frame's seconds 0: nothing moves, lives, frames and colours stay), the elements placed for `view` and
-    /// `eye` instead (the pass writes them in view space). Without `depth_test` op 0x53's occlusion test is off (the
-    /// scene depth bound is the frame's, not this view's). Run for the reflection's camera before its draw, then for the
+    /// `eye` instead (the pass writes them in view space). `depth`: the depth and projection op 0x53's occlusion
+    /// test reads for this view (None: the frame's own). Run for the reflection's camera before its draw, then for the
     /// frame's own before the frame's draw.
     pub fn reproject(
         &mut self,
@@ -338,6 +339,13 @@ edit('render/effects.rs', '''    /// As draw, with other transparent things in t
     }
 
 ''', after=False)
+# reproject: op 0x53's occlusion test against the reflection's own depth (an earlier version turned it off)
+p = os.path.join(ROOT, 'render/effects.rs'); s = open(p, encoding='utf-8').read()
+if 'depth_test: bool,' in s and 'pub fn reproject(' in s:
+    a = s.index('    pub fn reproject(')
+    b = s.index('\n    }\n', a) + len('\n    }\n')
+    s = s[:a] + NEW_REPROJECT + s[b:]
+    open(p, 'w', encoding='utf-8').write(s); done.append('render/effects.rs: reproject with its own depth')
 # reflect_effects takes the frame's inputs (the reproject passes)
 p = os.path.join(ROOT, 'client/mod.rs'); s = open(p, encoding='utf-8').read()
 old = 'timeless::mirror::reflect_effects(&gfx.gpu, eg, &w.effects, &mut fg.encoder, fog_color, fog);'
