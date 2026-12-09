@@ -815,6 +815,7 @@ pub fn reflect(
     actors: &[&crate::render::ActorGpu],
     format: wgpu::TextureFormat,
     size: [u32; 2],
+    frame: &mut wgpu::CommandEncoder,
 ) {
     if !reflections_on() || looks::classic_faces() {
         return;
@@ -824,9 +825,18 @@ pub fn reflect(
         return;
     }
     let Some(rc) = g.reflected(cam) else { return };
+    // What the frame recorded so far goes first: the actors' bones are made by its compute passes (the poses, cloth),
+    // and the reflection must see this frame's (owner 2026-12-09: the reflected actors stood sunk in the floor and
+    // the swinging lamp stood still while they read the bones before those passes ran).
+    let before = std::mem::replace(
+        frame,
+        gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("frame (after the mirror)") }),
+    );
+    gpu.queue.submit([before.finish()]);
     GLASS_GPU.with_borrow_mut(|slot| {
         let mg = slot.get_or_insert_with(|| crate::render::mirror::MirrorGlass::new(gpu, format));
-        let (color, depth) = mg.target(gpu, [size[0] / 2, size[1] / 2]);
+        // At the scene's own size (owner 2026-12-09: half size looked pixelated).
+        let (color, depth) = mg.target(gpu, size);
         let mut enc =
             gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("mirror reflection") });
         r.vp_override = Some(g.oblique(&rc, aspect));

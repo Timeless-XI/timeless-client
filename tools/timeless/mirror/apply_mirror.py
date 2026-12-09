@@ -259,13 +259,19 @@ edit('render/mod.rs', '''        let done = gpu.mips_done();
         let vp = camera.view_proj(aspect);''', '''        let done = gpu.mips_done();
         let vp = self.vp_override.unwrap_or_else(|| camera.view_proj(aspect));''', replace=True,
      marker='let done = gpu.mips_done();\n        let vp = self.vp_override')
+# (the reflection's call: it also takes the frame's encoder, submitted before it)
+p = os.path.join(ROOT, 'client/mod.rs'); s = open(p, encoding='utf-8').read()
+old = 'timeless::mirror::reflect(&gfx.gpu, w, r, camera, aspect, &actors, scene_fmt, [scene_tex.width(), scene_tex.height()]);'
+if old in s:
+    s = s.replace(old, 'timeless::mirror::reflect(&gfx.gpu, w, r, camera, aspect, &actors, scene_fmt, [scene_tex.width(), scene_tex.height()], &mut fg.encoder);')
+    open(p, 'w', encoding='utf-8').write(s); done.append('client/mod.rs: reflect takes the frame encoder')
 edit('client/mod.rs', '''    perf::timed(
         || "zone render".into(),
         || r.render(&gfx.gpu, &mut fg.encoder, &scene_raw, &scene_depth, camera, aspect, &actors),
     );
 ''', '''    // Timeless XI: the Vanity Mirror's reflection, the room drawn again from the reflected camera in a submission of
     // its own before this frame's (timeless/mirror.rs, render/mirror.rs).
-    timeless::mirror::reflect(&gfx.gpu, w, r, camera, aspect, &actors, scene_fmt, [scene_tex.width(), scene_tex.height()]);
+    timeless::mirror::reflect(&gfx.gpu, w, r, camera, aspect, &actors, scene_fmt, [scene_tex.width(), scene_tex.height()], &mut fg.encoder);
 ''', after=False)
 edit('client/mod.rs', '''    fg.mark("scene");
 ''', '''    // Timeless XI: the Vanity Mirror's glass with its reflection, over the scene.
