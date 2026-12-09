@@ -18,3 +18,10 @@ How the set was made (from the owner's installed DATs, the large status icon fil
    the source's hash in `status_hd.tsv` (hex hash, offset, length).
 
 Needs: numpy, scipy, opencv, pillow, onnx, onnxruntime.
+
+Hand edits after the run (owner's requests):
+
+- Paralysis (id 4, hash be228ed1de7e6375), 2026-12-09: the scattered green dots round the skull's bottom removed
+  (the small separate pieces at the left, and the right ones cut at the skull's outline); the skull itself untouched.
+  The edited picture is `edits/be228ed1de7e6375_paralysis.png`; `pack.py` does not apply it, so put it back when the set
+  is rebuilt.
