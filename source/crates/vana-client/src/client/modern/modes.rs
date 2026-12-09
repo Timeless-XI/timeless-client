@@ -23,7 +23,7 @@ pub const MODES: [(Mode, &str); 3] =
     [(Mode::Exploration, "Exploration"), (Mode::Combat, "Combat"), (Mode::Management, "Management")];
 
 /// The panels a mode may hide (panel id, name). Windows the player opens are never hidden.
-pub const PANELS: [(&str, &str); 13] = [
+pub const PANELS: [(&str, &str); 18] = [
     ("status", "Status icons"),
     ("party", "Party"),
     ("alliance1", "Alliance 1"),
@@ -37,6 +37,12 @@ pub const PANELS: [(&str, &str); 13] = [
     ("timers_debuffs", "Debuffs"),
     ("regime", "Training"),
     ("skillchains", "Skillchains"),
+    // Timeless XI: the chat window and the Timeless hotbars too, so a close X can put them away (modern/mod.rs close_x).
+    ("chat", "Chat"),
+    ("tl_hotbar", "Hotbar 1"),
+    ("tl_hotbar2", "Hotbar 2"),
+    ("tl_hotbar3", "Hotbar 3"),
+    ("tl_petbar", "Pet hotbar"),
 ];
 
 /// How long Combat holds after disengaging (a pull's pause between targets keeps the combat layout).
@@ -56,6 +62,19 @@ pub fn current(w: &World, engaged_at: &std::cell::Cell<Option<Instant>>, focus: 
         return Mode::Management;
     }
     Mode::Exploration
+}
+
+/// Timeless XI: a HUD panel closed with its X (modern/mod.rs close_x): hidden in every mode and unpinned, so it stays
+/// closed until the UI Modes editor (/uimodes) turns it back on. Its name, when it is one of PANELS.
+pub fn close(cfg: &mut ModernModes, id: &str) -> Option<&'static str> {
+    let name = PANELS.iter().find(|p| p.0 == id)?.1;
+    for list in cfg.hidden.iter_mut() {
+        if !list.iter().any(|p| p == id) {
+            list.push(id.to_string());
+        }
+    }
+    cfg.pinned.retain(|p| p != id);
+    Some(name)
 }
 
 /// Whether panel `id` shows in `mode`.

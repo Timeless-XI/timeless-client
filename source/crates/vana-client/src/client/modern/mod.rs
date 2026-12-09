@@ -156,6 +156,10 @@ pub struct Modern {
     /// The grid text ("(E-8)") and when it was made: rebuilt every half second, as retail's every 30 ticks.
     grid: std::cell::RefCell<(Option<std::time::Instant>, String)>,
     marquee: std::cell::RefCell<topbar::Marquee>,
+    /// Timeless XI: the panels whose close X was clicked this frame (close_x), and the window being closed by Escape
+    /// presses: its id, the presses left, the frames to wait before the next.
+    closing: std::cell::RefCell<Vec<String>>,
+    escaping: std::cell::RefCell<Option<(String, u8, u8)>>,
     /// Last frame's panel rects (what docked panels sit on before their target draws), a panel being moved or resized
     /// (the chat window then shows its full room, something to dock on), and the chat window's rect and fade for the
     /// game's stacked windows.
@@ -255,6 +259,8 @@ impl Modern {
             macro_acts: Default::default(),
             grid: Default::default(),
             marquee: Default::default(),
+            closing: Default::default(),
+            escaping: Default::default(),
             scan_at: Default::default(),
             scan_rows: Default::default(),
             scan_built: Default::default(),
@@ -409,7 +415,11 @@ impl Modern {
         let focus = focus_panel(w);
         let mode = modes::current(w, &self.engaged_at, focus);
         let mod_windows = w.lua.mode_windows();
-        let vis = modes::visibility(ctx, &cfg.modern_modes, mode, &mod_windows);
+        let mut vis = modes::visibility(ctx, &cfg.modern_modes, mode, &mod_windows);
+        // Timeless XI: a chat window closed with its X still opens while the chat line is open.
+        if w.typing {
+            vis.insert("chat".into(), 1.0);
+        }
         // The Lua mods' HUD elements, under every panel, as the modern layer draws its elements (each HUD window faded by
         // the mode as a panel is).
         hudmods::draw(self, ctx, gu, w, &vis);
@@ -513,6 +523,34 @@ impl Modern {
         event_input(&mut p, w);
         if modes::editor(&mut p, &mut w.uimodes_open, &mut cfg.modern_modes, mode, &mod_windows) {
             *p.changed = true;
+        }
+        // Timeless XI: the close X's clicked (close_x): a HUD panel closes until UI Modes (/uimodes) brings it back; a
+        // window closes as Escape closes it, pressed for it a frame apart until no window is left up.
+        let closing: Vec<String> = self.closing.borrow_mut().drain(..).collect();
+        for id in closing {
+            if let Some(name) = modes::close(&mut cfg.modern_modes, &id) {
+                *p.changed = true;
+                w.chat.push(format!("{name} closed. Type /uimodes to bring it back."));
+            } else if id == "uimodes" {
+                w.uimodes_open = false;
+            } else {
+                *self.escaping.borrow_mut() = Some((id, 12, 0));
+            }
+        }
+        {
+            let mut esc = self.escaping.borrow_mut();
+            if let Some((id, left, wait)) = esc.as_mut() {
+                let window_up = focus.is_some_and(|f| CLOSE_WINDOWS.contains(&f));
+                if (!p.this.contains_key(id.as_str()) && !window_up) || *left == 0 {
+                    *esc = None;
+                } else if *wait > 0 {
+                    *wait -= 1;
+                } else {
+                    w.synth_escape = true;
+                    *left -= 1;
+                    *wait = 2;
+                }
+            }
         }
         ctxmenu::draw(self, ctx, w);
         w.ctx_menu_open = self.ctx_menu.borrow().is_some() || self.chat_menu.borrow().is_some();
@@ -1481,6 +1519,8 @@ impl<'a> Panels<'a> {
         let (title, frame, alpha, fold) = (o.title, o.frame, o.alpha, o.fold.clamp(0.0, 1.0));
         // The panel with the keys in the focused frame.
         let frame = if frame == "window_normal" && self.focus == Some(id) { "window_focused" } else { frame };
+        // Timeless XI: a close X in its top right corner (close_x).
+        let close = m.theme.timeless() && closable(id);
         // A panel at a fixed point may stand partly off screen (the Timers slid in).
         let shown = egui::Area::new(Id::unique(("modern panel", id)))
             .order(Order::Middle)
@@ -1509,6 +1549,10 @@ impl<'a> Panels<'a> {
                     ui.allocate_exact_size(vec2(room.x, o.cap), Sense::hover());
                     ui.spacing_mut().item_spacing.y = keep;
                 }
+                if close {
+                    CLOSE_ROOM.set(CLOSE_W);
+                    TITLE_ROW.set(None);
+                }
                 let inner = egui::Frame::NONE.inner_margin(margin).show(ui, |ui| {
                     ui.set_width(room.x - margin.sum().x);
                     ui.visuals_mut().override_text_color = Some(m.theme.color("text"));
@@ -1525,6 +1569,20 @@ impl<'a> Panels<'a> {
                 let r = inner.response.rect;
                 let showing = Rect::from_min_max(pos2(r.min.x, r.max.y - r.height() * fold), r.max);
                 ui.painter().set(bg, paint::faded(borders::window(m, frame, showing), alpha));
+                CLOSE_ROOM.set(0.0);
+                if close {
+                    // Beside the title when it has one, else in the corner; on a frameless panel (the status icons,
+                    // the hotbars) only while the pointer is over it, so it never sits on a slot or an icon.
+                    // Without a title, a badge on the frame's top edge, clear of what the panel shows.
+                    let (at, badge) = match TITLE_ROW.take() {
+                        Some(t) => (pos2(t.max.x + CLOSE_W / 2.0 + 2.0, t.center().y), false),
+                        None => (pos2(showing.max.x - 16.0, showing.min.y + 1.0), true),
+                    };
+                    let bare = frame == "none";
+                    if (!bare || ui.rect_contains_pointer(showing.expand(8.0))) && close_x(ui, m, at, id, badge) {
+                        m.closing.borrow_mut().push(id.to_string());
+                    }
+                }
                 if !o.resizable {
                     return None;
                 }
@@ -1756,6 +1814,17 @@ impl Modern {
         key: &str,
         make: impl FnOnce() -> Option<(usize, usize, Vec<u8>)>,
     ) -> Option<egui::TextureId> {
+        self.game_icon_in(ctx, key, false, make)
+    }
+
+    /// `game_icon`; `crisp`: the status icons' sharper HD pass (hdicon::upscale_crisp).
+    fn game_icon_in(
+        &self,
+        ctx: &Context,
+        key: &str,
+        crisp: bool,
+        make: impl FnOnce() -> Option<(usize, usize, Vec<u8>)>,
+    ) -> Option<egui::TextureId> {
         use super::timeless::hdicon;
         let plain = |make: Box<dyn FnOnce() -> Option<(usize, usize, Vec<u8>)> + '_>| {
             self.texture(ctx, key, || {
@@ -1767,9 +1836,23 @@ impl Modern {
             return plain(Box::new(make));
         }
         let factor = hdicon::factor_for(ctx.pixels_per_point());
-        let hd_key = format!("{key} hd{factor:.2}");
+        let hd_key = format!("{key} hd{factor:.2}{}", if crisp { " crisp" } else { "" });
         let now = ctx.input(|i| i.time);
         if !self.images.borrow().contains_key(&hd_key) {
+            // Timeless XI: the status icons' sharper pass runs off the frame (hdicon::crisp_ready); plain until ready.
+            if crisp {
+                let mut src = None;
+                let made = hdicon::crisp_ready(&hd_key, ctx, factor, || {
+                    src = make();
+                    src.clone()
+                });
+                return match made {
+                    Some((w, h, out)) => {
+                        self.texture(ctx, &hd_key, || Some(egui::ColorImage::from_rgba_unmultiplied([w, h], &out)))
+                    }
+                    None => plain(Box::new(move || src)),
+                };
+            }
             let (frame, spent) = self.hd_budget.get();
             let spent = if frame == now { spent } else { 0.0 };
             if spent > HD_BUDGET_MS {
@@ -1844,6 +1927,26 @@ impl Modern {
         any
     }
 
+    /// Timeless XI: a name in retail's font redrawn in HD (timeless::hdname): its letter cell `cell` points tall, cut
+    /// with retail's ellipsis to `max` points. Its texture, its size in points, and the padding before its text (the
+    /// letters' top is that far below the image's). None until the game's menus have loaded.
+    pub(super) fn hd_name(&self, ctx: &Context, text: &str, cell: f32, max: f32) -> Option<(egui::TextureId, Vec2, f32)> {
+        use super::timeless::hdname;
+        let ppp = ctx.pixels_per_point();
+        let unit = cell / hdname::CELL;
+        let u = hdname::units(unit * ppp);
+        let max_units = (max / unit).max(0.0);
+        let (_, w, h) = hdname::size(text, u, Some(max_units))?;
+        // Points a raster pixel: the cell exactly `cell` points tall.
+        let k = unit / u;
+        let key = format!("hd name {u} {max_units:.1} {text}");
+        let tex = self.texture(ctx, &key, || {
+            let n = hdname::raster(text, u, Some(max_units))?;
+            Some(egui::ColorImage::from_rgba_unmultiplied([n.w as usize, n.h as usize], &n.rgba))
+        })?;
+        Some((tex, vec2(w as f32 * k, h as f32 * k), hdname::PAD * k))
+    }
+
     /// A status icon and its uv: the pack's (status_map.tsv, ours), else the game's (config 0x99 bit 2: the small set),
     /// made once. Timeless XI: the Timeless interface always shows the game's (retail) icons.
     fn status_icon(&self, ctx: &Context, gu: &GameUi, small: bool, id: u16) -> Option<(egui::TextureId, Rect)> {
@@ -1854,7 +1957,8 @@ impl Modern {
         }
         // Timeless XI: the Timeless interface upscales the large set whatever the setting (more to scale from).
         let small = small && !self.theme.timeless();
-        let t = self.game_icon(ctx, &format!("status {}:{id}", small as u8), || {
+        // Timeless XI: the status icons take the sharper HD pass (owner, 2026-12-09).
+        let t = self.game_icon_in(ctx, &format!("status {}:{id}", small as u8), true, || {
             let (w, h, rgba) = gu.status_rgba(small, id)?;
             Some((w as usize, h as usize, rgba))
         });
@@ -1981,6 +2085,80 @@ fn status_art() -> &'static HashMap<u16, &'static str> {
     })
 }
 
+/// Timeless XI: the windows a close X closes as Escape closes them (focus_panel's names and the Timeless windows), the
+/// rest of the closable panels being the HUD's (modes::PANELS), which close until UI Modes turns them back on.
+const CLOSE_WINDOWS: [&str; 28] = [
+    "window",
+    "command",
+    "command sub",
+    "list",
+    "cats",
+    "check",
+    "loot",
+    "combat",
+    "results",
+    "arealist",
+    "linklist",
+    "blklist",
+    "mogdoor",
+    "friendlist",
+    "msglist",
+    "levelsync",
+    "chatctrl",
+    "uimodes",
+    "map0",
+    "mapv2",
+    "mapv3",
+    "maplist",
+    "mapscan",
+    "scanlist",
+    "tl_layout",
+    "tl_picker",
+    "tl_angler",
+    "tl_actions",
+];
+
+/// Timeless XI: the close X's room at the right of a panel's title row, in points.
+const CLOSE_W: f32 = 22.0;
+
+thread_local! {
+    /// Timeless XI: room the panel being drawn keeps for its close X (taken by its first title row), and that row.
+    static CLOSE_ROOM: std::cell::Cell<f32> = const { std::cell::Cell::new(0.0) };
+    static TITLE_ROW: std::cell::Cell<Option<Rect>> = const { std::cell::Cell::new(None) };
+}
+
+/// Timeless XI: whether panel `id` has a close X (owner, 2026-12-09: "an X in the top right of every HUD element so
+/// players can easily close anything they no longer want open").
+fn closable(id: &str) -> bool {
+    modes::PANELS.iter().any(|p| p.0 == id) || CLOSE_WINDOWS.contains(&id)
+}
+
+/// Timeless XI: a close X centred on `at` (Pewter Hairline: two engraved hairlines, lit with a faint disc under the
+/// pointer); true when clicked.
+/// `badge`: on a frame's edge, on a small disc of the window's glass with a hairline ring.
+fn close_x(ui: &Ui, m: &Modern, at: Pos2, id: &str, badge: bool) -> bool {
+    let r = Rect::from_center_size(at, vec2(18.0, 18.0));
+    let resp = ui.interact(r, Id::unique(("tl close x", id)), Sense::click());
+    let lit = resp.hovered();
+    let p = ui.painter();
+    if badge {
+        p.circle_filled(at, 8.5, m.theme.color("charcoal"));
+        p.circle_stroke(at, 8.5, egui::Stroke::new(1.0, m.theme.color("bronze").gamma_multiply(0.9)));
+    }
+    if lit {
+        p.circle_filled(at, 9.5, m.theme.color("gold").gamma_multiply(0.14));
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    let c = if lit { m.theme.color("gold") } else { m.theme.color("muted").gamma_multiply(0.8) };
+    let d = if badge { 3.2 } else { 4.0 };
+    let stroke = egui::Stroke::new(1.4, c);
+    p.line_segment([at + vec2(-d, -d), at + vec2(d, d)], stroke);
+    p.line_segment([at + vec2(-d, d), at + vec2(d, -d)], stroke);
+    let body = if modes::PANELS.iter().any(|p| p.0 == id) { "Type /uimodes to bring it back." } else { "" };
+    m.tip(ui, r, "Close", body);
+    resp.clicked()
+}
+
 fn title_row(ui: &mut Ui, m: &Modern, t: &Title) {
     title_row_in(ui, m, t, m.theme.color("gold"));
 }
@@ -1992,7 +2170,9 @@ fn title_row(ui: &mut Ui, m: &Modern, t: &Title) {
 /// hold both lines; another note is cut. A title too long for the row leaves the note at least 40% of it.
 fn title_row_in(ui: &mut Ui, m: &Modern, t: &Title, colour: egui::Color32) {
     const GAP: f32 = 12.0;
-    let width = ui.available_width();
+    // Timeless XI: a panel's first title row leaves room at its right for the panel's close X (close_x).
+    let reserved = CLOSE_ROOM.replace(0.0);
+    let width = ui.available_width() - reserved;
     let icon = t.icon.and_then(|i| m.art.sprite(i));
     let lead = if icon.is_some() { 34.0 } else { 0.0 };
     // Timeless XI: Timeless View's titles are letter-spaced capitals in its serif (Pewter Hairline).
@@ -2053,6 +2233,9 @@ fn title_row_in(ui: &mut Ui, m: &Modern, t: &Title, colour: egui::Color32) {
     let line_h = painter.layout_no_wrap("Ag".into(), small.clone(), muted).size().y;
     let h = 28.0f32.max(lines.len() as f32 * line_h + 2.0);
     let (r, _) = ui.allocate_exact_size(vec2(width, h), egui::Sense::hover());
+    if reserved > 0.0 {
+        TITLE_ROW.set(Some(r));
+    }
     if let Some(s) = icon {
         painter.add(paint::image(&s, pos2(r.min.x, r.center().y - 13.0), 26.0, egui::Color32::WHITE));
     }

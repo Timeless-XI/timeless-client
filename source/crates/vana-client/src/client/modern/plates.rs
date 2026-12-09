@@ -1,3 +1,5 @@
+//! Timeless XI: in the Timeless interface the name is retail's own font redrawn in HD instead (timeless::hdname).
+//!
 //! The modern name plates: the name in Inter Bold Italic with a dark outline, in retail's name colour and the target's
 //! pulse, at retail's place and scale, depth-tested in the same UI pass so walls still hide them; retail's badges left
 //! of the name and the master stars above it. No bars over heads (user, 2026-10-26). Each name is rasterized once per
@@ -34,11 +36,8 @@ fn metrics() -> &'static Mutex<HashMap<String, Raster>> {
 
 /// White text with a soft dark outline (straight alpha), padded for the italic overhang and the outline.
 fn rasterize(text: &str, px: f32) -> Option<(Raster, Vec<u8>)> {
-    // Timeless XI: the Timeless interface sets names in Signika SemiBold (owner, 2026-11-26), normally spaced.
-    let timeless = super::timeless_now();
-    let face = if timeless { "Signika-SemiBold" } else { "Inter-BoldItalic" };
-    let tracking = if timeless { 0.015 } else { TRACKING };
-    let font = FontRef::try_from_slice(super::theme::font(face)?).ok()?;
+    let tracking = TRACKING;
+    let font = FontRef::try_from_slice(super::theme::font("Inter-BoldItalic")?).ok()?;
     let scale = PxScale::from(px);
     let sf = font.as_scaled(scale);
     let r = (px / 10.0).max(1.5);
@@ -60,13 +59,9 @@ fn rasterize(text: &str, px: f32) -> Option<(Raster, Vec<u8>)> {
     for g in glyphs {
         let Some(o) = font.outline_glyph(g) else { continue };
         let b = o.px_bounds();
-        // Timeless XI: the Timeless names lean 4 degrees (modern::SLANT): each covered pixel moved right by its height
-        // over the baseline, split between the two pixels it lands across.
-        let baseline = pad + sf.ascent();
+        // Each covered pixel at its exact x, split between the two pixels it lands across.
         o.draw(|x, y, c| {
-            let (fx, py) = (b.min.x + x as f32, b.min.y as i32 + y as i32);
-            let shift = if timeless { (baseline - (py as f32 + 0.5)) * super::SLANT } else { 0.0 };
-            let sx = fx + shift;
+            let (sx, py) = (b.min.x + x as f32, b.min.y as i32 + y as i32);
             let (px, t) = (sx.floor() as i32, sx - sx.floor());
             for (px, c) in [(px, c * (1.0 - t)), (px + 1, c * t)] {
                 if c > 0.0 && px >= 0 && py >= 0 && (px as usize) < w && (py as usize) < h {
@@ -134,48 +129,26 @@ pub fn draw(
     if name.is_empty() {
         return;
     }
-    let em = EM * scale[1];
-    let px = BUCKETS.iter().copied().find(|&b| b >= em).unwrap_or(BUCKETS[3]);
-    let key = format!("plate {px}{} {name}", if super::timeless_now() { " tl" } else { "" });
-    gu.touch_image(&key);
-    let raster = {
-        let mut m = metrics().lock().unwrap();
-        // Rasters gone (unseen a while) take their metrics with them: past a mark that doubles over what is still
-        // live, so a crowd of more than 1024 live plates is not swept again on every plate drawn.
-        static PRUNE_AT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(1024);
-        if m.len() > PRUNE_AT.load(std::sync::atomic::Ordering::Relaxed) {
-            m.retain(|k, _| gu.has_image(k));
-            PRUNE_AT.store((m.len() * 2).max(1024), std::sync::atomic::Ordering::Relaxed);
+    // Timeless XI: the Timeless interface draws names in retail's own font, redrawn in HD (timeless::hdname).
+    let hd = super::timeless_now() && super::super::timeless::hdname::ready();
+    let (text_w, top, mid) = if hd {
+        match hd_name(gu, name, x, y, scale, tint, pulse) {
+            Some(p) => p,
+            None => return,
         }
-        match m.get(&key).copied().filter(|_| gu.has_image(&key)) {
-            Some(r) => r,
-            None => {
-                let Some((r, rgba)) = rasterize(name, px) else { return };
-                gu.image(&key, r.w, r.h, rgba);
-                m.insert(key.clone(), r);
-                r
-            }
+    } else {
+        match ttf_name(gu, name, x, y, scale, tint, pulse) {
+            Some(p) => p,
+            None => return,
         }
     };
-    let k = em / px;
-    let text_w = (raster.right - raster.left) * k;
-    let left = x - text_w / 2.0 - raster.left * k;
-    let top = y + BASELINE * scale[1] - raster.baseline * k;
-    let c = |sh: u32| ((tint >> sh & 0xff) as f32 / 128.0).min(1.0);
-    gu.image_rect(
-        &key,
-        left.round(),
-        top.round(),
-        raster.w as f32 * k,
-        raster.h as f32 * k,
-        [c(16), c(8), c(0), pulse.clamp(0.0, 1.0)],
-    );
     // Retail's badges (GM, new adventurer, linkshell ...) end just left of the name; the stars stay above.
     // The badges right to left from the name: the first at the text's height, those after it smaller; the job master
     // stars above the name.
-    let size = EM * 0.95 * scale[1];
+    // Timeless XI: beside retail's letters (a 10 unit cell), retail's badge size.
+    let size = if hd { 10.5 * scale[1] } else { EM * 0.95 * scale[1] };
     let mut bx = x - text_w / 2.0 - 4.0 * scale[0];
-    let cy = top + raster.baseline * k - 0.36 * EM * scale[1];
+    let cy = mid;
     for (i, b) in badges(prefix).into_iter().enumerate() {
         let Some((key, aspect)) = badge(gu, b) else { continue };
         let d = if i == 0 { size } else { size * 0.75 };
@@ -206,6 +179,106 @@ pub fn draw(
             );
         }
     }
+}
+
+/// The modern plate's name (Inter Bold Italic): drawn, and its width, its raster's top and the text's middle height.
+#[allow(clippy::too_many_arguments)]
+fn ttf_name(
+    gu: &mut GameUi,
+    name: &str,
+    x: f32,
+    y: f32,
+    scale: [f32; 2],
+    tint: u32,
+    pulse: f32,
+) -> Option<(f32, f32, f32)> {
+    let em = EM * scale[1];
+    let px = BUCKETS.iter().copied().find(|&b| b >= em).unwrap_or(BUCKETS[3]);
+    let key = format!("plate {px} {name}");
+    gu.touch_image(&key);
+    let raster = {
+        let mut m = metrics().lock().unwrap();
+        // Rasters gone (unseen a while) take their metrics with them: past a mark that doubles over what is still
+        // live, so a crowd of more than 1024 live plates is not swept again on every plate drawn.
+        static PRUNE_AT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(1024);
+        if m.len() > PRUNE_AT.load(std::sync::atomic::Ordering::Relaxed) {
+            m.retain(|k, _| gu.has_image(k));
+            PRUNE_AT.store((m.len() * 2).max(1024), std::sync::atomic::Ordering::Relaxed);
+        }
+        match m.get(&key).copied().filter(|_| gu.has_image(&key)) {
+            Some(r) => r,
+            None => {
+                let (r, rgba) = rasterize(name, px)?;
+                gu.image(&key, r.w, r.h, rgba);
+                m.insert(key.clone(), r);
+                r
+            }
+        }
+    };
+    let k = em / px;
+    let text_w = (raster.right - raster.left) * k;
+    let left = x - text_w / 2.0 - raster.left * k;
+    let top = y + BASELINE * scale[1] - raster.baseline * k;
+    let c = |sh: u32| ((tint >> sh & 0xff) as f32 / 128.0).min(1.0);
+    gu.image_rect(
+        &key,
+        left.round(),
+        top.round(),
+        raster.w as f32 * k,
+        raster.h as f32 * k,
+        [c(16), c(8), c(0), pulse.clamp(0.0, 1.0)],
+    );
+    Some((text_w, top, top + raster.baseline * k - 0.36 * EM * scale[1]))
+}
+
+/// Timeless XI: the plate's name in retail's font redrawn in HD (timeless::hdname), at retail's place and size: the
+/// letters' top on the anchor, centred on x, `scale` pixels a unit (push_name_plate's layout), tinted as retail tints
+/// them (the white face takes the name colour, the dark border stays dark). Rasters at a few sizes (pixels a unit) and
+/// drawn scaled to the exact one, as the modern plates. Returns the text's width, its top and its middle height.
+fn hd_name(gu: &mut GameUi, name: &str, x: f32, y: f32, scale: [f32; 2], tint: u32, pulse: f32) -> Option<(f32, f32, f32)> {
+    use super::super::timeless::hdname;
+    /// Pixels a unit the plates are redrawn at: the smallest at or above the drawn size.
+    const UNITS: [f32; 5] = [1.0, 1.5, 2.25, 3.5, 5.5];
+    let want = scale[1].max(scale[0]);
+    let u = UNITS.iter().copied().find(|&b| b >= want).unwrap_or(UNITS[4]);
+    let key = format!("plate hd {u} {name}");
+    gu.touch_image(&key);
+    let total = {
+        let mut m = hd_metrics().lock().unwrap();
+        static PRUNE_AT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(1024);
+        if m.len() > PRUNE_AT.load(std::sync::atomic::Ordering::Relaxed) {
+            m.retain(|k, _| gu.has_image(k));
+            PRUNE_AT.store((m.len() * 2).max(1024), std::sync::atomic::Ordering::Relaxed);
+        }
+        match m.get(&key).copied().filter(|_| gu.has_image(&key)) {
+            Some(t) => t,
+            None => {
+                let n = hdname::raster(name, u, None)?;
+                gu.image(&key, n.w, n.h, n.rgba);
+                m.insert(key.clone(), (n.total, n.w, n.h));
+                (n.total, n.w, n.h)
+            }
+        }
+    };
+    let (units, w, h) = total;
+    let (kx, ky) = (scale[0] / u, scale[1] / u);
+    let text_w = units * scale[0];
+    let (x0, top) = ((x - text_w / 2.0).round(), y.round());
+    let c = |sh: u32| ((tint >> sh & 0xff) as f32 / 128.0).min(1.0);
+    gu.image_rect(
+        &key,
+        x0 - hdname::PAD * kx,
+        top - hdname::PAD * ky,
+        w as f32 * kx,
+        h as f32 * ky,
+        [c(16), c(8), c(0), pulse.clamp(0.0, 1.0)],
+    );
+    Some((text_w, top, top + hdname::CELL * 0.5 * scale[1]))
+}
+
+fn hd_metrics() -> &'static Mutex<HashMap<String, (f32, u32, u32)>> {
+    static M: OnceLock<Mutex<HashMap<String, (f32, u32, u32)>>> = OnceLock::new();
+    M.get_or_init(Default::default)
 }
 
 /// The modern badges by retail's glyph byte (assets/modern/badges, from the VectorCraft set the user approved).

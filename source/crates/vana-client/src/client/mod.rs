@@ -8424,6 +8424,8 @@ struct World {
     recent_save: bool,
     /// The modern UI Modes editor is open (/uimodes, modern/modes.rs).
     uimodes_open: bool,
+    /// Timeless XI: an Escape press for the next frame, as if typed (a window's close X, modern/mod.rs `close_x`).
+    synth_escape: bool,
     /// Favourites (favs.rs keys, the strip's order), whether the strip shows, and whether either changed since the save.
     favourites: Vec<String>,
     fav_strip: bool,
@@ -11095,6 +11097,7 @@ impl App {
                             recent_picks: self.cfg.modern_recent.get(&login.name).cloned().unwrap_or_default(),
                             recent_save: false,
                             uimodes_open: false,
+                            synth_escape: false,
                             favourites: self.cfg.modern_favourites.get(&login.name).cloned().unwrap_or_default(),
                             fav_strip: self.cfg.modern_fav_strip,
                             fav_save: false,
@@ -17928,6 +17931,16 @@ impl App {
                     self.ui_drawn = true;
                     gu.modern_scale = ctx.pixels_per_point() * self.ui_k.1;
                     gu.set_style(world.game.get(0x12) as usize);
+                    // Timeless XI: a window's close X presses Escape for it (modern/mod.rs close_x).
+                    if std::mem::take(&mut world.synth_escape) {
+                        input.events.push(egui::Event::Key {
+                            key: egui::Key::Escape,
+                            physical_key: Some(egui::Key::Escape),
+                            pressed: true,
+                            repeat: false,
+                            modifiers: Default::default(),
+                        });
+                    }
                     window_closes(world, &input.events);
                     self.hud_blockers = world_hud(
                         gu,

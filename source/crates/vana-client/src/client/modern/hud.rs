@@ -249,6 +249,26 @@ const FLAT_BAR: f32 = 7.0;
 pub(super) const BAR: f32 = 14.0;
 const LABEL_SIZE: f32 = 18.0;
 
+/// Timeless XI: the HD retail names' letter cell in points: the party, pet and out-of-zone rows', the target's.
+const TL_NAME_CELL: f32 = 12.5;
+const TL_TARGET_CELL: f32 = 16.0;
+
+/// Timeless XI: a name in retail's own name font redrawn in HD (Modern::hd_name, owner 2026-12-09), its letters' left
+/// at `at.x` and their middle at `at.y`, `cell` points a letter cell, cut with retail's ellipsis to `max` points, tinted
+/// as retail tints names (the white face takes `colour`, the dark border stays dark). False outside the Timeless
+/// interface or before the game's menus load: the caller draws it as before.
+fn tl_name(painter: &egui::Painter, m: &Modern, at: Pos2, text: &str, cell: f32, max: f32, colour: Color32) -> bool {
+    if !m.theme.timeless() {
+        return false;
+    }
+    let Some((tex, size, pad)) = m.hd_name(painter.ctx(), text, cell, max) else { return false };
+    let ppp = painter.ctx().pixels_per_point();
+    let snap = |v: f32| (v * ppp).round() / ppp;
+    let min = pos2(snap(at.x - pad), snap(at.y - cell / 2.0 - pad));
+    painter.image(tex, Rect::from_min_size(min, size), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), colour);
+    true
+}
+
 /// A bar with its label and value over its top edge, the label a little in from the bar's start.
 pub(super) fn labelled_bar(
     ui: &Ui,
@@ -693,8 +713,11 @@ pub fn party_panel(
             x += tl_plaque.map_or(32.0, |w| w + 4.0);
             let right = r.max.x - 10.0;
             let Some(v) = &row.here else {
-                let font = FontId::new(m.theme.ui, FontFamily::Name(super::NAME.into()));
-                painter.text(pos2(x, r.center().y), Align2::LEFT_CENTER, &row.name, font, m.theme.color("muted"));
+                let max = ((right - x) * 0.55).max(0.0);
+                if !tl_name(&painter, m, pos2(x, r.center().y), &row.name, TL_NAME_CELL, max, m.theme.color("muted")) {
+                    let font = FontId::new(m.theme.ui, FontFamily::Name(super::NAME.into()));
+                    painter.text(pos2(x, r.center().y), Align2::LEFT_CENTER, &row.name, font, m.theme.color("muted"));
+                }
                 painter.text(
                     pos2(right, r.center().y),
                     Align2::RIGHT_CENTER,
@@ -909,12 +932,14 @@ fn tl_party_row(
 ) {
     let painter = ui.painter();
     let name_w = 104.0f32.min((right - x) * 0.4);
-    // Timeless XI: names in the Timeless name face (Signika SemiBold).
-    let name_font = FontId::new(m.theme.ui, FontFamily::Name(super::NAME.into()));
+    // Timeless XI: names in retail's font redrawn in HD (tl_name).
     let name_y = if full { r.min.y + 13.0 } else { r.min.y + 15.0 };
-    let g = super::one_line(painter, &row.name, name_font, m.theme.color("text"), name_w);
-    let at = pos2(x, name_y - g.size().y / 2.0);
-    super::slanted(painter, at, &g, m.theme.color("text"));
+    if !tl_name(painter, m, pos2(x, name_y), &row.name, TL_NAME_CELL, name_w, m.theme.color("text")) {
+        let name_font = FontId::new(m.theme.ui, FontFamily::Name(super::NAME.into()));
+        let g = super::one_line(painter, &row.name, name_font, m.theme.color("text"), name_w);
+        let at = pos2(x, name_y - g.size().y / 2.0);
+        super::slanted(painter, at, &g, m.theme.color("text"));
+    }
     let jobs = super::one_line(painter, &row.jobs, FontId::proportional(m.theme.small - 1.5), m.theme.color("muted"), name_w);
     painter.galley(pos2(x, name_y + 9.0), jobs, m.theme.color("muted"));
     if full {
@@ -969,11 +994,13 @@ fn pet_row(ui: &mut Ui, m: &Modern, pet: &PetRow) -> bool {
     let x = r.min.x + 54.0;
     let right = r.max.x - 10.0;
     let name_col = if pet.pet { m.theme.color("text") } else { m.theme.color("focus") };
-    // Timeless XI: the pet's name in the Timeless name face (Signika SemiBold), as every other name there.
-    let face = if m.theme.timeless() { super::NAME } else { super::LABEL };
-    let font = FontId::new(LABEL_SIZE, FontFamily::Name(face.into()));
+    // Timeless XI: the pet's name in retail's font redrawn in HD (tl_name), as every other name there.
     let small_font = FontId::new(14.0, FontFamily::Name(super::LABEL.into()));
-    paint::outlined(painter, pos2(x, r.min.y + 10.0), Align2::LEFT_CENTER, &pet.name, font, name_col);
+    let max = ((right - x) * 0.7).max(0.0);
+    if !tl_name(painter, m, pos2(x, r.min.y + 10.0), &pet.name, TL_NAME_CELL, max, name_col) {
+        let font = FontId::new(LABEL_SIZE, FontFamily::Name(super::LABEL.into()));
+        paint::outlined(painter, pos2(x, r.min.y + 10.0), Align2::LEFT_CENTER, &pet.name, font, name_col);
+    }
     let kind = if pet.pet { "Pet" } else { "Fellow" };
     painter.text(
         pos2(r.min.x + 22.0, r.center().y),
@@ -1076,11 +1103,15 @@ fn tl_target(p: &mut Panels, v: &TargetView, frame: &str, dist: Option<&str>) {
         let pct = v.hp.map(|(pct, _)| format!("{pct}%"));
         let small = FontId::proportional(m.theme.ui);
         let pct_w = pct.as_ref().map_or(0.0, |s| painter.layout_no_wrap(s.clone(), small.clone(), m.theme.color("muted")).size().x);
-        let name_font = FontId::new(m.theme.title + 3.0, FontFamily::Name(super::NAME.into()));
         let colour = v.colour.unwrap_or(m.theme.color("text"));
-        let g = super::one_line(painter, &v.name, name_font, colour, (width - pct_w - 12.0).max(0.0));
-        let at = pos2(row.min.x, row.center().y - g.size().y / 2.0);
-        super::slanted(painter, at, &g, colour);
+        let max = (width - pct_w - 12.0).max(0.0);
+        // Timeless XI: the target's name in retail's font redrawn in HD (tl_name), larger.
+        if !tl_name(painter, m, pos2(row.min.x, row.center().y), &v.name, TL_TARGET_CELL, max, colour) {
+            let name_font = FontId::new(m.theme.title + 3.0, FontFamily::Name(super::NAME.into()));
+            let g = super::one_line(painter, &v.name, name_font, colour, max);
+            let at = pos2(row.min.x, row.center().y - g.size().y / 2.0);
+            super::slanted(painter, at, &g, colour);
+        }
         if let Some(s) = pct {
             painter.text(pos2(row.max.x, row.center().y + 1.0), Align2::RIGHT_CENTER, s, small, m.theme.color("muted"));
         }

@@ -190,6 +190,8 @@ impl GameUiData {
                 .and_then(|f| index.read(f).map_err(|e| log::warn!("status info {f}: {e:#}")).ok())
                 .map(std::sync::Arc::new)
         });
+        // Timeless XI: the name font's letters for their HD redraw (timeless::hdname).
+        super::timeless::hdname::set_source(&lobby);
         Ok(Self {
             lobby,
             style,

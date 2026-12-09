@@ -611,7 +611,7 @@ pub fn menu_window(page: u8) -> &'static str {
 
 /// Glyph sprite of "font    fontshp" for a byte (FUN_101bff20): byte - 0x20, with 0x85 0xDA / 0x85 0xC8
 /// pairs mapping to sprites 95 / 96 and a lone 0x85 skipped.
-fn shape_glyphs(s: &[u8]) -> Vec<usize> {
+pub fn shape_glyphs(s: &[u8]) -> Vec<usize> {
     let mut out = Vec::with_capacity(s.len());
     for (i, &c) in s.iter().enumerate() {
         let prev = if i > 0 { s[i - 1] } else { 0 };

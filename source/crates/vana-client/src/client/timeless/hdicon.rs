@@ -59,6 +59,215 @@ pub fn upscale_by(w: usize, h: usize, rgba: &[u8], factor: f32) -> Option<(usize
     Some((ow, oh, out.iter().flat_map(|p| unpremultiply(*p)).collect()))
 }
 
+/// Timeless XI: the status icons' HD pass (owner, 2026-12-09: "true to retail but modern sharpness"), sharper than
+/// `upscale_by`'s: the same pictures redrawn with clean, steep edges instead of softened pixels.
+/// 1. Catmull-Rom bicubic at 4x (premultiplied), for the shapes and the painted gradients.
+/// 2. The silhouette: the 4x alpha smoothed (no stair steps left) and steepened about half cover, so the icon's edge
+///    is a clean line one screen pixel wide.
+/// 3. The colour: two passes of an edge-keeping (bilateral) filter, weighted by cover so nothing is pulled in from the
+///    transparent surround, clear the source's dithering and stair noise without blurring its outlines.
+/// 4. A shock filter: each colour edge left soft by the upscale is pushed back to a steep step along its (smooth)
+///    course, so outlines read crisp, as if drawn at today's resolution, while flat areas and gradients stay as they are.
+/// 5. An area resample to the icon's size on screen, as `upscale_by`.
+pub fn upscale_crisp(w: usize, h: usize, rgba: &[u8], factor: f32) -> Option<(usize, usize, Vec<u8>)> {
+    if w == 0 || h == 0 || rgba.len() < w * h * 4 {
+        return None;
+    }
+    let factor = factor.clamp(0.5, MASTER as f32);
+    let src: Vec<Px> = rgba.chunks_exact(4).take(w * h).map(premultiply).collect();
+    let (mw, mh) = (w * MASTER, h * MASTER);
+    let smooth = bicubic(&src, w, h, MASTER);
+    // 2. The silhouette.
+    let alpha: Vec<f32> = smooth.iter().map(|p| p[3]).collect();
+    let alpha = blur(&alpha, mw, mh, 0.3 * MASTER as f32);
+    let alpha: Vec<f32> = alpha.iter().map(|a| ((a - 0.5) * 2.2 + 0.5).clamp(0.0, 1.0)).collect();
+    // The colour, straight, and how much each pixel counts (its cover).
+    let cover: Vec<f32> = smooth.iter().map(|p| p[3]).collect();
+    let mut colour: Vec<[f32; 3]> = smooth
+        .iter()
+        .map(|p| {
+            let a = p[3].max(1.0 / 255.0);
+            [(p[0] / a).min(1.0), (p[1] / a).min(1.0), (p[2] / a).min(1.0)]
+        })
+        .collect();
+    // 3. Edge-keeping smoothing.
+    for _ in 0..2 {
+        colour = bilateral(&colour, &cover, mw, mh, 4, 3.0, 0.10);
+    }
+    // 4. The shock filter, per channel.
+    let mut planes: [Vec<f32>; 3] = std::array::from_fn(|c| colour.iter().map(|p| p[c]).collect());
+    for plane in planes.iter_mut() {
+        shock(plane, mw, mh, 6, 0.25, 1.6);
+    }
+    let master: Vec<Px> = (0..mw * mh)
+        .map(|i| {
+            let a = alpha[i];
+            [planes[0][i].clamp(0.0, 1.0) * a, planes[1][i].clamp(0.0, 1.0) * a, planes[2][i].clamp(0.0, 1.0) * a, a]
+        })
+        .collect();
+    let (ow, oh) = (((w as f32 * factor).round() as usize).max(1), ((h as f32 * factor).round() as usize).max(1));
+    let out = if (ow, oh) == (mw, mh) { master } else { area_resample(&master, mw, mh, ow, oh) };
+    Some((ow, oh, out.iter().flat_map(|p| unpremultiply(*p)).collect()))
+}
+
+/// An icon `upscale_crisp` is making off the frame (a few tens of milliseconds each), by its texture key.
+type Made = (usize, usize, Vec<u8>);
+
+struct Crisp {
+    jobs: std::sync::mpsc::Sender<(String, Made, f32, egui::Context)>,
+    queued: std::collections::HashSet<String>,
+    done: std::collections::HashMap<String, Made>,
+}
+
+fn crisp_state() -> &'static std::sync::Mutex<Crisp> {
+    static S: std::sync::OnceLock<std::sync::Mutex<Crisp>> = std::sync::OnceLock::new();
+    S.get_or_init(|| {
+        let (tx, rx) = std::sync::mpsc::channel::<(String, Made, f32, egui::Context)>();
+        let spawned = std::thread::Builder::new().name("hd icons".into()).spawn(move || {
+            while let Ok((key, (w, h, rgba), factor, ctx)) = rx.recv() {
+                let made = upscale_crisp(w, h, &rgba, factor);
+                let mut s = crisp_state().lock().unwrap();
+                s.queued.remove(&key);
+                if let Some(m) = made {
+                    s.done.insert(key, m);
+                }
+                drop(s);
+                ctx.request_repaint();
+            }
+        });
+        if let Err(e) = spawned {
+            log::warn!("hd icons thread: {e}");
+        }
+        std::sync::Mutex::new(Crisp { jobs: tx, queued: Default::default(), done: Default::default() })
+    })
+}
+
+/// Timeless XI: `upscale_crisp` off the frame. The icon made for `key` once it is ready (taken: the caller keeps it as
+/// a texture); until then None, and the first call queues it (`make`: the icon's pixels), so a bar of new status icons
+/// never stalls a frame: they show plain for a frame or two, then sharp.
+pub fn crisp_ready(key: &str, ctx: &egui::Context, factor: f32, make: impl FnOnce() -> Option<Made>) -> Option<Made> {
+    let mut s = crisp_state().lock().unwrap();
+    if let Some(m) = s.done.remove(key) {
+        return Some(m);
+    }
+    if s.queued.contains(key) {
+        return None;
+    }
+    let src = make()?;
+    if s.jobs.send((key.to_string(), src, factor, ctx.clone())).is_ok() {
+        s.queued.insert(key.to_string());
+    }
+    None
+}
+
+/// A separable Gaussian blur of one plane (edges clamped).
+pub(super) fn blur(v: &[f32], w: usize, h: usize, sigma: f32) -> Vec<f32> {
+    let r = (sigma * 3.0).ceil() as isize;
+    let k: Vec<f32> = (-r..=r).map(|i| (-(i * i) as f32 / (2.0 * sigma * sigma)).exp()).collect();
+    let sum: f32 = k.iter().sum();
+    let k: Vec<f32> = k.iter().map(|x| x / sum).collect();
+    let mut tmp = vec![0.0; w * h];
+    for y in 0..h {
+        for x in 0..w {
+            let mut acc = 0.0;
+            for (j, kj) in k.iter().enumerate() {
+                let sx = (x as isize + j as isize - r).clamp(0, w as isize - 1) as usize;
+                acc += v[y * w + sx] * kj;
+            }
+            tmp[y * w + x] = acc;
+        }
+    }
+    let mut out = vec![0.0; w * h];
+    for y in 0..h {
+        for x in 0..w {
+            let mut acc = 0.0;
+            for (j, kj) in k.iter().enumerate() {
+                let sy = (y as isize + j as isize - r).clamp(0, h as isize - 1) as usize;
+                acc += tmp[sy * w + x] * kj;
+            }
+            out[y * w + x] = acc;
+        }
+    }
+    out
+}
+
+/// A bilateral filter over straight colour: neighbours within `r` weighted by distance (`ss`), by colour difference
+/// (`sc`) and by their cover, so transparent pixels lend nothing.
+fn bilateral(c: &[[f32; 3]], cover: &[f32], w: usize, h: usize, r: isize, ss: f32, sc: f32) -> Vec<[f32; 3]> {
+    let mut out = c.to_vec();
+    // The distance weights once; the colour weight from a table over the squared difference (0..=3).
+    let n = (2 * r + 1) as usize;
+    let space: Vec<f32> = (0..n * n)
+        .map(|i| {
+            let (dx, dy) = ((i % n) as isize - r, (i / n) as isize - r);
+            (-((dx * dx + dy * dy) as f32) / (2.0 * ss * ss)).exp()
+        })
+        .collect();
+    const STEPS: usize = 1024;
+    let table: Vec<f32> = (0..=STEPS).map(|i| (-(i as f32 * 3.0 / STEPS as f32) / (2.0 * sc * sc)).exp()).collect();
+    let colour = |d2: f32| table[((d2 * (STEPS as f32 / 3.0)) as usize).min(STEPS)];
+    for y in 0..h as isize {
+        for x in 0..w as isize {
+            let i = y as usize * w + x as usize;
+            if cover[i] <= 0.0 {
+                continue;
+            }
+            let p = c[i];
+            let (mut acc, mut total) = ([0.0f32; 3], 0.0f32);
+            for dy in (-r).max(-y)..=r.min(h as isize - 1 - y) {
+                let row = (y + dy) as usize * w;
+                let srow = (dy + r) as usize * n;
+                for dx in (-r).max(-x)..=r.min(w as isize - 1 - x) {
+                    let j = row + (x + dx) as usize;
+                    let cj = cover[j];
+                    if cj <= 0.0 {
+                        continue;
+                    }
+                    let q = c[j];
+                    let d2 = (p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2) + (p[2] - q[2]).powi(2);
+                    let k = space[srow + (dx + r) as usize] * colour(d2) * cj;
+                    acc[0] += q[0] * k;
+                    acc[1] += q[1] * k;
+                    acc[2] += q[2] * k;
+                    total += k;
+                }
+            }
+            if total > 0.0 {
+                out[i] = acc.map(|v| v / total);
+            }
+        }
+    }
+    out
+}
+
+/// An Osher-Rudin shock filter: `iters` steps of `dt`, each moving a pixel against the sign of the (smoothed by
+/// `sigma`) Laplacian by its gradient's size, which turns soft ramps into steep edges along their own course.
+fn shock(v: &mut [f32], w: usize, h: usize, iters: usize, dt: f32, sigma: f32) {
+    let mut next = v.to_vec();
+    for _ in 0..iters {
+        let s = blur(v, w, h, sigma);
+        for y in 0..h {
+            let (ym, yp) = (y.saturating_sub(1), (y + 1).min(h - 1));
+            let dyd = if y == 0 || y == h - 1 { 1.0 } else { 2.0 };
+            for x in 0..w {
+                let (xm, xp) = (x.saturating_sub(1), (x + 1).min(w - 1));
+                let i = y * w + x;
+                let lap = s[y * w + xm] + s[y * w + xp] + s[ym * w + x] + s[yp * w + x] - 4.0 * s[i];
+                if lap == 0.0 {
+                    next[i] = v[i];
+                    continue;
+                }
+                // Central differences (one-sided at the edges, as numpy's gradient).
+                let dxd = if x == 0 || x == w - 1 { 1.0 } else { 2.0 };
+                let dx = (v[y * w + xp] - v[y * w + xm]) / dxd;
+                let dy = (v[yp * w + x] - v[ym * w + x]) / dyd;
+                next[i] = v[i] - lap.signum() * (dx * dx + dy * dy).sqrt() * dt;
+            }
+        }
+        v.copy_from_slice(&next);
+    }
+}
+
 fn premultiply(p: &[u8]) -> Px {
     let a = p[3] as f32 / 255.0;
     [p[0] as f32 / 255.0 * a, p[1] as f32 / 255.0 * a, p[2] as f32 / 255.0 * a, a]
@@ -147,7 +356,7 @@ fn epx_master(src: &[Px], w: usize, h: usize) -> Vec<Px> {
     out
 }
 
-fn catmull_rom(t: f32) -> [f32; 4] {
+pub(super) fn catmull_rom(t: f32) -> [f32; 4] {
     let (t2, t3) = (t * t, t * t * t);
     [
         -0.5 * t3 + t2 - 0.5 * t,
@@ -323,5 +532,28 @@ mod tests {
         let src = img(8, 8, |x, y| if x >= y { [255, 255, 255, 255] } else { [0, 0, 0, 0] });
         let (_, _, out) = upscale(8, 8, &src, 4).unwrap();
         assert!(out.chunks_exact(4).any(|p| p[3] > 40 && p[3] < 215));
+    }
+
+    /// The status icons' sharper pass: its size on screen, an opaque inside kept, a clear surround, and a hard edge
+    /// left hard (a white square on black in the source stays a step, not a ramp several pixels wide).
+    #[test]
+    fn crisp_keeps_edges_steep() {
+        let src = img(8, 8, |x, y| {
+            if (1..7).contains(&x) && (1..7).contains(&y) {
+                if x < 4 { [255, 255, 255, 255] } else { [0, 0, 0, 255] }
+            } else {
+                [0, 0, 0, 0]
+            }
+        });
+        let (w, h, out) = upscale_crisp(8, 8, &src, 4.0).unwrap();
+        assert_eq!((w, h), (32, 32));
+        let px = |x: usize, y: usize| &out[(y * w + x) * 4..][..4];
+        assert!(px(0, 0)[3] < 10, "{:?}", px(0, 0));
+        assert!(px(8, 16)[3] > 245 && px(8, 16)[0] > 230, "{:?}", px(8, 16));
+        // White to black across the middle within about two pixels.
+        let row: Vec<u8> = (10..22).map(|x| px(x, 16)[0]).collect();
+        let ramp = row.iter().filter(|&&v| v > 40 && v < 215).count();
+        assert!(ramp <= 3, "{row:?}");
+        assert!(upscale_crisp(0, 4, &[], 2.0).is_none());
     }
 }

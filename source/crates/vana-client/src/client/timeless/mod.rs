@@ -6,6 +6,7 @@ pub mod aquarium;
 pub mod book;
 pub mod fishing;
 pub mod hdicon;
+pub mod hdname;
 pub mod hotbar;
 pub mod icons;
 pub mod manifest;
