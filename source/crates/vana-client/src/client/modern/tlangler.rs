@@ -582,6 +582,13 @@ impl super::Modern {
                             }
                         });
                     });
+                // Timeless XI: a close X on the HUD's top edge, as its Close button (every fishing window closes).
+                let fr = ui.min_rect();
+                if self.theme.timeless()
+                    && super::close_x(ui, self, pos2(fr.max.x - 16.0, fr.min.y + 1.0), "tl angler hud", true)
+                {
+                    asks.close = true;
+                }
             });
     }
 

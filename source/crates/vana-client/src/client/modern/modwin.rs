@@ -235,6 +235,16 @@ pub fn draw(p: &mut Panels, w: &mut World) {
         if !win.open {
             continue;
         }
+        // Timeless XI: its close X: a HUD window closes into UI Modes (as the built-in HUD panels do), any other as
+        // Escape closes it (the mod hears "close").
+        if p.m.take_closed(&id) {
+            if win.hud {
+                p.m.closing.borrow_mut().push(id.clone());
+            } else {
+                super::super::lua::close_window_by(w, &mod_id, &win.id);
+            }
+            continue;
+        }
         // A click outside a popup closes it.
         if let Some(r) = shown
             && win.popup
@@ -299,7 +309,9 @@ fn panel(
             None
         };
         let (alpha, fold) = if t < 1.0 { (t, t) } else { (1.0, 1.0) };
-        let show = Show { title, size: vec2(width, 0.0), frame, at, alpha, fold, ..Default::default() };
+        // Timeless XI: a close X on every mod window but a prompt (modal) or a popup; modwin::draw acts on it.
+        let close = Some(!win.modal && !win.popup);
+        let show = Show { title, size: vec2(width, 0.0), frame, at, alpha, fold, close, ..Default::default() };
         let shown = p.show(pid, show, |ui, _| {
             if t < 1.0 {
                 ui.multiply_opacity(t);

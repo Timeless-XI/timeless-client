@@ -159,6 +159,8 @@ pub struct Modern {
     /// Timeless XI: the panels whose close X was clicked this frame (close_x), and the window being closed by Escape
     /// presses: its id, the presses left, the frames to wait before the next.
     closing: std::cell::RefCell<Vec<String>>,
+    /// Timeless XI: the panels shown with `Show::close` Some(true) whose X was clicked, until their owner takes it.
+    closed: std::cell::RefCell<std::collections::HashSet<String>>,
     escaping: std::cell::RefCell<Option<(String, u8, u8)>>,
     /// Last frame's panel rects (what docked panels sit on before their target draws), a panel being moved or resized
     /// (the chat window then shows its full room, something to dock on), and the chat window's rect and fade for the
@@ -260,6 +262,7 @@ impl Modern {
             grid: Default::default(),
             marquee: Default::default(),
             closing: Default::default(),
+            closed: Default::default(),
             escaping: Default::default(),
             scan_at: Default::default(),
             scan_rows: Default::default(),
@@ -528,7 +531,7 @@ impl Modern {
         // window closes as Escape closes it, pressed for it a frame apart until no window is left up.
         let closing: Vec<String> = self.closing.borrow_mut().drain(..).collect();
         for id in closing {
-            if let Some(name) = modes::close(&mut cfg.modern_modes, &id) {
+            if let Some(name) = modes::close(&mut cfg.modern_modes, &id, &mod_windows) {
                 *p.changed = true;
                 w.chat.push(format!("{name} closed. Type /uimodes to bring it back."));
             } else if id == "uimodes" {
@@ -1249,6 +1252,9 @@ struct Show<'s> {
     cap: f32,
     /// The height it grows back to, when it folds or grows (the chat window): its whole room for ui.native.rect.
     full: Option<f32>,
+    /// Timeless XI: its close X (close_x): None by its id (`closable`); Some(true) shown, its click left to the panel's
+    /// owner (`Modern::take_closed`); Some(false) none.
+    close: Option<bool>,
 }
 
 impl Default for Show<'_> {
@@ -1264,6 +1270,7 @@ impl Default for Show<'_> {
             fold: 1.0,
             cap: 0.0,
             full: None,
+            close: None,
         }
     }
 }
@@ -1301,6 +1308,13 @@ impl<'a> Panels<'a> {
         add: impl FnOnce(&mut Ui),
     ) -> Option<Rect> {
         self.show(id, Show { title, size: vec2(width, 0.0), frame, ..Default::default() }, |ui, _| add(ui))
+    }
+
+    /// Timeless XI: a panel whose close X its owner acts on (`Modern::take_closed` after it is drawn): the Friends
+    /// window (timeless/friends, where that feature is in the tree).
+    #[allow(dead_code)]
+    fn panel_closable(&mut self, id: &str, title: Option<Title>, width: f32, add: impl FnOnce(&mut Ui)) -> Option<Rect> {
+        self.show(id, Show { title, size: vec2(width, 0.0), close: Some(true), ..Default::default() }, |ui, _| add(ui))
     }
 
     /// A panel shown beside another (the command submenu): at a screen point, not moved.
@@ -1520,7 +1534,8 @@ impl<'a> Panels<'a> {
         // The panel with the keys in the focused frame.
         let frame = if frame == "window_normal" && self.focus == Some(id) { "window_focused" } else { frame };
         // Timeless XI: a close X in its top right corner (close_x).
-        let close = m.theme.timeless() && closable(id);
+        let close = m.theme.timeless() && o.close.unwrap_or_else(|| closable(id));
+        let owned = o.close == Some(true);
         // A panel at a fixed point may stand partly off screen (the Timers slid in).
         let shown = egui::Area::new(Id::unique(("modern panel", id)))
             .order(Order::Middle)
@@ -1580,7 +1595,11 @@ impl<'a> Panels<'a> {
                     };
                     let bare = frame == "none";
                     if (!bare || ui.rect_contains_pointer(showing.expand(8.0))) && close_x(ui, m, at, id, badge) {
-                        m.closing.borrow_mut().push(id.to_string());
+                        if owned {
+                            m.closed.borrow_mut().insert(id.to_string());
+                        } else {
+                            m.closing.borrow_mut().push(id.to_string());
+                        }
                     }
                 }
                 if !o.resizable {
@@ -1927,6 +1946,11 @@ impl Modern {
         any
     }
 
+    /// Timeless XI: whether the close X of panel `id` (shown with `Show::close` Some(true)) was clicked; taken.
+    pub(super) fn take_closed(&self, id: &str) -> bool {
+        self.closed.borrow_mut().remove(id)
+    }
+
     /// Timeless XI: a name in retail's font redrawn in HD (timeless::hdname): its letter cell `cell` points tall, cut
     /// with retail's ellipsis to `max` points. Its texture, its size in points, and the padding before its text (the
     /// letters' top is that far below the image's). None until the game's menus have loaded.
@@ -2136,7 +2160,7 @@ fn closable(id: &str) -> bool {
 /// Timeless XI: a close X centred on `at` (Pewter Hairline: two engraved hairlines, lit with a faint disc under the
 /// pointer); true when clicked.
 /// `badge`: on a frame's edge, on a small disc of the window's glass with a hairline ring.
-fn close_x(ui: &Ui, m: &Modern, at: Pos2, id: &str, badge: bool) -> bool {
+pub(super) fn close_x(ui: &Ui, m: &Modern, at: Pos2, id: &str, badge: bool) -> bool {
     let r = Rect::from_center_size(at, vec2(18.0, 18.0));
     let resp = ui.interact(r, Id::unique(("tl close x", id)), Sense::click());
     let lit = resp.hovered();

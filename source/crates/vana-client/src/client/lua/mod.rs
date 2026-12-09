@@ -4417,6 +4417,18 @@ impl Host {
     }
 }
 
+/// Timeless XI: a mod window closed by its close X (modern/mod.rs close_x), as Escape closes it: the mod hears "close".
+pub(in crate::client) fn close_window_by(w: &mut World, mod_id: &str, id: &str) {
+    let Some(k) = w.lua.vms.iter().position(|v| v.manifest.id == mod_id) else { return };
+    let vm = &w.lua.vms[k];
+    let mut st = vm.st.borrow_mut();
+    if let Some(win) = st.windows.iter_mut().find(|x| x.id == id && x.open) {
+        (win.open, win.focus, win.edit) = (false, false, false);
+        w.lua.ui_events.push((vm.manifest.id.clone(), id.to_string(), window::Event::Close));
+        w.sounds.push(crate::audio::Ui::Cancel as u32);
+    }
+}
+
 /// close_popup by mod and window ids (the modern UI).
 pub(super) fn close_popup_by(w: &mut World, mod_id: &str, id: &str) {
     if let Some(k) = w.lua.vms.iter().position(|v| v.manifest.id == mod_id) {

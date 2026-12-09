@@ -65,9 +65,14 @@ pub fn current(w: &World, engaged_at: &std::cell::Cell<Option<Instant>>, focus: 
 }
 
 /// Timeless XI: a HUD panel closed with its X (modern/mod.rs close_x): hidden in every mode and unpinned, so it stays
-/// closed until the UI Modes editor (/uimodes) turns it back on. Its name, when it is one of PANELS.
-pub fn close(cfg: &mut ModernModes, id: &str) -> Option<&'static str> {
-    let name = PANELS.iter().find(|p| p.0 == id)?.1;
+/// closed until the UI Modes editor (/uimodes) turns it back on. Its name, when it is one of PANELS or a mod's HUD
+/// window (`mods`: key, label).
+pub fn close(cfg: &mut ModernModes, id: &str, mods: &[(String, String)]) -> Option<String> {
+    let name = PANELS
+        .iter()
+        .find(|p| p.0 == id)
+        .map(|p| p.1.to_string())
+        .or_else(|| mods.iter().find(|m| m.0 == id).map(|m| m.1.clone()))?;
     for list in cfg.hidden.iter_mut() {
         if !list.iter().any(|p| p == id) {
             list.push(id.to_string());
@@ -224,5 +229,21 @@ mod tests {
         assert!(shows(&c, Mode::Combat, "party"));
         c.pinned.push("where".into());
         assert!(shows(&c, Mode::Combat, "where"));
+    }
+
+    /// Timeless XI: a HUD panel's close X hides it in every mode and unpins it, a mod's HUD window too; a window is
+    /// none of theirs.
+    #[test]
+    fn close_hides_a_panel_in_every_mode() {
+        let mut cfg = ModernModes::default();
+        cfg.pinned.push("party".into());
+        cfg.hidden[1].push("party".into());
+        assert_eq!(super::close(&mut cfg, "party", &[]).as_deref(), Some("Party"));
+        assert!(cfg.hidden.iter().all(|l| l.iter().filter(|p| *p == "party").count() == 1));
+        assert!(cfg.pinned.is_empty());
+        assert_eq!(super::close(&mut cfg, "window", &[]), None);
+        let mods = [("mod:artisan:glance".to_string(), "Timeless Artisan".to_string())];
+        assert_eq!(super::close(&mut cfg, "mod:artisan:glance", &mods).as_deref(), Some("Timeless Artisan"));
+        assert!(cfg.hidden[0].iter().any(|p| p == "mod:artisan:glance"));
     }
 }
