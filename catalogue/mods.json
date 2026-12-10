@@ -3314,138 +3314,156 @@
       }
     },
     {
-      "id": "timeless-cardian",
-      "name": "Timeless Cardian",
+      "id": "timeless-tarot",
+      "name": "Timeless Tarot",
       "kind": "lua",
-      "version": "1.2.1",
+      "version": "2.5.1",
       "authors": [
         "TimelessXI"
       ],
-      "description": "Vana'diel's card game, after the old card games: four numbers a card, a 3x3 board over three real regions, capture by beating the touching number. Monsters drop their own cards, notorious monsters rare ones and Champions foils; keep them in the cardbook (/cardbook, or the Timeless menu), pick a hand of five, and play the Steaming Sheep's regulars after dark, Shaali the travelling card shark, or other players. The big cards show each monster's real model from your game files (TimelessXI client). Needs the server's cardian module.",
+      "description": "Vana'diel's tarot card game: four numbers a card, a 3x3 board over three real regions, capture by beating the touching number. Monsters drop their own cards, notorious monsters rare ones and Champions foils; keep them in the deck (/deck, or the Timeless menu), pick a hand of five, and play the Steaming Sheep's regulars after dark, Shaali the travelling card shark, or other players. The big cards show each monster's real model from your game files (TimelessXI client). Shaali reads your fortune once a day from your own deck, the 22 jobs are the Major Arcana, and any card can come Reversed and be laid upright or reversed. Captures whose elements chain make skillchains, and you can team up with a Companion for pair games. Needs the server's tarot module.",
       "files": [
         {
           "path": "init.lua",
-          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-cardian/init.lua",
-          "sha256": "808bc016d36bc6e38225830d08b6f549f57af850233603d6fcc99d29b02730d7",
-          "size": 8539
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-tarot/init.lua",
+          "sha256": "c139dc7fe6c3db5e6ae76971c5183aea867818d3d40a5bdfffc204ba46efb74d",
+          "size": 9403
         },
         {
           "path": "lib/action.lua",
-          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-cardian/lib/action.lua",
-          "sha256": "463b5f4a65be527f75211e0ea7ae51ca4119370703f006ada485d696796ca65e",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-tarot/lib/action.lua",
+          "sha256": "3fe5fcf04f020bd4aea0a3e4e023fa9e43c5711426533f51067c4bcb4817b7e4",
           "size": 649
         },
         {
           "path": "lib/art.lua",
-          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-cardian/lib/art.lua",
-          "sha256": "f37ee5e62fec9ca639e8ad04f55a789b998ab591cf624512b17838da6820bcb4",
-          "size": 23598
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-tarot/lib/art.lua",
+          "sha256": "b855a23c5b840bc1ab833013e4928e0015280d1eb293e1fb4bfef38ca57c73fb",
+          "size": 30578
         },
         {
           "path": "lib/book.lua",
-          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-cardian/lib/book.lua",
-          "sha256": "c2a31bbf3b062fb56a3e83b941e18b94e528f33644807fa64111b475d865506b",
-          "size": 23528
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-tarot/lib/book.lua",
+          "sha256": "ec6c5d3d179ed5235ff226dcfeb8e55e645d06c8b747498719de566e572ac6fc",
+          "size": 27356
         },
         {
           "path": "lib/canvas.lua",
-          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-cardian/lib/canvas.lua",
-          "sha256": "644f8cf3d74340a1c4c6a92f73aa2d17d2aa3195e51b992948c73d93ee29384b",
-          "size": 11261
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-tarot/lib/canvas.lua",
+          "sha256": "ddc06cdf017f3b6a60119d77d5fd3bc4850887df0f31defc750c4f139a1210e1",
+          "size": 11451
         },
         {
           "path": "lib/cards.lua",
-          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-cardian/lib/cards.lua",
-          "sha256": "fe341b6483474bbefa71a7e7d06d33f6222c94355a0f5626ee211e3d0d3b3e12",
-          "size": 51343
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-tarot/lib/cards.lua",
+          "sha256": "e8c92591e490de61aa970131c92f685e31d3c8b3708b510ac99f650ba3b35a1b",
+          "size": 53730
+        },
+        {
+          "path": "lib/chains.lua",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-tarot/lib/chains.lua",
+          "sha256": "b60c7037ee096b7e412f8ceba1864f093c509615409c472d3af44bc911a84bd5",
+          "size": 3496
         },
         {
           "path": "lib/found.lua",
-          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-cardian/lib/found.lua",
-          "sha256": "f1f7452a14ea356d8e92d3c81f730302745d471a77a72f2a2e7fd76867678fb9",
-          "size": 2119
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-tarot/lib/found.lua",
+          "sha256": "c9909977d34fc50f25dea2cf9c678a81ff9455c10a3377df7489dcb068cb9e5a",
+          "size": 2510
+        },
+        {
+          "path": "lib/fx.lua",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-tarot/lib/fx.lua",
+          "sha256": "85b86c512ebb61c9658546438c23fbb80a69d3256294d9ce7610590900e03e9a",
+          "size": 6939
         },
         {
           "path": "lib/howto.lua",
-          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-cardian/lib/howto.lua",
-          "sha256": "6d5adb0005ac600b43708e53df52bc91cbc243826bfe55267679a6c63e8c5d98",
-          "size": 7705
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-tarot/lib/howto.lua",
+          "sha256": "766089d09d2278b49bc70301a52f737ea9614a7460a878b1910f4f99c6694466",
+          "size": 10316
         },
         {
           "path": "lib/invite.lua",
-          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-cardian/lib/invite.lua",
-          "sha256": "9430c4ffb7ee3279891d77b3246aa6572271b11bfe85d6c05fd5d10b695a802f",
-          "size": 2622
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-tarot/lib/invite.lua",
+          "sha256": "ccdbfa37b6e2b3d7b0e339b50053ca5ae49fe1932744fbdfa86e6cce8e362036",
+          "size": 2634
         },
         {
           "path": "lib/protocol.lua",
-          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-cardian/lib/protocol.lua",
-          "sha256": "daa7f6b2deecae3eba377b380516acc4fec672a3f71c5abc3b12f087a9624638",
-          "size": 7827
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-tarot/lib/protocol.lua",
+          "sha256": "e8c72179b56d1b6cc47d92684c52c5101399893a300afe6e1229a754a1eb8b69",
+          "size": 9502
+        },
+        {
+          "path": "lib/reading.lua",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-tarot/lib/reading.lua",
+          "sha256": "d6d9d9ad83999474839783b36d1a9a590adfcd4fe570ee8d08ef59e2e78da408",
+          "size": 3878
         },
         {
           "path": "lib/rules.lua",
-          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-cardian/lib/rules.lua",
-          "sha256": "eb08509cab48d7b198d62f3f4d9a2b4dc33f5edf069ad533ce0e0c2ffd67276f",
-          "size": 991
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-tarot/lib/rules.lua",
+          "sha256": "1f08d9ea0f8976b9f45f06d8651534787bf8aa4c2f6621fec27cc0d7cba74ebc",
+          "size": 985
         },
         {
           "path": "lib/style.lua",
-          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-cardian/lib/style.lua",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-tarot/lib/style.lua",
           "sha256": "c906bac41070aed7af413fa07cb10bc308baf1ab1be99c9f5e4c24e2ff3961f2",
           "size": 2753
         },
         {
           "path": "lib/table.lua",
-          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-cardian/lib/table.lua",
-          "sha256": "75ebc18ef665e82dd439b3cc981bb60147fa57f18d4306ca621050f23e681f87",
-          "size": 9998
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-tarot/lib/table.lua",
+          "sha256": "e8a78f28d3024677a622f58902858760779b7be364419b417eada44df3bb2e9d",
+          "size": 16935
         },
         {
           "path": "mod.toml",
-          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-cardian/mod.toml",
-          "sha256": "3c94662011d9386117ad996d96b51e3cb68d70a95b61f4993d8547118d9a027e",
-          "size": 1122
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-tarot/mod.toml",
+          "sha256": "48feba34b72c8ea4f7b5f5b503bfe1a886e42673bf99fffa739c6b207e6bf36c",
+          "size": 1332
         },
         {
           "path": "sounds/flip.wav",
-          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-cardian/sounds/flip.wav",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-tarot/sounds/flip.wav",
           "sha256": "a71f469fd95e510042badccc5834f0c53a91eb24ce021a5c7c485d664d4f0eff",
           "size": 22094
         },
         {
           "path": "sounds/found.wav",
-          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-cardian/sounds/found.wav",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-tarot/sounds/found.wav",
           "sha256": "07ddde7a359fa6c165556e2680a6da4161b44371b576dbb75616c236dd9faed6",
           "size": 61782
         },
         {
           "path": "sounds/lose.wav",
-          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-cardian/sounds/lose.wav",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-tarot/sounds/lose.wav",
           "sha256": "b9ed3f8cb9468192f2832173ef54970e6105783bff9f7e8894599d13953e66a0",
           "size": 61782
         },
         {
           "path": "sounds/shuffle.wav",
-          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-cardian/sounds/shuffle.wav",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-tarot/sounds/shuffle.wav",
           "sha256": "8a685320a0d3dad499381f0514ea7d8d08e71671ff1b1e6549a589c2da93a3cc",
           "size": 264644
         },
         {
           "path": "sounds/win.wav",
-          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-cardian/sounds/win.wav",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-tarot/sounds/win.wav",
           "sha256": "c4c7160823270fd3e8590cda285c594985ce1c8cf646dec02be8c7c6c768a09d",
           "size": 70604
         }
       ],
       "required": true,
       "commands": {
-        "cardbook": {
-          "help": "Opens or closes your cardbook.",
+        "deck": {
+          "help": "Opens or closes your deck.",
           "args": ""
         },
-        "cardian": {
-          "help": "Opens the table while a game is on; otherwise the cardbook.",
+        "tarot": {
+          "help": "Opens the table while a game is on; otherwise the deck.",
           "args": ""
         }
       }
@@ -4119,7 +4137,7 @@
       "id": "timeless-menu",
       "name": "TimelessMenu",
       "kind": "lua",
-      "version": "1.1.1",
+      "version": "1.1.2",
       "authors": [
         "TimelessXI"
       ],
@@ -4146,8 +4164,8 @@
         {
           "path": "lib/menu.lua",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-menu/lib/menu.lua",
-          "sha256": "6cfe0dc06296c283e457db4f11f4c845c697d18f14d51de49abe04d4f97f3b34",
-          "size": 14446
+          "sha256": "81c902f062c8a2aa75faa412510eae0b739908e1212c38d432247832b3eb9366",
+          "size": 14476
         },
         {
           "path": "lib/style.lua",
@@ -4158,7 +4176,7 @@
         {
           "path": "mod.toml",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-menu/mod.toml",
-          "sha256": "c6ba1e6e10c19809340497beaf9c7a12827567e06bb78471096342349ddb98bf",
+          "sha256": "472f9d1669f5b312116fd4f3a2a11193441b63261ca46e0a7fbee9c1ff86423c",
           "size": 824
         }
       ],

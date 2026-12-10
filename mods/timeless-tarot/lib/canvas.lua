@@ -114,7 +114,7 @@ function Builder:portrait(x, y, w, h, o)
   o = o or {}
   self.draw[#self.draw + 1] = { type = "portrait", x = x, y = y, w = w, h = h, model = o.model, entity = o.entity,
     spin = o.spin, turn = o.turn, bg = o.bg, frame = o.frame, frame_w = o.frame_w, shape = o.shape or "square",
-    body = o.body }
+    body = o.body, motion = o.motion, play = o.play }
   self:grow(y + h)
 end
 
@@ -123,7 +123,11 @@ function Builder:para(x, y, w, text, o)
   o = o or {}
   local size = o.size or 1
   for _, line in ipairs(M.wrap(text, w, size, o.bold)) do
-    self:text(x, y, line, { size = size, colour = o.colour, bold = o.bold })
+    if o.align == "center" then
+      self:text(x + w / 2, y, line, { size = size, colour = o.colour, bold = o.bold, align = "center" })
+    else
+      self:text(x, y, line, { size = size, colour = o.colour, bold = o.bold })
+    end
     y = y + 18 * size
   end
   return y
