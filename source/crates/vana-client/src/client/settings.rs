@@ -755,7 +755,8 @@ fn rows(kind: Kind, tab: usize, in_game: bool, modern: bool) -> &'static [SRow] 
         row(
             "Timeless Hotbars",
             "With Interface on Timeless: three hotbars on 1..0 - =, Ctrl and Alt. Off, those keys open the chat line again \
-             and Ctrl / Alt raise the macro palette.",
+             and holding Ctrl / Alt raises the macro palette (Ctrl / Alt + a number runs that macro), as classic. Also \
+             /hotbars on | off, or Turn Hotbars Off in a slot's right-click menu.",
             TimelessHotbar,
             OFF_ON,
             Now,

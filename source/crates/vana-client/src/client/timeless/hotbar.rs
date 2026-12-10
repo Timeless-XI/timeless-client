@@ -843,6 +843,22 @@ pub fn job_name(job: u8) -> &'static str {
     super::super::items::JOBS.get(job as usize).copied().filter(|s| !s.is_empty()).unwrap_or("Job")
 }
 
+/// /hotbars [on | off] (none: the other way): the bars on or off, kept in the config.
+pub fn set_on(w: &mut World, arg: Option<&str>) {
+    w.tl_bars_on = match arg.map(str::to_ascii_lowercase).as_deref() {
+        Some("on") => true,
+        Some("off") => false,
+        _ => !w.tl_bars_on,
+    };
+    w.tl_bars_save = true;
+    let text = if w.tl_bars_on {
+        "Timeless hotbars on: 1..0 - = with Ctrl and Alt use them. (/hotbars off for the classic macro palettes)"
+    } else {
+        "Timeless hotbars off: hold Ctrl or Alt for your macro palettes, and press a number to use one. (/hotbars on)"
+    };
+    w.chat.push(text.to_string());
+}
+
 /// The Timeless interface is on and the world is up.
 pub fn active(w: &World) -> bool {
     w.timeless && w.tl_bars_on && w.modern && w.in_scene()

@@ -740,6 +740,12 @@ pub(super) fn run_unfiltered(w: &mut World, line: &str, mode: Mode) {
         }
         return;
     }
+    // Timeless XI: /hotbars [on | off] turns the Timeless hotbars on or off (Settings > Interface > Timeless Hotbars).
+    // Off, the number row is the chat line's again and Ctrl / Alt hold up the macro palettes, as classic.
+    if first.eq_ignore_ascii_case("/hotbars") {
+        super::timeless::hotbar::set_on(w, line.split_whitespace().nth(1));
+        return;
+    }
     // Ours (not retail; modern favourites): /favs [on | off] shows or hides the favourites strip.
     if first.eq_ignore_ascii_case("/favs") && w.modern {
         super::favs::command(w, line.split_whitespace().nth(1));

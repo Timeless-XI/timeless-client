@@ -8203,6 +8203,8 @@ struct World {
     timeless: bool,
     /// Timeless XI: config `timeless_hotbar`.
     tl_bars_on: bool,
+    /// Timeless XI: /hotbars (or the bars' menu) changed tl_bars_on: saved to config `timeless_hotbar`.
+    tl_bars_save: bool,
     /// Timeless XI: configs `timeless_key_labels`, `timeless_ready_chime`.
     tl_labels: u32,
     tl_chime: bool,
@@ -10972,6 +10974,7 @@ impl App {
                             modern: self.cfg.modern_ui,
                             timeless: self.cfg.modern_ui && self.cfg.timeless_ui,
                             tl_bars_on: self.cfg.timeless_hotbar,
+                            tl_bars_save: false,
                             tl_labels: self.cfg.timeless_key_labels,
                             tl_chime: self.cfg.timeless_ready_chime,
                             tl_bar: Default::default(),
@@ -18385,6 +18388,13 @@ impl App {
                 }
                 if std::mem::take(&mut world.volume_dirty) {
                     apply = true;
+                }
+                if std::mem::take(&mut world.tl_bars_save) {
+                    self.cfg.timeless_hotbar = world.tl_bars_on;
+                    if let Some(s) = world.settings.as_mut() {
+                        s.s.timeless_hotbar = world.tl_bars_on;
+                    }
+                    save = true;
                 }
                 if std::mem::take(&mut world.fav_save) {
                     self.cfg.modern_favourites.insert(world.name.clone(), world.favourites.clone());
