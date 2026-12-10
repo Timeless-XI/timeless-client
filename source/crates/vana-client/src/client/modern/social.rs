@@ -1193,7 +1193,7 @@ pub(super) fn naming_body(
     let hint = match nm.edit {
         1 => "Typing: Enter or Escape ends it (19 characters).",
         2..=4 => "Left / Right change it, Enter keeps it, Escape puts it back.",
-        _ => "Click the name to type it; pick the shell's colour below.",
+        _ => "Click the name to type it; pick the shell's color below.",
     };
     ui.label(egui::RichText::new(hint).size(m.theme.small).color(m.theme.color("muted")));
     ui.add_space(8.0);

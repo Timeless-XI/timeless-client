@@ -196,7 +196,7 @@ fn hit_rows(
         let fav = fav(h);
         // A favourite says so (it ranks first among the matches).
         let right = if h.fav {
-            if right.is_empty() { "favourite".to_string() } else { format!("favourite · {right}") }
+            if right.is_empty() { "favorite".to_string() } else { format!("favorite · {right}") }
         } else {
             right
         };

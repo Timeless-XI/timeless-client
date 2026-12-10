@@ -1866,7 +1866,7 @@ fn installed_help(mm: &ModMgr, sel: Option<&Sel>, ks: &[Kind]) -> String {
             let how = match r.edit {
                 Edit::Choice => "Left / Right: change it.",
                 Edit::Text => "Enter: type it.",
-                Edit::Colour => "Enter: type it as #RRGGBB. Right, then Enter: the colour picker.",
+                Edit::Colour => "Enter: type it as #RRGGBB. Right, then Enter: the color picker.",
                 Edit::Key => "Enter, then press the key.",
             };
             if r.help.is_empty() { how.into() } else { format!("{} {how}", r.help) }

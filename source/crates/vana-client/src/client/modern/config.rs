@@ -32,14 +32,14 @@ const SUBS: [(&str, Entry, &str); 3] = [
         Entry::List("fxfilter", None),
         "Choose whose visual effects you see: yours, your party's and other players'.",
     ),
-    ("Font Colors", Entry::Colors, "Choose the colour of each kind of chat and battle message."),
+    ("Font Colors", Entry::Colors, "Choose the color of each kind of chat and battle message."),
 ];
 const SUB_CHAT: usize = 0;
 const SUB_EFFECTS: usize = 1;
 const SUB_COLOURS: usize = 2;
 
 /// What the DATs page is for (the Mods window's details column).
-pub(super) const DATS_HELP: &str = "DAT packs: textures and other game files laid over the game's. Installed: turn each on or off, order them (the higher wins), uninstall. Available: the packs found in the Downloads folder and in the catalogue.";
+pub(super) const DATS_HELP: &str = "DAT packs: textures and other game files laid over the game's. Installed: turn each on or off, order them (the higher wins), uninstall. Available: the packs found in the Downloads folder and in the catalog.";
 
 /// A topic page's line: a small heading, retail's setting (its Config page and first control), ours (its row's
 /// label in client/settings.rs), or a button opening a page of SUBS.
@@ -103,7 +103,7 @@ const PAGES: [(&str, &str, &[Item]); 13] = [
             Retail("conf13wi", 4),
             Retail("conf4", 1),
             Retail("conf3win", 1),
-            Head("Colours"),
+            Head("Colors"),
             Open(SUB_COLOURS),
         ],
     ),
@@ -186,7 +186,7 @@ const PAGES: [(&str, &str, &[Item]); 13] = [
     ),
     (
         "Graphics",
-        "Effects & Colour",
+        "Effects & Color",
         &[
             Head("World"),
             Ours("Environment Animation"),
@@ -1873,7 +1873,7 @@ pub(super) fn mods_page(
                 mods_heading(ui, m, "Found in the Downloads folder");
             }
             if o.catalogue && offers.get(k.wrapping_sub(1)).is_none_or(|p| !p.catalogue) {
-                mods_heading(ui, m, "From the catalogue");
+                mods_heading(ui, m, "From the catalog");
             }
             let st = base + k;
             let (_, r) = kit::line_elided(ui, m, &o.label, on(st).is_some(), follow, |ui| {
@@ -1957,8 +1957,8 @@ pub(super) fn mods_page(
     }
     offer_rows(ui, act, first, &mut hover);
     if let Some(e) = state.and_then(|m| m.dat_error.as_ref()).filter(|_| !offers.iter().any(|o| o.catalogue)) {
-        mods_heading(ui, m, "From the catalogue");
-        mods_note(ui, m, &format!("The catalogue could not be read: {e}"), "muted");
+        mods_heading(ui, m, "From the catalog");
+        mods_note(ui, m, &format!("The catalog could not be read: {e}"), "muted");
     }
     hover
 }
@@ -2563,7 +2563,7 @@ pub fn draw(p: &mut Panels, w: &mut World) {
                             click = Some(Click::Cat(k));
                         }
                         colour_rows(ui, m, gu, c, v, configui2::colour_rows(cat), colours.0, (open && row >= 1).then(|| row - 1), follow, &mut click);
-                        help = "Up / Down: a colour and its hue, saturation and brightness; Left / Right change them. The mouse: the square and the strip.".into();
+                        help = "Up / Down: a color and its hue, saturation and brightness; Left / Right change them. The mouse: the square and the strip.".into();
                     }
                 }
             }));

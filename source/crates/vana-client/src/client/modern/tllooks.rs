@@ -152,7 +152,7 @@ impl super::Modern {
                 });
                 ui.separator();
                 ui.horizontal(|ui| {
-                    if ui.button("Reset to this face").on_hover_text("The face's own colours (and markings)").clicked() {
+                    if ui.button("Reset to this face").on_hover_text("The face's own colors (and markings)").clicked() {
                         s = shown.or(face).and_then(|(r, f)| looks::seed_any(r, f, &s)).unwrap_or(Settings {
                             on: s.on,
                             try_on: s.try_on,
@@ -181,7 +181,7 @@ fn body(ui: &mut egui::Ui, s: &mut Settings, has: looks::Has) {
     heading(ui, "Hair");
     rgb(ui, &mut s.hair, &HAIR);
     if crate::client::timeless::looks::TWO_TONE {
-        ui.checkbox(&mut s.two_tone, RichText::new("Two-tone (colour toward the ends)").color(text()));
+        ui.checkbox(&mut s.two_tone, RichText::new("Two-tone (color toward the ends)").color(text()));
     }
     if s.two_tone && crate::client::timeless::looks::TWO_TONE {
         ui.label(RichText::new("Ends").color(muted()));
@@ -299,7 +299,7 @@ fn body(ui: &mut egui::Ui, s: &mut Settings, has: looks::Has) {
     if false && has.nose {
         heading(ui, "Nose");
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Grey").color(muted()));
+            ui.label(RichText::new("Gray").color(muted()));
             ui.add(egui::Slider::new(&mut s.nose, 0.0..=1.0).show_value(false));
             ui.label(RichText::new("Black").color(muted()));
         });
@@ -386,10 +386,10 @@ fn light_ui(ui: &mut egui::Ui, w: &mut World) {
         ui.label(RichText::new("Retail lighting (release to compare)").small().color(gold()));
     }
     ui.add_space(6.0);
-    ui.checkbox(&mut w.looks.debug_pieces, RichText::new("Debug: colour character pieces").color(text()));
+    ui.checkbox(&mut w.looks.debug_pieces, RichText::new("Debug: color character pieces").color(text()));
     if w.looks.debug_pieces {
         ui.label(
-            RichText::new("Each texture in its own flat colour; striped = the back of a surface; black = nothing drawn there. Your character's textures:")
+            RichText::new("Each texture in its own flat color; striped = the back of a surface; black = nothing drawn there. Your character's textures:")
                 .small()
                 .color(muted()),
         );

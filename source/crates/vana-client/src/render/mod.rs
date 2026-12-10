@@ -466,7 +466,7 @@ pub struct ZoneRenderer {
     /// Timeless XI (`/look` "Light both sides"): characters' back faces lit by their flipped normal (zone.wgsl
     /// `actor_normal`); retail lights them by the front normal only (the inside of a mane goes near black).
     pub two_sided_actors: bool,
-    /// Timeless XI (`/look` "Colour character pieces"): every character drawn in a flat colour per texture (zone.wgsl
+    /// Timeless XI (`/look` "Color character pieces"): every character drawn in a flat colour per texture (zone.wgsl
     /// `debug_piece`).
     pub debug_pieces: bool,
     /// Timeless XI (`/look` "Soft skin lighting", owner 2026-11-29): characters lit with a wrapped, warm terminator

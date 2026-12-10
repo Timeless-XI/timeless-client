@@ -202,7 +202,7 @@ fn answer(word: &str, name: &str) -> Option<String> {
         "closed" => format!("{name} isn't taking friend requests."),
         "gone" => "That isn't there any more.".into(),
         "declined" => format!("You declined {name}'s request."),
-        "cancelled" => format!("Request to {name} cancelled."),
+        "cancelled" => format!("Request to {name} canceled."),
         "removed" => format!("{name} is no longer on your friends list."),
         "ignored" => format!("{name} can't send you requests any more."),
         "unignored" => format!("{name} can send you requests again."),
