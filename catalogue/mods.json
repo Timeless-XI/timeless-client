@@ -3391,6 +3391,62 @@
       }
     },
     {
+      "id": "timeless-chains",
+      "name": "Timeless Chains",
+      "kind": "lua",
+      "version": "1.0.0",
+      "authors": [
+        "TimelessXI",
+        "vana-client (skillchain tracking and data)"
+      ],
+      "description": "Skillchains made easy (/chains): when you or your party land a weapon skill on your target, a small window lists the weapon skills you have that continue it, the skillchain each one makes and the seconds you have, waiting out the first 3 seconds and then counting down. It only shows while one of your weapon skills applies.",
+      "files": [
+        {
+          "path": "data/skillchains.txt",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-chains/data/skillchains.txt",
+          "sha256": "a1d32b91f03f877c3933ed85850504fe45a6b1df468aad9ab0444d51332435c2",
+          "size": 17381
+        },
+        {
+          "path": "init.lua",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-chains/init.lua",
+          "sha256": "6606c660c0a706da5afa815b93002ddb9cac230fef0ba549ec3b7f61e650661d",
+          "size": 6305
+        },
+        {
+          "path": "lib/sc.lua",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-chains/lib/sc.lua",
+          "sha256": "81994dfaff102f2306980ee4c051cb5c5bcca36724233c1901e014b958618621",
+          "size": 5430
+        },
+        {
+          "path": "lib/tracker.lua",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-chains/lib/tracker.lua",
+          "sha256": "f682e5aaa3693982a370e91626775e96795579aabd673181b776775b9dfa839d",
+          "size": 12052
+        },
+        {
+          "path": "mod.toml",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-chains/mod.toml",
+          "sha256": "3b6d233416e2a9b0dfbb816ab86fdd1a4f03f69bf07b019909a6c8fb564aa4f1",
+          "size": 628
+        }
+      ],
+      "required": true,
+      "commands": {
+        "chains": {
+          "help": "Turns the skillchain window on or off.",
+          "args": "",
+          "forms": [
+            {
+              "args": "test",
+              "help": "A sample skillchain on your target."
+            }
+          ]
+        }
+      }
+    },
+    {
       "id": "timeless-champions",
       "name": "Timeless Champions",
       "kind": "lua",
