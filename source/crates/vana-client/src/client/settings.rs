@@ -311,7 +311,16 @@ pub enum Edit {
 const OFF_ON: &[(u32, &str)] = &[(1, "ON"), (0, "OFF")];
 /// The Mod Interface Size slider's stops: 100 .. 250 % in 5 % steps.
 const MOD_STEPS: usize = 31;
+// Timeless XI: down to 10%, for high-DPI screens with a big system scale (a 4K screen at 250% wanted about 25%).
 const MODERN_SCALES: &[(u32, &str)] = &[
+    (10, "10%"),
+    (15, "15%"),
+    (20, "20%"),
+    (25, "25%"),
+    (30, "30%"),
+    (35, "35%"),
+    (40, "40%"),
+    (45, "45%"),
     (50, "50%"),
     (55, "55%"),
     (60, "60%"),
