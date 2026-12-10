@@ -6433,6 +6433,12 @@ impl Default for NationShow {
     }
 }
 
+/// Timeless XI: a kept look (look_base) loaded again as the source it came as: an NPC on a player model stays an NPC.
+fn kept_source(world: &World, id: u32, l: Look) -> Source {
+    let npc = id != world.my_id && world.entities.get(&id).is_some_and(|e| !matches!(e.kind, net::EntityKind::Player));
+    if npc { Source::Npc(crate::dat::npc::NpcLook::Equipped(l)) } else { Source::Pc(l) }
+}
+
 /// `s` (an actor's drawn source) as the look before the mods' (render.look): a player look is its look_base.
 fn base_source(w: &World, id: u32, s: Source) -> Source {
     match s {
@@ -13581,7 +13587,7 @@ impl App {
                 .look_base
                 .iter()
                 .filter(|(id, _)| **id == world.my_id || world.entities.contains_key(id))
-                .map(|(id, l)| (*id, Source::Pc(*l)))
+                .map(|(id, l)| (*id, kept_source(world, *id, *l)))
                 .collect();
             looks.splice(0..0, again);
         }
@@ -13595,7 +13601,7 @@ impl App {
         // Timeless XI: other characters whose look arrived or changed (timeless/mirror.rs): their model again.
         for id in std::mem::take(&mut world.tl_mirror.reload) {
             if let Some(l) = world.look_base.get(&id) {
-                looks.push((id, Source::Pc(*l)));
+                looks.push((id, kept_source(world, id, *l)));
             }
         }
         // Load a character model whenever an actor's look is new or changed.
@@ -13612,6 +13618,12 @@ impl App {
                     let l = world.lua.model(id).map_or(l, |m| m.applied(l));
                     // Timeless XI: the custom looks' try-on (timeless/looks.rs), our own model only.
                     Source::Pc(if id == world.my_id { timeless::looks::try_on(&world.looks, l) } else { timeless::mirror::try_on_other(&world.tl_mirror, id, l) })
+                }
+                // Timeless XI: an NPC on a player model (companions, townsfolk) is kept as its look too, for its made
+                // look (timeless/npclook.rs; owner 2026-12-10: their HD hair showed near white). Still an NPC model.
+                Source::Npc(crate::dat::npc::NpcLook::Equipped(l)) if (1..=8).contains(&l.race) => {
+                    world.look_base.insert(id, l);
+                    Source::Npc(crate::dat::npc::NpcLook::Equipped(timeless::mirror::try_on_other(&world.tl_mirror, id, l)))
                 }
                 other => {
                     world.look_base.remove(&id);
