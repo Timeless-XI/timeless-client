@@ -295,6 +295,11 @@ impl Input {
         }
     }
 
+    /// Timeless XI: is the key down for the game (its press seen, its release not yet)? By DIK code.
+    pub fn is_down(&self, k: u8) -> bool {
+        self.down[k as usize]
+    }
+
     /// FUN_10124070: a raw key's press bit this frame, by DIK code.
     pub fn pressed(&self, k: u8) -> bool {
         self.keys[k as usize] & PRESS != 0
