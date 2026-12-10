@@ -241,15 +241,16 @@ fn body(ui: &mut Ui, m: &Modern, w: &World, f: &mut Friends) -> Vec<Ask> {
             .font(FontId::proportional(small))
             .desired_width(ui.available_width() - 10.0);
         let resp = ui.add(edit);
-        if !e.focused {
-            e.focused = true;
-            resp.request_focus();
-        }
-        f.typing = resp.has_focus();
+        // The modern layer gives up egui's keyboard focus every frame (client/modern/mod.rs: Tab must not walk onto
+        // a widget), so the line asks for it every frame while it is open, as the hotbar's lines do; asked once,
+        // the line lost it the next frame and took no typing.
+        e.focused = true;
+        resp.request_focus();
+        f.typing = true;
         let (enter, escape) = ui.input(|i| (i.key_pressed(egui::Key::Enter), i.key_pressed(egui::Key::Escape)));
-        if resp.lost_focus() && enter {
+        if enter {
             asks.push(Ask::Submit);
-        } else if resp.lost_focus() && escape {
+        } else if escape {
             asks.push(Ask::Cancel);
         }
         ui.horizontal(|ui| {
