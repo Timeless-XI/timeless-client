@@ -700,6 +700,19 @@ fn item_list(w: &World) -> Option<bool> {
 }
 
 /// A window the search can run in: a category window, an unhidden list or the item list, with nothing over it.
+/// Timeless XI: whether typing a letter starts a search: the Full keyboard (config 0x42 = 0, letters type, movement on
+/// the numpad) only. On the WASD keyboard letters move; Ctrl+F starts the search.
+pub fn letters_search(w: &World) -> bool {
+    w.game.get(0x42) == 0
+}
+
+/// Whether Ctrl+F is down this frame (the WASD keyboard's way into a search).
+pub fn ctrl_f(events: &[egui::Event]) -> bool {
+    events.iter().any(|e| {
+        matches!(e, egui::Event::Key { key: egui::Key::F, pressed: true, modifiers, .. } if modifiers.command || modifiers.ctrl)
+    })
+}
+
 pub fn can_run(w: &World) -> bool {
     let list = w.ability.as_ref().or(w.magic.as_ref());
     w.modern
@@ -739,17 +752,29 @@ pub fn events(w: &mut World, gu: &GameUi, events: &[egui::Event]) -> bool {
         w.command_palette = false;
         return false;
     }
-    // Ctrl+F stars or unstars the row under the cursor (favs.rs).
-    let star = events.iter().any(|e| matches!(e, egui::Event::Key { key: egui::Key::F, pressed: true, modifiers, .. } if modifiers.command || modifiers.ctrl));
+    let ctrl_key = |k: egui::Key| {
+        events.iter().any(|e| matches!(e, egui::Event::Key { key, pressed: true, modifiers, .. } if *key == k && (modifiers.command || modifiers.ctrl)))
+    };
+    // Timeless XI: on the WASD (compact) keyboard a letter is movement, so a search starts only with Ctrl+F; there
+    // Ctrl+D stars a row. On the Full keyboard letters search and Ctrl+F (or Ctrl+D) stars, as before.
+    let letters = letters_search(w);
+    if w.list_search.is_none() && !letters && !w.command_palette && ctrl_key(egui::Key::F) {
+        w.list_search = Some(ListSearch::default());
+        w.sounds.push(Se::Cursor as u32);
+        return true;
+    }
+    // Stars or unstars the row under the cursor (favs.rs).
+    let star = ctrl_key(egui::Key::D) || (letters && ctrl_key(egui::Key::F));
     if star && super::favs::toggle_current(w) {
         return true;
     }
     if w.command_palette && w.list_search.is_none() {
         w.list_search = Some(ListSearch::default());
     }
-    let starts = events
-        .iter()
-        .any(|e| matches!(e, egui::Event::Text(t) if t.chars().next().is_some_and(|c| c.is_alphanumeric())));
+    let starts = letters
+        && events
+            .iter()
+            .any(|e| matches!(e, egui::Event::Text(t) if t.chars().next().is_some_and(|c| c.is_alphanumeric())));
     if w.list_search.is_none() && !starts {
         return false;
     }

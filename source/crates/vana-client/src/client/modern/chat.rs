@@ -437,6 +437,9 @@ pub struct ChatView<'a> {
     pub waiting: bool,
     /// The lines each tab has had since it was last shown (rChat's unread markers).
     pub unread: [u32; 11],
+    /// Timeless XI: on the WASD keyboard, a faint reminder where the chat line would be (Space opens it; Ctrl+F
+    /// searches the open list).
+    pub hint: Option<&'static str>,
 }
 
 /// Other players' lines (retail's incoming modes: say, shout, yell, tell, party, linkshells, emote, unity, assist).
@@ -550,7 +553,26 @@ fn view_of(w: &World, ks: impl IntoIterator<Item = usize>) -> ChatView<'_> {
         preedit: w.ime_preedit.clone(),
         cmds: super::super::cmdhint::hint(w),
     });
-    ChatView { lines, input, waiting: event::prompt(w), unread: [0; 11] }
+    let hint = (input.is_none() && !super::super::listsearch::letters_search(w) && !w.ui_hidden).then(|| {
+        if w.list_search.is_none() && super::super::listsearch::can_run(w) {
+            "Space to chat · Ctrl+F to search"
+        } else {
+            "Space to chat"
+        }
+    });
+    ChatView { lines, input, waiting: event::prompt(w), unread: [0; 11], hint }
+}
+
+/// Timeless XI: the WASD keyboard's reminder, small and faint at the lines' bottom right (it takes no click).
+fn draw_hint(ui: &Ui, m: &Modern, hint: Option<&str>, area: Rect) {
+    let Some(h) = hint else { return };
+    ui.painter().text(
+        pos2(area.max.x - 4.0, area.max.y + 2.0),
+        egui::Align2::RIGHT_BOTTOM,
+        h,
+        FontId::proportional(m.theme.small - 1.0),
+        m.theme.color("muted").gamma_multiply(0.7),
+    );
 }
 
 /// The chat line in the pack's focused input at `r`: the channel, the text (phrases in their blue) at `size` and the
@@ -1007,6 +1029,7 @@ fn full(p: &mut Panels, w: &mut World) {
             let selecting = m.log_sel.borrow().is_some_and(|s| !s.empty());
             clicked = (resp.clicked() && !selecting).then(|| resp.interact_pointer_pos()).flatten();
             let wrap = wrap_width(room);
+            let full_area = area;
             // The chat line in the bottom row while typing.
             let input_r = v.input.as_ref().map(|_| {
                 Rect::from_min_max(pos2(area.min.x, area.max.y - row - 5.0), pos2(area.max.x, area.max.y + 5.0))
@@ -1102,6 +1125,7 @@ fn full(p: &mut Panels, w: &mut World) {
             if let (Some(i), Some(r)) = (&v.input, input_r) {
                 input(ui, m, i, t, size, r);
             }
+            draw_hint(ui, m, v.hint, full_area);
         },
     );
     selected(m, &v, tab, battle_in_all);
@@ -1260,6 +1284,7 @@ pub fn draw(p: &mut Panels, v: &ChatView, s: Shown, lift: bool) {
             if let (Some(i), Some(r)) = (&v.input, input_r) {
                 input(ui, m, i, t, size, r);
             }
+            draw_hint(ui, m, v.hint, area);
         },
     );
     selected(m, v, tab, battle_in_all);

@@ -419,11 +419,20 @@ pub fn find_events(w: &mut World, events: &[egui::Event]) -> bool {
     if !find_open(w) {
         return false;
     }
+    // Timeless XI: on the WASD keyboard a letter doesn't start the find; Ctrl+F does (listsearch.rs).
+    let letters = super::super::listsearch::letters_search(w);
     let Some(c) = w.config.as_mut() else { return false };
     let mut took = false;
+    if !letters && c.m_find.is_none() && super::super::listsearch::ctrl_f(events) {
+        c.m_find = Some(String::new());
+        (c.m_open, c.m_row) = (true, 0);
+        return true;
+    }
     for e in events {
         match e {
-            egui::Event::Text(t) if c.m_find.is_some() || t.chars().next().is_some_and(|ch| ch.is_alphanumeric()) => {
+            egui::Event::Text(t)
+                if c.m_find.is_some() || (letters && t.chars().next().is_some_and(|ch| ch.is_alphanumeric())) =>
+            {
                 c.m_find.get_or_insert_with(String::new).extend(t.chars().filter(|ch| !ch.is_control()));
                 (c.m_open, c.m_row) = (true, 0);
                 took = true;

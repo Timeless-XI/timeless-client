@@ -622,6 +622,7 @@ fn sample(m: &Modern, ctx: &egui::Context, layout: &mut Layout, opts: &Opts) {
             }),
             waiting: false,
             unread,
+            hint: None,
         },
         shown,
         true,
