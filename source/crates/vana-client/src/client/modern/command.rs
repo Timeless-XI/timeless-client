@@ -24,6 +24,9 @@ enum Kind {
     Friends,
     /// Timeless XI: Director Mode's window (timeless/director.rs).
     Director,
+    /// Timeless XI: a bag carried anywhere (Mog Satchel, Sack, Case, the wardrobes), opened as retail's /satchel etc.
+    /// do (items::open_daf70); owner 2026-12-09: the bags belong under Items, not only Social > View House.
+    Bag(u8),
 }
 
 const fn row(label: &'static str, icon: &'static str, page: u8, id: u16) -> Entry {
@@ -68,10 +71,20 @@ const SYSTEM_DEV: &[Entry] = &[
     row("Log Out", "icons/cancel", 1, 12),
     row("Shut Down", "icons/system", 1, 11),
 ];
+/// Items: the inventory (retail's row) and the bags that open anywhere. The Mog Safe, Storage and Locker stay with
+/// the moogle (Social > View House lists every bag, as retail's does).
+const ITEMS: &[Entry] = &[
+    row("Inventory", "icons/items", 0, 4),
+    Entry { label: "Mog Satchel", icon: "icons/items", kind: Kind::Bag(5) },
+    Entry { label: "Mog Sack", icon: "icons/items", kind: Kind::Bag(6) },
+    Entry { label: "Mog Case", icon: "icons/items", kind: Kind::Bag(7) },
+    Entry { label: "Mog Wardrobe", icon: "icons/equipment", kind: Kind::Bag(8) },
+    row("View House", "icons/mog_house", 1, 4),
+];
 const TOP: &[Entry] = &[
     row("Status", "icons/status", 0, 1),
     row("Equipment", "icons/equipment", 0, 2),
-    row("Items", "icons/items", 0, 4),
+    Entry { label: "Items", icon: "icons/items", kind: Kind::Sub(ITEMS) },
     row("Magic", "icons/magic", 0, 3),
     row("Abilities", "icons/abilities", 0, 5),
     Entry { label: "Social", icon: "icons/party", kind: Kind::Sub(SOCIAL) },
@@ -86,7 +99,7 @@ const WORLD_MH: &[Entry] = &[row("Region Info", "icons/find", 0, 11), row("Curre
 const TOP_MH: &[Entry] = &[
     row("Status", "icons/status", 0, 1),
     row("Equipment", "icons/equipment", 0, 2),
-    row("Items", "icons/items", 0, 4),
+    Entry { label: "Items", icon: "icons/items", kind: Kind::Sub(ITEMS) },
     row("Magic", "icons/magic", 0, 3),
     row("Abilities", "icons/abilities", 0, 5),
     row("Mog House", "icons/mog_house", 0, 12),
@@ -140,7 +153,7 @@ fn disabled(w: &World, e: &Entry) -> bool {
         Kind::Row(page, id) => menu_disabled_on(w, page).contains(&id),
         // As Quests.
         Kind::Roe => menu_disabled_on(w, 1).contains(&2),
-        Kind::Sub(_) | Kind::Gm | Kind::Director | Kind::Friends => false,
+        Kind::Sub(_) | Kind::Gm | Kind::Director | Kind::Friends | Kind::Bag(_) => false,
     }
 }
 
@@ -153,7 +166,7 @@ pub fn key(w: &mut World, key: egui::Key) {
     c.top = c.top.min(top.len() - 1);
     let sub = match top[c.top].kind {
         Kind::Sub(s) => Some(s),
-        Kind::Row(..) | Kind::Roe | Kind::Gm | Kind::Director | Kind::Friends => None,
+        Kind::Row(..) | Kind::Roe | Kind::Gm | Kind::Director | Kind::Friends | Kind::Bag(_) => None,
     };
     match (c.sub, key) {
         (None, K::ArrowDown | K::ArrowUp) => {
@@ -211,6 +224,8 @@ pub fn bar_focus(w: &World) -> BarFocus {
             "Director Mode",
             "Film and photograph Vana'diel: free camera, shots, time, weather and looks (Ctrl+Shift+D).".into(),
         ),
+        Kind::Bag(8) => BarFocus::Text("Mog Wardrobe", "Your Mog Wardrobes: gear you can equip from anywhere.".into()),
+        Kind::Bag(_) => BarFocus::Text(e.label, format!("Open your {}, wherever you are.", e.label)),
         Kind::Sub(s) => BarFocus::Text(e.label, s.iter().map(|r| label(w, r)).collect::<Vec<_>>().join(", ") + "."),
     }
 }
@@ -241,6 +256,14 @@ fn pick(w: &mut World, e: &Entry) {
             super::super::timeless::director::open(w);
             w.menu = None;
             w.sounds.push(Se::Select as u32);
+        }
+        Kind::Bag(c) => {
+            if super::super::items::open_daf70(w, c, c == 5, false) {
+                w.menu = None;
+                w.sounds.push(Se::Select as u32);
+            } else {
+                w.sounds.push(Se::Error as u32);
+            }
         }
         Kind::Sub(_) => {}
     }
@@ -302,7 +325,7 @@ pub fn draw(p: &mut Panels, w: &mut World) {
                 c.sub = Some(0);
                 w.sounds.push(Se::Select as u32);
             }
-            Kind::Row(..) | Kind::Roe | Kind::Gm | Kind::Director | Kind::Friends => pick(w, list_top[k]),
+            Kind::Row(..) | Kind::Roe | Kind::Gm | Kind::Director | Kind::Friends | Kind::Bag(_) => pick(w, list_top[k]),
         }
     }
     // The submenu opens at the right of the menu, as the rows' arrows point, level with its category; at the left when

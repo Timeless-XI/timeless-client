@@ -145,8 +145,9 @@ pub fn draw(
     // Retail's badges (GM, new adventurer, linkshell ...) end just left of the name; the stars stay above.
     // The badges right to left from the name: the first at the text's height, those after it smaller; the job master
     // stars above the name.
-    // Timeless XI: beside retail's letters (a 10 unit cell), retail's badge size.
-    let size = if hd { 10.5 * scale[1] } else { EM * 0.95 * scale[1] };
+    // Timeless XI: the badges keep the size they had before the HD name font (owner 2026-12-09: the linkpearl had
+    // shrunk beside the new letters).
+    let size = EM * 0.95 * scale[1];
     let mut bx = x - text_w / 2.0 - 4.0 * scale[0];
     let cy = mid;
     for (i, b) in badges(prefix).into_iter().enumerate() {
