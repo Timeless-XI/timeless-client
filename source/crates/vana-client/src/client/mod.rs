@@ -5,6 +5,7 @@ mod border;
 mod chair;
 mod charlnk;
 mod chaticons;
+mod stuckkeys;
 pub mod cloth;
 pub mod combat;
 mod costume;
@@ -9220,6 +9221,8 @@ pub struct App {
     keys: HashSet<KeyCode>,
     /// Timeless XI: the keys held down now (Director Mode's free camera reads them).
     held_keys: HashSet<KeyCode>,
+    /// Timeless XI: keys held for the game that Windows says are up (stuckkeys.rs).
+    stuck: stuckkeys::Guard,
     dragging: bool,
     left_down: bool,
     middle_down: bool,
@@ -9594,6 +9597,7 @@ impl App {
             tasks,
             keys: HashSet::new(),
             held_keys: HashSet::new(),
+            stuck: stuckkeys::Guard::default(),
             dragging: false,
             left_down: false,
             middle_down: false,
@@ -22503,6 +22507,24 @@ impl FrameGpu {
 impl ApplicationHandler for App {
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         use winit::event_loop::ControlFlow;
+        // Timeless XI: a key the game holds that Windows says is up (a missed key-up) is released (stuckkeys.rs).
+        if matches!(self.phase, Phase::World(_)) {
+            let held: HashSet<KeyCode> = stuckkeys::CODES
+                .iter()
+                .copied()
+                .filter(|&c| self.held_keys.contains(&c) || input::dik(c).is_some_and(|k| self.input.is_down(k)))
+                .collect();
+            for code in self.stuck.check(Instant::now(), &held, stuckkeys::os_down) {
+                self.held_keys.remove(&code);
+                if let Some(k) = input::dik(code) {
+                    self.input.set(k, false);
+                }
+                log::warn!(
+                    "stuck key: {code:?} was held for the game but is up for Windows: released (keys before: {})",
+                    self.stuck.recent()
+                );
+            }
+        }
         match self.next_frame {
             Some(t) if Instant::now() < t => event_loop.set_control_flow(ControlFlow::WaitUntil(t)),
             Some(_) => {
@@ -22694,6 +22716,12 @@ impl ApplicationHandler for App {
             && let Phase::World(w) = &mut self.phase
             && lua::input::window_event(w, &event)
         {
+            // Timeless XI: a key-up a mod took never reaches the game (diagnostics for stuck keys).
+            if let WindowEvent::KeyboardInput { event: k, .. } = &event
+                && k.state == ElementState::Released
+            {
+                log::info!("a mod took the key-up of {:?}", k.physical_key);
+            }
             return;
         }
         let Some(gfx) = &mut self.gfx else { return };
@@ -22792,6 +22820,9 @@ impl ApplicationHandler for App {
                         self.held_keys.insert(code);
                     } else {
                         self.held_keys.remove(&code);
+                    }
+                    if !event.repeat {
+                        self.stuck.saw(code, event.state == ElementState::Pressed);
                     }
                     // Other key functions hide the cursor (FUN_10125f70(0)), except during a drag; Keys Hide the Cursor
                     // off keeps it shown (ours).
