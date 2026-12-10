@@ -54,7 +54,7 @@ pub(super) const PANELS: &[Panel] = &[
     panel("countdown", true, true, "an event's countdown"),
     panel("objective", true, true, "an event's objective bars"),
     panel("combat", true, true, "the battle menu while engaged"),
-    panel("favourites", true, true, "the favourites strip"),
+    panel("favourites", true, true, "the favorites strip"),
     panel("iteminfo", true, true, "the item details beside the item lists"),
     panel("command", false, true, "the main menu"),
     panel("window", false, true, "the main menu's windows (status, equipment, ...)"),

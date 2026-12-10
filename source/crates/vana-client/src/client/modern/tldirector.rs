@@ -198,7 +198,7 @@ fn camera_tab(ui: &mut egui::Ui, w: &mut World) {
             ui,
             "WASD fly · E / Page Up rise · Q / Page Down sink · Shift fast · Ctrl slow · drag to look · middle-drag pan · wheel speed · arrows turn",
         ),
-        ORBIT => hint(ui, "Drag to circle and tilt · wheel closer / farther · middle-drag raises the centre."),
+        ORBIT => hint(ui, "Drag to circle and tilt · wheel closer / farther · middle-drag raises the center."),
         _ => hint(
             ui,
             "Rides beside the subject as it moves. Drag to move the camera's side and height · wheel distance.",
@@ -749,12 +749,12 @@ fn look_tab(ui: &mut egui::Ui, w: &mut World) {
                 ui.add(egui::Slider::new(&mut l.flicker, 0.0..=0.08).fixed_decimals(3));
             });
         });
-        egui::CollapsingHeader::new(RichText::new("Colour").color(text())).id_salt("tl dir colour").show(ui, |ui| {
+        egui::CollapsingHeader::new(RichText::new("Color").color(text())).id_salt("tl dir colour").show(ui, |ui| {
             egui::Grid::new("tl dir tints").num_columns(2).spacing(vec2(10.0, 6.0)).show(ui, |ui| {
                 row(ui, "Lifted blacks", |ui| rgb3(ui, &mut l.lift, 0.0..=0.2));
                 row(ui, "Shadow tint", |ui| rgb3(ui, &mut l.shadow_tint, -0.1..=0.1));
                 row(ui, "Highlight tint", |ui| rgb3(ui, &mut l.high_tint, -0.1..=0.1));
-                row(ui, "Glow colour", |ui| rgb3(ui, &mut l.halation_tint, 0.0..=1.0));
+                row(ui, "Glow color", |ui| rgb3(ui, &mut l.halation_tint, 0.0..=1.0));
             });
             ui.horizontal(|ui| {
                 if ui.small_button("Warm").clicked() {
@@ -784,7 +784,7 @@ fn look_tab(ui: &mut egui::Ui, w: &mut World) {
     hint(ui, "For lining up shots only: never in a photo, a video or a playing shot.");
     ui.horizontal_wrapped(|ui| {
         check(ui, &mut d.prefs.guides_thirds, "Rule of thirds");
-        check(ui, &mut d.prefs.guides_center, "Centre cross");
+        check(ui, &mut d.prefs.guides_center, "Center cross");
         check(ui, &mut d.prefs.guides_safe, "Title safe");
     });
 }

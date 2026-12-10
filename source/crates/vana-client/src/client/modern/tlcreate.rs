@@ -747,7 +747,7 @@ pub(super) fn colors(
                             if resp.clicked() {
                                 pick = if lit { None } else { Some(k) };
                             }
-                            resp.on_hover_text("This marking's own colour");
+                            resp.on_hover_text("This marking's own color");
                         }
                     });
                 }

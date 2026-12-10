@@ -28,8 +28,8 @@ pub fn star(ui: &Ui, m: &super::Modern, r: Rect, on: bool, row_hovered: bool) ->
     if resp.hovered() {
         m.tip_with(ui, at, || {
             (
-                (if on { "Remove from Favourites" } else { "Add to Favourites" }).to_string(),
-                "Ctrl+F stars the cursor's row.".to_string(),
+                (if on { "Remove from Favorites" } else { "Add to Favorites" }).to_string(),
+                "Ctrl+D (or Ctrl+F with the Full keyboard) stars the cursor's row.".to_string(),
             )
         });
     }
@@ -87,6 +87,11 @@ pub fn draw(p: &mut Panels, w: &mut World) {
     if let Some(f) = strip(p, &chips) {
         favs::run(w, f);
     }
+    // Timeless XI: its close X turns the strip off as /favs off does (/favs on brings it back).
+    if p.m.take_closed("favourites") {
+        favs::command(w, Some("off"));
+        w.chat.push("Favorites strip hidden. /favs on shows it again.".to_string());
+    }
 }
 
 /// The strip's panel; the favourite clicked.
@@ -96,9 +101,9 @@ pub(super) fn strip(p: &mut Panels, chips: &[Chip]) -> Option<Fav> {
     let m = p.m;
     let width = (chips.len().min(PER_ROW) as f32) * (TILE + 4.0) + 40.0;
     let mut used = None;
-    p.panel(
+    p.panel_closable(
         "favourites",
-        Some(Title { icon: None, text: "Favourites", note: None, name: false }),
+        Some(Title { icon: None, text: "Favorites", note: None, name: false }),
         width.max(180.0),
         |ui| {
             for line in chips.chunks(PER_ROW) {

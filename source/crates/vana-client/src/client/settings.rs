@@ -715,7 +715,7 @@ fn rows(kind: Kind, tab: usize, in_game: bool, modern: bool) -> &'static [SRow] 
         ),
         row(
             "Color Grading",
-            "Gives the 3D world a colour tint. Menus and text keep their colours (not retail).",
+            "Gives the 3D world a color tint. Menus and text keep their colors (not retail).",
             Grading,
             &[(0, "Off"), (1, "Vivid"), (2, "Warm"), (3, "Cool"), (4, "Film")],
             Now,
