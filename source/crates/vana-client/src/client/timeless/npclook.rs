@@ -69,7 +69,18 @@ fn nudge(c: [u8; 3], rng: &mut Rng, r: i32) -> [u8; 3] {
     c.map(|v| (v as i32 + all + rng.spread(r / 3)).clamp(0, 255) as u8)
 }
 
-/// The look for a character without one: None where the face has no custom look.
+/// What a character's look is seeded by: a zone's own NPCs (index under 0x700) by their id, which never changes; one
+/// the server makes as it goes (companions, summoned NPCs: index 0x700 and up, a new id at every spawn) by its name,
+/// so a companion keeps its look from one summon to the next.
+pub fn seed_of(id: u32, name: &str) -> u32 {
+    if id & 0xFFF < 0x700 || name.is_empty() {
+        return id;
+    }
+    // FNV-1a
+    name.bytes().fold(0x811C_9DC5u32, |h, b| (h ^ b as u32).wrapping_mul(0x0100_0193))
+}
+
+/// The look for a character without one (`seed` from `seed_of`): None where the face has no custom look.
 pub fn for_character(id: u32, race: u8, face: u16) -> Option<Settings> {
     if !looks::supported(race, face) {
         return None;
@@ -157,6 +168,16 @@ mod tests {
                 assert!((s.lips[c] as i32 - base.lips[c] as i32).abs() <= 8);
             }
         }
+    }
+
+    #[test]
+    fn spawned_characters_keep_their_look_by_name() {
+        // A zone's own NPC: by id.
+        assert_eq!(seed_of(0x0100_D123, "Guard"), 0x0100_D123);
+        // A companion: the same name at two spawns (two ids) is the same look.
+        let a = seed_of(0x0100_D701, "Odette");
+        assert_eq!(a, seed_of(0x0100_D7A4, "Odette"));
+        assert_ne!(a, seed_of(0x0100_D701, "Soren"));
     }
 
     #[test]
