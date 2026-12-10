@@ -171,17 +171,26 @@ struct VertexOut {
 
 // Ours (Night Lighting Modern): a point light's intensity (the table's, plights[2 (s - 1) + 1].w) for slot s + 1,
 // scaled by its slot's level and, for a warm (firelight) colour, a flicker. Original: the table's as it is.
-fn lw(s: u32, c: vec4<f32>) -> f32 {
+// Modern night: a warm lamp's flame flicker (1 otherwise). Kept gentle: a whole floor pulsing reads as a fault.
+fn flame(s: u32, c: vec4<f32>) -> f32 {
+    if (u.night.x < 0.5 || !(c.r > c.b * 1.3 && c.r > 0.0)) {
+        return 1.0;
+    }
+    let f = f32(s - 1u);
+    return 1.0 + 0.035 * sin(u.night.y * 7.7 + f * 1.93) + 0.025 * sin(u.night.y * 17.3 + f * 4.1);
+}
+
+// A lamp's level without the flicker (the slot's fade on Modern nights).
+fn lw_base(s: u32, c: vec4<f32>) -> f32 {
     if (u.night.x < 0.5) {
         return c.w;
     }
     let i = s - 1u;
-    var k = u.slot_scale[i / 4u][i % 4u];
-    if (c.r > c.b * 1.3 && c.r > 0.0) {
-        let f = f32(i);
-        k = k * (1.0 + 0.07 * sin(u.night.y * 7.7 + f * 1.93) + 0.04 * sin(u.night.y * 17.3 + f * 4.1));
-    }
-    return c.w * k;
+    return c.w * u.slot_scale[i / 4u][i % 4u];
+}
+
+fn lw(s: u32, c: vec4<f32>) -> f32 {
+    return lw_base(s, c) * flame(s, c);
 }
 
 // FUN_100c94a0: of the floor's lights, the strongest w = 1 / max(d^2 Att2, 1e-4) at the actor's position within
@@ -198,14 +207,16 @@ fn actor_lamp(packed: u32, pos: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
         let l = a.xyz - pos;
         let d2 = dot(l, l);
         if (sqrt(d2) > a.w) { continue; }
-        let cw = lw(s, c);
+        // The strongest lamp by its steady level: with the flicker in the choice two near-equal lamps took turns
+        // every flicker, the light on characters swinging between them (Windurst Woods' Boneworkers' Guild).
+        let cw = lw_base(s, c);
         // A lamp put out (Modern: its slot at 0) gives no light, nor takes the place of one that does.
         if (u.night.x > 0.5 && cw <= 0.0) { continue; }
         let att2 = select(1.0, 1.0 / cw, cw > 0.0);
         let wt = 1.0 / max(d2 * att2, 1e-4);
         if (wt > best) {
             best = wt;
-            col = boost(c.rgb) * wt;
+            col = boost(c.rgb) * wt * flame(s, c);
             dir = l * inverseSqrt(max(d2, 1e-12));
         }
     }

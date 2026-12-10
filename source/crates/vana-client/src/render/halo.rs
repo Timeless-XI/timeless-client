@@ -86,7 +86,7 @@ fn vs(v: In, @builtin(vertex_index) vi: u32) -> Out {
         k = k * (1.0 - exp(-max(l.w, 0.0) / 12.0));
         if (l.r > l.b * 1.3 && l.r > 0.0) {
             let f = f32(v.slot);
-            k = k * (1.0 + 0.07 * sin(u.params.y * 7.7 + f * 1.93) + 0.04 * sin(u.params.y * 17.3 + f * 4.1));
+            k = k * (1.0 + 0.035 * sin(u.params.y * 7.7 + f * 1.93) + 0.025 * sin(u.params.y * 17.3 + f * 4.1));
         }
     }
     let p = v.pos_size.xyz + (u.right.xyz * c.x + u.up.xyz * c.y) * v.pos_size.w + u.back.xyz * u.back.w;
