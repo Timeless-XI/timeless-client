@@ -330,6 +330,8 @@ pub struct Host {
     parked: Vec<std::rc::Rc<std::cell::RefCell<vm::ModState>>>,
     /// `/lua watch`: mods reloaded when their files are saved.
     watch: Option<Watch>,
+    /// Timeless XI: mods updated from the catalogue while playing (timeless/livemods.rs), to reload in place.
+    pub(in crate::client) live_reload: Vec<String>,
     /// The keys and mouse, shared with every mod (input.held, input.mouse).
     input: std::rc::Rc<std::cell::RefCell<input::State>>,
     /// Binds pressed since the last mod phase: (mod, bind as written, on release).
@@ -949,6 +951,18 @@ impl Host {
     /// `start` would then skip it as already loaded. A world mod saved then waits for the world (one that was a lobby
     /// mod and no longer is unloads now); a mod `start` loads from its saved files anyway is not loaded twice.
     fn watch_upkeep(&mut self, w: Option<&World>, out: &mut Vec<(String, [u8; 4])>) {
+        // Timeless XI: mods updated while playing (timeless/livemods.rs): a loaded one reloads in place, one not
+        // loaded takes its new files next time it loads.
+        if w.is_some() {
+            for id in std::mem::take(&mut self.live_reload) {
+                let Some(k) = self.vms.iter().position(|v| v.manifest.id.eq_ignore_ascii_case(&id)) else { continue };
+                let name = self.vms[k].manifest.name.clone();
+                match self.reload(w, k) {
+                    Ok(_) => out.push((format!("{name} was updated."), super::WHITE)),
+                    Err(e) => out.push((e, ERROR)),
+                }
+            }
+        }
         let mut ids: Vec<String> = self.watch.as_ref().map(|wa| wa.rx.try_iter().collect()).unwrap_or_default();
         if w.is_some() && !self.watch_deferred.is_empty() {
             let loaded = |h: &Self, id: &str| h.vms.iter().any(|v| v.manifest.id.eq_ignore_ascii_case(id));

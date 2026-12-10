@@ -8243,6 +8243,8 @@ struct World {
     looks: timeless::looks::Looks,
     /// Timeless XI: the Vanity Mirror and everyone's custom looks (timeless/mirror.rs).
     tl_mirror: timeless::mirror::Mirror,
+    /// Timeless XI: mod updates while playing (timeless/livemods.rs).
+    tl_live_mods: timeless::livemods::LiveMods,
     /// Timeless XI: Director Mode, the filming toolkit (timeless/director.rs, the window in modern/tldirector.rs).
     director: timeless::director::Director,
     /// Config `modern_condense` (with `modern`): an action's battle lines merge (combat::condense).
@@ -11010,6 +11012,7 @@ impl App {
                             tl_cam: Default::default(),
                             looks: Default::default(),
                             tl_mirror: Default::default(),
+                            tl_live_mods: Default::default(),
                             director: Default::default(),
                             condense: self.cfg.modern_condense,
                             condensed: Vec::new(),
@@ -12969,6 +12972,11 @@ impl App {
                     // Timeless XI: shared looks and the Vanity Mirror's answers (timeless/mirror.rs), kept out of the log.
                     if kind == timeless::mirror::KIND && text.starts_with(timeless::mirror::MARK) {
                         timeless::mirror::line(world, &text);
+                        continue;
+                    }
+                    // Timeless XI: the server asks for a mod update check now (timeless/livemods.rs).
+                    if kind == timeless::livemods::KIND && text.starts_with(timeless::livemods::MARK) {
+                        timeless::livemods::line(world, &text);
                         continue;
                     }
                     // Timeless XI: the friends list's lines from the server, kept out of the log.
@@ -15341,6 +15349,7 @@ impl App {
         timeless::angler::tick(world, dt);
         timeless::mirror::tick(world);
         timeless::friends::tick(world);
+        timeless::livemods::tick(world);
         primer::update(world, dt * 60.0);
         if world.layout.is_some() && !world_window_open(world) {
             layout::update(world, &mut self.input, dt);

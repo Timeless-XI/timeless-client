@@ -22,6 +22,7 @@ mod server;
 pub use server::*;
 pub mod look_files;
 pub mod looks;
+pub mod livemods;
 pub mod lookcode;
 pub mod mirror;
 pub mod npclook;
