@@ -13629,7 +13629,9 @@ impl App {
                 }
                 // Timeless XI: an NPC on a player model (companions, townsfolk) is kept as its look too, for its made
                 // look (timeless/npclook.rs; owner 2026-12-10: their HD hair showed near white). Still an NPC model.
-                Source::Npc(crate::dat::npc::NpcLook::Equipped(l)) if (1..=8).contains(&l.race) => {
+                Source::Npc(crate::dat::npc::NpcLook::Equipped(l)) if (0..=8).contains(&l.race) => {
+                    // Race 0 is drawn with the Hume male tables (dat/character.rs pc_race): it is a Hume male.
+                    let l = if l.race == 0 { Look { race: 1, ..l } } else { l };
                     world.look_base.insert(id, l);
                     Source::Npc(crate::dat::npc::NpcLook::Equipped(timeless::mirror::try_on_other(&world.tl_mirror, id, l)))
                 }
