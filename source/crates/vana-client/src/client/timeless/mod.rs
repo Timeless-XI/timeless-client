@@ -24,3 +24,4 @@ pub mod look_files;
 pub mod looks;
 pub mod lookcode;
 pub mod mirror;
+pub mod npclook;
