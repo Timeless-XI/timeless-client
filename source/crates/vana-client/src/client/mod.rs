@@ -5935,6 +5935,19 @@ fn bar_text(gu: &GameUi, world: &World, items: &[(usize, [f32; 4])]) -> hudtop::
     bars
 }
 
+/// Timeless XI: how long the server may stay quiet after a logout's countdown before the client takes it as done.
+const LOGOUT_QUIET_MS: u64 = 8_000;
+/// The logout countdown (retail's 30 s) and some room.
+const LOGOUT_COUNTDOWN: std::time::Duration = std::time::Duration::from_secs(32);
+
+/// A logout asked for, its countdown over, and nothing from the server for LOGOUT_QUIET_MS: the logout itself (s2c
+/// 0x00B) was lost.
+fn logout_lost(world: &World) -> bool {
+    use std::sync::atomic::Ordering::Relaxed;
+    let quiet = world.net.stats.now_ms().saturating_sub(world.net.stats.last_rx_ms.load(Relaxed));
+    world.logging_out && world.logout_asked.is_some_and(|t| t.elapsed() >= LOGOUT_COUNTDOWN) && quiet >= LOGOUT_QUIET_MS
+}
+
 /// The yes / no prompt's question: group 0xe (log out, shut down, or cancelling either) or the Mog House door's.
 fn confirm_msg(gu: &GameUi, world: &World, kind: Confirm) -> String {
     match (kind, world.logging_out) {
@@ -8171,6 +8184,8 @@ struct World {
     menu_mem: [usize; 2],
     started: Instant,
     logging_out: bool,
+    /// Timeless XI: when the last /logout or /shutdown asked (logout_lost).
+    logout_asked: Option<Instant>,
     target: Option<u32>,
     /// Ours (modern): the target before the current one, set as target::set changes it (the sub-target prompt's
     /// stand-ins are not counted); `<lt>` and the modern focus panel's Last row.
@@ -10960,6 +10975,7 @@ impl App {
                             menu_mem: [0; 2],
                             started: Instant::now(),
                             logging_out: false,
+                            logout_asked: None,
                             target: None,
                             last_target: None,
                             last_subtarget: None,
@@ -12175,6 +12191,15 @@ impl App {
     fn poll_network(&mut self) {
         let mut took: Option<(u16, u16, preload::Ready, Instant)> = None;
         let Phase::World(world) = &mut self.phase else { return };
+        // Timeless XI (owner 2026-12-10): a /shutdown whose logout never arrived (the server had ended the session and
+        // went quiet, the client sat on a dying link). Past the countdown with the server quiet, it is the logout.
+        if logout_lost(world) {
+            log::info!("logout: no word from the server {}s after the countdown; taking it as the logout", LOGOUT_QUIET_MS / 1000);
+            self.status = "Logged out.".into();
+            self.exit_requested = world.shutdown;
+            self.back_to_login(false);
+            return;
+        }
         world.net.stats.rate_ms.store(self.cfg.send_interval, std::sync::atomic::Ordering::Relaxed);
         world.net.stats.gm_window.store(self.cfg.gm_window, std::sync::atomic::Ordering::Relaxed);
         let mut load = None;
