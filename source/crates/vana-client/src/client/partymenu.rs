@@ -18,6 +18,17 @@ const LANGS: &str = "menu    prty5us";
 const ALARM: &str = "menu    alarm";
 const JOIN: &str = "menu    prtyjoin";
 
+/// Timeless XI: rows the modern Social page leaves out (the owner, 2026-12-10): Request On / Off and View Request,
+/// retail's party request list, which this server doesn't use.
+pub fn hidden_rows(name: &str) -> &'static [u16] {
+    match name {
+        PRTY1 => &[5, 6],
+        PRTY2 => &[6, 7],
+        PRTY3 | PRTY7 => &[11, 12],
+        _ => &[],
+    }
+}
+
 /// An open window and its cursor child.
 #[derive(Clone, Debug)]
 pub struct Win {

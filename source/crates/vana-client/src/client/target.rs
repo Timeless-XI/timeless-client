@@ -201,7 +201,8 @@ pub fn party_cursor_key(w: &mut World, key: egui::Key) -> bool {
             // FUN_10202fe0: Rearrange (two callbacks) refuses us, Focus (mode 1) us and anyone not in our six slots or
             // a trust (SE 0004, the cursor stays).
             let refused = match then {
-                SubThen::Party(Pick::Rearrange) => id == w.my_id,
+                // Timeless XI: Rearrange takes us too (our place in our own list, client/modern/hud.rs).
+                SubThen::Party(Pick::Rearrange) => id == w.my_id && index >= 6,
                 SubThen::Party(Pick::Focus) => id == w.my_id || !in_own_six(w, id),
                 _ => false,
             };
@@ -218,7 +219,13 @@ pub fn party_cursor_key(w: &mut World, key: egui::Key) -> bool {
                     None => pc.moving = Some((id, index / 6 * 6)),
                     Some((first, _)) => {
                         pc.moving = None;
-                        w.party.move_member(first, id);
+                        if first == w.my_id || id == w.my_id {
+                            // Us and another member: we take that member's place in what our list shows.
+                            let other = if first == w.my_id { id } else { first };
+                            w.tl_self_at = super::self_display_target(w, other);
+                        } else {
+                            w.party.move_member(first, id);
+                        }
                     }
                 }
                 return true;

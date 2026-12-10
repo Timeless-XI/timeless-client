@@ -56,6 +56,8 @@ enum Act {
     AddFriend,
     Trade,
     Focus,
+    /// Timeless XI: the leader removes a member (retail's party menu Kick, c2s 0x071).
+    Kick,
 }
 
 /// A row: its label, the act, whether it can be picked now.
@@ -327,6 +329,10 @@ fn party_rows(w: &World, slot: usize) -> Option<(Option<String>, Vec<Row>)> {
     if (1..6).contains(&slot) {
         rows.push(("Focus Target".into(), Act::Focus, true));
     }
+    // Timeless XI: the leader's Kick on a member of our party (GAttr 4: we lead it), as retail's party menu does it.
+    if (1..6).contains(&slot) && w.party.own_flags & 4 != 0 && !name.is_empty() {
+        rows.push(("Kick from Party".into(), Act::Kick, true));
+    }
     Some((Some(name), rows))
 }
 
@@ -387,6 +393,12 @@ fn run(w: &mut World, menu: &Menu, act: Act) {
                 Act::Tell => tell(w, &name),
                 Act::AddFriend => super::super::timeless::friends::add(w, &name),
                 Act::Focus => textcmd::run(w, &format!("/focustarget <p{slot}>"), Mode::Internal),
+                Act::Kick if w.party.own_flags & 4 != 0 => {
+                    let _ = w.net.commands.send(super::super::net::NetCommand::Packet {
+                        id: 0x071,
+                        body: super::super::party::kick_body(0, &name),
+                    });
+                }
                 _ => {}
             }
         }
