@@ -5298,7 +5298,7 @@ fn world_hud(
                 match t.what {
                     "ally name" => {
                         gu.shape_name(&m.name, t.x, t.y, 0x8080_8080);
-                        if world.party_tp && m.index < 0x700 {
+                        if world.party_tp {
                             gu.shape_text(
                                 &m.tp.to_string(),
                                 t.x + 48.0,
@@ -5338,14 +5338,14 @@ fn world_hud(
                     )),
                     None => None,
                 };
-                let Some((name, hp, mp, tp, hpp, zone, row)) = v else { continue };
+                let Some((name, hp, mp, tp, hpp, zone, _row)) = v else { continue };
                 match t.what {
                     "member name" => {
                         gu.shape_name(&name, t.x, t.y, 0x8080_8080);
                         // TP (FUN_101f9940): right-aligned at (+0x30, +10), blue from 1000; with config 0xae bit 0
                         // (ours `party_tp`), except trust rows (FUN_10201eb0: ActIndex 0x700 and up).
-                        let trust = rows.get(row).and_then(|m| m.as_ref()).is_some_and(|m| m.index >= 0x700);
-                        if world.party_tp && !trust {
+                        // Timeless XI: trust rows (companions) show theirs too (owner 2026-12-10).
+                        if world.party_tp {
                             gu.shape_text(
                                 &tp.to_string(),
                                 t.x + 48.0,
