@@ -261,6 +261,15 @@ fn tl_name(painter: &egui::Painter, m: &Modern, at: Pos2, text: &str, cell: f32,
     if !m.theme.timeless() {
         return false;
     }
+    // A name too long for its room is drawn a little smaller first (down to 75%), and only then cut with the
+    // ellipsis (alpha 2026-12-10: "KoccaAhbotte" showed as "KoccaAhbo" in the party list).
+    let cell = match super::super::timeless::hdname::size(text, 1.0, None) {
+        Some((units, ..)) if units > 0.0 => {
+            let full = units * cell / super::super::timeless::hdname::CELL;
+            if full > max { cell * (max / full).max(0.75) } else { cell }
+        }
+        _ => cell,
+    };
     let Some((tex, size, pad)) = m.hd_name(painter.ctx(), text, cell, max) else { return false };
     let ppp = painter.ctx().pixels_per_point();
     let snap = |v: f32| (v * ppp).round() / ppp;
@@ -1792,8 +1801,13 @@ fn target_view(w: &World, gu: Option<&super::super::game_ui::GameUi>) -> Option<
     let id = w.target?;
     let me = (id == w.my_id).then(|| self_entity(w));
     let e = me.as_ref().or_else(|| w.entities.get(&id))?;
+    // Timeless XI: a mod's name for it (render.entity, e.g. a Champion's whole name, longer than the game's packet
+    // allows) shows here too, as on its plate and in the classic target window (alpha 2026-12-10: cut off).
+    let renamed = w.lua.looks().get(&id).and_then(|l| l.name.clone());
     let name = if id == w.my_id {
         monstrosity::my_name(w).to_string()
+    } else if let Some(n) = renamed {
+        n
     } else {
         colon_space(monstrosity::name(e)).into_owned()
     };

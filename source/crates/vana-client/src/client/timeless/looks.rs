@@ -1728,6 +1728,28 @@ pub fn cam_wheel(w: &mut World, d: f32) {
 }
 
 /// The free camera's view, None when it's off or we have no model.
+/// Our character's head top above the feet, in yalms: attach point 12 as the dressing camera finds it (Y is down),
+/// else 1.8 x scale.
+pub fn head_top(w: &World) -> Option<f32> {
+    let a = w.actors.get(&w.my_id)?;
+    Some(
+        a.character
+            .as_ref()
+            .and_then(|ch| ch.skeleton.points.get(12).copied())
+            .and_then(|(bone, off)| {
+                let bones = if a.bones.is_empty() { &a.rest } else { &a.bones };
+                bones.get(bone as usize).map(|b| -b.at(off).y * a.scale)
+            })
+            .filter(|t| *t > 0.1)
+            .unwrap_or(1.8 * a.scale.max(0.3)),
+    )
+}
+
+/// The free camera's distance factor for a head top (`free_camera` multiplies `FreeCam::dist` by it).
+pub fn dist_scale(top: f32) -> f32 {
+    (top / 1.8).clamp(0.4, 1.6)
+}
+
 pub fn free_camera(w: &World) -> Option<crate::render::Camera> {
     use glam::Vec3;
     let c = &w.looks.cam;
@@ -1736,24 +1758,13 @@ pub fn free_camera(w: &World) -> Option<crate::render::Camera> {
     }
     let my_dir = w.net.me.lock().map(|m| m.dir).unwrap_or(0);
     let p = super::super::actor_place(w, w.my_id, my_dir)?;
-    let a = w.actors.get(&w.my_id)?;
-    // The head's top: attach point 12 as the dressing camera finds it (Y is down), else 1.8 x scale.
-    let top = a
-        .character
-        .as_ref()
-        .and_then(|ch| ch.skeleton.points.get(12).copied())
-        .and_then(|(bone, off)| {
-            let bones = if a.bones.is_empty() { &a.rest } else { &a.bones };
-            bones.get(bone as usize).map(|b| -b.at(off).y * a.scale)
-        })
-        .filter(|t| *t > 0.1)
-        .unwrap_or(1.8 * a.scale.max(0.3));
+    let top = head_top(w)?;
     let target = p.pos - Vec3::Y * top * c.height;
     let f = Vec3::new(p.forward.x, 0.0, p.forward.z).try_normalize().unwrap_or(Vec3::Z);
     let side = Vec3::new(-f.z, 0.0, f.x);
     let flat = f * c.yaw.cos() + side * c.yaw.sin();
     let dir = flat * c.pitch.cos() - Vec3::Y * c.pitch.sin();
-    let dist = c.dist * (top / 1.8).clamp(0.4, 1.6);
+    let dist = c.dist * dist_scale(top);
     Some(crate::render::Camera { eye: target + dir * dist, target, up: Vec3::NEG_Y, fov_y: 40f32.to_radians() })
 }
 
