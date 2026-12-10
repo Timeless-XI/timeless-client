@@ -112,6 +112,21 @@ H.line("EN1|L|100|1900:30000:30000;1792:29000:30000;1:20000:100;1800:5:0;7:1:1;8
 H.run(0.1)
 H.check_draws("threat")
 
+-- A monster the client no longer sees is dropped even when the server's X never comes (alpha 2026-12-09: the
+-- warning stayed on screen after the fight)
+do
+  local saved = H.entities[17000300]
+  H.entities[17000300] = nil
+  H.run(0.3)
+  ok(T.model.mobs[300] == nil and T.model.mobs[100] ~= nil, "a monster gone from the client is dropped")
+  H.entities[17000300] = saved
+  H.line("EN1|M|300|h=40,t=1792,me=0")
+  H.entities[17000300].hpp = 0
+  H.run(0.3)
+  ok(T.model.mobs[300] == nil, "a dead monster is dropped")
+  H.entities[17000300].hpp = nil
+end
+
 -- Out of combat: X for both; the window hides
 H.line("EN1|X|100")
 H.line("EN1|X|300")
