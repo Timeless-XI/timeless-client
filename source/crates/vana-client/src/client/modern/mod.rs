@@ -1496,8 +1496,30 @@ impl<'a> Panels<'a> {
         }
         let (m, ctx) = (self.m, self.ctx);
         let screen = ctx.content_rect();
-        let mut place = self.place(id);
-        let room = if o.resizable { self.room(id, o.size) } else { o.size };
+        // Timeless XI: the main windows share the panel id "window" (one column, as retail's); each keeps its own place
+        // by its title (owner 2026-12-09: Moogle, Storage, Settings ... reopened where another window had been). A
+        // window not yet moved starts at the shared place, as before.
+        let key = match (&o.title, id) {
+            (Some(t), "window") if !t.text.is_empty() => format!("window:{}", t.text),
+            _ => id.to_string(),
+        };
+        let mut place = match self.layout.get(&key) {
+            Some(own) if key != id => {
+                let mut own = own.clone();
+                if own.dock.as_ref().is_some_and(|d| EDGE.contains(&d.to.as_str())) {
+                    own.dock = None;
+                }
+                own
+            }
+            _ => self.place(id),
+        };
+        let room = if !o.resizable {
+            o.size
+        } else if key != id {
+            vec2(if place.w > 0.0 { place.w } else { o.size.x }, if place.h > 0.0 { place.h } else { o.size.y })
+        } else {
+            self.room(id, o.size)
+        };
         let h = o.height.or_else(|| m.rects.borrow().get(id).map(|r| r.height())).unwrap_or(0.0);
         // A mod's top left (window pixels, negative from the right or bottom edge) makes it a panel at a fixed point:
         // the player's drag no longer moves it, and its place stays saved.
@@ -1720,7 +1742,7 @@ impl<'a> Panels<'a> {
             changed = true;
         }
         if changed {
-            self.layout.insert(id.to_string(), place);
+            self.layout.insert(key, place);
             *self.changed = true;
         }
         Some(showing)

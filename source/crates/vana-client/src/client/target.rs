@@ -955,7 +955,10 @@ pub fn click(w: &mut World, picked: Option<u32>, left: bool, drag: bool, double:
 /// >= 0) within 50 units (distance^2 < 2500), optionally of some kinds.
 fn nearest(w: &World, keep: impl Fn(u32, &super::Entity) -> bool) -> Option<u32> {
     let hidden = super::event::hidden(w);
-    let forward = Vec3::new(w.yaw.sin(), 0.0, w.yaw.cos());
+    // The character's own facing (retail's "its frame"), not the camera's: `w.yaw` follows the camera
+    // (camera::step), so with the camera turned Enter picked what the camera looked at (owner 2026-12-09).
+    let forward = w.net.me.lock().map_or(Vec3::new(w.yaw.sin(), 0.0, w.yaw.cos()), |m| super::forward_from_dir(m.dir));
+    let forward = Vec3::new(forward.x, 0.0, forward.z).normalize_or(Vec3::Z);
     w.entities
         .iter()
         .filter(|(id, e)| candidate(w, &hidden, **id, e) && keep(**id, e))
