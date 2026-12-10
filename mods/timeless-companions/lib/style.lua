@@ -44,7 +44,8 @@ S.ROLES = {
   { key = "TANK",    label = "Tank",    colour = { 110, 166, 255, 255 } },
   { key = "HEALER",  label = "Healer",  colour = { 116, 226, 140, 255 } },
   { key = "SUPPORT", label = "Support", colour = { 204, 140, 255, 255 } },
-  { key = "DPS",     label = "Damage",  colour = { 255, 128, 102, 255 } },
+  -- Amber (owner 2026-12-10: the old coral read like a claimed monster's red name).
+  { key = "DPS",     label = "Damage",  colour = { 255, 184, 72, 255 } },
 }
 S.ROLE = {}
 for _, r in ipairs(S.ROLES) do S.ROLE[r.key] = r end

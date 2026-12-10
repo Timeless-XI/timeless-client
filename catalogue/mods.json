@@ -3561,7 +3561,7 @@
       "id": "timeless-companions",
       "name": "Timeless Companions",
       "kind": "lua",
-      "version": "1.5.1",
+      "version": "1.5.2",
       "authors": [
         "TimelessXI"
       ],
@@ -3630,8 +3630,8 @@
         {
           "path": "lib/style.lua",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-companions/lib/style.lua",
-          "sha256": "c906bac41070aed7af413fa07cb10bc308baf1ab1be99c9f5e4c24e2ff3961f2",
-          "size": 2753
+          "sha256": "f90db6ebed24afe8dbe0882bbb8ad8ff5978f7708b6ad952cbe8dcdb88faad2e",
+          "size": 2837
         },
         {
           "path": "lib/view.lua",
@@ -3648,7 +3648,7 @@
         {
           "path": "mod.toml",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-companions/mod.toml",
-          "sha256": "425f78cf31774ca9006a5c1ecb6458679d8fc1d564097a8f52703b9c638d77a0",
+          "sha256": "0c0af348b88ee10dc70d4e99f1e20da4af066b77785f41c1a6a6608bb9c67886",
           "size": 1803
         }
       ],
