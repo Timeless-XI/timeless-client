@@ -942,7 +942,9 @@ fn tl_party_row(
     let painter = ui.painter();
     let name_w = 104.0f32.min((right - x) * 0.4);
     // Timeless XI: names in retail's font redrawn in HD (tl_name).
-    let name_y = if full { r.min.y + 13.0 } else { r.min.y + 15.0 };
+    // Centred on the HP / MP / TP block beside it (its numbers over the bars over the labels): the name's middle 8 px
+    // over the row's, the jobs under it (owner 2026-12-10).
+    let name_y = r.center().y - 8.0;
     if !tl_name(painter, m, pos2(x, name_y), &row.name, TL_NAME_CELL, name_w, m.theme.color("text")) {
         let name_font = FontId::new(m.theme.ui, FontFamily::Name(super::NAME.into()));
         let g = super::one_line(painter, &row.name, name_font, m.theme.color("text"), name_w);
