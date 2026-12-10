@@ -309,6 +309,8 @@ pub struct Mirror {
     pub others: HashMap<u32, Other>,
     /// Ids whose model must be loaded again (their look arrived or changed).
     pub reload: Vec<u32>,
+    /// Timeless XI: characters whose face has no made look (npclook.rs), logged once.
+    no_auto: Vec<u32>,
     /// Our own look asked for (character name, zone) and whether the server had none.
     me: Option<(String, Option<u16>, bool)>,
     /// A look made at Create Character sent up (once per character per session).
@@ -687,8 +689,19 @@ fn auto_looks(w: &mut World) {
         if id == w.my_id || !w.entities.contains_key(&id) || w.tl_mirror.others.get(&id).is_some_and(|o| o.auto.is_some()) {
             continue;
         }
-        if let Some(s) = super::npclook::for_character(id, base.race, base.face) {
-            fresh.push((id, s));
+        let name = w.entities.get(&id).map(|e| e.name.clone()).unwrap_or_default();
+        match super::npclook::for_character(id, base.race, base.face) {
+            Some(s) => {
+                log::info!("npc look: {name} ({id:#x}) race {} face {}: hair {:?}", base.race, base.face, s.hair);
+                fresh.push((id, s));
+            }
+            None => {
+                // Once per character: a placeholder so it isn't tried every frame.
+                if !w.tl_mirror.no_auto.contains(&id) {
+                    log::info!("npc look: {name} ({id:#x}) race {} face {}: no look for this face", base.race, base.face);
+                    w.tl_mirror.no_auto.push(id);
+                }
+            }
         }
     }
     for (id, s) in fresh {
@@ -1031,7 +1044,11 @@ pub fn apply_others(gpu: &crate::render::Gpu, w: &mut World, r: &crate::render::
         }
         let (Some(ch), Some(g)) = (a.character.clone(), a.gpu.as_mut()) else { continue };
         let face = looks::model_face(base.race, base.face);
+        let before = o.look.shown();
         o.look.update(gpu, r, g, &ch, base.race, face, &s);
+        if !before && o.look.shown() {
+            log::info!("look drawn on {id:#x} (race {} face {face}, texture {:?})", base.race, ch.face_texture);
+        }
         o.look.lighten();
     }
 }
