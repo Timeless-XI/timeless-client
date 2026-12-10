@@ -2129,6 +2129,11 @@ pub fn retail_saved(name: &str) -> bool {
 
 /// The face to load for the character `name` with the server's `face` (the Select screen): with the retail bit when its
 /// saved look wears the retail face.
+/// Timeless XI: a character's look as saved on this PC (None: none saved), for the Select screen's ring.
+pub fn saved_for(name: &str) -> Option<Settings> {
+    std::fs::read_to_string(path(name)).ok().and_then(|t| serde_json::from_str(&t).ok())
+}
+
 pub fn face_for(name: &str, face: u16) -> u16 {
     if retail_saved(name) { face | crate::dat::character::RETAIL_FACE } else { face }
 }

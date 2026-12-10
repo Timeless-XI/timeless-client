@@ -2484,6 +2484,7 @@ fn main() -> Result<()> {
                     let v: Vec<u16> = c.split(',').filter_map(|x| x.trim().parse().ok()).collect();
                     let g = |k: usize| v.get(k).copied().unwrap_or(0);
                     Member {
+                        settings: None,
                         name: format!("Char{}", i + 1),
                         look: dat::character::Look {
                             race: g(0) as u8,
