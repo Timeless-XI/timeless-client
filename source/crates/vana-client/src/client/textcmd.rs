@@ -1190,6 +1190,8 @@ fn handle(w: &mut World, cid: u16, args: &[String], line: &str, mode: Mode) -> D
                     2 => false,
                     _ => true,
                 };
+                // Timeless XI: when it was asked, for the lost-logout check (mod.rs logout_lost).
+                w.logout_asked = w.logging_out.then(std::time::Instant::now);
                 // The kind the last request asked for decides what the server's logout does (exit or the login).
                 if m != 2 {
                     w.shutdown = shutdown;
