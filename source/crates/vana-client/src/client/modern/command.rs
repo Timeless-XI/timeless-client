@@ -153,8 +153,17 @@ fn disabled(w: &World, e: &Entry) -> bool {
         Kind::Row(page, id) => menu_disabled_on(w, page).contains(&id),
         // As Quests.
         Kind::Roe => menu_disabled_on(w, 1).contains(&2),
-        Kind::Sub(_) | Kind::Gm | Kind::Director | Kind::Friends | Kind::Bag(_) => false,
+        Kind::Bag(c) => !bag_usable(w, c),
+        Kind::Sub(_) | Kind::Gm | Kind::Director | Kind::Friends => false,
     }
+}
+
+/// A carried bag this character has: the Mog Satchel needs 30 slots or more (retail's own gate in /satchel), the
+/// Sack, Case and wardrobes any size (0 = not unlocked), wardrobes 3..8 their account feature too.
+fn bag_usable(w: &World, c: u8) -> bool {
+    let size = w.inv.sizes[c as usize];
+    let open = if c == 5 { size >= 0x1e } else { size > 0 };
+    open && super::super::equipwin::bag_open(w, c)
 }
 
 /// Up / Down move (wrapping, 0001), Right / Enter open a category (0002), Left / Escape go back (0003), Enter on a row
@@ -224,6 +233,9 @@ pub fn bar_focus(w: &World) -> BarFocus {
             "Director Mode",
             "Film and photograph Vana'diel: free camera, shots, time, weather and looks (Ctrl+Shift+D).".into(),
         ),
+        Kind::Bag(c) if !bag_usable(w, c) => {
+            BarFocus::Text(e.label, format!("This character doesn't have a {} yet.", e.label))
+        }
         Kind::Bag(8) => BarFocus::Text("Mog Wardrobe", "Your Mog Wardrobes: gear you can equip from anywhere.".into()),
         Kind::Bag(_) => BarFocus::Text(e.label, format!("Open your {}, wherever you are.", e.label)),
         Kind::Sub(s) => BarFocus::Text(e.label, s.iter().map(|r| label(w, r)).collect::<Vec<_>>().join(", ") + "."),
