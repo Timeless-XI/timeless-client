@@ -690,7 +690,11 @@ fn auto_looks(w: &mut World) {
             continue;
         }
         let name = w.entities.get(&id).map(|e| e.name.clone()).unwrap_or_default();
-        match super::npclook::for_character(id, base.race, base.face) {
+        // A spawned character (companion) is seeded by its name: wait for the name.
+        if id & 0xFFF >= 0x700 && name.is_empty() {
+            continue;
+        }
+        match super::npclook::for_character(super::npclook::seed_of(id, &name), base.race, base.face) {
             Some(s) => {
                 log::info!("npc look: {name} ({id:#x}) race {} face {}: hair {:?}", base.race, base.face, s.hair);
                 fresh.push((id, s));
