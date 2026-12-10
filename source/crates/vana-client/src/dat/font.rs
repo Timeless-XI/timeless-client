@@ -144,6 +144,20 @@ pub fn chat_cut(s: &[u8]) -> usize {
     i
 }
 
+/// Timeless XI: `chat_cut` for the server's own text-only lines (the system kinds, which no player can send): its
+/// colour codes `1e xx` / `1f xx` stay (the Timeless /check line is coloured with them); anything else cuts as retail.
+pub fn chat_cut_codes(s: &[u8]) -> usize {
+    let mut i = 0;
+    loop {
+        let k = i + chat_cut(&s[i..]);
+        if k + 1 < s.len() && matches!(s[k], 0x1e | 0x1f) {
+            i = k + 2;
+        } else {
+            return k;
+        }
+    }
+}
+
 /// Two-byte Shift-JIS to glyph index (FUN_10119620): JIS rows packed one after another.
 pub fn sjis_index(b0: u8, b1: u8) -> i32 {
     let mut row: i32 = ((b0 as i32 + if b0 < 0xA0 { -0x71 } else { -0xB1 }) * 2) | 1;
@@ -715,6 +729,9 @@ mod tests {
         // FUN_1018fc40: cut at 0x1E / 0xEF / a stray 0x7F / a control byte; blocks and pairs stay whole.
         assert_eq!(chat_cut(b"hi there"), 8);
         assert_eq!(chat_cut(b"a\x1e\x01b"), 1);
+        assert_eq!(chat_cut_codes(b"a\x1e\x68b\x1e\x01c"), 7);
+        assert_eq!(chat_cut_codes(b"a\x1e\x68b\x07c"), 4);
+        assert_eq!(chat_cut_codes(b"a\x1e"), 1);
         assert_eq!(chat_cut(b"a\xef\x30"), 1);
         assert_eq!(chat_cut(b"a\x7f\xfbb\x7fc"), 4);
         assert_eq!(chat_cut(b"a\nb\x07c"), 3);
