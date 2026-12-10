@@ -1072,7 +1072,8 @@ mod tests {
         assert_eq!(out.changed, vec![7]);
         // Slider: Enter starts editing at the stored value.
         ui.enter(&mut v, "conf2win", 3, 1280.0, &mut out);
-        assert_eq!(ui.top().unwrap().edit, Some((3, 100)));
+        // Timeless XI: music volume (9) starts at 5.
+        assert_eq!(ui.top().unwrap().edit, Some((3, 5)));
         // Bits keep the other bits.
         v.set(0x99, 1 << 7);
         ui.enter(&mut v, "conf3win", 12, 1280.0, &mut out);
