@@ -19030,11 +19030,22 @@ impl App {
                     .filter_map(|i| list.get(chars, i))
                     .map(|c| {
                         let l = &c.looks;
+                        // Timeless XI: the look saved on this PC; with it on, a B face is drawn as its style's A model.
+                        // None saved here (made on another PC): the face's own colours, never the untinted hair.
+                        let settings = timeless::looks::saved_for(&c.name)
+                            .or_else(|| timeless::looks::start_for(c.race as u8, c.face));
+                        let drawn = |face: u16| match &settings {
+                            Some(s) if s.on && !s.retail && timeless::looks::supported(c.race as u8, face) => {
+                                timeless::looks::model_face(c.race as u8, face)
+                            }
+                            _ => timeless::looks::face_for(&c.name, face),
+                        };
                         timeless::ring::Member {
+                            settings: settings.clone(),
                             name: c.name.clone(),
                             look: Look {
                                 race: c.race as u8,
-                                face: timeless::looks::face_for(&c.name, c.face),
+                                face: drawn(c.face),
                                 head: l[1],
                                 body: l[2],
                                 hands: l[3],
