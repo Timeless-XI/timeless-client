@@ -242,6 +242,22 @@ pub(super) fn flat_bar(p: &Painter, m: &Modern, kind: &str, r: Rect, f: f32) {
         );
     }
 }
+/// Timeless XI: a flat bar standing up (party rows, owner 2026-12-10): filling from the bottom.
+fn flat_vbar(p: &Painter, m: &Modern, kind: &str, r: Rect, f: f32) {
+    let round = r.width() / 2.0;
+    p.rect_filled(r, round, Color32::from_black_alpha(120));
+    let f = f.clamp(0.0, 1.0);
+    if f > 0.0 {
+        let c = match kind {
+            "hp" => m.theme.color("hp"),
+            "mp" => m.theme.color("mp"),
+            _ => m.theme.color("tp"),
+        };
+        let h = (r.height() * f).max(r.width());
+        p.rect_filled(Rect::from_min_max(pos2(r.min.x, r.max.y - h), r.max), round, c);
+    }
+}
+
 /// Timeless XI: the flat bar's most height.
 const FLAT_BAR: f32 = 7.0;
 
@@ -968,7 +984,6 @@ fn tl_party_row(
     let x0 = x + name_w + 8.0;
     let col_w = ((right - x0 - 16.0) / 3.0).max(10.0);
     // Timeless XI (2026-12-10): bigger numbers and thicker bars, each with its HP / MP / TP label, to read at a glance.
-    // The labels sit small under the bars (owner: over them the numbers covered them); numbers and bars a little up.
     let font = FontId::new(m.theme.small + if full { 4.0 } else { 2.0 }, FontFamily::Name(super::LABEL.into()));
     let tag_font = FontId::proportional(m.theme.small - 4.0);
     let hp = v.hp.to_string();
@@ -982,20 +997,23 @@ fn tl_party_row(
         mp.map(|(s, f)| ("mp", s, f, m.theme.color("text"))),
         tp.map(|(s, f, c)| ("tp", s, f, c)),
     ];
-    let mid = r.center().y - 4.0;
+    // Timeless XI (owner 2026-12-10): each number with a slim upright bar right of it, the HP / MP / TP label centred
+    // under the pair; the block centred on the row, as the name beside it.
+    let mid = r.center().y - 1.0;
+    let bar_w = 5.0;
     for (k, col) in cols.into_iter().enumerate() {
         let Some((kind, text, f, colour)) = col else { continue };
         let cx = x0 + k as f32 * (col_w + 8.0);
-        let bar_r = Rect::from_min_size(pos2(cx, mid + 4.0), vec2(col_w, if full { 8.0 } else { 7.0 }));
-        flat_bar(painter, m, kind, bar_r, f);
+        let shown = paint::outlined(painter, pos2(cx + col_w - bar_w - 4.0, mid + 3.0), Align2::RIGHT_BOTTOM, &text, font.clone(), colour);
+        let bar_r = Rect::from_min_max(pos2(cx + col_w - bar_w, shown.min.y + 2.0), pos2(cx + col_w, mid + 3.0));
+        flat_vbar(painter, m, kind, bar_r, f);
         painter.text(
-            pos2(cx + 1.0, bar_r.max.y + 1.0),
-            Align2::LEFT_TOP,
+            pos2((shown.min.x + cx + col_w) / 2.0, mid + 5.0),
+            Align2::CENTER_TOP,
             kind.to_ascii_uppercase(),
             tag_font.clone(),
             m.theme.color("muted"),
         );
-        paint::outlined(painter, pos2(cx + col_w, mid + 2.0), Align2::RIGHT_BOTTOM, &text, font.clone(), colour);
     }
 }
 
