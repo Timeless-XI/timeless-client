@@ -417,7 +417,7 @@ fn people(p: &mut Panels, v: People, found: &mut Option<super::lists::Found>) ->
     let mut mouse = PeopleMouse::default();
     let width = RES_W + if v.opts.is_empty() { 0.0 } else { COL_W + 12.0 } + 44.0;
     let first = v.header.is_some() as usize;
-    p.panel_at(v.id, Some(Title { icon: Some(v.icon), text: v.title, note: None, name: false }), width, at, |ui| {
+    p.panel_from(v.id, Some(Title { icon: Some(v.icon), text: v.title, note: None, name: false }), width, at, |ui| {
         ui.horizontal_top(|ui| {
             ui.vertical(|ui| {
                 ui.set_width(RES_W);
