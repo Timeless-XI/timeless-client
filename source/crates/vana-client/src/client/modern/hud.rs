@@ -965,7 +965,9 @@ fn tl_party_row(
     }
     let x0 = x + name_w + 8.0;
     let col_w = ((right - x0 - 16.0) / 3.0).max(10.0);
-    let font = FontId::new(m.theme.small, FontFamily::Name(super::LABEL.into()));
+    // Timeless XI (2026-12-10): bigger numbers and thicker bars, each with its HP / MP / TP label, to read at a glance.
+    let font = FontId::new(m.theme.small + if full { 4.0 } else { 2.0 }, FontFamily::Name(super::LABEL.into()));
+    let tag_font = FontId::proportional(m.theme.small - 2.0);
     let hp = v.hp.to_string();
     let mp = v.mpf.map(|f| (v.mp.to_string(), f));
     let tp = v.tp.map(|tp| {
@@ -981,9 +983,16 @@ fn tl_party_row(
     for (k, col) in cols.into_iter().enumerate() {
         let Some((kind, text, f, colour)) = col else { continue };
         let cx = x0 + k as f32 * (col_w + 8.0);
-        let bar_r = Rect::from_min_size(pos2(cx, mid + 2.0), vec2(col_w, 6.0));
+        let bar_r = Rect::from_min_size(pos2(cx, mid + 4.0), vec2(col_w, if full { 8.0 } else { 7.0 }));
         flat_bar(painter, m, kind, bar_r, f);
-        paint::outlined(painter, pos2(cx + col_w, mid - 1.0), Align2::RIGHT_BOTTOM, &text, font.clone(), colour);
+        painter.text(
+            pos2(cx + 1.0, mid + 1.0),
+            Align2::LEFT_BOTTOM,
+            kind.to_ascii_uppercase(),
+            tag_font.clone(),
+            m.theme.color("muted"),
+        );
+        paint::outlined(painter, pos2(cx + col_w, mid + 2.0), Align2::RIGHT_BOTTOM, &text, font.clone(), colour);
     }
 }
 
@@ -1714,6 +1723,11 @@ fn party_rows(p: Look, w: &World) -> (Vec<PartyRow>, [Option<Vec<PartyRow>>; 2])
             jobs: jobs_text((m.jobs[0], m.jobs[1]), (m.jobs[2], m.jobs[3])),
             level: m.jobs[1],
         });
+    }
+    // Timeless XI: Rearrange can move us down our own list (display only; <p0> is still us).
+    if !party.is_empty() && w.tl_self_at > 0 {
+        let me = party.remove(0);
+        party.insert(w.tl_self_at.min(party.len()), me);
     }
     let hidden = super::super::alliance_hidden(w);
     let allies = std::array::from_fn(|a| {

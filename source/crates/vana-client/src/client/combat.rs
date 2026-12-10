@@ -2051,6 +2051,9 @@ pub mod cmd {
     pub const RELEASE: u8 = 0x1a;
 }
 
+/// Timeless XI: the action menu's Request (ask a recruiting player to take you in); off for now.
+const TIMELESS_PARTY_REQUEST: bool = false;
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct ActionMenu {
     pub items: Vec<u8>,
@@ -2194,7 +2197,8 @@ fn shown(f: &Facts, c: u8) -> Option<u8> {
         // Case 12: Release on our trust.
         cmd::RELEASE => f.our_trust.then_some(c),
         // Case 13: Request to join a target that is recruiting.
-        0x1b => (f.target.is_some() && f.recruiting).then_some(c),
+        // Timeless XI: hidden for now (the owner, 2026-12-10): retail's party request list isn't used here.
+        0x1b => (TIMELESS_PARTY_REQUEST && f.target.is_some() && f.recruiting).then_some(c),
         _ => Some(c),
     }
 }
@@ -2823,7 +2827,8 @@ mod tests {
         let fellow = Facts { target: Some(0x0100_0702), owned: true, fellow: true, ..Facts::default() };
         assert_eq!(menu_rows(7, &fellow), [cmd::TALK, 8, 7, 0x19, 9, cmd::TRADE_NPC, 0x11]);
         let pc = Facts { target: Some(0x42), invitable: true, recruiting: true, ..Facts::default() };
-        assert_eq!(menu_rows(2, &pc), [cmd::TELL, 8, 7, 0x19, 9, cmd::TRADE, 0x10, 0x1b, 0xa]);
+        // Timeless XI: Request (0x1b) hidden.
+        assert_eq!(menu_rows(2, &pc), [cmd::TELL, 8, 7, 0x19, 9, cmd::TRADE, 0x10, 0xa]);
         // On a team: no Trade or Treasure; Check not on an owned NPC.
         let team = Facts { target: Some(0x42), team: 0x10, treasure: true, ..Facts::default() };
         assert!(!menu_rows(2, &team).contains(&cmd::TRADE) && !menu_rows(2, &team).contains(&cmd::TREASURE));

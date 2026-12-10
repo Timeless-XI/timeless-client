@@ -396,6 +396,16 @@ fn typing_elsewhere(w: &World) -> bool {
         || (w.tl_bar.macro_edit.is_some() && w.tl_bar.book.is_some_and(|b| b.book == 5))
 }
 
+/// Timeless XI: the place in our party's shown list that member `id` has now (we sit at `tl_self_at` among the
+/// others in slot order): where Rearrange puts us when it swaps us with them.
+fn self_display_target(w: &World, id: u32) -> usize {
+    let slots = w.party.slots();
+    let others: Vec<u32> = (1..6).filter_map(|k| slots.slots[k].as_ref().map(|m| m.id)).collect();
+    let mut shown = others.clone();
+    shown.insert(w.tl_self_at.min(others.len()), w.my_id);
+    shown.iter().position(|&x| x == id).unwrap_or(0)
+}
+
 /// A window that has the focus or blocks targeting (FUN_101585f0's T+0x74 bit 0 / T+0x6a; ours the open windows).
 fn world_window_open(w: &World) -> bool {
     w.action_menu.is_some() || window_over_actions(w)
@@ -8670,6 +8680,8 @@ struct World {
     /// The prompt's ground-position cursor (field +0x10..+0x18 while +0x22 is set) and the pick it started from.
     ground_cursor: Option<(u32, Vec3)>,
     party_cursor: Option<target::PartyCursor>,
+    /// Timeless XI: where we show in our own party's list (0 first, as retail; Rearrange can move us).
+    tl_self_at: usize,
     /// /focustarget (target object +0x84 / +0x88): {id, ActIndex}, valid while a member of our six slots.
     focus: Option<(u32, u16)>,
     /// Owned mounts (s2c 0x0AE; None before the first) and the mount recast's end (0x119 @0xfc).
@@ -11294,6 +11306,7 @@ impl App {
                             prompt: None,
                             ground_cursor: None,
                             party_cursor: None,
+                            tl_self_at: 0,
                             focus: None,
                             mount_bits: None,
                             mount_recast: None,

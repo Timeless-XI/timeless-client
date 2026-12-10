@@ -19,7 +19,9 @@ const AREA_W: f32 = 300.0;
 /// A window's selectable rows top to bottom: (child, its name).
 fn rows(m: &super::Modern, gu: &GameUi, v: &MenuWin) -> Vec<(u16, String)> {
     let Some(layout) = gu.layout(v.name) else { return Vec::new() };
-    let mut els: Vec<_> = layout.elements.iter().skip(1).filter(|e| e.links[2] != 0xff).collect();
+    let hide = partymenu::hidden_rows(v.name);
+    let mut els: Vec<_> =
+        layout.elements.iter().skip(1).filter(|e| e.links[2] != 0xff && !hide.contains(&e.id)).collect();
     els.sort_by_key(|e| (e.y, e.x));
     els.iter()
         .map(|e| {
