@@ -1367,6 +1367,8 @@ enum MenuAct {
     Target(Option<String>),
     Copy(u8),
     Clear,
+    /// Timeless XI: the bars off (/hotbars off): Ctrl / Alt raise the classic macro palettes.
+    BarsOff,
     Close,
 }
 
@@ -1520,6 +1522,10 @@ fn menu(p: &mut Panels, w: &mut World, opened: bool) {
                         if row(ui, "Clear Slot") {
                             act = Some(MenuAct::Clear);
                         }
+                        ui.separator();
+                        if row(ui, "Turn Hotbars Off (classic macros)") {
+                            act = Some(MenuAct::BarsOff);
+                        }
                     }
                 });
         });
@@ -1632,6 +1638,10 @@ fn menu(p: &mut Panels, w: &mut World, opened: bool) {
             w.tl_bar.set(b, k, None);
             close(w);
             w.sounds.push(crate::audio::Ui::Cancel as u32);
+        }
+        MenuAct::BarsOff => {
+            close(w);
+            hotbar::set_on(w, Some("off"));
         }
         MenuAct::Close => close(w),
     }
