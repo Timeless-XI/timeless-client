@@ -532,7 +532,13 @@ fn view_of(w: &World, ks: impl IntoIterator<Item = usize>) -> ChatView<'_> {
         .filter_map(|k| {
             let ((line, c), (time, chat, _)) = w.chat.timed(k)?;
             let mode = w.chat.mode(k)?;
-            Some((stamp_of(stamps, time, chat), line.as_str(), *c, mode, incoming(mode) && mentions(line, &w.name), k))
+            // Timeless XI: a player's line (say, shout, tell, party, linkshell...) takes its channel's colour as the
+            // Font Colors settings have it now, so a change recolours the lines already in the log too.
+            let c = match (&w.battle, w.chat.who(k)) {
+                (Some(bt), Some(_)) if mode < 0x100 => bt.colour_in(mode as u8, &w.game),
+                _ => *c,
+            };
+            Some((stamp_of(stamps, time, chat), line.as_str(), c, mode, incoming(mode) && mentions(line, &w.name), k))
         })
         .collect();
     let input = w.typing.then(|| InputView {
