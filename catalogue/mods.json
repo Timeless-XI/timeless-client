@@ -4585,7 +4585,7 @@
       "id": "timeless-threat",
       "name": "Timeless Threat",
       "kind": "lua",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "authors": [
         "TimelessXI"
       ],
@@ -4612,8 +4612,8 @@
         {
           "path": "lib/protocol.lua",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-threat/lib/protocol.lua",
-          "sha256": "766a17bf786e6e89b49dc3d8dfaafaa7a385821e9f04dc73b4d4ee6cfe180591",
-          "size": 3032
+          "sha256": "c51ce08a670b8c8db10807a011fbf6ed88a39a8e819e1d2bb5ef45cf0ebabfd0",
+          "size": 3317
         },
         {
           "path": "lib/style.lua",
@@ -4624,13 +4624,13 @@
         {
           "path": "lib/threat.lua",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-threat/lib/threat.lua",
-          "sha256": "73a2e23a2b7f8a0fabc136f01ead926a30ebbd3f1ed903df4ecd87694b49dd0e",
-          "size": 9171
+          "sha256": "5592ff0db54a6a6da719b61b9f71d930165dc527c771510f9a444c40fa5c9661",
+          "size": 9927
         },
         {
           "path": "mod.toml",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-threat/mod.toml",
-          "sha256": "884f91187238e09a341a4de44e06fa826a352b0af4acb7aa60a6224fb17d8316",
+          "sha256": "f1fa82e283d66c43b11ac5a8bc972e591feaceb1399d0dd608472de09e022d90",
           "size": 996
         }
       ],

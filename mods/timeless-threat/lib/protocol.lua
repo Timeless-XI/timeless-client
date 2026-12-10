@@ -67,6 +67,18 @@ function P.feed(model, line, now)
   return true
 end
 
+-- Drops every monster `gone(index)` says is gone; true when something was dropped.
+function P.prune(model, gone)
+  local dropped = false
+  for index in pairs(model.mobs) do
+    if gone(index) then
+      model.mobs[index] = nil
+      dropped = true
+    end
+  end
+  return dropped
+end
+
 -- The monsters to show: your target first, then by index.
 function P.list(model)
   local out = {}

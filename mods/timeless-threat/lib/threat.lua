@@ -102,7 +102,24 @@ function T.losing(m)
   return nil
 end
 
+-- Timeless XI: a monster the client no longer sees alive and near is dropped, whatever the feed says. The server's
+-- "stop showing it" line can go missing (a lost packet, the feed's lease running out between heartbeats), and the
+-- warning then stayed on screen for good (alpha, 2026-12-09). Not in the demo, whose monsters aren't real.
+T.GONE_YALMS = 50
+
+function T.gone(index)
+  local ok, e = pcall(game.entity, index)
+  if not ok or not e then return true end
+  if e.kind ~= "mob" then return true end
+  if e.hpp ~= nil and e.hpp <= 0 then return true end
+  if e.status == 2 or e.status == 3 then return true end -- dead / dead with no body
+  return (e.distance or 0) > T.GONE_YALMS
+end
+
 function T.list()
+  if not T.demo then
+    protocol.prune(T.model, T.gone)
+  end
   local list = protocol.list(T.model)
   if T.prefs().compact then
     for _, m in ipairs(list) do
