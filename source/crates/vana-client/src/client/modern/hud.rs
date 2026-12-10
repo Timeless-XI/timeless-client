@@ -966,8 +966,9 @@ fn tl_party_row(
     let x0 = x + name_w + 8.0;
     let col_w = ((right - x0 - 16.0) / 3.0).max(10.0);
     // Timeless XI (2026-12-10): bigger numbers and thicker bars, each with its HP / MP / TP label, to read at a glance.
+    // The labels sit small under the bars (owner: over them the numbers covered them); numbers and bars a little up.
     let font = FontId::new(m.theme.small + if full { 4.0 } else { 2.0 }, FontFamily::Name(super::LABEL.into()));
-    let tag_font = FontId::proportional(m.theme.small - 2.0);
+    let tag_font = FontId::proportional(m.theme.small - 4.0);
     let hp = v.hp.to_string();
     let mp = v.mpf.map(|f| (v.mp.to_string(), f));
     let tp = v.tp.map(|tp| {
@@ -979,15 +980,15 @@ fn tl_party_row(
         mp.map(|(s, f)| ("mp", s, f, m.theme.color("text"))),
         tp.map(|(s, f, c)| ("tp", s, f, c)),
     ];
-    let mid = r.center().y;
+    let mid = r.center().y - 4.0;
     for (k, col) in cols.into_iter().enumerate() {
         let Some((kind, text, f, colour)) = col else { continue };
         let cx = x0 + k as f32 * (col_w + 8.0);
         let bar_r = Rect::from_min_size(pos2(cx, mid + 4.0), vec2(col_w, if full { 8.0 } else { 7.0 }));
         flat_bar(painter, m, kind, bar_r, f);
         painter.text(
-            pos2(cx + 1.0, mid + 1.0),
-            Align2::LEFT_BOTTOM,
+            pos2(cx + 1.0, bar_r.max.y + 1.0),
+            Align2::LEFT_TOP,
             kind.to_ascii_uppercase(),
             tag_font.clone(),
             m.theme.color("muted"),
