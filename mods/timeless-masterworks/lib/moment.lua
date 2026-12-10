@@ -18,7 +18,7 @@ M.KEEP = 20             -- moments kept in the ledger's list
 M.FLASH_WGSL = [[
 @fragment fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
   let c = textureSample(scene, samp, in.uv);
-  // post.p[0]: x, y the centre (0..1), z the strength (0..1), w the grade (1..3)
+  // post.p[0]: x, y the center (0..1), z the strength (0..1), w the grade (1..3)
   let asp = post.size.x / max(post.size.y, 1.0);
   let d = distance(vec2<f32>(in.uv.x * asp, in.uv.y), vec2<f32>(post.p[0].x * asp, post.p[0].y));
   let glow = post.p[0].z * (exp(-d * d * 16.0) * 0.85 + 0.1);
@@ -30,7 +30,7 @@ M.FLASH_WGSL = [[
 M.GOLD_WGSL = [[
 @fragment fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
   let c = textureSample(scene, samp, in.uv);
-  // post.p[0]: x, y the centre (0..1), z the strength (0..1), w the ring's radius
+  // post.p[0]: x, y the center (0..1), z the strength (0..1), w the ring's radius
   let s = post.p[0].z;
   let asp = post.size.x / max(post.size.y, 1.0);
   let v = vec2<f32>((in.uv.x - post.p[0].x) * asp, in.uv.y - post.p[0].y);

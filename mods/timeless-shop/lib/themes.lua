@@ -4,7 +4,7 @@
 -- afford something or find it sold out.
 --
 -- A theme: key, label (what kind of shopkeeper), shop(name) -> the shop's name, money(n, currency) -> the balance
--- as they'd say it, colours (bg, bg2 the header's gradient; body, card, card_hi, edge, accent, title, text, muted,
+-- as they'd say it, colors (bg, bg2 the header's gradient; body, card, card_hi, edge, accent, title, text, muted,
 -- price, buy, buy_edge, bad), voice { greet, buy, poor, sold, browse }, and deco(c, w, h): ornaments over the header
 -- band (h tall) of a w-wide canvas; card(c, x, y, w, h, selected): extra touches on an item card.
 
@@ -175,8 +175,8 @@ T.elvaan = {
     buy_edge = rgba(220, 196, 120), bad = rgba(232, 120, 120),
   },
   voice = {
-    greet = { "Welcome. Only the finest wares are kept here.", "You honour this house. Choose with care." },
-    buy = { "A fine choice. May it serve you with honour.", "The house thanks you." },
+    greet = { "Welcome. Only the finest wares are kept here.", "You honor this house. Choose with care." },
+    buy = { "A fine choice. May it serve you with honor.", "The house thanks you." },
     poor = { "Regrettably, you lack the means." },
     sold = { "That is no longer available. My apologies." },
     browse = { "Every piece is worthy of the Kingdom." },
@@ -211,7 +211,7 @@ T.tarutaru = {
   },
   voice = {
     greet = { "Ooh, a customer! Look-look, everything's magical-ish!", "Welcome-welcome! Mind the sparkles!" },
-    buy = { "Yaaay! Pleasure doing business-wusiness!", "Ooh, that one's my favourite-wavourite!" },
+    buy = { "Yaaay! Pleasure doing business-wusiness!", "Ooh, that one's my favorite-wavorite!" },
     poor = { "Hmm-hmm, not enough Everglass, I think-think." },
     sold = { "All gone-gone! So sorry-worry!" },
     browse = { "Point at things! I'll tell you all about them!" },

@@ -194,7 +194,7 @@ do
   -- Every race has its sound files, a burst, a goodbye and regulars' tiers
   for _, race in ipairs(themes.ORDER) do
     local fl = flavor[race]
-    ok(fl and fl.sound and fl.burst and #fl.bye > 0, race .. ": flavour")
+    ok(fl and fl.sound and fl.burst and #fl.bye > 0, race .. ": flavor")
     ok(#fl.regulars == 3 and fl.regulars[1][1] == 3 and fl.regulars[3][1] == 25, race .. ": three regulars' tiers")
     for _, which in ipairs({ "open", "buy" }) do
       audio.play(("sounds/%s_%s.wav"):format(fl.sound, which))
@@ -238,7 +238,7 @@ do
   storage.character.shop_regulars.Grizznix = 30
   W.close(true)
   feed(GOBLIN)
-  ok(texts():find("★ Grizznix's favourite", 1, true), "25 and up: the favourite")
+  ok(texts():find("★ Grizznix's favorite", 1, true), "25 and up: the favorite")
 
   -- The burst fades; the window keeps moving only while something does
   H.run(1.5)

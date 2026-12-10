@@ -52,7 +52,7 @@ function S.clear()
   S.finish()
 end
 
--- The Champion's colour now: its rank's, pulsing toward red while enraged. Also the pulse (0..1).
+-- The Champion's color now: its rank's, pulsing toward red while enraged. Also the pulse (0..1).
 function S.colour(c, t)
   local rank = A.RANK[c.rank] or A.RANK.champion
   if c.has and c.has.gilded then

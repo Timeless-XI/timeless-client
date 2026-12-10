@@ -1,5 +1,5 @@
 name = "Timeless Masterworks"
-version = "1.1.0"
+version = "1.1.1"
 authors = ["TimelessXI"]
 description = "Your crafting ledger (/masterworks): skills and guild ranks, recipe mastery with the Masterwork chance each recipe has reached, Masterworks made, rested synths and Flash of Insight, today's craft orders and your apprentice. A high-quality synth flashes and chimes; a Masterwork bursts gold, eases the camera in on you and saves a screenshot."
 permissions = ["packets.write"]
