@@ -392,21 +392,51 @@ pub fn open(w: &mut World) {
     };
     w.tl_mirror.edit = Some(edit);
     w.tl_mirror.note = None;
-    // The camera stands between us and the mirror, a little to one side, looking back at us. It never goes past the
+    // The camera stands between us and the mirror, off to one side, looking back at us. It never goes past the
     // wall (owner 2026-12-09: straight toward the mirror from the default distance it was inside the wall, all black).
-    let mut c = looks::FreeCam { on: true, dist: 1.6, height: 0.6, pitch: 0.1, ..looks::FreeCam::default() };
-    if let (Some(me), Some((slot, _))) = (super::super::actor_place(w, w.my_id, my_dir(w)), hung_at(w)) {
+    // Owner 2026-12-10: far enough back for the whole character (it cut off Tenku's Mithra when she stood close to
+    // the glass). Wanted: FULL_BODY yalms from the body's middle, which the 40 degree lens needs for a whole
+    // character. When the room to the wall is short, the camera swings further along the wall and then rises a
+    // little, never nearer the wall than WALL_GAP; only when even that is not enough does it come closer.
+    let mut c = looks::FreeCam { on: true, dist: 1.6, height: 0.5, pitch: 0.1, ..looks::FreeCam::default() };
+    if let (Some(me), Some((slot, _)), Some(top)) =
+        (super::super::actor_place(w, w.my_id, my_dir(w)), hung_at(w), looks::head_top(w))
+    {
+        const FULL_BODY: f32 = 2.3;
+        const WALL_GAP: f32 = 0.35;
         let f = Vec3::new(me.forward.x, 0.0, me.forward.z).try_normalize().unwrap_or(Vec3::Z);
         let side = Vec3::new(-f.z, 0.0, f.x);
         let inward = Vec3::new(-slot.x, 0.0, -slot.z).try_normalize().unwrap_or(Vec3::Z);
-        // How far we stand out from the wall, and a view 40 degrees off straight-on toward the wall.
         let off_wall = (Vec3::new(me.pos.x - slot.x, 0.0, me.pos.z - slot.z)).dot(inward);
-        let a = 40f32.to_radians();
+        let room = (off_wall - WALL_GAP).max(0.2);
         let to_wall = -inward;
-        let across = Vec3::new(-to_wall.z, 0.0, to_wall.x);
+        // Along the wall toward the room's middle (the room is centred on the origin), away from a side wall.
+        let mut across = Vec3::new(-to_wall.z, 0.0, to_wall.x);
+        let flat_me = Vec3::new(me.pos.x, 0.0, me.pos.z);
+        if (flat_me + across).length() > (flat_me - across).length() {
+            across = -across;
+        }
+        let want = FULL_BODY * (top / 1.5).clamp(0.6, 1.4);
+        // The first angle (40..78 degrees off straight-on) and pitch whose distance toward the wall fits the room.
+        let mut pick = (78f32.to_radians(), 0.4f32, 0.0f32);
+        'search: for pitch in [0.1f32, 0.25, 0.4] {
+            for deg in (40..=78).step_by(2) {
+                let a = (deg as f32).to_radians();
+                let reach = room / (pitch.cos() * a.cos());
+                if reach >= want {
+                    pick = (a, pitch, want);
+                    break 'search;
+                }
+            }
+        }
+        let (a, pitch, mut dist) = pick;
+        if dist == 0.0 {
+            dist = (room / (pitch.cos() * a.cos())).min(want);
+        }
         let d = to_wall * a.cos() + across * a.sin();
         c.yaw = d.dot(side).atan2(d.dot(f));
-        c.dist = ((off_wall - 0.45) / a.cos()).clamp(0.7, 2.4);
+        c.pitch = pitch;
+        c.dist = dist / looks::dist_scale(top);
     }
     w.looks.cam = c;
     show(w);
