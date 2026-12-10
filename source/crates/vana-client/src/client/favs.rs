@@ -1,5 +1,5 @@
 //! Favourites (not retail; the modern UI's plan, docs/modern-ui.md "Favourites"): spells, abilities and items starred
-//! in their lists (a click on a row's star, or Ctrl+F on the cursor's row or the search's hit), kept per character in
+//! in their lists (a click on a row's star, or Ctrl+D (Ctrl+F on the Full keyboard) on the cursor's row or the search's hit), kept per character in
 //! config `modern_favourites` with the list search's keys (listsearch::key_of: "m:" spell, "a:" ability, "i:" item).
 //! Favourites rank first in the list search, and the modern layer's favourites strip runs them as a macro line would
 //! (/ma, /ja, /ws, /pet, /item), so every check and the target prompt stay retail's.

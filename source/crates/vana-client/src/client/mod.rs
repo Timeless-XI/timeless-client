@@ -15252,12 +15252,15 @@ impl App {
     fn key_functions(&mut self, dt: f32) {
         let mut f = input::Frame { ticks: dt * 60.0, ..Default::default() };
         // The frame's typed text, not yet handed to egui: a letter that opens the list search is typing already.
+        // Timeless XI: on the WASD keyboard letters are movement and only Ctrl+F starts a search (listsearch.rs).
+        let letters = matches!(&self.phase, Phase::World(w) if listsearch::letters_search(w));
         let starts_search = self.gfx.as_ref().is_some_and(|g| {
-            g.egui_state
-                .egui_input()
-                .events
-                .iter()
-                .any(|e| matches!(e, egui::Event::Text(t) if t.chars().next().is_some_and(|c| c.is_alphanumeric())))
+            let ev = &g.egui_state.egui_input().events;
+            (letters
+                && ev
+                    .iter()
+                    .any(|e| matches!(e, egui::Event::Text(t) if t.chars().next().is_some_and(|c| c.is_alphanumeric()))))
+                || (!letters && listsearch::ctrl_f(ev))
         });
         if let Phase::World(w) = &self.phase {
             self.input.assign(&w.game);
