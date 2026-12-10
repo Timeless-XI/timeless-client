@@ -39,6 +39,9 @@ struct Uniforms {
     weather: vec4<f32>,
     // Timeless XI (`/look` "Soft skin lighting"): x 1 on.
     looks: vec4<f32>,
+    // Timeless XI (Settings' Weather Modern, client/storm.rs): x how wet the ground is (0 dry), y the rain falling
+    // (the rings on the puddles), z seconds.
+    wet: vec4<f32>,
 };
 
 // FUN_1000bf30 -> FUN_1000be50 on every SetLight while windowed: a diffuse colour all of whose parts are below 0.8 is
@@ -842,6 +845,7 @@ fn lit_zone(in: VertexOut, t: vec4<f32>) -> vec4<f32> {
     let lit = clamp(in.color.rgb * (ambient_rs(ambient) / 255.0 + in.nscale * (direct + point_lights(in.lights, in.world, n))) + in.point, vec3<f32>(0.0), vec3<f32>(1.0));
     var rgb = clamp(to_gamma(t.rgb) * lit * 2.0, vec3<f32>(0.0), vec3<f32>(1.0));
     rgb = snow_cover(rgb, lit, n, in.world);
+    rgb = wet_ground(rgb, n, in.world, in.lights);
     let f = clamp((fog.y - d) / (fog.y - fog.x), 0.0, 1.0);
     let c = mix(fog_color, rgb, f);
     return vec4<f32>(select(pow(c, vec3<f32>(2.2)), c, u.fog.z > 0.5), 1.0);
@@ -861,6 +865,105 @@ fn snow_cover(rgb: vec3<f32>, lit: vec3<f32>, n: vec3<f32>, world: vec3<f32>) ->
     let cover = smoothstep(lo, lo + 0.16, up + (speck - 0.5) * 0.12) * smoothstep(0.0, 0.5, k);
     let white = clamp(lit * vec3<f32>(0.95, 0.97, 1.0) * 1.12, vec3<f32>(0.0), vec3<f32>(1.0));
     return mix(rgb, white, cover);
+}
+
+// Timeless XI (client/storm.rs): wet ground after rain. What faces the sky goes dark and glossy; puddles gather in
+// patches (the same spots each time, by where they lie) as it gets wetter, flat water mirroring the sky and the lamps,
+// ringed by the rain while it falls. The lamps (the scenery's point lights, the mods' lights) streak across wet
+// ground and shine sharp in the puddles.
+fn wet_noise(p: vec2<f32>) -> f32 {
+    let i = floor(p);
+    let f = fract(p);
+    let w = f * f * (3.0 - 2.0 * f);
+    let a = grain(i);
+    let b = grain(i + vec2<f32>(1.0, 0.0));
+    let c = grain(i + vec2<f32>(0.0, 1.0));
+    let d = grain(i + vec2<f32>(1.0, 1.0));
+    return mix(mix(a, b, w.x), mix(c, d, w.x), w.y);
+}
+
+// The sky as fs_sky draws it, along a ray (y down).
+fn sky_along(ray: vec3<f32>) -> vec3<f32> {
+    let e = asin(clamp(-ray.y, -1.0, 1.0)) / 1.5707963;
+    var c = u.clear.rgb;
+    if (u.sky_info.x > 0.5) {
+        c = u.sky_colors[0].rgb;
+        for (var k = 0u; k < 7u; k = k + 1u) {
+            let a = sky_stop(k);
+            let b = sky_stop(k + 1u);
+            if (e >= a && b > a) {
+                c = mix(u.sky_colors[k].rgb, u.sky_colors[k + 1u].rgb, clamp((e - a) / (b - a), 0.0, 1.0));
+            }
+        }
+    }
+    return c;
+}
+
+// Raindrops' rings on a puddle: the slope they give the water (x, z) at a point, at a time.
+fn ripples(p: vec2<f32>, t: f32) -> vec2<f32> {
+    var g = vec2<f32>(0.0);
+    for (var k = 0; k < 3; k = k + 1) {
+        let o = f32(k);
+        let q = p * 1.7 + vec2<f32>(o * 0.37, o * 0.71);
+        let cell = floor(q);
+        let h = grain(cell + vec2<f32>(o * 13.0, 5.0));
+        let centre = cell + 0.2 + 0.6 * vec2<f32>(h, grain(cell + vec2<f32>(3.1, o)));
+        let age = fract(t * 0.8 + h + o * 0.33);
+        let off = q - centre;
+        let d = length(off);
+        let r = age * 0.55;
+        let wave = sin((d - r) * 40.0) * exp(-abs(d - r) * 16.0) * (1.0 - age);
+        g = g + off / max(d, 0.001) * wave;
+    }
+    return g;
+}
+
+fn wet_ground(rgb: vec3<f32>, n: vec3<f32>, world: vec3<f32>, lights: vec4<u32>) -> vec3<f32> {
+    let k = u.wet.x;
+    if (k <= 0.0) {
+        return rgb;
+    }
+    let up = clamp(-n.y, 0.0, 1.0);
+    let face = smoothstep(0.6, 0.92, up);
+    // Darker, as wet stone and earth are; walls a little.
+    var c = rgb * mix(1.0, 0.6, k * (0.3 + 0.7 * face));
+    if (face <= 0.0) {
+        return c;
+    }
+    let blot = wet_noise(world.xz * 0.22) * 0.65 + wet_noise(world.xz * 0.9 + vec2<f32>(7.3, 1.9)) * 0.35;
+    let puddle = smoothstep(0.66 - 0.2 * k, 0.72 - 0.2 * k, blot) * face * smoothstep(0.35, 0.8, k);
+    // Wet ground keeps its own slope; a puddle is flat water, rippling in the rain.
+    var water = vec3<f32>(0.0, -1.0, 0.0);
+    if (u.wet.y > 0.0 && puddle > 0.0) {
+        let g = ripples(world.xz, u.wet.z) * u.wet.y * 0.35;
+        water = normalize(vec3<f32>(g.x, -1.0, g.y));
+    }
+    let nn = normalize(mix(n, water, puddle));
+    let v = normalize(world - u.eye.xyz);
+    let r = reflect(v, nn);
+    let cosv = clamp(dot(-v, nn), 0.0, 1.0);
+    let fres = 0.03 + 0.97 * pow(1.0 - cosv, 5.0);
+    let gloss = k * face * mix(0.35, 1.0, puddle);
+    // The sky in the water.
+    c = mix(c, sky_along(r) * 0.9, clamp(fres * gloss + puddle * 0.25 * k, 0.0, 0.9));
+    // The lamps: long glossy streaks on wet ground, sharp in the puddles.
+    if (u.modes.y > 0.5) {
+        let sharp = mix(24.0, 220.0, puddle);
+        for (var j = 0u; j < 4u; j = j + 1u) {
+            let s = lights[j];
+            if (s == 0u) { continue; }
+            let a = plights[2u * (s - 1u)];
+            let lc = plights[2u * (s - 1u) + 1u];
+            let l = a.xyz - world;
+            let d2 = dot(l, l);
+            let reach = a.w * 2.5;
+            if (d2 >= reach * reach) { continue; }
+            let ld = l * inverseSqrt(max(d2, 1e-6));
+            let spec = pow(max(dot(r, ld), 0.0), sharp) * (1.0 - sqrt(d2) / reach);
+            c = c + boost(lc.rgb) * lw(s, lc) * spec * gloss * 1.6;
+        }
+    }
+    return clamp(c, vec3<f32>(0.0), vec3<f32>(1.0));
 }
 
 // Ours (client/storm.rs settle): a fine dusting of snow on a character, as much as has settled on them (`s`): loose
@@ -911,7 +1014,8 @@ fn fs_bump(in: VertexOut) -> @location(0) vec4<f32> {
     let n = normalize(in.normal);
     let t2 = clamp(boost(sun_color) * in.color.rgb, vec3<f32>(0.0), vec3<f32>(1.0));
     let t3 = clamp((min(boost(ambient), vec3<f32>(1.0)) * 0.5 + point_lights(in.lights, in.world, n)) * in.color.rgb + in.point, vec3<f32>(0.0), vec3<f32>(1.0));
-    let rgb = clamp(2.0 * (r1 * t2 + t3) * to_gamma(t0.rgb), vec3<f32>(0.0), vec3<f32>(1.0));
+    var rgb = clamp(2.0 * (r1 * t2 + t3) * to_gamma(t0.rgb), vec3<f32>(0.0), vec3<f32>(1.0));
+    rgb = wet_ground(rgb, n, in.world, in.lights);
     let f = clamp((fog.y - in.depth) / (fog.y - fog.x), 0.0, 1.0);
     let c = mix(fog_color, rgb, f);
     return vec4<f32>(select(pow(c, vec3<f32>(2.2)), c, u.fog.z > 0.5), 1.0);

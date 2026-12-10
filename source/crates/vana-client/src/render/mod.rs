@@ -295,6 +295,8 @@ pub struct Uniforms {
     weather: [f32; 4],
     /// Timeless XI (`/look` "Soft skin lighting"): x 1 on (zone.wgsl `soft_skin`), yzw 0.
     looks: [f32; 4],
+    /// Timeless XI (Settings' Weather Modern, client/storm.rs): x how wet the ground is, y the rain falling, z seconds.
+    wet: [f32; 4],
 }
 
 /// Windowed mode's light boost (FUN_1000be50, the SetLight wrapper FUN_1000bf30's helper; only while config 0034 !=
@@ -479,6 +481,8 @@ pub struct ZoneRenderer {
     pub slot_scale: [f32; LIGHTS],
     /// Ours (client/storm.rs): the weather uniform (Uniforms::weather); zero leaves retail's.
     pub weather: [f32; 4],
+    /// Timeless XI (client/storm.rs): wet ground after rain (Uniforms::wet); zero leaves it dry.
+    pub wet: [f32; 4],
     /// The next set_lamps is a moving light's (logged at debug, not info).
     lamps_quiet: bool,
     /// The zone's scenery culled on the GPU (render/cull.rs) when the device draws indirectly, and its passes.
@@ -2825,6 +2829,7 @@ impl ZoneRenderer {
             night: [0.0; 4],
             slot_scale: [1.0; LIGHTS],
             weather: [0.0; 4],
+            wet: [0.0; 4],
             lamps_quiet: false,
             scenery_bump: p.scenery_bump,
             scenery: p.scenery,
@@ -4068,6 +4073,7 @@ impl ZoneRenderer {
             slot_scale: bytemuck::cast(self.slot_scale),
             weather: self.weather,
             looks: [self.soft_skin as u32 as f32, 0.0, 0.0, 0.0],
+            wet: self.wet,
         };
         let mut clear = self.fog_color;
         if let Some(l) = &self.lighting {

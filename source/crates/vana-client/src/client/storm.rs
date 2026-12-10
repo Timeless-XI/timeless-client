@@ -15,6 +15,9 @@
 //!   townsperson breathes out a short stream of mist, in step with their idle motion's breathing (the breath out
 //!   begins as the head, highest, starts to sink: `Rhythm`), else every few seconds (faster in a fight); it pushes
 //!   forward, slows, rises and spreads with the wind (render/snow.rs Puff).
+//! * Wet ground after rain (Timeless XI; zone.wgsl's `wet`): it wets over about a minute of rain (a squall or a
+//!   thunderstorm faster than a shower) and dries over several minutes after; what faces the sky goes dark and glossy,
+//!   puddles gather in the low spots and mirror the sky and the lamps, rain rings them while it falls.
 //! * A zone whose files have no effects for a weather the server sends (Xarcabard has no blizzard's) takes those of
 //!   its milder kin (a blizzard's snow): `lighter`, used by the effects and the zone's lighting.
 
@@ -24,6 +27,23 @@ use glam::Vec3;
 /// The server's weather numbers (xi::Weather) this draws.
 pub const SNOW: u16 = 12;
 pub const BLIZZARDS: u16 = 13;
+
+/// The server's rain (xi::Weather): rain, squall, thunder, thunderstorms.
+pub const RAIN: u16 = 6;
+pub const SQUALL: u16 = 7;
+pub const THUNDER: u16 = 14;
+pub const THUNDERSTORMS: u16 = 15;
+
+/// How hard it rains (0 dry .. 1 a downpour).
+pub fn rain(weather: u16) -> f32 {
+    match weather {
+        RAIN => 0.6,
+        SQUALL => 1.0,
+        THUNDER => 0.5,
+        THUNDERSTORMS => 0.9,
+        _ => 0.0,
+    }
+}
 
 /// How strong a storm the weather is: 0 none, a light snow, a full blizzard.
 pub fn strength(weather: u16) -> f32 {
@@ -63,6 +83,11 @@ const MELT: f32 = 900.0;
 /// Seconds for snow to settle fully on someone standing in a blizzard, and to melt off them.
 const SETTLE: f32 = 150.0;
 const SETTLE_MELT: f32 = 400.0;
+/// Seconds of a downpour to wet the ground fully, and for it to dry after the rain.
+const WET: f32 = 60.0;
+const DRY: f32 = 480.0;
+/// Seconds for the rain on the puddles to start and stop.
+const RAIN_EASE: f32 = 4.0;
 /// Seconds to fade the falling snow out under a roof and back.
 const SHELTER: f32 = 1.5;
 
@@ -88,6 +113,10 @@ pub struct State {
     pub drift: Vec3,
     /// How cold it is for breath to show (0..1), eased.
     pub cold: f32,
+    /// How wet the ground is (0 dry .. 1 soaked).
+    pub wet: f32,
+    /// The rain falling now (0..1), eased: the rings on the puddles.
+    pub raining: f32,
     /// Settings' Weather Modern, as the last frame had it.
     pub on: bool,
     zone: Option<u16>,
@@ -112,7 +141,11 @@ impl State {
         self.clock += dt;
         self.on = f.on;
         let want = if f.on && f.outdoor { strength(f.weather) } else { 0.0 };
+        let pour = if f.on && f.outdoor { rain(f.weather) } else { 0.0 };
         if f.zone != self.zone {
+            // Arriving in the rain: the ground already wet; in dry weather, dry.
+            self.wet = (pour * 1.2).min(1.0) * 0.85;
+            self.raining = pour;
             // A new zone: its storm as it is, and the snow it has had (not built up from nothing as we arrive).
             self.zone = f.zone;
             self.level = want;
@@ -130,6 +163,22 @@ impl State {
         };
         if !f.on || !f.outdoor {
             self.accum = 0.0;
+        }
+        // A shower soaks it less than a downpour; it dries slowly once the rain stops.
+        let soak = (pour * 1.2).min(1.0);
+        self.wet = if soak >= self.wet {
+            (self.wet + dt * (0.3 + pour) / WET).min(soak)
+        } else {
+            (self.wet - dt / DRY).max(soak)
+        };
+        self.raining = if pour > self.raining {
+            (self.raining + dt / RAIN_EASE).min(pour)
+        } else {
+            (self.raining - dt / RAIN_EASE).max(pour)
+        };
+        if !f.on || !f.outdoor {
+            self.wet = 0.0;
+            self.raining = 0.0;
         }
         let chill = if f.on && f.outdoor && (strength(f.weather) > 0.0 || f.zone.is_some_and(|z| COLD.contains(&z))) {
             1.0
@@ -197,6 +246,15 @@ impl State {
             return [0.0; 4];
         }
         [self.accum, self.gust, self.level, 0.0]
+    }
+
+    /// zone.wgsl's `wet`: x how wet the ground is, y the rain falling (the rings on the puddles), z the clock
+    /// (seconds, wrapped), w 0.
+    pub fn wet_uniform(&self, on: bool) -> [f32; 4] {
+        if !on || self.wet <= 0.0 {
+            return [0.0; 4];
+        }
+        [self.wet, self.raining, self.clock.rem_euclid(1000.0), 0.0]
     }
 
     /// The whiteout over a lighting: fog closer and the grey-white of falling snow, the sky into it, the sun flat.
@@ -438,6 +496,54 @@ mod tests {
         assert_eq!(s.flakes(), 0.0);
         assert_eq!(s.frost, 0.0);
         assert_eq!(s.level, 1.0, "the storm itself goes on under the roof");
+    }
+
+    #[test]
+    fn rain_wets_the_ground_and_it_dries() {
+        let mut s = State::default();
+        s.frame(&frame(1));
+        assert_eq!(s.wet, 0.0, "arriving in fine weather: dry");
+        assert_eq!(s.wet_uniform(true), [0.0; 4]);
+        let mut f = frame(SQUALL);
+        for _ in 0..30 {
+            s.frame(&f);
+        }
+        assert!(s.wet > 0.2 && s.wet < 0.6, "wetting over about a minute: {}", s.wet);
+        assert!(s.raining > 0.99, "the rain on the puddles: {}", s.raining);
+        for _ in 0..120 {
+            s.frame(&f);
+        }
+        assert_eq!(s.wet, 1.0);
+        let u = s.wet_uniform(true);
+        assert!(u[0] == 1.0 && u[1] > 0.99 && u[2] > 0.0);
+        f.weather = 1;
+        for _ in 0..10 {
+            s.frame(&f);
+        }
+        assert_eq!(s.raining, 0.0, "the rain stops");
+        assert!(s.wet > 0.9, "the ground stays wet a while: {}", s.wet);
+        for _ in 0..1000 {
+            s.frame(&f);
+        }
+        assert_eq!(s.wet, 0.0, "and dries");
+        // A shower soaks it less than a downpour
+        let mut s = State::default();
+        s.frame(&frame(1));
+        for _ in 0..300 {
+            s.frame(&frame(RAIN));
+        }
+        assert!(s.wet > 0.6 && s.wet < 0.8, "a shower: {}", s.wet);
+        // Arriving in the rain: already wet
+        let mut s = State::default();
+        s.frame(&frame(THUNDERSTORMS));
+        assert!(s.wet > 0.8);
+        // Off, indoors
+        assert_eq!(s.wet_uniform(false), [0.0; 4]);
+        let mut s = State::default();
+        s.frame(&Frame { outdoor: false, ..frame(SQUALL) });
+        assert_eq!((s.wet, s.raining), (0.0, 0.0));
+        assert_eq!(rain(SQUALL), 1.0);
+        assert_eq!(rain(BLIZZARDS), 0.0);
     }
 
     #[test]

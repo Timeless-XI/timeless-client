@@ -21010,11 +21010,13 @@ fn world_lighting(cx: &WorldDraw, w: &mut World, r: &mut ZoneRenderer, wf: &Worl
             }
         }
         r.weather = w.storm.uniform(on);
+        r.wet = w.storm.wet_uniform(on);
         w.wind_level = w.storm.wind_level(on);
         r.set_area_lights(lights);
     } else {
         w.night.sky = night::Sky::default();
         r.weather = [0.0; 4];
+        r.wet = [0.0; 4];
         w.wind_level = None;
     }
 }
