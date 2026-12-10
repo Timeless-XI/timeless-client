@@ -300,6 +300,8 @@ fn lines_of(items: &[Item], s: Option<&SettingsUi>) -> Vec<Line> {
     let mut out: Vec<Line> = Vec::new();
     for &item in items {
         let line = match item {
+            // Background Aspect Ratio only does something with 3D Aspect on Config: hidden on Window.
+            Retail("conf6win", 7) if s.is_some_and(|s| !s.s.retail_aspect) => continue,
             Retail(menu, child) => match shape_of(menu, child) {
                 Some(sh) => Line { item, shape: Some(sh), ours: None, retail: true },
                 None => continue,
