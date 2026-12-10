@@ -142,6 +142,16 @@ pub fn draw(p: &mut Panels, w: &mut World) {
                             Color32::WHITE,
                         );
                     }
+                    // An empty slot says what goes there, as retail's equipment menu does (in our font).
+                    if worn[slot].is_none() && !enc[slot] {
+                        ui.painter().text(
+                            r.center(),
+                            Align2::CENTER_CENTER,
+                            SLOTS[slot].trim_end_matches([' ', '1', '2']),
+                            FontId::proportional(m.theme.small * 0.9),
+                            m.theme.color("muted").gamma_multiply(0.85),
+                        );
+                    }
                     if enc[slot] {
                         let c = r.shrink(14.0);
                         let s = egui::Stroke::new(2.5, m.theme.color("hp"));
