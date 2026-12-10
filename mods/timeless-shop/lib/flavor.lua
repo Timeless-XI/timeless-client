@@ -38,7 +38,7 @@ F.goblin = {
   regulars = {
     { 3, "Good customer", { "You come back! Grizznix knew you would. Shinies ready?" } },
     { 10, "Best friend customer", { "Best friend customer! Grizznix save good stuff for you. Maybe." } },
-    { 25, "Grizznix's favourite", { "Favourite customer! Grizznix almost give discount. Almost!" } },
+    { 25, "Grizznix's favorite", { "Favorite customer! Grizznix almost give discount. Almost!" } },
   },
   night = { "Moon high, prices fair! Goblin prices always fair at night.", "Shhh! Night time trading. Very secret. Very good." },
   morning = { "Too bright! Grizznix sleepy. You buy, Grizznix go nap." },
@@ -66,7 +66,7 @@ F.moogle = {
   },
   regulars = {
     { 3, "Friend of Mog", { "Kupo! You came back! Mog is so happy!" } },
-    { 10, "Kupo pal", { "Mog's favourite pal, kupo! Look what's new!" } },
+    { 10, "Kupo pal", { "Mog's favorite pal, kupo! Look what's new!" } },
     { 25, "Honorary moogle", { "You're practically a moogle now, kupo! Here, look-look!" } },
   },
   night = { "Kupo... Mog was napping. Welcome anyway, kupo!" },
@@ -91,10 +91,10 @@ F.hume = {
   },
   regulars = {
     { 3, "Regular", { "Back again? Good to see you, friend." } },
-    { 10, "Old friend", { "There's my favourite customer. What'll it be?" } },
+    { 10, "Old friend", { "There's my favorite customer. What'll it be?" } },
     { 25, "Partner in trade", { "I ought to make you a partner, the business you bring me." } },
   },
-  night = { "Late one, isn't it? I keep the lamp lit for travellers." },
+  night = { "Late one, isn't it? I keep the lamp lit for travelers." },
   morning = { "Morning! Coffee's on, prices are fair." },
   bye = { "Safe travels, friend.", "Come back any time." },
   anim = function(c, w, h, t)
@@ -111,18 +111,18 @@ F.elvaan = {
   quips = {
     orb = { "An orb of the old battlefields. Only the worthy should carry it." },
     food = { "{item}. Even a knight must eat." },
-    weapon = { "{item}. A blade with honour in its steel.", "Wield {item} in the Kingdom's name, and it will not fail you." },
+    weapon = { "{item}. A blade with honor in its steel.", "Wield {item} in the Kingdom's name, and it will not fail you." },
     armor = { "{item}. Fit for an audience at the Chateau." },
     thing = { "{item}. Of the finest quality, I assure you.", "A worthy choice. The house approves." },
   },
   regulars = {
-    { 3, "Valued patron", { "Ah, you return. The house is honoured." } },
+    { 3, "Valued patron", { "Ah, you return. The house is honored." } },
     { 10, "Friend of the House", { "A friend of the House is always welcome here." } },
     { 25, "Noble patron", { "Your patronage would make any noble house proud." } },
   },
   night = { "The Cathedral bells have long rung. Still, the house serves you." },
   morning = { "Good morning. The finest wares are set out for the day." },
-  bye = { "May the Goddess watch over you.", "The house thanks you. Go with honour." },
+  bye = { "May the Goddess watch over you.", "The house thanks you. Go with honor." },
   anim = function(c, w, h, t)
     -- a slow glint travels along the gilt line
     local x = 6 + ((t * 90) % (w - 12))
@@ -138,7 +138,7 @@ F.tarutaru = {
     weapon = { "{item}! Swishy-swish! Not for me, I prefer fire-fire." },
     armor = { "{item}! You'd look so dashing-wishing!" },
     crystal = { "Sparkly crystals! Perfect for a little magic-wagic." },
-    thing = { "{item}! It's magical-ish, I promise-womise!", "Ooh, good eye! That one's my favourite-wavourite!" },
+    thing = { "{item}! It's magical-ish, I promise-womise!", "Ooh, good eye! That one's my favorite-wavorite!" },
   },
   regulars = {
     { 3, "Repeat-peat customer", { "You're back-back! I knew-knew you'd come!" } },

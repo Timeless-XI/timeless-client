@@ -59,7 +59,7 @@ M.SERVER = {
   { label = "Guild", command = "/say !guild", tip = "The Artisan Guild: your standing and its stock." },
   { label = "Expedition", command = "/say !expedition", tip = "The guild's gathering expeditions." },
   { label = "Dig", command = "/say !dig", tip = "Chocobo digging: your skill and today's finds." },
-  { label = "Chocobo", command = "/say !chocobo", tip = "Your chocobo: training, colour and whistle." },
+  { label = "Chocobo", command = "/say !chocobo", tip = "Your chocobo: training, color and whistle." },
   { label = "Journal", command = "/say !journal", tip = "Your progress, in chat." },
 }
 

@@ -9,7 +9,7 @@ local function fade(c, k) return { c[1], c[2], c[3], math.floor((c[4] or 255) * 
 -- How long each takes, in seconds
 FX.FLIP, FX.DROP, FX.PULSE, FX.FLASH = 0.42, 0.35, 0.95, 0.7
 
--- A skillchain's colours: a level-1 chain its property's element, level 2 its two, Light and Darkness their own
+-- A skillchain's colors: a level-1 chain its property's element, level 2 its two, Light and Darkness their own
 local EL = {
   fire = rgba(255, 110, 70), ice = rgba(150, 220, 255), wind = rgba(110, 220, 120), earth = rgba(230, 190, 80),
   thunder = rgba(190, 130, 255), water = rgba(90, 150, 255), light = rgba(255, 252, 235), dark = rgba(120, 80, 170),
@@ -72,7 +72,7 @@ function FX.turning(cell, t)
 end
 
 -- Draws them. rect(cell) -> x, y, w, h of the card on that square; board: x, y, w, h of the whole board; owner:
--- Art.OWNER (each side's colours); bg: the board's own colour (what a turning card shows behind it)
+-- Art.OWNER (each side's colors); bg: the board's own colour (what a turning card shows behind it)
 function FX.draw(c, t, rect, board, owner, bg)
   for _, e in ipairs(FX.list) do
     local a = t - e.t0

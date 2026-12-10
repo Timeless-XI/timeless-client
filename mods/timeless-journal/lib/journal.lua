@@ -108,7 +108,7 @@ local function story_layout(story)
   for _, t in ipairs(texts) do h = h + Canvas.wrapped_height(t, inner) end
   local guess = story.guess and story.state == "active"
   if guess then
-    h = h + 4 + Canvas.wrapped_height("Best guess: your exact step wasn't recognised, so this is the nearest one.", inner, 0.85)
+    h = h + 4 + Canvas.wrapped_height("Best guess: your exact step wasn't recognized, so this is the nearest one.", inner, 0.85)
   end
   local reveal = not full and #steps > 0
   if reveal then h = h + 6 + 26 end
@@ -140,7 +140,7 @@ local function draw_story(c, y, story)
     ty = c:para(x, ty, inner, t)
   end
   if L.guess then
-    ty = c:para(x, ty + 4, inner, "Best guess: your exact step wasn't recognised, so this is the nearest one.",
+    ty = c:para(x, ty + 4, inner, "Best guess: your exact step wasn't recognized, so this is the nearest one.",
       { size = 0.85, colour = S.FAINT })
   end
   if L.reveal then

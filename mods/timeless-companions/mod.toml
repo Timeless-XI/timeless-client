@@ -1,7 +1,7 @@
 name = "Timeless Companions"
-version = "1.5.0"
+version = "1.5.1"
 authors = ["TimelessXI"]
-description = "TimelessXI companions, live: Companion View (/cv) for gear, stats and role, Companion Manager (/cmgr) to call, keep, save and set them up; role-coloured name plates, rings and speech bubbles in the world."
+description = "TimelessXI companions, live: Companion View (/cv) for gear, stats and role, Companion Manager (/cmgr) to call, keep, save and set them up; role-colored name plates, rings and speech bubbles in the world."
 permissions = ["packets.write", "actions"]
 
 [settings.auto_refresh]
@@ -17,13 +17,13 @@ help = "Ask the server for fresh companion data every this many seconds while a 
 type = "bool"
 default = true
 label = "Role Name Plates"
-help = "Companions' name plates in their role's colour: blue tanks, green healers, violet support, red damage."
+help = "Companions' name plates in their role's color: blue tanks, green healers, violet support, red damage."
 
 [settings.rings]
 type = "bool"
 default = true
 label = "Role Rings"
-help = "A ring in their role's colour at each companion's feet."
+help = "A ring in their role's color at each companion's feet."
 
 [settings.bubbles]
 type = "bool"

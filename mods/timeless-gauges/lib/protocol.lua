@@ -6,7 +6,7 @@
 *
 *   J <job id>   n=<count>: the gauges of your main job start over (n = 0: no gauges)
 *   G <i>        gauge i: k (key), l (label), t (bar|pips|timer|cd|flag), v, m, h (1 = full or
-*                ready), s (status text), c (colour name), tot, left (seconds, counted down here)
+*                ready), s (status text), c (color name), tot, left (seconds, counted down here)
 *
 * Only changed gauges are sent; a timer's seconds count down on this side. Unknown types and keys
 * are ignored. No game or UI code here, so it can be tested on its own.
