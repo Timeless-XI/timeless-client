@@ -1265,6 +1265,8 @@ struct Show<'s> {
     /// Timeless XI: its close X (close_x): None by its id (`closable`); Some(true) shown, its click left to the panel's
     /// owner (`Modern::take_closed`); Some(false) none.
     close: Option<bool>,
+    /// Timeless XI: where it starts until the player moves it (then its saved place): still movable, unlike `at`.
+    start: Option<Pos2>,
 }
 
 impl Default for Show<'_> {
@@ -1281,6 +1283,7 @@ impl Default for Show<'_> {
             cap: 0.0,
             full: None,
             close: None,
+            start: None,
         }
     }
 }
@@ -1323,6 +1326,19 @@ impl<'a> Panels<'a> {
     /// Timeless XI: a panel whose close X its owner acts on (`Modern::take_closed` after it is drawn).
     fn panel_closable(&mut self, id: &str, title: Option<Title>, width: f32, add: impl FnOnce(&mut Ui)) -> Option<Rect> {
         self.show(id, Show { title, size: vec2(width, 0.0), close: Some(true), ..Default::default() }, |ui, _| add(ui))
+    }
+
+    /// Timeless XI: a panel that starts at a screen point (beside another) and can be moved; once moved it keeps its
+    /// own place (owner 2026-12-10: the search results couldn't be moved).
+    fn panel_from(
+        &mut self,
+        id: &str,
+        title: Option<Title>,
+        width: f32,
+        start: Pos2,
+        add: impl FnOnce(&mut Ui),
+    ) -> Option<Rect> {
+        self.show(id, Show { title, size: vec2(width, 0.0), start: Some(start), ..Default::default() }, |ui, _| add(ui))
     }
 
     /// A panel shown beside another (the command submenu): at a screen point, not moved.
@@ -1531,7 +1547,10 @@ impl<'a> Panels<'a> {
                 |v: Option<f32>, edge: f32, own: f32| v.map_or(own, |v| if v < 0.0 { edge + v / ppp } else { v / ppp });
             Some(pos2(side(p.x, screen.max.x, own.x), side(p.y, screen.max.y, own.y)))
         });
-        let mut pos = at.unwrap_or_else(|| self.resolve(id, &place, h));
+        let mut pos = at.unwrap_or_else(|| match o.start.filter(|_| !self.layout.contains_key(&key)) {
+            Some(start) => start,
+            None => self.resolve(id, &place, h),
+        });
         // The command window steps right of a retail window it would hide (they draw under every panel): the item
         // pickers a page opens at the top left (Set Bazaar's prices, the hand-over).
         if id == "window" && at.is_none() {
