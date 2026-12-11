@@ -2722,6 +2722,22 @@ fn name_plates(gu: &mut GameUi, world: &World, sw: f32, sh: f32, view_proj: glam
             }
         }
     }
+    // Timeless XI: the Timeless map's waypoint (modern/tlmap.rs) stands in the world, gold, with how far it is.
+    if world.modern
+        && modern::timeless_now()
+        && let Some((zone, x, z)) = world.tlmap.waypoint
+        && zone == world.pos_zone
+        && let Some((sx, sy, scale, depth)) = project(Vec3::new(x, world.pos.y - 2.5, z))
+    {
+        gu.depth(Some(depth));
+        let d = ((x - world.pos.x).powi(2) + (z - world.pos.z).powi(2)).sqrt();
+        let k = scale[1].clamp(0.6, 2.0);
+        let gold = [242.0 / 255.0, 201.0 / 255.0, 76.0 / 255.0, 0.95];
+        gu.rect((sx - 1.5 * k).round(), (sy - 26.0 * k).round(), (3.0 * k).round().max(2.0), (26.0 * k).round(), gold);
+        gu.rect((sx - 1.5 * k).round(), (sy - 26.0 * k).round(), (14.0 * k).round(), (9.0 * k).round(), gold);
+        gu.text(&format!("Waypoint {}", d.round() as i32), sx, sy + 4.0, 1, 0x8080_5020u32.to_le_bytes());
+        gu.depth(None);
+    }
     if !hidden.contains(&world.my_id)
         && named(&world.my_id)
         && world.visible.contains(&world.my_id)
