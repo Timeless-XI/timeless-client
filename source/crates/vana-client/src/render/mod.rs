@@ -299,6 +299,11 @@ pub struct Uniforms {
     /// point is cut where nx x + nz z + d > 0; centre (x, z, radius, 1 on): only within radius of the line.
     seam: [f32; 4],
     seam_centre: [f32; 4],
+    /// Ours: the opening a zone across a border is seen through. portal (nx, nz, d, 1 on): the line's plane, past it
+    /// where nx x + nz z + d < 0; door (x, z, half width, 0); door_y (top, bottom, 0, 0).
+    portal: [f32; 4],
+    door: [f32; 4],
+    door_y: [f32; 4],
 }
 
 /// A seamless border's cut in a zone's own coordinates (client/seamless.rs): scenery on the plane's positive side
@@ -309,6 +314,20 @@ pub struct Seam {
     pub d: f32,
     pub centre: Vec3,
     pub radius: f32,
+    /// For the zone across: past its line it is drawn only where the eye sees it through this opening.
+    pub portal: Option<Portal>,
+}
+
+/// The opening at a seamless border: the line's plane (`normal` towards the zone you are in, `d` its offset), centred
+/// on `centre`, `half_width` across, from `top` to `bottom` (y points down).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Portal {
+    pub normal: Vec3,
+    pub d: f32,
+    pub centre: Vec3,
+    pub half_width: f32,
+    pub top: f32,
+    pub bottom: f32,
 }
 
 /// Windowed mode's light boost (FUN_1000be50, the SetLight wrapper FUN_1000bf30's helper; only while config 0034 !=
@@ -4090,6 +4109,9 @@ impl ZoneRenderer {
             looks: [self.soft_skin as u32 as f32, 0.0, 0.0, 0.0],
             seam: self.seam.map_or([0.0; 4], |c| [c.normal.x, 0.0, c.normal.z, c.d]),
             seam_centre: self.seam.map_or([0.0; 4], |c| [c.centre.x, c.centre.z, c.radius, 1.0]),
+            portal: self.seam.and_then(|c| c.portal).map_or([0.0; 4], |p| [p.normal.x, p.normal.z, p.d, 1.0]),
+            door: self.seam.and_then(|c| c.portal).map_or([0.0; 4], |p| [p.centre.x, p.centre.z, p.half_width, 0.0]),
+            door_y: self.seam.and_then(|c| c.portal).map_or([0.0; 4], |p| [p.top, p.bottom, 0.0, 0.0]),
         };
         let mut clear = self.fog_color;
         if let Some(l) = &self.lighting {
