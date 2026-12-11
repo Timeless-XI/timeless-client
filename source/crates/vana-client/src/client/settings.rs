@@ -37,6 +37,7 @@ pub struct Settings {
     pub fog_glow: bool,
     pub water_fx: bool,
     pub drift: bool,
+    pub ambience: u32,
     pub actor_shadows: u32,
     pub shadow_map: u32,
     pub ssao: bool,
@@ -99,6 +100,7 @@ impl Settings {
             fog_glow: c.fog_glow,
             water_fx: c.water_fx,
             drift: c.drift,
+            ambience: c.ambience,
             actor_shadows: c.actor_shadows,
             shadow_map: c.shadow_map,
             ssao: c.ssao,
@@ -157,6 +159,7 @@ impl Settings {
         c.fog_glow = self.fog_glow;
         c.water_fx = self.water_fx;
         c.drift = self.drift;
+        c.ambience = self.ambience;
         c.actor_shadows = self.actor_shadows;
         c.shadow_map = self.shadow_map;
         c.ssao = self.ssao;
@@ -225,6 +228,7 @@ enum Val {
     FogGlow,
     WaterFx,
     Drift,
+    Ambience,
     ActorShadows,
     ShadowMap,
     Ssao,
@@ -596,6 +600,14 @@ fn rows(kind: Kind, tab: usize, in_game: bool, modern: bool) -> &'static [SRow] 
             Now,
         ),
         row("Sound in Background", "Keeps playing sound while you are in another window.", Tool("0035"), OFF_ON, Now),
+        // Timeless XI: the zone's background loops.
+        row(
+            "Ambient Sounds",
+            "How loud the places themselves are: running water, fountains, wind and machinery in the background. Full is the original game's (not retail).",
+            Ambience,
+            &[(100, "Full"), (60, "Softer"), (30, "Quiet"), (0, "Off")],
+            Now,
+        ),
         // The title's one volume (lobby config 0xa8); in game the Gameplay page has them (rows left out there).
         row(
             "Music Volume",
@@ -884,7 +896,7 @@ fn rows(kind: Kind, tab: usize, in_game: bool, modern: bool) -> &'static [SRow] 
             [MAPS_MODERN, TIMERS_MODERN, EXTRA_BATTLE, EXTRA_MISC].get(tab).copied().unwrap_or(&[])
         }
         Kind::Extras => [MAPS, TIMERS, EXTRA_BATTLE, EXTRA_MISC].get(tab).copied().unwrap_or(&[]),
-        Kind::Settings if in_game && tab == 4 => &SOUND[..3],
+        Kind::Settings if in_game && tab == 4 => &SOUND[..4],
         Kind::Settings if tab >= PACKS => &[],
         // UI Setup (the last Linux row) is a character's: in game only.
         Kind::Settings if !in_game && tab == 6 => &CLIENT[..CLIENT.len() - 1],
@@ -1194,6 +1206,7 @@ impl SettingsUi {
             Val::FogGlow => self.s.fog_glow as u32,
             Val::WaterFx => self.s.water_fx as u32,
             Val::Drift => self.s.drift as u32,
+            Val::Ambience => self.s.ambience,
             Val::ActorShadows => self.s.actor_shadows,
             Val::ShadowMap => self.s.shadow_map,
             Val::Ssao => self.s.ssao as u32,
@@ -1249,6 +1262,7 @@ impl SettingsUi {
             Val::FogGlow => self.s.fog_glow = x != 0,
             Val::WaterFx => self.s.water_fx = x != 0,
             Val::Drift => self.s.drift = x != 0,
+            Val::Ambience => self.s.ambience = x.min(100),
             Val::ActorShadows => self.s.actor_shadows = x,
             Val::ShadowMap => self.s.shadow_map = x,
             Val::Ssao => self.s.ssao = x != 0,

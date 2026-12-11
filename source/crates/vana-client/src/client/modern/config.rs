@@ -217,6 +217,7 @@ const PAGES: [(&str, &str, &[Item]); 13] = [
             Ours("Sound"),
             Ours("Sound Effect Channels"),
             Ours("Sound in Background"),
+            Ours("Ambient Sounds"),
         ],
     ),
     (

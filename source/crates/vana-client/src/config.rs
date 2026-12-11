@@ -273,6 +273,9 @@ pub struct Config {
     pub water_fx: bool,
     /// Timeless XI (Settings' Weather Particles, render/drift.rs): leaves, pollen, spray and sand on the wind.
     pub drift: bool,
+    /// Timeless XI (Settings' Ambient Sounds): the level, 0..100, of the zone's ambient loop and its looping scenery
+    /// sounds (running water, fountains, machinery); 100 is retail's.
+    pub ambience: u32,
     /// Character shadows: 0 retail's (blob / silhouette), 1 real (a shadow map from the sun, render/sunshadow.rs,
     /// retail's where there is no sun). Not a retail option.
     pub actor_shadows: u32,
@@ -655,6 +658,7 @@ impl Default for Config {
             fog_glow: true,
             water_fx: true,
             drift: true,
+            ambience: 100,
             actor_shadows: 0,
             shadow_map: 2048,
             ssao: false,

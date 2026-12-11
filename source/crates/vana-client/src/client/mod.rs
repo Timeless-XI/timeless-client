@@ -9774,6 +9774,7 @@ impl App {
             }
             self.applied_volumes = Some(sliders);
             a.set_volumes(m, e);
+            a.ambience = self.cfg.ambience.min(100) as f32 / 100.0;
             a.max_se = self.cfg.tool("0029").clamp(1, 20);
         }
         // 0007: sound off drops the device; on opens it again.
@@ -14497,6 +14498,7 @@ impl App {
         world.soft_zoning = soft;
         // Settings' Weather Modern (client/storm.rs): a weather the zone has no effects for takes its kin's.
         world.effects.weather_kin = self.cfg.modern_weather;
+        world.effects.ambience = self.cfg.ambience.min(100) as f32 / 100.0;
         let held = world.zone_hold.is_some() && !soft;
         let target = if ready && !world.unsettled && !held { 0.0 } else { 1.0 };
         world.fading_in = target == 0.0;

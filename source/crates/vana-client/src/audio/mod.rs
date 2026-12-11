@@ -110,6 +110,8 @@ pub struct Audio {
     call_level: f32,
     /// Event mask 4: the zone's ambient loop; the loop's resource and the level it was last given.
     event_zone: f32,
+    /// Ours (Settings' Ambient Sounds): 0..1 on the zone's ambient loop.
+    pub ambience: f32,
     ambient_se: Option<u32>,
     ambient_level: u8,
     /// The running loop's handle (AMBIENT or AMBIENT + 1) and the scene it belongs to.
@@ -167,6 +169,7 @@ impl Audio {
                     event_ui: 1.0,
                     call_level: 1.0,
                     event_zone: 1.0,
+                    ambience: 1.0,
                     ambient_se: None,
                     ambient_level: 0,
                     ambient_handle: AMBIENT,
@@ -558,7 +561,7 @@ impl Audio {
     }
 
     fn zone_level(&self) -> u8 {
-        ((127.0 * self.effects * self.event_zone) as i32).clamp(0, 127) as u8
+        ((127.0 * self.effects * self.event_zone * self.ambience) as i32).clamp(0, 127) as u8
     }
 
     /// Advances the music task by real time at the client's 60 Hz tick.
