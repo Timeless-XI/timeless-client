@@ -33,6 +33,18 @@ pub struct Border {
     /// How each side's scenery is cut at the line.
     pub a_cut: Cut,
     pub b_cut: Cut,
+    /// The opening each zone sees the other through.
+    pub door: Door,
+}
+
+/// The opening at the line, in `zone`'s coordinates (the other side's is carried over by the transform): `half_width`
+/// across the line's centre, from `top` to `bottom` y (y points down).
+#[derive(Clone, Copy, Debug, Deserialize)]
+pub struct Door {
+    pub zone: u16,
+    pub half_width: f32,
+    pub top: f32,
+    pub bottom: f32,
 }
 
 /// A zone's cut at its line: as the zone you are in, within `radius` of the line (0 = not cut) and `margin` yalms past
@@ -124,7 +136,7 @@ impl Border {
         let (n, c) = (self.out_of(zone)?, self.centre(zone)?);
         let n = Vec3::new(n.x, 0.0, n.z).normalize_or_zero();
         // Cut where n.p - n.c - margin > 0.
-        (radius > 0.0).then_some(crate::render::Seam { normal: n, d: -n.dot(c) - margin, centre: c, radius })
+        (radius > 0.0).then_some(crate::render::Seam { normal: n, d: -n.dot(c) - margin, centre: c, radius, portal: None })
     }
 
     /// `zone`'s cut as the zone you are in.
@@ -133,9 +145,29 @@ impl Border {
         self.seam(zone, c.radius, c.margin)
     }
 
-    /// `zone`'s cut as the zone across.
+    /// `zone`'s cut as the zone across: past its line it is only seen through the door.
     pub fn seam_across(&self, zone: u16) -> Option<crate::render::Seam> {
-        self.seam(zone, f32::MAX.sqrt(), self.cut(zone)?.across_margin)
+        let mut s = self.seam(zone, f32::MAX.sqrt(), self.cut(zone)?.across_margin)?;
+        s.portal = self.portal(zone);
+        Some(s)
+    }
+
+    /// The door in `zone`'s coordinates, as render::Portal (its plane is the line's, normal towards the other zone).
+    pub fn portal(&self, zone: u16) -> Option<crate::render::Portal> {
+        let (n, c) = (self.out_of(zone)?, self.centre(zone)?);
+        let n = Vec3::new(n.x, 0.0, n.z).normalize_or_zero();
+        // The door's heights are given in its own zone's; the other side's differ by the transform's height.
+        let (_, xf) = self.from(self.door.zone)?;
+        let dy = if zone == self.door.zone { 0.0 } else { xf.transform_point3(Vec3::ZERO).y };
+        // The portal plane: past it (towards this zone's own side) where n.p + d < 0.
+        Some(crate::render::Portal {
+            normal: n,
+            d: -n.dot(c),
+            centre: c,
+            half_width: self.door.half_width,
+            top: self.door.top + dy,
+            bottom: self.door.bottom + dy,
+        })
     }
 
     /// The line's tag on `zone`'s side (its first four letters, as the client's regions name it).
