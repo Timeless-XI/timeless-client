@@ -375,7 +375,9 @@ pub fn draw(p: &mut Panels, w: &mut World) {
                 c.sub = Some(0);
                 w.sounds.push(Se::Select as u32);
             }
-            Kind::Row(..) | Kind::Roe | Kind::Artisan | Kind::Gm | Kind::Director | Kind::Friends | Kind::Bag(_) => pick(w, list_top[k]),
+            Kind::Row(..) | Kind::Roe | Kind::Artisan | Kind::Gm | Kind::Director | Kind::Friends | Kind::Bag(_) => {
+                pick(w, list_top[k])
+            }
         }
     }
     // The submenu opens at the right of the menu, as the rows' arrows point, level with its category; at the left when

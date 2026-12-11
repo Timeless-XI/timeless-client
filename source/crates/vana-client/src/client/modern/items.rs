@@ -459,11 +459,12 @@ fn body(ui: &mut Ui, m: &super::Modern, info: &iteminfo::Info, icon: Option<egui
             let d = 22.0;
             let b = Rect::from_min_size(pos2(x, r.center().y - d / 2.0), vec2(d, d));
             ui.painter().image(t.id(), b, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
-            m.tip(ui, b, if *mark == 294 { "Rare" } else { "Exclusive" }, if *mark == 294 {
-                "You can only hold one of these."
-            } else {
-                "It can't be traded, sold or sent."
-            });
+            m.tip(
+                ui,
+                b,
+                if *mark == 294 { "Rare" } else { "Exclusive" },
+                if *mark == 294 { "You can only hold one of these." } else { "It can't be traded, sold or sent." },
+            );
             x = b.max.x + 4.0;
             continue;
         }
