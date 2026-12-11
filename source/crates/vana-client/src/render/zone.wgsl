@@ -999,7 +999,8 @@ fn fog_glow(lights: vec4<u32>, world: vec3<f32>) -> vec3<f32> {
 fn caustic_lines(p: vec2<f32>, t: f32) -> f32 {
     // The pattern shifts about where it is (no drift one way, which reads as a current in still water)
     let a = p * 0.55 + vec2<f32>(sin(t * 0.21), cos(t * 0.17)) * 0.6;
-    let w = vec2<f32>(sin(a.y * 2.1 + t * 0.9), cos(a.x * 1.7 - t * 0.7));
+    // The bends rock to and fro (no phase running one way, which would stream up a wall like a current)
+    let w = vec2<f32>(sin(a.y * 2.1 + sin(t * 0.9) * 1.6), cos(a.x * 1.7 - sin(t * 0.7) * 1.6));
     let q = a + w * 0.38;
     let v = abs(sin(q.x * 3.1) + sin(q.y * 2.9 + q.x * 0.7));
     let b = abs(sin(q.y * 2.3 - t * 0.5) + sin(q.x * 2.7 + q.y * 0.9 + t * 0.3));

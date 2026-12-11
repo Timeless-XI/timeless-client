@@ -84,8 +84,9 @@ fn noise2(p: vec2<f32>) -> f32 {
   return mix(mix(hash2(i), hash2(i + vec2<f32>(1.0, 0.0)), w.x), mix(hash2(i + vec2<f32>(0.0, 1.0)), hash2(i + vec2<f32>(1.0, 1.0)), w.x), w.y);
 }
 
-// The surface's slope (x, z) at a point: gentle swells moving different ways (so no way reads as a current), and fine
-// ripples shimmering in place on them
+// The surface's slope (x, z) at a point: standing swells that rise and fall in place (each is two equal trains running
+// opposite ways, so nothing travels: a travelling train streams along a structure's reflection and reads as water
+// running away from it), and fine ripples shimmering in place on them
 fn waves(p: vec2<f32>, t: f32) -> vec2<f32> {
   var g = vec2<f32>(0.0);
   var dirs = array<vec2<f32>, 4>(vec2<f32>(1.0, 0.3), vec2<f32>(-0.4, 1.0), vec2<f32>(0.7, -0.8), vec2<f32>(-1.0, -0.2));
@@ -94,8 +95,9 @@ fn waves(p: vec2<f32>, t: f32) -> vec2<f32> {
   var amps = array<f32, 4>(0.04, 0.03, 0.02, 0.012);
   for (var k = 0; k < 4; k = k + 1) {
     let d = normalize(dirs[k]);
-    let phase = dot(p, d) * freqs[k] + t * speeds[k];
-    g = g + d * cos(phase) * amps[k] * freqs[k];
+    // cos(x + wt) + cos(x - wt) = 2 cos(x) cos(wt): up and down where it is; each swell keeps its own beat
+    let x = dot(p, d) * freqs[k] + f32(k) * 1.7;
+    g = g + d * sin(x) * cos(t * speeds[k] + f32(k) * 2.3) * amps[k] * freqs[k];
   }
   let e = 0.15;
   // In place: the pattern sways a little about where it is rather than sliding off one way
@@ -149,23 +151,27 @@ fn waves(p: vec2<f32>, t: f32) -> vec2<f32> {
   let slope = waves(q.xz, tsec);
   let n = normalize(vec3<f32>(slope.x, -1.0, slope.y));
   let r = reflect(ray, n);
+  // The reflection takes the ripples at a third: full-strength ripples smear what's mirrored into streaks that seem to
+  // pour away from the walls and posts standing in the water
+  let rn = normalize(vec3<f32>(slope.x * 0.33, -1.0, slope.y * 0.33));
+  let rr = reflect(ray, rn);
   let cosv = clamp(dot(-ray, n), 0.0, 1.0);
   let fres = 0.04 + 0.96 * pow(1.0 - cosv, 5.0);
 
   // The reflection: march across the screen
   var refl = c.rgb;
   var found = 0.0;
-  var p = q + r * 0.3;
+  var p = q + rr * 0.3;
   var stride = 0.6;
   for (var k = 0; k < 40; k = k + 1) {
-    p = p + r * stride;
+    p = p + rr * stride;
     stride = stride * 1.12;
     let s = to_screen(p);
     if (s.x < 0.0 || s.x > 1.0 || s.y < 0.0 || s.y > 1.0 || s.z <= 0.0 || s.z >= 1.0) { break; }
     let sd = textureLoad(depth, vec2<i32>(s.xy * u.size.xy), 0);
     if (sd >= 1.0) {
       // Open sky along the ray: the sky's colour there
-      if (r.y < 0.0 && k > 3) {
+      if (rr.y < 0.0 && k > 3) {
         refl = textureSampleLevel(scene, samp, s.xy, 0.0).rgb;
         found = 0.85;
         break;
