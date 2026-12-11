@@ -579,14 +579,23 @@ fn moves_of(w: &World, lines: &[Line], to: u8, pick: impl Fn(&Line) -> bool, ski
     out
 }
 
+/// Every job's bit (WAR..RUN) in an item's job mask.
+const ALL_JOBS: u32 = 0x7f_fffe;
+
 /// "Move all" choices for an item: (label, test) as indexes into a fixed set.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Like {
     Slot(u16),
     Unwearable,
     Job(usize),
-    /// Gear a job can wear, all-jobs gear included ("Home for ▸ Job").
+    /// Gear a job can wear, all-jobs gear included ("Home for ▸ Job ▸ WAR ▸ Everything WAR wears").
     Wears(usize),
+    /// Gear only that job can wear.
+    JobOnly(usize),
+    /// Gear that job shares with some other jobs (not all-jobs gear).
+    Shared(usize),
+    /// Gear every job can wear.
+    AllJobs,
     Kind(Kind),
 }
 
@@ -600,6 +609,9 @@ impl Like {
             }
             Like::Unwearable => "Unwearable".into(),
             Like::Job(j) | Like::Wears(j) => format!("{} gear", jobs().get(j).copied().unwrap_or("")),
+            Like::JobOnly(j) => format!("{} only", jobs().get(j).copied().unwrap_or("")),
+            Like::Shared(j) => format!("{} + other jobs", jobs().get(j).copied().unwrap_or("")),
+            Like::AllJobs => "All-jobs gear".into(),
             Like::Kind(k) => k.name().into(),
         }
     }
@@ -612,6 +624,15 @@ impl Like {
                 l.kind == Kind::Gear && it.is_some_and(|i| i.jobs & (1 << j) != 0 && i.jobs & 0x7f_fffe != 0x7f_fffe)
             }
             Like::Wears(j) => l.kind == Kind::Gear && it.is_some_and(|i| i.jobs & (1 << j) != 0),
+            Like::JobOnly(j) => l.kind == Kind::Gear && it.is_some_and(|i| i.jobs & ALL_JOBS == 1 << j),
+            Like::Shared(j) => {
+                l.kind == Kind::Gear
+                    && it.is_some_and(|i| {
+                        let js = i.jobs & ALL_JOBS;
+                        js & (1 << j) != 0 && js != 1 << j && js != ALL_JOBS
+                    })
+            }
+            Like::AllJobs => l.kind == Kind::Gear && it.is_some_and(|i| i.jobs & ALL_JOBS == ALL_JOBS),
             Like::Kind(k) => l.kind == k,
         }
     }
@@ -998,6 +1019,8 @@ struct Acts {
     skip_equipped: Option<bool>,
     skip_pinned: Option<bool>,
     set_home: Option<(Kind, u8)>,
+    /// A usable item dragged out, to drop on a hotbar slot.
+    carry: Option<u16>,
 }
 
 /// A menu item taken.
@@ -1515,7 +1538,12 @@ fn row(
     bag: Option<u8>,
     acts: &mut Acts,
 ) {
-    let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::click());
+    // Only usable items drag (onto the hotbars).
+    let sense = if l.kind == Kind::Usable { Sense::click_and_drag() } else { Sense::click() };
+    let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), sense);
+    if resp.drag_started() && l.kind == Kind::Usable {
+        acts.carry = Some(l.id);
+    }
     let p = ui.painter().clone();
     let dim = l.wearable == Some(false) || (l.total == 0 && l.artisan > 0);
     let a = if dim { 0.42 } else { 1.0 };
@@ -1697,7 +1725,11 @@ fn grid_view(
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
         for l in shown {
-            let (r, resp) = ui.allocate_exact_size(vec2(52.0, 52.0), Sense::click());
+            let sense = if l.kind == Kind::Usable { Sense::click_and_drag() } else { Sense::click() };
+            let (r, resp) = ui.allocate_exact_size(vec2(52.0, 52.0), sense);
+            if resp.drag_started() && l.kind == Kind::Usable {
+                acts.carry = Some(l.id);
+            }
             let p = ui.painter();
             let a = if l.wearable == Some(false) { 0.42 } else { 1.0 };
             let edge = if sel == Some(l.id) { m.theme.color("gold") } else { l.kind.colour().gamma_multiply(0.45) };
@@ -2119,14 +2151,29 @@ fn entries(w: &World, on: MenuOn, path: &[usize], all: &[Line], search: &str) ->
             v.insert(1.min(v.len()), e("Job", "▸".into(), None, Some(HOME_JOB), false));
             v
         }
-        // Each job: moves all the gear that job can wear (all-jobs gear too) into this bag.
+        // Each job, then which of its gear: moved into this bag.
         (MenuOn::Bag(c), [HOME_FOR, HOME_JOB]) => (1..jobs().len())
             .filter_map(|j| {
-                let like = Like::Wears(j);
-                let n = moves_of(w, all, c, |l| like.test(w, l), true).len();
-                (j <= 20 || n > 0).then(|| e(jobs()[j], n.to_string(), Some(Pick::MoveAll(like, c)), None, n == 0))
+                let n = moves_of(w, all, c, |l| Like::Wears(j).test(w, l), true).len();
+                (j <= 20 || n > 0).then(|| e(jobs()[j], "▸".into(), None, Some(200 + j), n == 0))
             })
             .collect(),
+        (MenuOn::Bag(c), [HOME_FOR, HOME_JOB, k]) => {
+            let j = k.saturating_sub(200);
+            let name = jobs().get(j).copied().unwrap_or("");
+            [
+                (format!("{name} only"), Like::JobOnly(j)),
+                (format!("{name} + other jobs"), Like::Shared(j)),
+                ("All-jobs gear".to_string(), Like::AllJobs),
+                (format!("Everything {name} wears"), Like::Wears(j)),
+            ]
+            .into_iter()
+            .map(|(label, like)| {
+                let n = moves_of(w, all, c, |l| like.test(w, l), true).len();
+                e(&label, n.to_string(), Some(Pick::MoveAll(like, c)), None, n == 0)
+            })
+            .collect()
+        }
         _ => Vec::new(),
     }
 }
@@ -2398,6 +2445,10 @@ fn apply(w: &mut World, a: Acts, all: &[Line], search: &str) {
     }
     if let Some((k, c)) = a.set_home {
         set_home(w, k, c);
+    }
+    // A usable item carried to the hotbars: the bars put it on the slot it's let go over (tlbar.rs).
+    if let Some(id) = a.carry {
+        w.tl_bar.carry = Some(super::super::timeless::hotbar::Slot::Item { id, to: None });
     }
     if let Some(id) = a.pin {
         favs::toggle(w, favs::Fav::Item(id));

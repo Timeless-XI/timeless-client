@@ -97,6 +97,8 @@ pub struct State {
     pub overlay: Option<Overlay>,
     pub trail: VecDeque<(Instant, f32, f32)>,
     pub trail_zone: u16,
+    /// When the trail last lost a dot while we stood still.
+    pub trail_pop: Option<Instant>,
     /// Our waypoint: zone, world x, z.
     pub waypoint: Option<(u16, f32, f32)>,
     pub nms: Vec<Nm>,
@@ -116,6 +118,7 @@ impl Default for State {
             overlay: None,
             trail: VecDeque::new(),
             trail_zone: 0,
+            trail_pop: None,
             waypoint: None,
             nms: Vec::new(),
             points: Vec::new(),
@@ -230,8 +233,10 @@ pub(super) fn update(p: &Panels, w: &mut World) {
             _ => w.tlmap.overlay = Some(Overlay::open_hud(w, regions)),
         }
     }
-    // The trail: a point a second while moving, for the minutes set.
-    let keep = w.tlmap_trail as u64 * 60;
+    // The trail (owner 2026-12-11): a dot a second while moving, the newest 8 only; standing still, the dots stay 5 s
+    // and then go one a second, oldest first.
+    const DOTS: usize = 8;
+    let keep = w.tlmap_trail as u64;
     let (x, z) = (w.pos.x, w.pos.z);
     let st = &mut w.tlmap;
     if st.trail_zone != w.pos_zone {
@@ -245,9 +250,15 @@ pub(super) fn update(p: &Panels, w: &mut World) {
             .is_none_or(|&(t, px, pz)| t.elapsed().as_secs_f32() >= 1.0 && ((px - x).powi(2) + (pz - z).powi(2)) > 0.5);
         if far {
             st.trail.push_back((Instant::now(), x, z));
-        }
-        while st.trail.front().is_some_and(|t| t.0.elapsed().as_secs() > keep) {
+            st.trail_pop = None;
+            while st.trail.len() > DOTS {
+                st.trail.pop_front();
+            }
+        } else if st.trail.back().is_some_and(|t| t.0.elapsed().as_secs_f32() >= 5.0)
+            && st.trail_pop.is_none_or(|t| t.elapsed().as_secs_f32() >= 1.0)
+        {
             st.trail.pop_front();
+            st.trail_pop = Some(Instant::now());
         }
     } else {
         st.trail.clear();
@@ -314,8 +325,6 @@ struct Dot {
     star: bool,
     pulse: bool,
     name: String,
-    /// What it is, for the hover label: "Monster", "NPC", "Party · HP 80%"…
-    what: String,
 }
 
 const PARTY: Color32 = Color32::from_rgb(0x5a, 0xa9, 0xff);
@@ -341,27 +350,26 @@ fn dots(w: &World) -> Vec<Dot> {
             continue;
         }
         let ring = w.target == Some(id);
-        let hp = |k: &str| if e.hpp < 100 { format!("{k} · HP {}%", e.hpp) } else { k.to_string() };
-        let (colour, size, pulse, what) = if mine.contains(&id) {
-            (PARTY, 4.5, false, hp("Party"))
+        let (colour, size, pulse) = if mine.contains(&id) {
+            (PARTY, 4.5, false)
         } else if all.contains(&id) {
-            (ALLIANCE, 4.0, false, hp("Alliance"))
+            (ALLIANCE, 4.0, false)
         } else if e.mob && id >> 24 != 0 {
             if e.hpp == 0 {
                 continue;
             }
             match e.claim {
-                0 => (MOB, 3.2, false, hp("Monster")),
-                c if c == w.my_id || mine.contains(&c) => (MOB_OURS, 4.0, true, hp("Monster · your party's")),
-                _ => (MOB_THEIRS, 3.2, false, hp("Monster · claimed")),
+                0 => (MOB, 3.2, false),
+                c if c == w.my_id || mine.contains(&c) => (MOB_OURS, 4.0, true),
+                _ => (MOB_THEIRS, 3.2, false),
             }
         } else if e.kind == super::super::net::EntityKind::Player {
-            (PLAYER, 3.0, false, "Player".to_string())
+            (PLAYER, 3.0, false)
         } else {
-            (NPC, 2.6, false, "NPC".to_string())
+            (NPC, 2.6, false)
         };
         let star = e.mob && w.roe_marks && !w.tl_roe.tags(w.zone, e.index, now).is_empty();
-        v.push(Dot { x: e.pos.x, z: e.pos.z, colour, size, ring, star, pulse, name: e.name.replace('_', " "), what });
+        v.push(Dot { x: e.pos.x, z: e.pos.z, colour, size, ring, star, pulse, name: e.name.replace('_', " ") });
     }
     v
 }
@@ -406,6 +414,23 @@ fn flag(p: &egui::Painter, foot: Pos2, h: f32, col: Color32) {
     p.circle_filled(foot, 1.8, col);
 }
 
+/// A search hit on the map: a pulsing gold ring on it, and its name on a dark plate with a gold edge above it, joined
+/// by a short line, so it reads on the light parchment.
+/// Hovered names use the same plate, without the pulse (`t` None).
+fn found_label(p: &egui::Painter, q: Pos2, name: &str, t: Option<f32>) {
+    let k = t.map_or(0.0, |t| 0.5 + 0.5 * (t * 4.0).sin());
+    p.circle_stroke(q, 8.0 + 2.0 * k, Stroke::new(3.0, Color32::from_black_alpha(120)));
+    p.circle_stroke(q, 8.0 + 2.0 * k, Stroke::new(2.0, GOLD));
+    let g = p.layout_no_wrap(name.to_string(), FontId::proportional(12.0), Color32::WHITE);
+    let at = q + vec2(0.0, -16.0);
+    let plate = Rect::from_center_size(at - vec2(0.0, g.size().y / 2.0 + 3.0), g.size() + vec2(12.0, 6.0));
+    p.line_segment([q - vec2(0.0, 9.0), pos2(q.x, plate.max.y)], Stroke::new(1.5, GOLD));
+    p.rect_filled(plate.translate(vec2(1.0, 2.0)), 4.0, Color32::from_black_alpha(110));
+    p.rect_filled(plate, 4.0, Color32::from_rgba_unmultiplied(0x12, 0x15, 0x1c, 235));
+    p.rect_stroke(plate, 4.0, Stroke::new(1.0, GOLD), egui::StrokeKind::Inside);
+    p.galley(plate.min + vec2(6.0, 3.0), g, Color32::WHITE);
+}
+
 /// The dots under the pointer (closest first, a few at most), for the hover label.
 fn under<'a>(ds: &'a [Dot], at: Pos2, to_screen: impl Fn(&Dot) -> Pos2) -> Vec<&'a Dot> {
     const REACH: f32 = 10.0;
@@ -413,46 +438,6 @@ fn under<'a>(ds: &'a [Dot], at: Pos2, to_screen: impl Fn(&Dot) -> Pos2) -> Vec<&
         ds.iter().map(|d| ((to_screen(d) - at).length(), d)).filter(|(l, _)| *l < REACH).collect();
     v.sort_by(|a, b| a.0.total_cmp(&b.0));
     v.into_iter().take(4).map(|(_, d)| d).collect()
-}
-
-/// A name label by the pointer, shown at once (no resting wait): each dot's name in its colour, and what it is.
-fn hover_label(ctx: &egui::Context, at: Pos2, items: &[(String, String, Color32)]) {
-    if items.is_empty() || ctx.dragged_id().is_some() {
-        return;
-    }
-    let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::new("tlmap hover")));
-    let rows: Vec<_> = items
-        .iter()
-        .map(|(name, what, col)| {
-            let n = painter.layout_no_wrap(name.clone(), FontId::proportional(13.0), *col);
-            let k = painter.layout_no_wrap(what.clone(), FontId::proportional(11.0), Color32::from_rgb(0xa9, 0xb0, 0xbf));
-            (n, k)
-        })
-        .collect();
-    let width = rows.iter().map(|(n, k)| n.size().x.max(k.size().x)).fold(0.0, f32::max) + 16.0;
-    let height: f32 = rows.iter().map(|(n, k)| n.size().y + k.size().y + 4.0).sum::<f32>() + 8.0;
-    let screen = ctx.content_rect();
-    let mut min = at + vec2(14.0, 14.0);
-    if min.x + width > screen.max.x {
-        min.x = at.x - 14.0 - width;
-    }
-    if min.y + height > screen.max.y {
-        min.y = at.y - 14.0 - height;
-    }
-    let rect = Rect::from_min_size(min, vec2(width, height));
-    painter.rect_filled(rect, 4.0, Color32::from_rgba_unmultiplied(0x14, 0x16, 0x1c, 235));
-    painter.rect_stroke(rect, 4.0, Stroke::new(1.0, Color32::from_rgb(0x6b, 0x5a, 0x3a)), egui::StrokeKind::Inside);
-    let mut y = rect.min.y + 4.0;
-    for (n, k) in rows {
-        let (nh, kh) = (n.size().y, k.size().y);
-        painter.galley(Pos2::new(rect.min.x + 8.0, y), n, Color32::WHITE);
-        painter.galley(Pos2::new(rect.min.x + 8.0, y + nh), k, Color32::WHITE);
-        y += nh + kh + 4.0;
-    }
-}
-
-fn label_items(ds: &[&Dot]) -> Vec<(String, String, Color32)> {
-    ds.iter().map(|d| (d.name.clone(), d.what.clone(), d.colour.lerp_to_gamma(Color32::WHITE, 0.35))).collect()
 }
 
 /// The facing of our arrow (radians: 0 east, counter-clockwise; screen y grows down).
@@ -625,8 +610,10 @@ pub(super) fn draw_mini(p: &mut Panels, w: &mut World) {
         // The trail.
         for (k, (x, z)) in trail.iter().enumerate() {
             let q = v.to_screen(map_px(s, *x, *z).0, map_px(s, *x, *z).1);
-            if inside(q) && k % 1 == 0 {
-                clip.circle_filled(q, 1.2, Color32::from_white_alpha(70));
+            if inside(q) {
+                // Older dots fainter and smaller.
+                let f = (k + 1) as f32 / trail.len().max(1) as f32;
+                clip.circle_filled(q, 1.4 + 1.2 * f, Color32::from_white_alpha((70.0 + 110.0 * f) as u8));
             }
         }
         // The dots.
@@ -681,7 +668,7 @@ pub(super) fn draw_mini(p: &mut Panels, w: &mut World) {
         // North on the rim: a badge with a point outward; a click locks north on top or turns with us.
         let up = vec2((-PI / 2.0 + turn).cos(), (-PI / 2.0 + turn).sin());
         let n = c + up * rad;
-        let n_resp = ui.interact(Rect::from_center_size(n, vec2(22.0, 22.0)), egui::Id::new("tl_minimap north"), Sense::click());
+        let n_resp = ui.interact(Rect::from_center_size(n, vec2(22.0, 22.0)), egui::Id::unique("tl_minimap north"), Sense::click());
         let lit = n_resp.hovered();
         let side = vec2(-up.y, up.x);
         let tip = n + up * 13.0;
@@ -731,18 +718,10 @@ pub(super) fn draw_mini(p: &mut Panels, w: &mut World) {
         if resp.hovered() {
             wheel = ui.input(|i| i.smooth_scroll_delta.y);
         }
-        if resp.hovered() && over.is_empty() && !lit {
-            m.tip(
-                ui,
-                disc,
-                "Minimap",
-                "Wheel: zoom. Drag: move it. Click the N: north on top or turning with the camera. The full map: M or the menu's Map.",
-            );
-        }
-
-        // The dots under the pointer, named at once.
-        if let Some(hp) = resp.hover_pos() {
-            hover_label(ui.ctx(), hp, &label_items(&over));
+        // The nearest dot under the pointer, named on the map.
+        if let Some(dt) = over.first() {
+            let (mx, my) = map_px(s, dt.x, dt.z);
+            found_label(ui.painter(), v.to_screen(mx, my), &dt.name, None);
         }
     });
     if wheel != 0.0 {
@@ -965,7 +944,8 @@ pub(super) fn draw_full(p: &mut Panels, w: &mut World) {
     let wp_grid = wp.map(|(_, x, z)| grid_of(x, z)).unwrap_or_default();
     let wp_dist = wp.map(|(_, x, z)| ((x - w.pos.x).powi(2) + (z - w.pos.z).powi(2)).sqrt()).unwrap_or(0.0);
     let q = search.trim().to_lowercase();
-    let hit = |name: &str| !q.is_empty() && name.to_lowercase().contains(&q);
+    // A name found by how it starts ("d" finds Dabih, not Goodal).
+    let hit = |name: &str| !q.is_empty() && name.trim().to_lowercase().starts_with(&q);
     let t = p.ctx.input(|i| i.time) as f32;
     let mut acts = FullActs::default();
     let title = Title { icon: Some("icons/map"), text: &zone, note: None, name: false };
@@ -1060,16 +1040,19 @@ pub(super) fn draw_full(p: &mut Panels, w: &mut World) {
                     egui::StrokeKind::Outside,
                 );
                 if lit {
-                    painter.circle_stroke(q, 11.0, Stroke::new(2.0, GOLD));
+                    found_label(&painter, q, name, Some(t));
                 }
-                if let Some(hp) = resp.hover_pos().filter(|h| r.expand(4.0).contains(*h)) {
-                    hover_label(ui.ctx(), hp, &[(name.to_string(), "Map point".to_string(), col)]);
+                if !lit && resp.hover_pos().is_some_and(|h| r.expand(4.0).contains(h)) {
+                    found_label(&painter, q, name, None);
                 }
             }
             // The trail.
             if layers & L_TRAIL != 0 {
-                for (x, z) in &trail {
-                    painter.circle_filled(at(*x, *z), 1.5, Color32::from_white_alpha(90));
+                for (k, (x, z)) in trail.iter().enumerate() {
+                    let f = (k + 1) as f32 / trail.len().max(1) as f32;
+                    let q = at(*x, *z);
+                    painter.circle_filled(q, 2.4 + 1.6 * f, Color32::from_black_alpha((40.0 + 60.0 * f) as u8));
+                    painter.circle_filled(q, 1.6 + 1.4 * f, Color32::from_white_alpha((90.0 + 120.0 * f) as u8));
                 }
             }
             // The exits: a gold chevron where a zone line is.
@@ -1085,8 +1068,7 @@ pub(super) fn draw_full(p: &mut Panels, w: &mut World) {
                     }
                     let near = resp.hover_pos().is_some_and(|h| (h - q).length() < 9.0);
                     if near {
-                        let body = if to.is_some() { "Click to look at its map." } else { "" };
-                        m.tip(ui, Rect::from_center_size(q, vec2(14.0, 14.0)), if name.is_empty() { "Zone exit" } else { name }, body);
+                        found_label(&painter, q, if name.is_empty() { "Zone exit" } else { name }, None);
                     }
                     if near
                         && resp.clicked()
@@ -1119,20 +1101,15 @@ pub(super) fn draw_full(p: &mut Panels, w: &mut World) {
                     );
                 }
                 if lit {
-                    painter.circle_stroke(q, 9.0, Stroke::new(2.0, GOLD));
-                    painter.text(
-                        q + vec2(10.0, -10.0),
-                        Align2::LEFT_BOTTOM,
-                        &dt.name,
-                        FontId::proportional(11.0),
-                        GOLD,
-                    );
+                    found_label(&painter, q, &dt.name, Some(t));
                 }
             }
-            // The dots under the pointer, named at once (with what they are).
-            if let Some(hp) = resp.hover_pos() {
-                let over = under(&ds, hp, |dt| at(dt.x, dt.z));
-                hover_label(ui.ctx(), hp, &label_items(&over));
+            // The nearest dot under the pointer, named on the map.
+            if let Some(hp) = resp.hover_pos()
+                && let Some(dt) = under(&ds, hp, |dt| at(dt.x, dt.z)).first()
+                && !hit(&dt.name)
+            {
+                found_label(&painter, at(dt.x, dt.z), &dt.name, None);
             }
             if let Some((_, x, z)) = wp {
                 let q = at(x, z);
@@ -1156,7 +1133,7 @@ pub(super) fn draw_full(p: &mut Panels, w: &mut World) {
             // The search, over the map's top.
             // As wide as what it shows (never past the map).
             let wide = ui.fonts_mut(|f| {
-                let t = if search.is_empty() { "Search (moogle, an NM, home point)" } else { search.as_str() };
+                let t = if search.is_empty() { "Search (NPC, Monster, etc.)" } else { search.as_str() };
                 f.layout_no_wrap(t.to_string(), FontId::proportional(12.0), Color32::WHITE).size().x
             });
             let sr = Rect::from_min_size(area.min + vec2(8.0, 8.0), vec2((wide + 22.0).clamp(200.0, area.width() - 16.0), 26.0));
@@ -1175,7 +1152,7 @@ pub(super) fn draw_full(p: &mut Panels, w: &mut World) {
                 egui::StrokeKind::Inside,
             );
             let shown = if search.is_empty() {
-                "Search (moogle, an NM, home point)".to_string()
+                "Search (NPC, Monster, etc.)".to_string()
             } else {
                 search.clone()
             };

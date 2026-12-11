@@ -344,7 +344,7 @@ const OFF_ON: &[(u32, &str)] = &[(1, "ON"), (0, "OFF")];
 /// The Timeless map's choices.
 const MAP_SIZES: &[(u32, &str); 3] = &[(0, "SMALL"), (1, "MEDIUM"), (2, "LARGE")];
 const MAP_TURNS: &[(u32, &str); 2] = &[(0, "CAMERA"), (1, "NORTH")];
-const MAP_TRAIL: &[(u32, &str); 3] = &[(0, "OFF"), (2, "2 MIN"), (5, "5 MIN")];
+const MAP_TRAIL: &[(u32, &str); 2] = &[(0, "OFF"), (5, "ON")];
 /// Speech Bubbles' choices.
 const BUBBLES: &[(u32, &str)] = &[(0, "OFF"), (1, "PARTY"), (2, "PARTY + SAY")];
 /// The Mod Interface Size slider's stops: 100 .. 250 % in 5 % steps.
@@ -877,7 +877,7 @@ fn rows(kind: Kind, tab: usize, in_game: bool, modern: bool) -> &'static [SRow] 
             MAP_TURNS,
             Now,
         ),
-        row("Map Trail", "A faint trail on the maps where you walked in the last minutes.", MapTrail, MAP_TRAIL, Now),
+        row("Map Trail", "Your last few steps on the maps, fading once you stop.", MapTrail, MAP_TRAIL, Now),
     ];
     match kind {
         Kind::Extras if modern => {

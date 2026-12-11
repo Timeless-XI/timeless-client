@@ -157,7 +157,10 @@ pub fn styled_job(
     let mut job = LayoutJob::default();
     job.wrap.max_width = wrap;
     let scale = if look.scale > 0.0 { look.scale } else { 1.0 };
-    let font = &FontId::new(font.size * scale, font.family.clone());
+    // Timeless XI: the lines that matter (full-size ones) a point over the chosen size, the quieter ones (battle
+    // filler, emotes, LS2) at their share of it, so the two stay apart at any font size (owner 2026-12-11).
+    let lift = if scale >= 1.0 { 1.0 } else { 0.0 };
+    let font = &FontId::new(font.size * scale + lift, font.family.clone());
     let bold = chatlook::strong(font.size);
     // The timestamp in the monospace face (its digits keep their columns), a little smaller to sit with the text.
     if !stamp.0.is_empty() {
