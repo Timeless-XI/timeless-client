@@ -125,22 +125,16 @@ pub fn draw(
     icon: u32,
     stars: bool,
     shade: [f32; 3],
-) {
+) -> Option<(f32, f32, f32)> {
     if name.is_empty() {
-        return;
+        return None;
     }
     // Timeless XI: the Timeless interface draws names in retail's own font, redrawn in HD (timeless::hdname).
     let hd = super::timeless_now() && super::super::timeless::hdname::ready();
     let (text_w, top, mid) = if hd {
-        match hd_name(gu, name, x, y, scale, tint, pulse) {
-            Some(p) => p,
-            None => return,
-        }
+        hd_name(gu, name, x, y, scale, tint, pulse)?
     } else {
-        match ttf_name(gu, name, x, y, scale, tint, pulse) {
-            Some(p) => p,
-            None => return,
-        }
+        ttf_name(gu, name, x, y, scale, tint, pulse)?
     };
     // Retail's badges (GM, new adventurer, linkshell ...) end just left of the name; the stars stay above.
     // The badges right to left from the name: the first at the text's height, those after it smaller; the job master
@@ -180,6 +174,140 @@ pub fn draw(
             );
         }
     }
+    // The name's left edge (left of any badges), its right edge and its middle height, for what goes beside it.
+    Some((bx, x + text_w / 2.0, mid))
+}
+
+/// Timeless XI: the Records of Eminence markers (client/timeless/roemarks.rs) beside a plate that `draw` placed at
+/// `left`..`right`, middle height `mid`: a star before the name, each record's "left/goal" counter after it in a dark
+/// chip edged in its colour (gold, then blue), "Done" in green for a record just finished.
+pub fn roe_marks(
+    gu: &mut GameUi,
+    tags: &[super::super::timeless::roemarks::Tag],
+    left: f32,
+    right: f32,
+    mid: f32,
+    scale: [f32; 2],
+    pulse: f32,
+    shade: [f32; 3],
+) {
+    use super::super::timeless::roemarks::Tag;
+    if tags.is_empty() {
+        return;
+    }
+    const GOLD: [f32; 3] = [242.0 / 255.0, 201.0 / 255.0, 76.0 / 255.0];
+    const BLUE: [f32; 3] = [127.0 / 255.0, 209.0 / 255.0, 1.0];
+    const GREEN: [f32; 3] = [155.0 / 255.0, 227.0 / 255.0, 122.0 / 255.0];
+    let colour = |t: &Tag| match t {
+        Tag::Done => GREEN,
+        Tag::Count { slot: 0, .. } => GOLD,
+        Tag::Count { .. } => BLUE,
+    };
+    let a = pulse.clamp(0.0, 1.0);
+    let lit = |c: [f32; 3]| [c[0] * shade[0].min(1.0), c[1] * shade[1].min(1.0), c[2] * shade[2].min(1.0), a];
+    // The star before the name, in the first tag's colour.
+    let d = EM * 0.95 * scale[1];
+    if let Some(key) = star(gu) {
+        gu.image_rect(&key, (left - 3.0 * scale[0] - d).round(), (mid - d / 2.0).round(), d, d, lit(colour(&tags[0])));
+    }
+    // The counters after it.
+    let em = EM * 0.78 * scale[1];
+    let px = BUCKETS.iter().copied().find(|&b| b >= em).unwrap_or(BUCKETS[3]);
+    let k = em / px;
+    let mut cx = right + 5.0 * scale[0];
+    for t in tags {
+        let text = t.text();
+        let key = format!("roe {px} {text}");
+        gu.touch_image(&key);
+        let raster = {
+            let mut m = metrics().lock().unwrap();
+            match m.get(&key).copied().filter(|_| gu.has_image(&key)) {
+                Some(r) => r,
+                None => {
+                    let Some((r, rgba)) = rasterize(&text, px) else { continue };
+                    gu.image(&key, r.w, r.h, rgba);
+                    m.insert(key.clone(), r);
+                    r
+                }
+            }
+        };
+        let text_w = (raster.right - raster.left) * k;
+        let (pad_x, h) = (4.0 * scale[0], em * 1.25);
+        let (x0, y0, w) = (cx.round(), (mid - h / 2.0).round(), (text_w + 2.0 * pad_x).round());
+        let c = colour(t);
+        let edge = scale[1].clamp(1.0, 2.0);
+        gu.rect(x0, y0, w, h, [0.08 * shade[0].min(1.0), 0.06 * shade[1].min(1.0), 0.03, 0.72 * a]);
+        for (rx, ry, rw, rh) in
+            [(x0, y0, w, edge), (x0, y0 + h - edge, w, edge), (x0, y0, edge, h), (x0 + w - edge, y0, edge, h)]
+        {
+            gu.rect(rx, ry, rw, rh, lit(c));
+        }
+        // The text's baseline so its capitals sit in the chip's middle.
+        let top = mid + 0.36 * em - raster.baseline * k;
+        gu.image_rect(
+            &key,
+            (x0 + pad_x - raster.left * k).round(),
+            top.round(),
+            raster.w as f32 * k,
+            raster.h as f32 * k,
+            lit(c),
+        );
+        cx = x0 + w + 3.0 * scale[0];
+    }
+}
+
+/// The markers' four-pointed star: white with a dark edge (tinted when drawn), drawn once.
+fn star(gu: &mut GameUi) -> Option<String> {
+    const KEY: &str = "roe star";
+    const N: usize = 64;
+    if gu.has_image(KEY) {
+        return Some(KEY.to_string());
+    }
+    // The star's outline: points at the compass marks, waist at the diagonals.
+    let shape = |outer: f32, inner: f32| -> Vec<(f32, f32)> {
+        (0..8)
+            .map(|i| {
+                let ang = i as f32 * std::f32::consts::FRAC_PI_4 - std::f32::consts::FRAC_PI_2;
+                let r = if i % 2 == 0 { outer } else { inner };
+                (32.0 + r * ang.cos(), 32.0 + r * ang.sin())
+            })
+            .collect()
+    };
+    let inside = |poly: &[(f32, f32)], x: f32, y: f32| {
+        let mut c = false;
+        let mut j = poly.len() - 1;
+        for i in 0..poly.len() {
+            let ((xi, yi), (xj, yj)) = (poly[i], poly[j]);
+            if (yi > y) != (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi {
+                c = !c;
+            }
+            j = i;
+        }
+        c
+    };
+    let (face, edge) = (shape(27.0, 8.0), shape(31.0, 11.5));
+    let mut rgba = vec![0u8; N * N * 4];
+    for y in 0..N {
+        for x in 0..N {
+            // 4x4 samples a pixel.
+            let (mut f, mut e) = (0u32, 0u32);
+            for sy in 0..4 {
+                for sx in 0..4 {
+                    let (px, py) = (x as f32 + (sx as f32 + 0.5) / 4.0, y as f32 + (sy as f32 + 0.5) / 4.0);
+                    f += inside(&face, px, py) as u32;
+                    e += inside(&edge, px, py) as u32;
+                }
+            }
+            let (f, e) = (f as f32 / 16.0, e as f32 / 16.0);
+            let a = f + e * 0.9 * (1.0 - f);
+            if a > 0.0 {
+                let c = (255.0 * f + 20.0 * e * 0.9 * (1.0 - f)) / a;
+                rgba[(y * N + x) * 4..][..4].copy_from_slice(&[c as u8, c as u8, c as u8, (a * 255.0) as u8]);
+            }
+        }
+    }
+    gu.image(KEY, N as u32, N as u32, rgba);
+    Some(KEY.to_string())
 }
 
 /// The modern plate's name (Inter Bold Italic): drawn, and its width, its raster's top and the text's middle height.

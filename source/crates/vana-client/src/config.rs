@@ -229,6 +229,8 @@ pub struct Config {
     pub send_interval: u32,
     /// Party and alliance rows show TP (retail config 0xae bit 0, default off; ours on, as the add-ons do).
     pub party_tp: bool,
+    /// Timeless XI: Records of Eminence markers on target enemies' names (default on).
+    pub roe_marks: bool,
     /// Per-window opacity the player set (no row for it yet), by window: a modern panel's id, a mod's window
     /// ("mod:<mod>:<window>") or a mod's HUD window ("hud:<mod>:<window>"). It wins over a mod's.
     #[serde(default)]
@@ -620,6 +622,7 @@ impl Default for Config {
             draw_distance: 0,
             send_interval: 400,
             party_tp: true,
+            roe_marks: true,
             window_opacity: Default::default(),
             gm_window: false,
             notes_seen: env!("CARGO_PKG_VERSION").into(),
