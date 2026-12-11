@@ -97,6 +97,9 @@ fn room_default(p: &Panels) -> Vec2 {
 const FONT_SIZES: std::ops::RangeInclusive<f32> = 10.0..=32.0;
 /// The tab row's height and the gap under it.
 const TAB_H: f32 = 26.0;
+/// Timeless XI: the chat line stands this much above the window's floor, with its channel tab hanging under it
+/// (owner 2026-12-11: the tab over the line hid the newest chat).
+const UNDER: f32 = 20.0;
 const GAP: f32 = 4.0;
 
 /// An FFXI colour (b, g, r, a at 0x80 = 1.0).
@@ -615,14 +618,14 @@ fn input(ui: &mut Ui, m: &Modern, v: &InputView, t: f32, size: f32, r: Rect) {
         ui.painter().add(paint::nine_slice(&s, r, (r.height() / s.size.y).min(1.0), Color32::WHITE));
     }
     let font = FontId::proportional(size);
-    // The channel as a tab on the line's top edge (it takes no click); the line keeps what was typed.
-    let tf = FontId::proportional(m.theme.small);
+    // The channel as a tab hanging from the line's bottom edge (it takes no click), clear of the chat above.
+    let tf = FontId::proportional(m.theme.small - 1.0);
     let tw = ui.fonts_mut(|f| f.layout_no_wrap(v.channel.to_string(), tf.clone(), Color32::WHITE).size().x);
-    let tab = Rect::from_min_size(pos2(r.min.x + 10.0, r.min.y - TAB_H + 3.0), vec2(tw + 28.0, TAB_H));
-    if let Some(s) = m.art.sprite("controls/tab_active") {
-        ui.painter().add(paint::nine_slice(&s, tab, tab.height() / s.size.y, Color32::WHITE));
-    }
-    ui.painter().text(tab.center() + vec2(0.0, 1.0), egui::Align2::CENTER_CENTER, v.channel, tf, m.theme.color("gold"));
+    let tab = Rect::from_min_size(pos2(r.min.x + 10.0, r.max.y - 2.0), vec2(tw + 22.0, UNDER - 1.0));
+    let round = egui::CornerRadius { nw: 0, ne: 0, sw: 5, se: 5 };
+    ui.painter().rect_filled(tab, round, m.theme.color("charcoal"));
+    ui.painter().rect_stroke(tab, round, egui::Stroke::new(1.0, m.theme.color("bronze")), egui::StrokeKind::Inside);
+    ui.painter().text(tab.center(), egui::Align2::CENTER_CENTER, v.channel, tf, m.theme.color("gold"));
     let p = ui.painter().with_clip_rect(r.shrink(4.0));
     let mut x = r.min.x + 12.0;
     // The mouse: a press puts the caret, a drag selects, a right click opens the menu (chatsel.rs).
@@ -684,9 +687,9 @@ fn input(ui: &mut Ui, m: &Modern, v: &InputView, t: f32, size: f32, r: Rect) {
         );
     }
     if let Some((cands, sel)) = &v.fep {
-        candidates(ui, m, cands, *sel, pos2(caret_x - 8.0, r.min.y - TAB_H));
+        candidates(ui, m, cands, *sel, pos2(caret_x - 8.0, r.min.y - 2.0));
     } else if let Some(h) = &v.cmds {
-        commands(ui, m, h, pos2(r.min.x, r.min.y - TAB_H));
+        commands(ui, m, h, pos2(r.min.x, r.min.y - 2.0));
     }
 }
 
@@ -1171,7 +1174,10 @@ fn full(p: &mut Panels, w: &mut World) {
             let full_area = area;
             // The chat line in the bottom row while typing.
             let input_r = v.input.as_ref().map(|_| {
-                Rect::from_min_max(pos2(area.min.x, area.max.y - row - 5.0), pos2(area.max.x, area.max.y + 5.0))
+                Rect::from_min_max(
+                    pos2(area.min.x, area.max.y - row - 5.0 - UNDER),
+                    pos2(area.max.x, area.max.y + 5.0 - UNDER),
+                )
             });
             // The find's field at the top of the lines.
             let area = match &find {
@@ -1208,7 +1214,7 @@ fn full(p: &mut Panels, w: &mut World) {
                 }
                 None => area,
             };
-            let lines = Rect::from_min_max(area.min, pos2(area.max.x, input_r.map_or(area.max.y, |r| r.min.y - TAB_H)));
+            let lines = Rect::from_min_max(area.min, pos2(area.max.x, input_r.map_or(area.max.y, |r| r.min.y - 3.0)));
             let painter = ui.painter().with_clip_rect(
                 Rect::from_min_max(
                     lines.min - vec2(10.0, 0.0),
@@ -1421,8 +1427,14 @@ pub fn draw(p: &mut Panels, v: &ChatView, s: Shown, lift: bool) {
             let input_r = v
                 .input
                 .as_ref()
-                .map(|_| Rect::from_min_max(pos2(area.min.x, floor - row - 5.0), pos2(area.max.x, floor + 5.0)));
-            let base = floor - if lift { 2.0 * row } else { 0.0 } + s.slide as f32 * row / 16.0;
+                .map(|_| {
+                    Rect::from_min_max(pos2(area.min.x, floor - row - 5.0 - UNDER), pos2(area.max.x, floor + 5.0 - UNDER))
+                });
+            // While typing, the newest line stands just over the chat line (its channel tab hangs below it).
+            let base = match input_r {
+                Some(r) => r.min.y - 3.0,
+                None => floor - if lift { 2.0 * row } else { 0.0 },
+            } + s.slide as f32 * row / 16.0;
             let top = area.min.y.max(base - s.draw_n as f32 * row);
             // Room left of the lines for the mention mark.
             let clip = Rect::from_min_max(

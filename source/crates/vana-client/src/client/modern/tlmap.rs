@@ -390,6 +390,11 @@ fn seen_points(w: &World, points: &mut Vec<Point>) {
     }
 }
 
+/// Whether this place has a map to stand on: not in a Mog House, and the game has a map record for where we are.
+fn map_here(w: &World) -> bool {
+    w.myroom.is_none() && w.tlmap.overlay.as_ref().is_none_or(|o| o.zone != w.pos_zone || o.has_map())
+}
+
 /// The dots under the pointer (closest first, a few at most), for the hover label.
 fn under<'a>(ds: &'a [Dot], at: Pos2, to_screen: impl Fn(&Dot) -> Pos2) -> Vec<&'a Dot> {
     const REACH: f32 = 10.0;
@@ -560,6 +565,10 @@ fn arrow(p: &egui::Painter, c: Pos2, angle: f32, size: f32, colour: Color32) {
 
 pub(super) fn draw_mini(p: &mut Panels, w: &mut World) {
     if !w.tlmap_mini || !super::timeless_now() || w.ui_hidden || w.pos_zone == 0 || event::active(w) {
+        return;
+    }
+    // No minimap where the game has no map (a Mog House, a map-locked area): it would put us on the wrong map.
+    if !map_here(w) {
         return;
     }
     let m = p.m;
@@ -866,6 +875,20 @@ fn draw_peek(p: &mut Panels, w: &mut World) {
 pub(super) fn draw_full(p: &mut Panels, w: &mut World) {
     if w.tlmap.full.as_ref().is_some_and(|f| f.peek.is_some()) {
         return draw_peek(p, w);
+    }
+    if w.tlmap.full.is_some() && !map_here(w) {
+        let m = p.m;
+        let zone = zone_name(p, w, w.pos_zone);
+        let title = Title { icon: Some("icons/map"), text: &zone, note: None, name: false };
+        p.panel_closable(FULL, Some(title), 320.0, |ui| {
+            ui.add_space(6.0);
+            ui.label(egui::RichText::new("No map is available here.").size(m.theme.ui).color(Color32::from_rgb(0xc7, 0xcd, 0xdb)));
+            ui.add_space(6.0);
+        });
+        if m.take_closed(FULL) {
+            close_full(w);
+        }
+        return;
     }
     let Some(full) = w.tlmap.full.as_ref() else { return };
     if !super::timeless_now() {

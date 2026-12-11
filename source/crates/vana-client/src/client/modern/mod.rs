@@ -1103,7 +1103,7 @@ fn ko(p: &mut Panels, w: &mut World) {
         let title = gu.focus_text("menu    resynus", 1)[1].clone().unwrap_or_else(|| "Revival".into());
         let (yes, no) = (caption("menu    resynus", 1, "Accept"), caption("menu    resynus", 2, "Decline"));
         let mut click = None;
-        p.panel_at(
+        p.panel_from(
             "raise",
             Some(Title { icon: Some("icons/raise"), text: &title, note: None, name: false }),
             W,
@@ -1133,7 +1133,7 @@ fn confirm(p: &mut Panels, w: &mut World) {
     let h = m.rects.borrow().get("confirm").map_or(110.0, |r| r.height());
     let at = pos2(screen.width() * 0.0121, edge - h - 6.0);
     let mut click = None;
-    p.panel_at("confirm", None, 380.0, at, |ui| {
+    p.panel_from("confirm", None, 380.0, at, |ui| {
         click = kit::yes_no(ui, m, &text, [&y_label, &n_label], yes, m.theme.ui)
     });
     if let Some(v) = click {
@@ -1163,7 +1163,8 @@ fn log_list(
     let h = m.rects.borrow().get(id).map_or(160.0, |r| r.height());
     let at = pos2(screen.width() * 0.0121, edge - h - 6.0);
     let mut click = None;
-    p.panel_at(id, None, W, at, |ui| {
+    // Timeless XI: it starts on the chat window and can be dragged anywhere; it keeps the place you give it (owner 2026-12-11).
+    p.panel_from(id, None, W, at, |ui| {
         let font = FontId::proportional(m.theme.ui);
         let job = |t: &str, base: [u8; 4], wrap: f32| chat::line_job(("", Color32::WHITE), t, base, &font, wrap);
         if !question.is_empty() {
@@ -1244,7 +1245,7 @@ fn event_input(p: &mut Panels, w: &World) {
     let h = m.rects.borrow().get("event input").map_or(80.0, |r| r.height());
     let at = pos2(screen.width() * 0.0121, edge - h - 6.0);
     let caret = text[..caret].chars().count();
-    p.panel_at("event input", None, 460.0, at, |ui| {
+    p.panel_from("event input", None, 460.0, at, |ui| {
         ui.horizontal(|ui| {
             ui.label(egui::RichText::new(&title).size(m.theme.ui).color(m.theme.color("gold")));
             kit::field(ui, m, &text, Some(caret), ui.available_width(), FontId::monospace(m.theme.ui), None);
