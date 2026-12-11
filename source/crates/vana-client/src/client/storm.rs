@@ -260,7 +260,7 @@ impl State {
     }
 
     /// zone.wgsl's `wet`: x how wet the ground is, y the rain falling (the rings on the puddles), z the clock
-    /// (seconds, wrapped), w 0.
+    /// (seconds, wrapped), w 0 (client/mod.rs puts the fog glow there, client/timeless/daylight.rs).
     pub fn wet_uniform(&self, on: bool) -> [f32; 4] {
         if !on || self.wet <= 0.0 {
             return [0.0; 4];

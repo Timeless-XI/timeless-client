@@ -8472,6 +8472,9 @@ struct World {
     light_acc: f32,
     /// Timeless XI (client/timeless/daylight.rs): this frame's light for the shafts and bloom passes.
     daylight: Option<timeless::daylight::Frame>,
+    /// Timeless XI (Settings' Fog Glow, client/timeless/daylight.rs): how foggy it is, eased (0 .. 1): the halos
+    /// spread and the fog glows round the lamps.
+    fog_glow: f32,
     /// Typing a chat line (game keys go to the input line instead).
     typing: bool,
     /// Space opened the chat line: its space may still come as text, now or a frame later (dropped once).
@@ -11147,6 +11150,7 @@ impl App {
                             area_ease: HashMap::new(),
                             light_acc: 0.0,
                             daylight: None,
+                            fog_glow: 0.0,
                             area: AreaSwitch::default(),
                             sub: Default::default(),
                             scene: None,
@@ -21055,6 +21059,14 @@ fn world_lighting(cx: &WorldDraw, w: &mut World, r: &mut ZoneRenderer, wf: &Worl
         } else {
             r.caustic = [0.0; 4];
         }
+        // Timeless XI (Settings' Fog Glow): in fog and mist the lamps' light scatters (halos and zone.wgsl's fog)
+        let fog_want = if cx.cfg.fog_glow {
+            timeless::daylight::fog(ev_weather.unwrap_or(w.weather), r.lighting.map(|l| l.fog_end), outdoor && !fixed)
+        } else {
+            0.0
+        };
+        w.fog_glow += (fog_want - w.fog_glow) * (dt * 0.5).min(1.0);
+        r.wet[3] = w.fog_glow;
         // The shafts' and bloom's light (world_overlays runs the passes)
         w.daylight = Some(timeless::daylight::Frame {
             shafts: cx.cfg.light_shafts,
@@ -21075,6 +21087,7 @@ fn world_lighting(cx: &WorldDraw, w: &mut World, r: &mut ZoneRenderer, wf: &Worl
         r.wet = [0.0; 4];
         r.caustic = [0.0; 4];
         w.daylight = None;
+        w.fog_glow = 0.0;
         w.wind_level = None;
     }
 }
@@ -22482,6 +22495,7 @@ fn draw_effects(
                 camera.view_proj(aspect),
                 w.night.sky.amount,
                 w.night.clock,
+                w.fog_glow,
                 &w.night.halos,
             );
         }

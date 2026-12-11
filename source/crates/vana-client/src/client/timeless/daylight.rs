@@ -241,6 +241,30 @@ pub fn passes(f: &Frame) -> Vec<crate::render::postfx::Want> {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
+// Fog glow
+// ---------------------------------------------------------------------------------------------------------------
+
+/// How much the light scatters (0 .. 1) in this weather (xi::Weather) and the zone's fog (its end, yalms): mist and
+/// fog most, rain and snow some; a zone whose own fog closes in near adds to it. Outdoors only.
+pub fn fog(weather: u16, fog_end: Option<f32>, outdoor: bool) -> f32 {
+    if !outdoor {
+        return 0.0;
+    }
+    let w: f32 = match weather {
+        3 => 0.85,  // mist
+        18 => 1.0,  // fog (gloom)
+        6 | 14 => 0.35,
+        7 | 15 => 0.45,
+        12 => 0.4,
+        13 => 0.6,
+        8 | 9 => 0.5, // dust and sand storms
+        _ => 0.0,
+    };
+    let near = fog_end.map_or(0.0, |e| ((140.0 - e) / 100.0).clamp(0.0, 1.0) * 0.6);
+    w.max(near)
+}
+
+// ---------------------------------------------------------------------------------------------------------------
 // Water caustics
 // ---------------------------------------------------------------------------------------------------------------
 
@@ -366,6 +390,15 @@ mod tests {
         f.shafts = false;
         f.bloom = false;
         assert!(passes(&f).is_empty(), "both off");
+    }
+
+    #[test]
+    fn fog_by_weather_and_distance() {
+        assert_eq!(fog(1, Some(300.0), true), 0.0);
+        assert!(fog(18, Some(300.0), true) == 1.0 && fog(3, None, true) > 0.8);
+        assert!(fog(6, None, true) > 0.2 && fog(6, None, true) < fog(3, None, true));
+        assert!(fog(1, Some(60.0), true) > 0.4, "a zone's own close fog");
+        assert_eq!(fog(18, Some(30.0), false), 0.0, "not indoors");
     }
 
     #[test]

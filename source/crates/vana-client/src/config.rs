@@ -266,6 +266,8 @@ pub struct Config {
     pub light_shafts: bool,
     /// Timeless XI (Settings' Water Caustics): rippling light near water.
     pub caustics: bool,
+    /// Timeless XI (Settings' Fog Glow): in fog and mist the lamps' light scatters into big soft halos.
+    pub fog_glow: bool,
     /// Character shadows: 0 retail's (blob / silhouette), 1 real (a shadow map from the sun, render/sunshadow.rs,
     /// retail's where there is no sun). Not a retail option.
     pub actor_shadows: u32,
@@ -645,6 +647,7 @@ impl Default for Config {
             bloom: true,
             light_shafts: true,
             caustics: true,
+            fog_glow: true,
             actor_shadows: 0,
             shadow_map: 2048,
             ssao: false,

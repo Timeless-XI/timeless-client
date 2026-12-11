@@ -25,7 +25,8 @@ struct Uniforms {
     up: [f32; 4],
     /// Toward the camera (a halo is drawn this much nearer, w yalms, so the wall it is on doesn't cut it).
     back: [f32; 4],
-    /// x strength (the night), y seconds (flicker), z 1 when the target is sRGB (write linear), w 0.
+    /// x strength (the night), y seconds (flicker), z 1 when the target is sRGB (write linear), w the fog (Timeless
+    /// XI, client/timeless/daylight.rs: 0 clear .. 1 thick; the halos grow large and soft as the light scatters).
     params: [f32; 4],
 }
 
@@ -89,7 +90,9 @@ fn vs(v: In, @builtin(vertex_index) vi: u32) -> Out {
             k = k * (1.0 + 0.035 * sin(u.params.y * 7.7 + f * 1.93) + 0.025 * sin(u.params.y * 17.3 + f * 4.1));
         }
     }
-    let p = v.pos_size.xyz + (u.right.xyz * c.x + u.up.xyz * c.y) * v.pos_size.w + u.back.xyz * u.back.w;
+    // Timeless XI: in fog the light scatters, so the halo spreads wide (dimmer per pixel, about as much light)
+    let size = v.pos_size.w * (1.0 + 2.4 * u.params.w);
+    let p = v.pos_size.xyz + (u.right.xyz * c.x + u.up.xyz * c.y) * size + u.back.xyz * u.back.w;
     var o: Out;
     o.clip = u.view_proj * vec4<f32>(p, 1.0);
     o.uv = c;
@@ -101,7 +104,10 @@ fn vs(v: In, @builtin(vertex_index) vi: u32) -> Out {
 fn fs(i: Out) -> @location(0) vec4<f32> {
     let d = length(i.uv);
     if (d >= 1.0) { discard; }
-    let a = pow(1.0 - d, 2.2) * 0.55 + pow(1.0 - d, 8.0) * 0.45;
+    let clear = pow(1.0 - d, 2.2) * 0.55 + pow(1.0 - d, 8.0) * 0.45;
+    // In fog: a broad soft glow round a brighter core
+    let foggy = pow(1.0 - d, 1.5) * 0.42 + pow(1.0 - d, 14.0) * 0.5;
+    let a = mix(clear, foggy, u.params.w);
     var rgb = min(i.colour, vec3<f32>(1.5)) * a;
     if (u.params.z > 0.5) {
         rgb = pow(max(rgb, vec3<f32>(0.0)), vec3<f32>(2.2));
@@ -224,6 +230,7 @@ impl Halos {
         view_proj: Mat4,
         strength: f32,
         seconds: f32,
+        fog: f32,
         halos: &[Halo],
     ) {
         if halos.is_empty() || strength <= 0.0 {
@@ -246,7 +253,7 @@ impl Halos {
             right: [right.x, right.y, right.z, 0.0],
             up: [up.x, up.y, up.z, 0.0],
             back: [back.x, back.y, back.z, 0.6],
-            params: [strength, seconds, self.format.is_srgb() as u32 as f32, 0.0],
+            params: [strength, seconds, self.format.is_srgb() as u32 as f32, fog.clamp(0.0, 1.0)],
         };
         gpu.queue.put(&self.uniforms, 0, bytemuck::bytes_of(&u));
         gpu.queue.put(&self.instances, 0, bytemuck::cast_slice(&inst));

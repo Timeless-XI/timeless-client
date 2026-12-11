@@ -852,7 +852,7 @@ fn lit_zone(in: VertexOut, t: vec4<f32>) -> vec4<f32> {
     rgb = wet_ground(rgb, n, in.world, in.lights);
     rgb = caustics(rgb, n, in.world);
     let f = clamp((fog.y - d) / (fog.y - fog.x), 0.0, 1.0);
-    let c = mix(fog_color, rgb, f);
+    let c = mix(fog_color + fog_glow(in.lights, in.world), rgb, f);
     return vec4<f32>(select(pow(c, vec3<f32>(2.2)), c, u.fog.z > 0.5), 1.0);
 }
 
@@ -974,6 +974,28 @@ fn wet_ground(rgb: vec3<f32>, n: vec3<f32>, world: vec3<f32>, lights: vec4<u32>)
 // Timeless XI (client/timeless/daylight.rs): water caustics. Near a water surface round the camera, sunlight
 // focused by the ripples plays over what lies under the water (fading with depth), and light thrown back off the
 // water plays over the undersides and walls just above it: docks, piers, bridges, the grotto's rock.
+// Timeless XI (Settings' Fog Glow, client/timeless/daylight.rs; u.wet.w how foggy): the fog round a lamp glows in its
+// colour, wide and soft, so a foggy night's lamps light the murk round them, not only what they touch.
+fn fog_glow(lights: vec4<u32>, world: vec3<f32>) -> vec3<f32> {
+    let k = u.wet.w;
+    if (k <= 0.0) {
+        return vec3<f32>(0.0);
+    }
+    var g = vec3<f32>(0.0);
+    for (var j = 0u; j < 4u; j = j + 1u) {
+        let s = lights[j];
+        if (s == 0u) { continue; }
+        let a = plights[2u * (s - 1u)];
+        let lc = plights[2u * (s - 1u) + 1u];
+        let reach = a.w * 1.8;
+        let d = length(a.xyz - world);
+        if (d >= reach) { continue; }
+        let fall = 1.0 - d / reach;
+        g = g + boost(lc.rgb) * lw(s, lc) * fall * fall;
+    }
+    return min(g * k * 0.55, vec3<f32>(0.6));
+}
+
 fn caustic_lines(p: vec2<f32>, t: f32) -> f32 {
     let a = p * 0.55 + vec2<f32>(t * 0.13, t * 0.09);
     let w = vec2<f32>(sin(a.y * 2.1 + t * 0.9), cos(a.x * 1.7 - t * 0.7));
@@ -1074,7 +1096,7 @@ fn fs_bump(in: VertexOut) -> @location(0) vec4<f32> {
     rgb = wet_ground(rgb, n, in.world, in.lights);
     rgb = caustics(rgb, n, in.world);
     let f = clamp((fog.y - in.depth) / (fog.y - fog.x), 0.0, 1.0);
-    let c = mix(fog_color, rgb, f);
+    let c = mix(fog_color + fog_glow(in.lights, in.world), rgb, f);
     return vec4<f32>(select(pow(c, vec3<f32>(2.2)), c, u.fog.z > 0.5), 1.0);
 }
 
