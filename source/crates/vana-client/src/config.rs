@@ -231,6 +231,13 @@ pub struct Config {
     pub party_tp: bool,
     /// Timeless XI: Records of Eminence markers on target enemies' names (default on).
     pub roe_marks: bool,
+    /// Timeless XI: the chat window keeps its size when quiet and fades instead (lines age out, the backdrop thins);
+    /// off: retail's rule, folding away line by line.
+    pub chat_fade: bool,
+    /// Timeless XI: tells, party invites and lines naming you also show as a notice at the top for about 5 seconds.
+    pub chat_toasts: bool,
+    /// Timeless XI: speech bubbles over the speaker: 0 off, 1 party, 2 party and say.
+    pub chat_bubbles: u8,
     /// Per-window opacity the player set (no row for it yet), by window: a modern panel's id, a mod's window
     /// ("mod:<mod>:<window>") or a mod's HUD window ("hud:<mod>:<window>"). It wins over a mod's.
     #[serde(default)]
@@ -623,6 +630,9 @@ impl Default for Config {
             send_interval: 400,
             party_tp: true,
             roe_marks: true,
+            chat_fade: true,
+            chat_toasts: true,
+            chat_bubbles: 1,
             window_opacity: Default::default(),
             gm_window: false,
             notes_seen: env!("CARGO_PKG_VERSION").into(),

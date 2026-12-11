@@ -5,7 +5,7 @@
 
 use super::super::combat::is_battle;
 use super::super::{World, cfgapply, event, fep};
-use super::{Modern, Panels, Show, chatsel, paint};
+use super::{Modern, Panels, Show, chatlook, chatsel, paint};
 use crate::dat::font::{CODE_BASE, code_table};
 use egui::text::{LayoutJob, TextFormat};
 use egui::{Color32, FontId, Id, Order, Rect, Sense, Ui, Vec2, pos2, vec2};
@@ -138,24 +138,50 @@ fn icons(painter: &egui::Painter, m: &Modern, line: &str, g: &egui::Galley, at: 
 /// A log line as coloured runs after its timestamp: `1e xx` sets the colour (the 17-entry table below 0x11, the colour
 /// ids above, 0 the line's), `1f xx` a mode's colour; the auto-translate brackets are green / red braces.
 pub fn line_job(stamp: (&str, Color32), line: &str, base: [u8; 4], font: &FontId, wrap: f32) -> LayoutJob {
+    styled_job(stamp, line, base, font, wrap, &chatlook::Look { scale: 1.0, ..Default::default() })
+}
+
+/// Timeless XI: line_job with the line's look (chatlook.rs): its size, the battle lines' grey, the speaker in bold.
+/// The text is line_job's char for char (a selection counts the same chars).
+pub fn styled_job(
+    stamp: (&str, Color32),
+    line: &str,
+    base: [u8; 4],
+    font: &FontId,
+    wrap: f32,
+    look: &chatlook::Look,
+) -> LayoutJob {
     let mut job = LayoutJob::default();
     job.wrap.max_width = wrap;
+    let scale = if look.scale > 0.0 { look.scale } else { 1.0 };
+    let font = &FontId::new(font.size * scale, font.family.clone());
+    let bold = chatlook::strong(font.size);
     // The timestamp in the monospace face (its digits keep their columns), a little smaller to sit with the text.
     if !stamp.0.is_empty() {
         job.append(stamp.0, 0.0, TextFormat::simple(FontId::monospace(font.size * 0.9), stamp.1));
     }
     let mut cur = base;
     let mut run = String::new();
-    let flush = |job: &mut LayoutJob, run: &mut String, c: [u8; 4]| {
+    let mut in_name = false;
+    let paint = |c: [u8; 4]| if look.grey { chatlook::GREY } else { colour(c) };
+    let flush = |job: &mut LayoutJob, run: &mut String, c: [u8; 4], name: bool| {
         if !run.is_empty() {
-            job.append(run, 0.0, TextFormat::simple(font.clone(), colour(c)));
+            let f = if name { bold.clone() } else { font.clone() };
+            // The speaker a shade brighter than their words.
+            let col = if name { paint(c).lerp_to_gamma(Color32::WHITE, 0.25) } else { paint(c) };
+            job.append(run, 0.0, TextFormat::simple(f, col));
             run.clear();
         }
     };
-    for ch in line.chars() {
+    for (i, ch) in line.chars().enumerate() {
+        let name = look.speaker.is_some_and(|(a, b)| (a..b).contains(&i));
+        if name != in_name {
+            flush(&mut job, &mut run, cur, in_name);
+            in_name = name;
+        }
         let cp = ch as u32;
         if (CODE_BASE..CODE_BASE + 0x200).contains(&cp) {
-            flush(&mut job, &mut run, cur);
+            flush(&mut job, &mut run, cur, in_name);
             let (kind, xx) = (((cp - CODE_BASE) >> 8) as usize, ((cp - CODE_BASE) & 0xff) as usize);
             let c = match (kind, xx) {
                 (0, 0..0x11) => codes()[xx].to_le_bytes(),
@@ -166,7 +192,7 @@ pub fn line_job(stamp: (&str, Color32), line: &str, base: [u8; 4], font: &FontId
         }
         match ch {
             '\u{E008}' | '\u{E009}' => {
-                flush(&mut job, &mut run, cur);
+                flush(&mut job, &mut run, cur, in_name);
                 let (t, c) = if ch == '\u{E008}' {
                     ("{", Color32::from_rgb(0x50, 0xd0, 0x50))
                 } else {
@@ -176,14 +202,14 @@ pub fn line_job(stamp: (&str, Color32), line: &str, base: [u8; 4], font: &FontId
             }
             // A mod's chat icon: an em space it is painted over (icons below).
             c if super::super::chaticons::index(c).is_some() => {
-                flush(&mut job, &mut run, cur);
+                flush(&mut job, &mut run, cur, in_name);
                 job.append(ICON_SPACE, 0.0, TextFormat::simple(font.clone(), Color32::TRANSPARENT));
             }
             // The game's glyphs as Unicode; the other private-use characters have no face here.
             c => run.extend(crate::dat::font::plain_char(c)),
         }
     }
-    flush(&mut job, &mut run, cur);
+    flush(&mut job, &mut run, cur, in_name);
     job
 }
 
@@ -227,7 +253,15 @@ fn tabs(ui: &mut Ui, m: &Modern, alpha: f32, unread: &[u32; 11], hidden: &[Strin
             let f = FontId::proportional(m.theme.small * 0.8);
             let tw = ui.fonts_mut(|fs| fs.layout_no_wrap(text.clone(), f.clone(), Color32::WHITE).size().x);
             let b = Rect::from_center_size(pos2(r.max.x - 5.0, r.min.y + 3.0), vec2((tw + 8.0).max(15.0), 15.0));
-            ui.painter().rect_filled(b, 7.5, m.theme.color("gold").gamma_multiply(alpha));
+            // Timeless XI: in the channel's colour; a tell's glows.
+            let bc = chatlook::tab_colour(m, i);
+            if i == 2 {
+                let t = ui.ctx().input(|inp| inp.time) as f32;
+                let glow = 0.35 + 0.25 * (t * 3.0).sin();
+                ui.painter().rect_filled(b.expand(3.0), 10.0, bc.gamma_multiply(glow * alpha * 0.5));
+                ui.ctx().request_repaint();
+            }
+            ui.painter().rect_filled(b, 7.5, bc.gamma_multiply(alpha));
             ui.painter().text(
                 b.center(),
                 egui::Align2::CENTER_CENTER,
@@ -280,11 +314,8 @@ fn settings(
     let (pivot, y) =
         if up { (egui::Align2::RIGHT_BOTTOM, at.min.y - 6.0) } else { (egui::Align2::RIGHT_TOP, at.max.y + 6.0) };
     // Timeless XI: the button stands at the row's left, so the settings open rightward from its left edge.
-    let (pivot, x) = if m.theme.timeless() {
-        (egui::Align2([egui::Align::Min, pivot.y()]), at.min.x)
-    } else {
-        (pivot, at.max.x)
-    };
+    let (pivot, x) =
+        if m.theme.timeless() { (egui::Align2([egui::Align::Min, pivot.y()]), at.min.x) } else { (pivot, at.max.x) };
     let shown = egui::Area::new(Id::unique("modern chat settings"))
         .order(Order::Foreground)
         .pivot(pivot)
@@ -440,6 +471,8 @@ pub struct ChatView<'a> {
     /// Timeless XI: on the WASD keyboard, a faint reminder where the chat line would be (Space opens it; Ctrl+F
     /// searches the open list).
     pub hint: Option<&'static str>,
+    /// Timeless XI: each line's opacity (the idle fade; none: all full).
+    pub alpha: Vec<f32>,
 }
 
 /// Other players' lines (retail's incoming modes: say, shout, yell, tell, party, linkshells, emote, unity, assist).
@@ -560,7 +593,7 @@ fn view_of(w: &World, ks: impl IntoIterator<Item = usize>) -> ChatView<'_> {
             "Space to chat"
         }
     });
-    ChatView { lines, input, waiting: event::prompt(w), unread: [0; 11], hint }
+    ChatView { lines, input, waiting: event::prompt(w), unread: [0; 11], hint, alpha: Vec::new() }
 }
 
 /// Timeless XI: the WASD keyboard's reminder, small and faint at the lines' bottom right (it takes no click).
@@ -769,6 +802,8 @@ pub struct Shown {
     pub draw_n: usize,
     pub pending: usize,
     pub slide: i32,
+    /// Timeless XI: the backdrop's opacity (the idle fade).
+    pub bg: f32,
 }
 
 /// The window's height without lines: its margins, the tab row and the gap under it.
@@ -794,6 +829,9 @@ pub fn panel(p: &mut Panels, w: &mut World) {
     {
         p.m.chat_tab.set(0);
     }
+    let now = p.ctx.input(|i| i.time);
+    let fresh = scan(p.m, w, now);
+    toasts_and_bubbles(p, w, now);
     if w.full_log.is_some() {
         full(p, w);
         return;
@@ -831,7 +869,9 @@ pub fn panel(p: &mut Panels, w: &mut World) {
         w.chat.iter_timed().zip(modes.iter().copied()).skip(ml.seen.saturating_sub(base))
     {
         if shows(tab, mode, battle_in_all) {
-            let job = line_job((&stamp_of(stamps, time, chat), Color32::WHITE), line, *c, &font, wrap);
+            let look = chatlook::look(line, mode);
+            let stamp = stamp_of(stamps, time, chat);
+            let job = styled_job((&stamp, Color32::WHITE), line, *c, &font, wrap - chatlook::gutter(font.size), &look);
             for _ in 0..p.ctx.fonts_mut(|f| f.layout_job(job)).rows.len().max(1) {
                 ml.anim.add_line(&rule.cfg);
             }
@@ -861,17 +901,107 @@ pub fn panel(p: &mut Panels, w: &mut World) {
     }
     ml.shown = Some(h.max(floor));
     let a = &ml.anim;
-    let shown = Shown {
+    let mut shown = Shown {
         rows: h.max(floor),
         full: rule.cfg.max,
         draw_n: a.draw_n(),
         pending: a.pending(),
         slide: a.off() + if rule.line_open { 16 } else { 0 },
+        bg: 1.0,
     };
+    // Timeless XI (Chat Idle Fade): the window keeps its room; quiet, the backdrop thins and the older lines fade
+    // back, and a new line, the pointer, the chat line or a message waiting brings it all back at once.
+    let fade = w.chat_fade;
+    if fade {
+        let busy = over || rule.typing || rule.line_open || rule.page_rows.is_some() || m.chat_settings.get();
+        if busy || fresh.iter().any(|&md| shows(tab, md, battle_in_all)) {
+            ml.active = now;
+        }
+        let target = (((now - ml.active) as f32 - 8.0) / 3.0).clamp(0.0, 1.0);
+        let dt = p.ctx.input(|i| i.stable_dt);
+        ml.quiet = if target < ml.quiet { (ml.quiet - dt * 5.0).max(target) } else { target };
+        shown = Shown {
+            rows: rule.cfg.max,
+            full: rule.cfg.max,
+            draw_n: 999,
+            pending: 0,
+            slide: if rule.line_open { 16 } else { 0 },
+            bg: 1.0 - 0.8 * ml.quiet,
+        };
+    }
+    let (quiet, arrived) = (ml.quiet, if fade { Some(ml.arrived.clone()) } else { None });
     let mut v = view(w);
     v.unread = unread(m, w, *p.battle_in_all);
+    if let Some(arrived) = arrived {
+        v.alpha = v.lines.iter().map(|l| line_alpha(quiet, arrived.get(&l.5).map_or(1e9, |t| now - t))).collect();
+    }
     draw(p, &v, shown, rule.line_open);
     chatsel::apply(m, w);
+}
+
+/// Timeless XI (Chat Idle Fade): a line's opacity: the newer lines stay bright, those older than 15 seconds fade
+/// back to under half over the next 10, as far as the window has gone quiet (`quiet` 0..1).
+fn line_alpha(quiet: f32, age: f64) -> f32 {
+    let per = 1.0 - 0.55 * ((age as f32 - 15.0) / 10.0).clamp(0.0, 1.0);
+    1.0 - quiet * (1.0 - per)
+}
+
+/// Timeless XI: the lines new since the last look: when each came (the idle fade), the pop-ups for tells and lines
+/// naming us, and the speech bubbles. Their modes back. The first frame takes the log as it is (no pop-ups for it).
+fn scan(m: &Modern, w: &mut World, now: f64) -> Vec<u16> {
+    let (start, end) = (w.chat.start(), w.chat.len());
+    let ml = &mut w.modern_log;
+    ml.arrived.retain(|&k, _| k >= start);
+    let Some(from) = ml.scanned.replace(end) else {
+        ml.active = now;
+        return Vec::new();
+    };
+    let mut modes = Vec::new();
+    for k in from.max(start)..end {
+        let (Some(((line, c), _)), Some(mode)) = (w.chat.timed(k), w.chat.mode(k)) else { continue };
+        w.modern_log.arrived.insert(k, now);
+        modes.push(mode);
+        if mode >= 0x100 {
+            continue;
+        }
+        let who = w.chat.who(k).map(|(n, _)| n.to_string());
+        let body = chatlook::body(line);
+        let mine = matches!(mode as u8, 1..=7);
+        if !mine && (mode == 12 || incoming(mode) && mentions(line, &w.name)) {
+            w.chat_toast_list.push(super::toasts::Toast {
+                kind: if mode == 12 { super::toasts::Kind::Tell } else { super::toasts::Kind::Mention },
+                who: who.clone().unwrap_or_default(),
+                text: body.clone().unwrap_or_else(|| crate::dat::font::strip_codes(line)),
+                at: now,
+            });
+        }
+        let bubble = match mode as u8 {
+            5 | 13 | 0xd2 => w.chat_bubbles >= 1,
+            1 | 9 => w.chat_bubbles >= 2,
+            _ => false,
+        };
+        if bubble && let Some(text) = body {
+            let name = match (mine, who) {
+                (true, _) => w.name.clone(),
+                (false, Some(n)) => n,
+                (false, None) => {
+                    chatlook::speaker(line).map(|(a, b)| line.chars().skip(a).take(b - a).collect()).unwrap_or_default()
+                }
+            };
+            let text = crate::dat::font::strip_codes(&text);
+            w.bubbles.say(&name, &text, colour(*c), now);
+        }
+    }
+    let _ = m;
+    modes
+}
+
+/// Timeless XI: the pop-ups and the speech bubbles for this frame.
+fn toasts_and_bubbles(p: &mut Panels, w: &mut World, now: f64) {
+    super::toasts::draw(p.ctx, p.m, w, now);
+    if w.chat_bubbles > 0 {
+        w.bubbles.draw(p.ctx, p.m, now, *p.chat_font);
+    }
 }
 
 /// A line's text as drawn (its timestamp, the game's glyphs as text, the auto-translate braces): what a selection
@@ -1012,6 +1142,9 @@ fn full(p: &mut Panels, w: &mut World) {
     let mut v = view_of(w, ks);
     v.unread = unread(m, w, battle_in_all);
     let t = p.ctx.input(|i| i.time) as f32;
+    // Timeless XI: scrolled up, the lines since are new: a divider over them and a way back down.
+    let mark = w.modern_log.full_mark.filter(|_| fl.scroll > 0);
+    let new_count = mark.map_or(0, |mk| (mk.max(w.chat.start())..w.chat.len()).filter(|&k| shows_k(k)).count());
     let mut button = (Rect::NOTHING, false);
     let (mut short, mut hovered) = (None, false);
     let (mut clicked, mut picked) = (None, None);
@@ -1081,6 +1214,8 @@ fn full(p: &mut Panels, w: &mut World) {
             let open = w.charlnk.as_ref().map(|c| c.line);
             let sel = *m.log_sel.borrow();
             let mut drawn: chatsel::Drawn = Vec::new();
+            let (gut, space) = (chatlook::gutter(size), (size * 0.2).round());
+            let mut saw_new = false;
             for (st, line, c, mode, named, k) in v.lines.iter().rev() {
                 if !shows(tab, *mode, battle_in_all) {
                     continue;
@@ -1088,8 +1223,27 @@ fn full(p: &mut Panels, w: &mut World) {
                 if y <= area.min.y {
                     break;
                 }
-                let galley = painter.layout_job(line_job((st, m.theme.color("muted")), line, *c, &font, wrap));
-                y -= galley.size().y;
+                // The divider between the new lines and the ones read before.
+                match mark {
+                    Some(mk) if *k >= mk => saw_new = true,
+                    Some(_) if saw_new => {
+                        saw_new = false;
+                        let dy = (y - space / 2.0).round() + 0.5;
+                        let gold = m.theme.color("gold");
+                        painter.hline(area.min.x..=area.max.x, dy, egui::Stroke::new(1.0, gold.gamma_multiply(0.7)));
+                        let f = FontId::proportional(m.theme.small * 0.85);
+                        let g = painter.layout_no_wrap("New messages".into(), f, gold);
+                        let gr = Rect::from_center_size(pos2(area.max.x - g.size().x / 2.0 - 14.0, dy), g.size())
+                            .expand2(vec2(6.0, 1.0));
+                        painter.rect_filled(gr, 3.0, m.theme.color("charcoal"));
+                        painter.galley(gr.min + vec2(6.0, 1.0), g, gold);
+                    }
+                    _ => {}
+                }
+                let look = chatlook::look(line, *mode);
+                let galley =
+                    painter.layout_job(styled_job((st, m.theme.color("muted")), line, *c, &font, wrap - gut, &look));
+                y -= galley.size().y + space;
                 let lr = Rect::from_min_size(pos2(area.min.x, y), vec2(area.width(), galley.size().y));
                 // A player's line (charlnk's) lights under the pointer and while its menu is open.
                 let player = w.chat.who(*k).is_some();
@@ -1099,14 +1253,13 @@ fn full(p: &mut Panels, w: &mut World) {
                 if clicked.is_some_and(|p| lr.intersect(lines).contains(p)) {
                     picked = Some((*k, crate::dat::font::strip_codes(line).to_string()));
                 }
+                let whole = Rect::from_min_size(pos2(area.min.x, y), vec2(gut + galley.size().x, galley.size().y));
                 if *named {
-                    mention_mark(
-                        &painter,
-                        m,
-                        Rect::from_min_size(pos2(area.min.x, y), vec2(galley.size().x, galley.size().y)),
-                    );
+                    mention_mark(&painter, m, whole);
                 }
-                let at = pos2(area.min.x, y);
+                let first = galley.rows.first().map_or(row, |r| r.rect().height());
+                chatlook::decorate(&painter, &look, whole, first, size, colour(*c), 1.0);
+                let at = pos2(area.min.x + gut, y);
                 if let Some(span) = sel.and_then(|s| s.span(*k, galley.text().chars().count())) {
                     chatsel::wash(&painter, m, &galley, at, span);
                 }
@@ -1147,7 +1300,34 @@ fn full(p: &mut Panels, w: &mut World) {
         m.charlnk_at.set(Some(at));
         super::super::charlnk::open(w, Some((k, text)));
     }
+    // Timeless XI: scrolled up, a button back to the newest (with how many came since).
+    let mut jump = false;
+    if let Some(r) = r.filter(|_| fl.scroll > 0) {
+        let text =
+            if new_count > 0 { format!("Jump to latest \u{b7} {new_count} new") } else { "Jump to latest".to_string() };
+        let f = FontId::proportional(m.theme.small);
+        let g = p.ctx.fonts_mut(|fs| fs.layout_no_wrap(text.clone(), f.clone(), Color32::WHITE));
+        let b = Rect::from_min_size(
+            pos2(r.max.x - g.size().x - 34.0, r.max.y - g.size().y - 30.0),
+            g.size() + vec2(20.0, 10.0),
+        );
+        egui::Area::new(Id::unique("chat jump to latest")).order(Order::Foreground).fixed_pos(b.min).show(
+            p.ctx,
+            |ui| {
+                let (br, resp) = ui.allocate_exact_size(b.size(), Sense::click());
+                let gold = m.theme.color("gold");
+                let fill = if resp.hovered() { 0.95 } else { 0.85 };
+                ui.painter().rect_filled(br, br.height() / 2.0, m.theme.color("charcoal").gamma_multiply(fill));
+                ui.painter().rect_stroke(br, br.height() / 2.0, egui::Stroke::new(1.0, gold), egui::StrokeKind::Inside);
+                ui.painter().text(br.center(), egui::Align2::CENTER_CENTER, text, f, gold);
+                jump = resp.clicked();
+            },
+        );
+    }
     if let Some(f) = w.full_log.as_mut() {
+        if jump {
+            f.scroll = 0;
+        }
         if let Some(k) = short {
             f.scroll = f.scroll.saturating_sub(k);
         }
@@ -1156,6 +1336,12 @@ fn full(p: &mut Panels, w: &mut World) {
             let rows = d.trunc();
             m.wheel.set(d - rows);
             f.scroll = (f.scroll as f32 + rows).max(0.0) as usize;
+        }
+        let ml = &mut w.modern_log;
+        match (f.scroll > 0, ml.full_mark) {
+            (true, None) => ml.full_mark = Some(w.chat.len()),
+            (false, Some(_)) => ml.full_mark = None,
+            _ => {}
         }
     }
     if button.1 {
@@ -1217,11 +1403,12 @@ pub fn draw(p: &mut Panels, v: &ChatView, s: Shown, lift: bool) {
             height: Some(height),
             fold: total / height,
             full: Some(full),
+            alpha: s.bg,
             ..Default::default()
         },
         |ui, room| {
             ui.spacing_mut().item_spacing.y = 0.0;
-            button = tabs(ui, m, 1.0, &v.unread, &hidden);
+            button = tabs(ui, m, s.bg.max(0.35), &v.unread, &hidden);
             ui.add_space(GAP);
             let (area, resp) = ui.allocate_exact_size(vec2(ui.available_width(), lines_h), Sense::click_and_drag());
             let wrap = wrap_width(room);
@@ -1241,26 +1428,33 @@ pub fn draw(p: &mut Panels, v: &ChatView, s: Shown, lift: bool) {
             let mut newest = None;
             let sel = *m.log_sel.borrow();
             let mut drawn: chatsel::Drawn = Vec::new();
-            for (st, line, c, mode, named, k) in v.lines.iter().rev() {
+            // Timeless XI: the chips' column, and a little room between lines.
+            let (gut, space) = (chatlook::gutter(size), (size * 0.2).round());
+            for (i, (st, line, c, mode, named, k)) in v.lines.iter().enumerate().rev() {
                 if !shows(tab, *mode, battle_in_all) {
                     continue;
                 }
                 if y <= clip.min.y {
                     break;
                 }
-                let galley = painter.layout_job(line_job((st, m.theme.color("muted")), line, *c, &font, wrap));
-                y -= galley.size().y;
+                let look = chatlook::look(line, *mode);
+                let galley =
+                    painter.layout_job(styled_job((st, m.theme.color("muted")), line, *c, &font, wrap - gut, &look));
+                y -= galley.size().y + space;
+                let a = v.alpha.get(i).copied().unwrap_or(1.0);
+                let mut lp = painter.clone();
+                lp.multiply_opacity(a);
+                let whole = Rect::from_min_size(pos2(area.min.x, y), vec2(gut + galley.size().x, galley.size().y));
                 if *named {
-                    mention_mark(
-                        &painter,
-                        m,
-                        Rect::from_min_size(pos2(area.min.x, y), vec2(galley.size().x, galley.size().y)),
-                    );
+                    mention_mark(&lp, m, whole);
                 }
+                let first = galley.rows.first().map_or(row, |r| r.rect().height());
+                chatlook::decorate(&lp, &look, whole, first, size, colour(*c), 1.0);
                 if newest.is_none() {
-                    newest = galley.rows.last().map(|r| pos2(area.min.x + r.rect().max.x, y + r.rect().center().y));
+                    newest =
+                        galley.rows.last().map(|r| pos2(area.min.x + gut + r.rect().max.x, y + r.rect().center().y));
                 }
-                let at = pos2(area.min.x, y);
+                let at = pos2(area.min.x + gut, y);
                 if let Some(span) = sel.and_then(|s| s.span(*k, galley.text().chars().count())) {
                     chatsel::wash(&painter, m, &galley, at, span);
                 }
@@ -1268,8 +1462,8 @@ pub fn draw(p: &mut Panels, v: &ChatView, s: Shown, lift: bool) {
                 if at.y + galley.size().y > clip.min.y {
                     drawn.push((*k, at, galley.clone()));
                 }
-                painter.galley(at, galley.clone(), m.theme.color("text"));
-                icons(&painter, m, line, &galley, at);
+                lp.galley(at, galley.clone(), m.theme.color("text"));
+                icons(&lp, m, line, &galley, at);
             }
             chatsel::log_mouse(m, &resp, &drawn);
             if newest.is_none() && tab != 0 {
