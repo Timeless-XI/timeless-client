@@ -588,14 +588,12 @@ pub enum Like {
     Slot(u16),
     Unwearable,
     Job(usize),
-    /// Gear a job can wear, all-jobs gear included ("Home for ▸ Job ▸ WAR ▸ Everything WAR wears").
+    /// Gear a job can wear, all-jobs gear included ("Home for ▸ Job ▸ WAR ▸ All Wearable").
     Wears(usize),
     /// Gear only that job can wear.
     JobOnly(usize),
     /// Gear that job shares with some other jobs (not all-jobs gear).
     Shared(usize),
-    /// Gear every job can wear.
-    AllJobs,
     Kind(Kind),
 }
 
@@ -609,9 +607,8 @@ impl Like {
             }
             Like::Unwearable => "Unwearable".into(),
             Like::Job(j) | Like::Wears(j) => format!("{} gear", jobs().get(j).copied().unwrap_or("")),
-            Like::JobOnly(j) => format!("{} only", jobs().get(j).copied().unwrap_or("")),
-            Like::Shared(j) => format!("{} + other jobs", jobs().get(j).copied().unwrap_or("")),
-            Like::AllJobs => "All-jobs gear".into(),
+            Like::JobOnly(j) => format!("{} Only", jobs().get(j).copied().unwrap_or("")),
+            Like::Shared(j) => format!("{} + Other Jobs", jobs().get(j).copied().unwrap_or("")),
             Like::Kind(k) => k.name().into(),
         }
     }
@@ -632,7 +629,6 @@ impl Like {
                         js & (1 << j) != 0 && js != 1 << j && js != ALL_JOBS
                     })
             }
-            Like::AllJobs => l.kind == Kind::Gear && it.is_some_and(|i| i.jobs & ALL_JOBS == ALL_JOBS),
             Like::Kind(k) => l.kind == k,
         }
     }
@@ -2162,10 +2158,9 @@ fn entries(w: &World, on: MenuOn, path: &[usize], all: &[Line], search: &str) ->
             let j = k.saturating_sub(200);
             let name = jobs().get(j).copied().unwrap_or("");
             [
-                (format!("{name} only"), Like::JobOnly(j)),
-                (format!("{name} + other jobs"), Like::Shared(j)),
-                ("All-jobs gear".to_string(), Like::AllJobs),
-                (format!("Everything {name} wears"), Like::Wears(j)),
+                (format!("{name} Only"), Like::JobOnly(j)),
+                (format!("{name} + Other Jobs"), Like::Shared(j)),
+                ("All Wearable".to_string(), Like::Wears(j)),
             ]
             .into_iter()
             .map(|(label, like)| {
