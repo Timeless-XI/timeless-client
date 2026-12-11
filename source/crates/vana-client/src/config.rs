@@ -238,6 +238,13 @@ pub struct Config {
     pub chat_toasts: bool,
     /// Timeless XI: speech bubbles over the speaker: 0 off, 1 party, 2 party and say.
     pub chat_bubbles: u8,
+    /// Timeless XI: the Timeless map (modern/tlmap.rs): the minimap shown, its size (0..2), north up (else turning
+    /// with the camera), the trail's minutes (0 off), and the full map's layers (bits).
+    pub tlmap_mini: bool,
+    pub tlmap_size: u8,
+    pub tlmap_north: bool,
+    pub tlmap_trail: u8,
+    pub tlmap_layers: u32,
     /// Per-window opacity the player set (no row for it yet), by window: a modern panel's id, a mod's window
     /// ("mod:<mod>:<window>") or a mod's HUD window ("hud:<mod>:<window>"). It wins over a mod's.
     #[serde(default)]
@@ -637,6 +644,11 @@ impl Default for Config {
             chat_fade: true,
             chat_toasts: true,
             chat_bubbles: 1,
+            tlmap_mini: true,
+            tlmap_size: 1,
+            tlmap_north: false,
+            tlmap_trail: 5,
+            tlmap_layers: 0x67,
             window_opacity: Default::default(),
             gm_window: false,
             notes_seen: env!("CARGO_PKG_VERSION").into(),

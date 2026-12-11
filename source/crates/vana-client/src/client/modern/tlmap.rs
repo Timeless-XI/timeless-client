@@ -1,0 +1,1173 @@
+//! Timeless XI: the Timeless map (owner 2026-12-11, the "Timeless Map ideas" canvas): a round minimap on the HUD and a
+//! full map in place of the retail one (the menu's Map and the map key; the classic map stays on /map).
+//!
+//! The minimap: the zone's map (the retail map image when the map is owned; a plain disc otherwise) centred on us,
+//! north up or turning with the camera, the wheel zooming. Dots: party, alliance, other players, NPCs, monsters by
+//! claim (ours pulse red), the target ringed, Records of Eminence targets starred; party members and the waypoint off
+//! the edge point in from the rim with their distance. The time, the day and the weather under it, the zone over it.
+//! A faint trail of where we walked.
+//!
+//! The full map: the same map larger, dragged and zoomed; a click drops a waypoint (Shift shares it in party chat);
+//! layers (notorious monsters with their spawn areas and status, Records of Eminence targets, gathering points, Home
+//! Points, Survival Guides, the trail); a search that rings what it finds; the party with their zones and HP.
+//!
+//! The server's map feed (nm_atlas "mf": MF1| lines) gives the zone's NM spawn areas and points; without it only what
+//! is near shows.
+
+use super::super::map::{MapImage, Overlay};
+use super::super::{World, event};
+use super::{Panels, Title};
+use crate::audio::Ui as Se;
+use egui::{Align2, Color32, FontFamily, FontId, Mesh, Pos2, Rect, Sense, Stroke, Ui, Vec2, pos2, vec2};
+use std::collections::VecDeque;
+use std::f32::consts::{PI, TAU};
+use std::time::Instant;
+
+pub const MINI: &str = "tl_minimap";
+pub const FULL: &str = "tl_fullmap";
+/// The feed's lines.
+pub const MARK: &str = "MF1|";
+/// The server sends them as SYSTEM_3 (kind 29).
+pub const KIND: u8 = 29;
+
+/// A notorious monster's spawn area from the feed.
+#[derive(Clone, Debug)]
+pub struct Nm {
+    #[allow(dead_code)]
+    pub id: u32,
+    pub x: f32,
+    pub z: f32,
+    /// 0 unknown, 1 up, 2 a timer, 3 can pop now, 4 due.
+    pub state: u8,
+    pub minutes: u32,
+    pub name: String,
+    pub at: Instant,
+}
+
+/// A point from the feed: H Home Point, S Survival Guide, L Logging, M Mining, V Harvesting, X Excavation.
+#[derive(Clone, Copy, Debug)]
+pub struct Point {
+    pub kind: char,
+    pub x: f32,
+    pub z: f32,
+}
+
+fn point_name(k: char) -> &'static str {
+    match k {
+        'H' => "Home Point",
+        'S' => "Survival Guide",
+        'L' => "Logging Point",
+        'M' => "Mining Point",
+        'V' => "Harvesting Point",
+        'X' => "Excavation Point",
+        _ => "Point",
+    }
+}
+
+/// The layers' bits.
+pub const L_NMS: u32 = 1;
+pub const L_ROE: u32 = 2;
+pub const L_GATHER: u32 = 4;
+pub const L_HOME: u32 = 8;
+pub const L_GUIDES: u32 = 16;
+pub const L_TRAIL: u32 = 32;
+pub const L_EXITS: u32 = 64;
+const LAYERS: [(u32, &str); 7] = [
+    (L_NMS, "NMs"),
+    (L_ROE, "RoE targets"),
+    (L_GATHER, "Gathering"),
+    (L_HOME, "Home Points"),
+    (L_GUIDES, "Survival Guides"),
+    (L_TRAIL, "Trail"),
+    (L_EXITS, "Exits"),
+];
+
+/// The full map while it is open.
+pub struct Full {
+    pub search: String,
+    /// Map pixels per point (zoom) and the map pixel at the view's centre.
+    pub zoom: f32,
+    pub centre: Option<(f32, f32)>,
+}
+
+/// The map's state in the world.
+pub struct State {
+    pub overlay: Option<Overlay>,
+    pub trail: VecDeque<(Instant, f32, f32)>,
+    pub trail_zone: u16,
+    /// Our waypoint: zone, world x, z.
+    pub waypoint: Option<(u16, f32, f32)>,
+    pub nms: Vec<Nm>,
+    pub points: Vec<Point>,
+    pub feed_zone: u16,
+    pub(crate) pending: Option<(u16, Vec<Nm>, Vec<Point>)>,
+    pub(crate) asked: Option<(u16, Instant)>,
+    pub full: Option<Full>,
+    /// The minimap's span: map pixels across.
+    pub span: f32,
+    pub layers: u32,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        Self {
+            overlay: None,
+            trail: VecDeque::new(),
+            trail_zone: 0,
+            waypoint: None,
+            nms: Vec::new(),
+            points: Vec::new(),
+            feed_zone: 0,
+            pending: None,
+            asked: None,
+            full: None,
+            span: 150.0,
+            layers: L_NMS | L_ROE | L_GATHER | L_TRAIL | L_EXITS,
+        }
+    }
+}
+
+/// One feed line (kept out of the log).
+pub fn line(w: &mut World, text: &str) {
+    let Some(at) = text.find(MARK) else { return };
+    let body: String = text[at + MARK.len()..].chars().filter(|c| !c.is_control()).collect();
+    let f: Vec<&str> = body.split('|').collect();
+    let st = &mut w.tlmap;
+    match f.first().copied() {
+        Some("B") => {
+            let zone = f.get(1).and_then(|z| z.trim().parse().ok()).unwrap_or(0);
+            st.pending = Some((zone, Vec::new(), Vec::new()));
+        }
+        Some("N") if f.len() >= 7 => {
+            if let Some(p) = st.pending.as_mut() {
+                let n = |i: usize| f.get(i).and_then(|v| v.trim().parse::<f64>().ok()).unwrap_or(0.0);
+                p.1.push(Nm {
+                    id: n(1) as u32,
+                    x: n(2) as f32,
+                    z: n(3) as f32,
+                    state: n(4) as u8,
+                    minutes: n(5) as u32,
+                    name: f[6..].join("|").trim().to_string(),
+                    at: Instant::now(),
+                });
+            }
+        }
+        Some("P") if f.len() >= 4 => {
+            if let Some(p) = st.pending.as_mut() {
+                let n = |i: usize| f.get(i).and_then(|v| v.trim().parse::<f32>().ok()).unwrap_or(0.0);
+                p.2.push(Point { kind: f[1].trim().chars().next().unwrap_or('?'), x: n(2), z: n(3) });
+            }
+        }
+        Some("E") => {
+            if let Some((zone, nms, points)) = st.pending.take() {
+                (st.feed_zone, st.nms, st.points) = (zone, nms, points);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// A party member's shared waypoint ("Waypoint (F-8) (12, -40)", the full map's Shift-click) becomes ours: the last
+/// two numbers in brackets are its world x and z.
+pub fn heard(st: &mut State, zone: u16, text: &str) {
+    let Some(at) = text.find("Waypoint") else { return };
+    let rest = &text[at..];
+    let Some(open) = rest.rfind('(') else { return };
+    let inner = rest[open + 1..].trim_end_matches(|c: char| c != ')').trim_end_matches(')');
+    let mut nums = inner.split(',').map(|n| n.trim().parse::<f32>());
+    if let (Some(Ok(x)), Some(Ok(z)), None) = (nums.next(), nums.next(), nums.next()) {
+        st.waypoint = Some((zone, x, z));
+    }
+}
+
+/// Asks the server's map feed for the zone (the addon packet: c2s 0x0B5, \x7F"CM|na mapfeed").
+fn ask(w: &mut World) {
+    let mut body = vec![0u8, 0u8];
+    body.extend_from_slice(b"\x7fCM|na mapfeed");
+    body.push(0);
+    while body.len() % 4 != 0 {
+        body.push(0);
+    }
+    let _ = w.net.commands.send(super::super::NetCommand::Packet { id: 0x0B5, body });
+    w.tlmap.asked = Some((w.pos_zone, Instant::now()));
+}
+
+/// Per frame before drawing: the map for where we stand, the trail, the feed asked for once a zone (and each minute
+/// while the full map is open, for the timers).
+pub(super) fn update(p: &Panels, w: &mut World) {
+    let on = w.tlmap_mini || w.tlmap.full.is_some();
+    if !on || !w.modern || !super::timeless_now() {
+        return;
+    }
+    if let Some(gu) = p.gu {
+        let regions = gu.map_regions();
+        match w.tlmap.overlay.take() {
+            Some(mut o) if o.zone == w.pos_zone => {
+                o.follow(w, regions);
+                w.tlmap.overlay = Some(o);
+            }
+            _ => w.tlmap.overlay = Some(Overlay::open_hud(w, regions)),
+        }
+    }
+    // The trail: a point a second while moving, for the minutes set.
+    let keep = w.tlmap_trail as u64 * 60;
+    let (x, z) = (w.pos.x, w.pos.z);
+    let st = &mut w.tlmap;
+    if st.trail_zone != w.pos_zone {
+        st.trail.clear();
+        st.trail_zone = w.pos_zone;
+    }
+    if keep > 0 {
+        let far = st
+            .trail
+            .back()
+            .is_none_or(|&(t, px, pz)| t.elapsed().as_secs_f32() >= 1.0 && ((px - x).powi(2) + (pz - z).powi(2)) > 0.5);
+        if far {
+            st.trail.push_back((Instant::now(), x, z));
+        }
+        while st.trail.front().is_some_and(|t| t.0.elapsed().as_secs() > keep) {
+            st.trail.pop_front();
+        }
+    } else {
+        st.trail.clear();
+    }
+    let again = match st.asked {
+        None => true,
+        Some((zone, at)) => zone != w.pos_zone || (st.full.is_some() && at.elapsed().as_secs() >= 60),
+    };
+    if again && w.pos_zone != 0 && w.my_id != 0 {
+        ask(w);
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Placing things.
+
+/// The view: points per map pixel, the map pixel at the centre, the screen centre and the turn (radians, applied to
+/// map offsets: positive turns the map clockwise).
+#[derive(Clone, Copy)]
+struct View {
+    centre: Pos2,
+    at: (f32, f32),
+    zoom: f32,
+    turn: f32,
+}
+
+impl View {
+    /// A map pixel's place on the screen.
+    fn to_screen(&self, mx: f32, my: f32) -> Pos2 {
+        let (dx, dy) = ((mx - self.at.0) * self.zoom, (my - self.at.1) * self.zoom);
+        let (s, c) = self.turn.sin_cos();
+        self.centre + vec2(dx * c - dy * s, dx * s + dy * c)
+    }
+    /// The map pixel under a screen point.
+    fn to_map(&self, p: Pos2) -> (f32, f32) {
+        let d = p - self.centre;
+        let (s, c) = (-self.turn).sin_cos();
+        let (dx, dy) = (d.x * c - d.y * s, d.x * s + d.y * c);
+        (self.at.0 + dx / self.zoom, self.at.1 + dy / self.zoom)
+    }
+}
+
+/// World (x, z) to map pixels by the region's scale (the image's own pixels: ox / oy where its corner is).
+fn map_px(s: f32, x: f32, z: f32) -> (f32, f32) {
+    (x * s, -z * s)
+}
+
+fn world_of(s: f32, mx: f32, my: f32) -> (f32, f32) {
+    (mx / s, -my / s)
+}
+
+/// Map pixels per yalm: the region's, else a radar's default.
+fn scale_of(img: Option<&MapImage>) -> f32 {
+    img.map_or(1.0, |i| super::super::minimap::px_per_unit(&i.region).max(0.01))
+}
+
+/// A dot.
+struct Dot {
+    x: f32,
+    z: f32,
+    colour: Color32,
+    size: f32,
+    ring: bool,
+    star: bool,
+    pulse: bool,
+    name: String,
+}
+
+const PARTY: Color32 = Color32::from_rgb(0x5a, 0xa9, 0xff);
+const ALLIANCE: Color32 = Color32::from_rgb(0x9f, 0xe7, 0xff);
+const PLAYER: Color32 = Color32::from_rgb(0xd9, 0xd9, 0xd9);
+const NPC: Color32 = Color32::from_rgb(0x6f, 0xcf, 0x97);
+const MOB: Color32 = Color32::from_rgb(0xd9, 0xa0, 0x66);
+const MOB_OURS: Color32 = Color32::from_rgb(0xe0, 0x5a, 0x5a);
+const MOB_THEIRS: Color32 = Color32::from_rgb(0xb3, 0x8c, 0xff);
+const GOLD: Color32 = Color32::from_rgb(0xf2, 0xc9, 0x4c);
+const ME: Color32 = Color32::from_rgb(0xff, 0x8a, 0x4c);
+
+fn dots(w: &World) -> Vec<Dot> {
+    let mine: Vec<u32> = w.party.party().map(|m| m.id).collect();
+    let all: Vec<u32> = w.party.members().map(|m| m.id).collect();
+    let now = Instant::now();
+    let mut v = Vec::new();
+    for (&id, e) in &w.entities {
+        if id == w.my_id || e.name.is_empty() || e.name.starts_with('_') || e.no_plate && !e.mob {
+            continue;
+        }
+        if e.invisible || e.unlisted {
+            continue;
+        }
+        let ring = w.target == Some(id);
+        let (colour, size, pulse) = if mine.contains(&id) {
+            (PARTY, 4.5, false)
+        } else if all.contains(&id) {
+            (ALLIANCE, 4.0, false)
+        } else if e.mob && id >> 24 != 0 {
+            if e.hpp == 0 {
+                continue;
+            }
+            match e.claim {
+                0 => (MOB, 3.2, false),
+                c if c == w.my_id || mine.contains(&c) => (MOB_OURS, 4.0, true),
+                _ => (MOB_THEIRS, 3.2, false),
+            }
+        } else if e.kind == super::super::net::EntityKind::Player {
+            (PLAYER, 3.0, false)
+        } else {
+            (NPC, 2.6, false)
+        };
+        let star = e.mob && w.roe_marks && !w.tl_roe.tags(w.zone, e.index, now).is_empty();
+        v.push(Dot { x: e.pos.x, z: e.pos.z, colour, size, ring, star, pulse, name: e.name.replace('_', " ") });
+    }
+    v
+}
+
+/// The facing of our arrow (radians: 0 east, counter-clockwise; screen y grows down).
+fn facing(w: &World) -> f32 {
+    w.net.me.lock().map_or(0.0, |m| event::rad_of(m.dir))
+}
+
+/// The camera's heading on the map (radians from north, clockwise), for the turning minimap.
+fn camera_heading(w: &World) -> f32 {
+    let c = super::super::App::camera(w);
+    let f = c.target - c.eye;
+    // North is -z on the map (map y = -z): a camera looking north (+z) gives 0.
+    f.x.atan2(f.z)
+}
+
+fn weather_name(id: u16) -> &'static str {
+    const N: [&str; 20] = [
+        "Clear",
+        "Sunshine",
+        "Clouds",
+        "Fog",
+        "Hot spell",
+        "Heat wave",
+        "Rain",
+        "Squall",
+        "Dust storm",
+        "Sand storm",
+        "Wind",
+        "Gales",
+        "Snow",
+        "Blizzard",
+        "Thunder",
+        "Thunderstorm",
+        "Auroras",
+        "Stellar glare",
+        "Gloom",
+        "Darkness",
+    ];
+    N.get(id as usize).copied().unwrap_or("")
+}
+
+/// "Firesday · 14:20 · Sunshine".
+fn clock_line(w: &World) -> String {
+    let Some((t, at)) = w.clock else { return String::new() };
+    let m = crate::dat::weather::vana_minute(t, at.elapsed().as_secs_f32()) as u32;
+    let secs = t as u64 + at.elapsed().as_secs();
+    let day = ((secs % 27648) / 3456) as usize;
+    let name = w.battle.as_ref().and_then(|b| b.day_name(day)).unwrap_or_default();
+    let wx = weather_name(w.weather);
+    let mut s = format!("{name} · {:02}:{:02}", m / 60, m % 60);
+    if !wx.is_empty() && w.weather != 0 {
+        s.push_str(" · ");
+        s.push_str(wx);
+    }
+    s
+}
+
+fn zone_name(p: &Panels, w: &World, zone: u16) -> String {
+    w.names
+        .as_ref()
+        .and_then(|n| crate::dat::names::NameSource::place(&**n, zone as u32))
+        .or_else(|| p.gu.map(|gu| crate::dat::font::plain(&crate::dat::font::decode_sjis(&gu.area_name(zone)))))
+        .unwrap_or_default()
+}
+
+fn strong(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name(super::STRONG.into()))
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Painting shared by both views.
+
+/// The map image under `view`, inside the disc (minimap: `round`) or the rect.
+fn paint_image(p: &egui::Painter, tex: egui::TextureId, img: &MapImage, v: &View, area: Rect, round: bool, alpha: f32) {
+    // The image's corners in map pixels: its own pixels from (ox, oy).
+    let (ox, oy) = (img.region.ox as f32, img.region.oy as f32);
+    let size = 512.0;
+    let uv = |sp: Pos2| {
+        let (mx, my) = v.to_map(sp);
+        pos2((mx - ox) / size, (my - oy) / size)
+    };
+    let tint = Color32::from_white_alpha((alpha * 255.0) as u8);
+    let mut mesh = Mesh::with_texture(tex);
+    if round {
+        let n = 72;
+        let r = area.width().min(area.height()) / 2.0;
+        let c = area.center();
+        mesh.vertices.push(egui::epaint::Vertex { pos: c, uv: uv(c), color: tint });
+        for k in 0..=n {
+            let a = k as f32 / n as f32 * TAU;
+            let sp = c + vec2(a.cos(), a.sin()) * r;
+            mesh.vertices.push(egui::epaint::Vertex { pos: sp, uv: uv(sp), color: tint });
+        }
+        for k in 0..n {
+            mesh.add_triangle(0, k + 1, k + 2);
+        }
+    } else {
+        // A grid of quads, so a turned view's corners map right (the view isn't turned in the full map).
+        let corners = [area.left_top(), area.right_top(), area.right_bottom(), area.left_bottom()];
+        for c in corners {
+            mesh.vertices.push(egui::epaint::Vertex { pos: c, uv: uv(c), color: tint });
+        }
+        mesh.add_triangle(0, 1, 2);
+        mesh.add_triangle(0, 2, 3);
+    }
+    p.add(egui::Shape::mesh(mesh));
+}
+
+fn arrow(p: &egui::Painter, c: Pos2, angle: f32, size: f32, colour: Color32) {
+    // `angle`: screen radians (0 = right, clockwise as screen y grows down).
+    let dir = vec2(angle.cos(), angle.sin());
+    let side = vec2(-dir.y, dir.x);
+    let tip = c + dir * size;
+    let back = c - dir * size * 0.55;
+    let pts = vec![tip, back + side * size * 0.6, c - dir * size * 0.15, back - side * size * 0.6];
+    p.add(egui::Shape::convex_polygon(pts.clone(), colour, Stroke::new(1.2, Color32::from_black_alpha(200))));
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The minimap.
+
+pub(super) fn draw_mini(p: &mut Panels, w: &mut World) {
+    if !w.tlmap_mini || !super::timeless_now() || w.ui_hidden || w.pos_zone == 0 || event::active(w) {
+        return;
+    }
+    let m = p.m;
+    let img = w.tlmap.overlay.as_mut().and_then(|o| o.modern_image()).filter(|i| i.marker);
+    let tex = img.as_ref().map(|i| super::extras::map_texture(m, p.ctx, i));
+    let s = scale_of(img.as_ref());
+    let d = [170.0, 210.0, 250.0][w.tlmap_size.min(2) as usize];
+    let me = map_px(s, w.pos.x, w.pos.z);
+    let turn = if w.tlmap_north { 0.0 } else { -camera_heading(w) };
+    let ds = dots(w);
+    let trail: Vec<(f32, f32)> = w.tlmap.trail.iter().map(|t| (t.1, t.2)).collect();
+    let wp = w.tlmap.waypoint.filter(|w0| w0.0 == w.pos_zone);
+    let party_away: Vec<(String, f32, f32)> = w
+        .party
+        .party()
+        .skip(1)
+        .filter_map(|mm| w.entities.get(&mm.id).map(|e| (mm.name.clone(), e.pos.x, e.pos.z)))
+        .collect();
+    let clock = clock_line(w);
+    let zone = zone_name(p, w, w.pos_zone);
+    let my_facing = facing(w);
+    let t = p.ctx.input(|i| i.time) as f32;
+    let span = w.tlmap.span;
+    let mut wheel = 0.0;
+    let mut north = None;
+    p.framed(MINI, None, d + 24.0, "none", |ui| {
+        let (r, resp) = ui.allocate_exact_size(vec2(d + 24.0, d + 46.0), Sense::click_and_drag());
+        let disc = Rect::from_center_size(pos2(r.center().x, r.min.y + 20.0 + d / 2.0), vec2(d, d));
+        let c = disc.center();
+        let rad = d / 2.0;
+        let painter = ui.painter();
+        // The frame: a dark disc, a bronze ring.
+        painter.circle_filled(c, rad + 6.0, Color32::from_rgba_unmultiplied(14, 16, 22, 235));
+        painter.circle_filled(c, rad, Color32::from_rgb(0x1c, 0x21, 0x1a));
+        let zoom = d / span.max(20.0);
+        let v = View { centre: c, at: me, zoom, turn };
+        if let (Some(tex), Some(img)) = (tex, img.as_ref()) {
+            paint_image(painter, tex, img, &v, disc, true, w.map_opacity.clamp(0.2, 1.0));
+        }
+        let clip = painter.with_clip_rect(disc);
+        let inside = |q: Pos2| (q - c).length() <= rad - 4.0;
+        // The trail.
+        for (k, (x, z)) in trail.iter().enumerate() {
+            let q = v.to_screen(map_px(s, *x, *z).0, map_px(s, *x, *z).1);
+            if inside(q) && k % 1 == 0 {
+                clip.circle_filled(q, 1.2, Color32::from_white_alpha(70));
+            }
+        }
+        // The dots.
+        for dt in &ds {
+            let (mx, my) = map_px(s, dt.x, dt.z);
+            let q = v.to_screen(mx, my);
+            if !inside(q) {
+                continue;
+            }
+            if dt.pulse {
+                let k = 0.5 + 0.5 * (t * 5.0).sin();
+                clip.circle_filled(q, dt.size + 3.0 * k, dt.colour.gamma_multiply(0.25));
+            }
+            clip.circle_filled(q, dt.size, dt.colour);
+            clip.circle_stroke(q, dt.size, Stroke::new(1.0, Color32::from_black_alpha(160)));
+            if dt.ring {
+                clip.circle_stroke(q, dt.size + 3.0, Stroke::new(1.5, GOLD));
+            }
+            if dt.star {
+                clip.text(q + vec2(0.0, -dt.size - 5.0), Align2::CENTER_CENTER, "★", FontId::proportional(10.0), GOLD);
+            }
+        }
+        // Off the rim: the party and the waypoint, with how far.
+        let rim = |label: String, x: f32, z: f32, colour: Color32| {
+            let (mx, my) = map_px(s, x, z);
+            let q = v.to_screen(mx, my);
+            if inside(q) {
+                if label.starts_with('⚑') {
+                    clip.text(q, Align2::CENTER_BOTTOM, "⚑", FontId::proportional(14.0), colour);
+                }
+                return;
+            }
+            let dir = (q - c).normalized();
+            let at = c + dir * (rad - 10.0);
+            let ang = dir.y.atan2(dir.x);
+            arrow(painter, at, ang, 6.0, colour);
+            let dist = ((x - w.pos.x).powi(2) + (z - w.pos.z).powi(2)).sqrt();
+            let text = format!("{} {}", label.trim_start_matches('⚑').trim(), dist.round() as i32);
+            let lp = at - dir * 16.0;
+            painter.text(lp, Align2::CENTER_CENTER, text, FontId::proportional(10.0), colour);
+        };
+        for (name, x, z) in &party_away {
+            rim(name.clone(), *x, *z, PARTY);
+        }
+        if let Some((_, x, z)) = wp {
+            rim("⚑ Waypoint".into(), x, z, GOLD);
+        }
+        // Us: the arrow by our facing on the turned map (the facing is a screen angle on a north-up map, as extras::arrow_in).
+        let ang = my_facing + turn;
+        arrow(painter, c, ang, 8.0, ME);
+        // North on the rim.
+        let n = c + vec2((-PI / 2.0 + turn).cos(), (-PI / 2.0 + turn).sin()) * (rad + 1.0);
+        painter.circle_filled(n, 8.0, Color32::from_rgb(0x12, 0x15, 0x1c));
+        painter.text(n, Align2::CENTER_CENTER, "N", strong(11.0), Color32::from_rgb(0xef, 0xe6, 0xd2));
+        painter.circle_stroke(c, rad, Stroke::new(1.5, Color32::from_rgb(0x5a, 0x4a, 0x32)));
+        // The zone over it, the clock under it.
+        let label = |y: f32, text: &str, colour: Color32| {
+            if text.is_empty() {
+                return;
+            }
+            let g = painter.layout_no_wrap(text.to_string(), FontId::proportional(11.0), colour);
+            let br = Rect::from_center_size(pos2(c.x, y), g.size() + vec2(14.0, 4.0));
+            painter.rect_filled(br, 9.0, Color32::from_rgb(0x12, 0x15, 0x1c));
+            painter.rect_stroke(
+                br,
+                9.0,
+                Stroke::new(1.0, Color32::from_rgb(0x3a, 0x32, 0x26)),
+                egui::StrokeKind::Inside,
+            );
+            painter.galley(br.min + vec2(7.0, 2.0), g, colour);
+        };
+        label(disc.min.y - 10.0, &zone, Color32::from_rgb(0xef, 0xe6, 0xd2));
+        label(disc.max.y + 12.0, &clock, Color32::from_rgb(0xc7, 0xcd, 0xdb));
+        if resp.hovered() {
+            wheel = ui.input(|i| i.smooth_scroll_delta.y);
+            m.tip(
+                ui,
+                disc,
+                "Minimap",
+                "Wheel: zoom. Double-click: north up or turning. The full map: M or the menu's Map.",
+            );
+        }
+        if resp.double_clicked() {
+            north = Some(());
+        }
+        // A dot named under the pointer.
+        if let Some(hp) = resp.hover_pos() {
+            if let Some(dt) = ds.iter().find(|dt| {
+                let (mx, my) = map_px(s, dt.x, dt.z);
+                (v.to_screen(mx, my) - hp).length() < 6.0
+            }) {
+                m.tip(ui, Rect::from_center_size(hp, vec2(12.0, 12.0)), &dt.name, "");
+            }
+        }
+    });
+    if wheel != 0.0 {
+        let k = (1.0 - wheel / 400.0).clamp(0.7, 1.4);
+        w.tlmap.span = (w.tlmap.span * k).clamp(40.0, 512.0);
+    }
+    if north.is_some() {
+        w.tlmap_north = !w.tlmap_north;
+        w.tlmap_save = true;
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The full map.
+
+pub fn open_full(w: &mut World) {
+    if w.tlmap.full.is_none() {
+        w.tlmap.full = Some(Full { search: String::new(), zoom: 1.2, centre: None });
+        w.tlmap.asked = None;
+        w.sounds.push(Se::Select as u32);
+    }
+}
+
+pub fn close_full(w: &mut World) {
+    if w.tlmap.full.take().is_some() {
+        w.sounds.push(Se::Cancel as u32);
+    }
+}
+
+pub fn toggle_full(w: &mut World) {
+    if w.tlmap.full.is_some() { close_full(w) } else { open_full(w) }
+}
+
+/// The full map takes the keys while open: typing searches, Escape clears it then closes.
+pub fn takes_keys(w: &World) -> bool {
+    w.tlmap.full.is_some() && !w.typing && w.prompt.is_none() && w.confirm.is_none() && !event::active(w)
+}
+
+pub fn events(w: &mut World, events: &[egui::Event]) -> bool {
+    if !takes_keys(w) {
+        return false;
+    }
+    for e in events {
+        match e {
+            egui::Event::Text(t) | egui::Event::Paste(t) => {
+                if let Some(f) = w.tlmap.full.as_mut() {
+                    // M (the map key) closes it while nothing is typed.
+                    if f.search.is_empty() && t.eq_ignore_ascii_case("m") {
+                        close_full(w);
+                        return true;
+                    }
+                    f.search.push_str(t);
+                }
+            }
+            egui::Event::Key { key: egui::Key::Escape, pressed: true, .. } => {
+                if let Some(f) = w.tlmap.full.as_mut()
+                    && !f.search.is_empty()
+                {
+                    f.search.clear();
+                } else {
+                    close_full(w);
+                    return true;
+                }
+            }
+            egui::Event::Key { key: egui::Key::Backspace, pressed: true, .. } => {
+                if let Some(f) = w.tlmap.full.as_mut() {
+                    f.search.pop();
+                }
+            }
+            _ => {}
+        }
+    }
+    true
+}
+
+/// What the full map was asked this frame.
+#[derive(Default)]
+struct FullActs {
+    waypoint: Option<(f32, f32, bool)>,
+    clear_wp: bool,
+    share: bool,
+    layer: Option<u32>,
+    zoom: Option<f32>,
+    pan: Option<Vec2>,
+    recentre: bool,
+}
+
+pub(super) fn draw_full(p: &mut Panels, w: &mut World) {
+    let Some(full) = w.tlmap.full.as_ref() else { return };
+    if !super::timeless_now() {
+        return;
+    }
+    let m = p.m;
+    let img = w.tlmap.overlay.as_mut().and_then(|o| o.modern_image());
+    let tex = img.as_ref().map(|i| super::extras::map_texture(m, p.ctx, i));
+    let marker = img.as_ref().is_some_and(|i| i.marker);
+    let s = scale_of(img.as_ref());
+    let me = map_px(s, w.pos.x, w.pos.z);
+    let (zoom, centre, search) = (full.zoom, full.centre.unwrap_or(me), full.search.clone());
+    let layers = w.tlmap.layers;
+    let zone = zone_name(p, w, w.pos_zone);
+    let ds = dots(w);
+    let nms: Vec<Nm> = if w.tlmap.feed_zone == w.pos_zone { w.tlmap.nms.clone() } else { Vec::new() };
+    let points: Vec<Point> = if w.tlmap.feed_zone == w.pos_zone { w.tlmap.points.clone() } else { Vec::new() };
+    let trail: Vec<(f32, f32)> = w.tlmap.trail.iter().map(|t| (t.1, t.2)).collect();
+    let wp = w.tlmap.waypoint.filter(|w0| w0.0 == w.pos_zone);
+    let my_facing = facing(w);
+    // The zone's exits: its zone lines (the zone's RID boxes named z...).
+    let exits: Vec<(f32, f32)> = w.zone_lines.iter().map(|r| (r.pos[0], r.pos[2])).collect();
+    let party: Vec<(String, u8, u16, bool)> = w
+        .party
+        .party()
+        .skip(1)
+        .map(|mm| (mm.name.clone(), mm.hpp, mm.zone, mm.zone == 0 || mm.zone == w.pos_zone))
+        .collect();
+    let zone_names: Vec<String> =
+        party.iter().map(|(_, _, z, here)| if *here { "here".into() } else { zone_name(p, w, *z) }).collect();
+    let grid_of = |x: f32, z: f32| -> String {
+        img.as_ref().map_or(String::new(), |i| {
+            let (px, py) = i.region.px(x, z);
+            i.region.grid(px, py)
+        })
+    };
+    let wp_grid = wp.map(|(_, x, z)| grid_of(x, z)).unwrap_or_default();
+    let wp_dist = wp.map(|(_, x, z)| ((x - w.pos.x).powi(2) + (z - w.pos.z).powi(2)).sqrt()).unwrap_or(0.0);
+    let q = search.trim().to_lowercase();
+    let hit = |name: &str| !q.is_empty() && name.to_lowercase().contains(&q);
+    let t = p.ctx.input(|i| i.time) as f32;
+    let mut acts = FullActs::default();
+    let title = Title { icon: Some("icons/map"), text: &zone, note: None, name: false };
+    p.panel_closable(FULL, Some(title), 940.0, |ui| {
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = 14.0;
+            let side = (ui.ctx().content_rect().height() * 0.66).clamp(420.0, 680.0);
+            let (area, resp) = ui.allocate_exact_size(vec2(side, side), Sense::click_and_drag());
+            let painter = ui.painter().with_clip_rect(area);
+            painter.rect_filled(area, 6.0, Color32::from_rgb(0x1c, 0x21, 0x1a));
+            let v = View { centre: area.center(), at: centre, zoom: zoom * side / 512.0 * 2.0, turn: 0.0 };
+            if let (Some(tex), Some(img)) = (tex, img.as_ref()) {
+                paint_image(&painter, tex, img, &v, area, false, 1.0);
+            }
+            if !marker {
+                painter.text(
+                    area.center() + vec2(0.0, -side * 0.42),
+                    Align2::CENTER_CENTER,
+                    "No map for this area: what's near shows",
+                    FontId::proportional(12.0),
+                    Color32::from_rgb(0x9a, 0xa3, 0xb5),
+                );
+            }
+            let at = |x: f32, z: f32| {
+                let (mx, my) = map_px(s, x, z);
+                v.to_screen(mx, my)
+            };
+            // NM spawn areas.
+            if layers & L_NMS != 0 {
+                for n in &nms {
+                    let q = at(n.x, n.z);
+                    let r = (20.0 * s * v.zoom).max(14.0);
+                    let col = match n.state {
+                        1 => Color32::from_rgb(0x6f, 0xcf, 0x97),
+                        3 | 4 => Color32::from_rgb(0xf2, 0xc9, 0x4c),
+                        _ => Color32::from_rgb(0xe0, 0x5a, 0x5a),
+                    };
+                    dashed_circle(&painter, q, r, col);
+                    painter.circle_filled(q, r, col.gamma_multiply(0.08));
+                    let left = n.minutes.saturating_sub(n.at.elapsed().as_secs() as u32 / 60);
+                    let status = match n.state {
+                        1 => "Up now".to_string(),
+                        2 if left > 0 => format!("Window opens in {}:{:02}", left / 60, left % 60),
+                        2 | 3 => "Can spawn now".to_string(),
+                        4 => "Due".to_string(),
+                        _ => "Status unknown".to_string(),
+                    };
+                    let lit = hit(&n.name);
+                    painter.text(
+                        q + vec2(0.0, r + 2.0),
+                        Align2::CENTER_TOP,
+                        &n.name,
+                        strong(12.0),
+                        if lit { GOLD } else { col.lerp_to_gamma(Color32::WHITE, 0.4) },
+                    );
+                    painter.text(
+                        q + vec2(0.0, r + 17.0),
+                        Align2::CENTER_TOP,
+                        status,
+                        FontId::proportional(11.0),
+                        Color32::from_rgb(0xd7, 0xdb, 0xe4),
+                    );
+                    if lit {
+                        painter.circle_stroke(q, r + 5.0, Stroke::new(2.0, GOLD));
+                    }
+                }
+            }
+            // Points.
+            for pt in &points {
+                let bit = match pt.kind {
+                    'H' => L_HOME,
+                    'S' => L_GUIDES,
+                    _ => L_GATHER,
+                };
+                let name = point_name(pt.kind);
+                let lit = hit(name);
+                if layers & bit == 0 && !lit {
+                    continue;
+                }
+                let q = at(pt.x, pt.z);
+                let col = match pt.kind {
+                    'H' => Color32::from_rgb(0x8f, 0xd3, 0xff),
+                    'S' => Color32::from_rgb(0xc7, 0xcd, 0xdb),
+                    _ => Color32::from_rgb(0xb3, 0x8c, 0xff),
+                };
+                let r = Rect::from_center_size(q, vec2(10.0, 10.0));
+                painter.rect_filled(r, 2.0, col);
+                painter.rect_stroke(
+                    r,
+                    2.0,
+                    Stroke::new(1.0, Color32::from_black_alpha(200)),
+                    egui::StrokeKind::Outside,
+                );
+                if lit {
+                    painter.circle_stroke(q, 11.0, Stroke::new(2.0, GOLD));
+                }
+                if resp.hover_pos().is_some_and(|h| r.expand(3.0).contains(h)) {
+                    m.tip(ui, r, name, "");
+                }
+            }
+            // The trail.
+            if layers & L_TRAIL != 0 {
+                for (x, z) in &trail {
+                    painter.circle_filled(at(*x, *z), 1.5, Color32::from_white_alpha(90));
+                }
+            }
+            // The exits: a gold chevron where a zone line is.
+            if layers & L_EXITS != 0 {
+                for (x, z) in &exits {
+                    let q = at(*x, *z);
+                    let col = Color32::from_rgb(0xe2, 0xb9, 0x55);
+                    painter.circle_filled(q, 7.0, Color32::from_rgba_unmultiplied(18, 21, 28, 220));
+                    painter.circle_stroke(q, 7.0, Stroke::new(1.5, col));
+                    painter.text(q, Align2::CENTER_CENTER, "»", FontId::proportional(12.0), col);
+                    if resp.hover_pos().is_some_and(|h| (h - q).length() < 8.0) {
+                        m.tip(ui, Rect::from_center_size(q, vec2(14.0, 14.0)), "Zone exit", "");
+                    }
+                }
+            }
+            // The dots (RoE targets starred when that layer is on).
+            for dt in &ds {
+                let q = at(dt.x, dt.z);
+                let lit = hit(&dt.name);
+                if dt.pulse {
+                    let k = 0.5 + 0.5 * (t * 5.0).sin();
+                    painter.circle_filled(q, dt.size + 3.0 * k, dt.colour.gamma_multiply(0.25));
+                }
+                painter.circle_filled(q, dt.size, dt.colour);
+                painter.circle_stroke(q, dt.size, Stroke::new(1.0, Color32::from_black_alpha(160)));
+                if dt.ring {
+                    painter.circle_stroke(q, dt.size + 3.0, Stroke::new(1.5, GOLD));
+                }
+                if dt.star && layers & L_ROE != 0 {
+                    painter.text(
+                        q + vec2(0.0, -dt.size - 6.0),
+                        Align2::CENTER_CENTER,
+                        "★",
+                        FontId::proportional(11.0),
+                        GOLD,
+                    );
+                }
+                if lit {
+                    painter.circle_stroke(q, 9.0, Stroke::new(2.0, GOLD));
+                    painter.text(
+                        q + vec2(10.0, -10.0),
+                        Align2::LEFT_BOTTOM,
+                        &dt.name,
+                        FontId::proportional(11.0),
+                        GOLD,
+                    );
+                }
+                if resp.hover_pos().is_some_and(|h| (h - q).length() < 6.0) {
+                    m.tip(ui, Rect::from_center_size(q, vec2(12.0, 12.0)), &dt.name, "");
+                }
+            }
+            if let Some((_, x, z)) = wp {
+                let q = at(x, z);
+                painter.text(q, Align2::CENTER_BOTTOM, "⚑", FontId::proportional(20.0), GOLD);
+                painter.text(q + vec2(9.0, -14.0), Align2::LEFT_CENTER, "Waypoint", FontId::proportional(11.0), GOLD);
+            }
+            arrow(&painter, at(w.pos.x, w.pos.z), my_facing, 9.0, ME);
+            painter.rect_stroke(
+                area,
+                6.0,
+                Stroke::new(1.0, Color32::from_rgb(0x3a, 0x32, 0x26)),
+                egui::StrokeKind::Inside,
+            );
+            painter.text(
+                area.left_bottom() + vec2(8.0, -8.0),
+                Align2::LEFT_BOTTOM,
+                "Click: waypoint · Shift-click: share to party · Right-click: clear · Drag: move · Wheel: zoom",
+                FontId::proportional(10.5),
+                Color32::from_rgb(0xc7, 0xcd, 0xdb),
+            );
+            // The search, over the map's top.
+            let sr = Rect::from_min_size(area.min + vec2(8.0, 8.0), vec2(240.0, 26.0));
+            painter.rect_filled(sr, 6.0, Color32::from_rgba_unmultiplied(15, 18, 24, 230));
+            painter.rect_stroke(
+                sr,
+                6.0,
+                Stroke::new(
+                    1.0,
+                    if search.is_empty() {
+                        Color32::from_rgb(0x3d, 0x43, 0x52)
+                    } else {
+                        Color32::from_rgb(0xc9, 0xa1, 0x4a)
+                    },
+                ),
+                egui::StrokeKind::Inside,
+            );
+            let shown = if search.is_empty() {
+                "Type to search (moogle, an NM, home point)".to_string()
+            } else {
+                search.clone()
+            };
+            painter.text(
+                sr.left_center() + vec2(10.0, 0.0),
+                Align2::LEFT_CENTER,
+                shown,
+                FontId::proportional(12.0),
+                if search.is_empty() { Color32::from_rgb(0x8d, 0x95, 0xa6) } else { Color32::WHITE },
+            );
+            // Input.
+            if resp.hovered() {
+                let wheel = ui.input(|i| i.smooth_scroll_delta.y);
+                if wheel != 0.0 {
+                    acts.zoom = Some((zoom * (1.0 + wheel / 300.0)).clamp(0.5, 6.0));
+                }
+            }
+            if resp.dragged() && resp.drag_delta().length() > 0.0 {
+                acts.pan = Some(-resp.drag_delta() / v.zoom);
+            }
+            if resp.clicked()
+                && let Some(h) = resp.interact_pointer_pos()
+                && !sr.contains(h)
+            {
+                let (mx, my) = v.to_map(h);
+                let (x, z) = world_of(s, mx, my);
+                let shift = ui.input(|i| i.modifiers.shift);
+                acts.waypoint = Some((x, z, shift));
+            }
+            if resp.secondary_clicked() {
+                acts.clear_wp = true;
+            }
+            if resp.double_clicked() {
+                acts.recentre = true;
+            }
+            // The side.
+            ui.vertical(|ui| {
+                ui.set_width(250.0);
+                let head = |ui: &mut Ui, t: &str| {
+                    ui.add_space(6.0);
+                    ui.label(
+                        egui::RichText::new(t.to_uppercase()).size(11.0).color(Color32::from_rgb(0xa9, 0x95, 0x72)),
+                    );
+                };
+                head(ui, "Show");
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+                    for (bit, label) in LAYERS {
+                        if chip(ui, label, layers & bit != 0).clicked() {
+                            acts.layer = Some(bit);
+                        }
+                    }
+                });
+                head(ui, "Party");
+                if party.is_empty() {
+                    ui.label(
+                        egui::RichText::new("Not in a party.").size(12.0).color(Color32::from_rgb(0x8d, 0x95, 0xa6)),
+                    );
+                }
+                for ((name, hpp, _, here), z) in party.iter().zip(&zone_names) {
+                    ui.horizontal(|ui| {
+                        let (r, _) = ui.allocate_exact_size(vec2(8.0, 8.0), Sense::hover());
+                        ui.painter().circle_filled(r.center(), 4.0, PARTY);
+                        ui.label(egui::RichText::new(name).size(13.0).color(if *here {
+                            Color32::WHITE
+                        } else {
+                            Color32::from_rgb(0xb9, 0xc0, 0xcf)
+                        }));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.label(egui::RichText::new(z).size(11.0).color(Color32::from_rgb(0x9a, 0xa3, 0xb5)));
+                            if *here {
+                                let (r, _) = ui.allocate_exact_size(vec2(60.0, 6.0), Sense::hover());
+                                ui.painter().rect_filled(r, 3.0, Color32::from_rgb(0x2a, 0x2f, 0x3a));
+                                let col = if *hpp >= 75 {
+                                    Color32::from_rgb(0x6f, 0xcf, 0x97)
+                                } else if *hpp >= 30 {
+                                    Color32::from_rgb(0xf2, 0xa6, 0x5a)
+                                } else {
+                                    Color32::from_rgb(0xe0, 0x5a, 0x5a)
+                                };
+                                ui.painter().rect_filled(
+                                    Rect::from_min_size(r.min, vec2(r.width() * *hpp as f32 / 100.0, 6.0)),
+                                    3.0,
+                                    col,
+                                );
+                            }
+                        });
+                    });
+                }
+                head(ui, "Notorious monsters here");
+                if nms.is_empty() {
+                    ui.label(
+                        egui::RichText::new("None known here.").size(12.0).color(Color32::from_rgb(0x8d, 0x95, 0xa6)),
+                    );
+                }
+                for n in nms.iter().take(10) {
+                    let left = n.minutes.saturating_sub(n.at.elapsed().as_secs() as u32 / 60);
+                    let (text, col) = match n.state {
+                        1 => ("up".to_string(), Color32::from_rgb(0x6f, 0xcf, 0x97)),
+                        2 if left > 0 => {
+                            (format!("opens in {}:{:02}", left / 60, left % 60), Color32::from_rgb(0x9a, 0xa3, 0xb5))
+                        }
+                        2 | 3 | 4 => ("can spawn".to_string(), GOLD),
+                        _ => ("unknown".to_string(), Color32::from_rgb(0x8d, 0x95, 0xa6)),
+                    };
+                    ui.horizontal(|ui| {
+                        ui.label(egui::RichText::new(&n.name).size(13.0).color(Color32::from_rgb(0xff, 0xc8, 0xc8)));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.label(egui::RichText::new(text).size(11.0).color(col));
+                        });
+                    });
+                }
+                head(ui, "Waypoint");
+                if wp.is_some() {
+                    ui.label(
+                        egui::RichText::new(format!("⚑ {wp_grid} · {} yalms", wp_dist.round() as i32))
+                            .size(13.0)
+                            .color(Color32::from_rgb(0xc7, 0xcd, 0xdb)),
+                    );
+                    ui.horizontal(|ui| {
+                        if small_button(ui, "Share").clicked() {
+                            acts.share = true;
+                        }
+                        if small_button(ui, "Clear").clicked() {
+                            acts.clear_wp = true;
+                        }
+                    });
+                } else {
+                    ui.label(
+                        egui::RichText::new("Click the map to set one.")
+                            .size(12.0)
+                            .color(Color32::from_rgb(0x8d, 0x95, 0xa6)),
+                    );
+                }
+            });
+        });
+    });
+    if m.take_closed(FULL) {
+        close_full(w);
+        return;
+    }
+    // Apply.
+    if let Some(f) = w.tlmap.full.as_mut() {
+        if let Some(z) = acts.zoom {
+            f.zoom = z;
+        }
+        if let Some(d) = acts.pan {
+            let c = f.centre.unwrap_or(me);
+            f.centre = Some((c.0 + d.x, c.1 + d.y));
+        }
+        if acts.recentre {
+            f.centre = None;
+        }
+    }
+    if let Some(bit) = acts.layer {
+        w.tlmap.layers ^= bit;
+        w.tlmap_save = true;
+    }
+    if acts.clear_wp {
+        w.tlmap.waypoint = None;
+        w.sounds.push(Se::Cancel as u32);
+    }
+    if let Some((x, z, share)) = acts.waypoint {
+        w.tlmap.waypoint = Some((w.pos_zone, x, z));
+        w.sounds.push(Se::Select as u32);
+        if share {
+            acts.share = true;
+        }
+    }
+    if acts.share
+        && let Some((_, x, z)) = w.tlmap.waypoint
+    {
+        let g = grid_of(x, z);
+        let line = format!("/p Waypoint {g} ({}, {})", x.round() as i32, z.round() as i32);
+        super::super::textcmd::run(w, &line, super::super::textcmd::Mode::Internal);
+    }
+}
+
+fn dashed_circle(p: &egui::Painter, c: Pos2, r: f32, col: Color32) {
+    let n = ((r * TAU) / 8.0).clamp(12.0, 96.0) as usize;
+    for k in (0..n).step_by(2) {
+        let a0 = k as f32 / n as f32 * TAU;
+        let a1 = (k + 1) as f32 / n as f32 * TAU;
+        p.line_segment([c + vec2(a0.cos(), a0.sin()) * r, c + vec2(a1.cos(), a1.sin()) * r], Stroke::new(2.0, col));
+    }
+}
+
+fn chip(ui: &mut Ui, label: &str, on: bool) -> egui::Response {
+    let f = FontId::proportional(12.0);
+    let g = ui.painter().layout_no_wrap(label.to_string(), f.clone(), Color32::WHITE);
+    let (r, resp) = ui.allocate_exact_size(vec2(g.size().x + 18.0, 22.0), Sense::click());
+    let p = ui.painter();
+    if on {
+        p.rect_filled(r, 11.0, Color32::from_rgb(0x2a, 0x23, 0x12));
+        p.rect_stroke(r, 11.0, Stroke::new(1.0, Color32::from_rgb(0xc9, 0xa1, 0x4a)), egui::StrokeKind::Inside);
+        p.text(r.center(), Align2::CENTER_CENTER, label, f, Color32::from_rgb(0xf2, 0xd5, 0x8a));
+    } else {
+        p.rect_filled(r, 11.0, Color32::from_rgb(0x1b, 0x1f, 0x28));
+        p.rect_stroke(r, 11.0, Stroke::new(1.0, Color32::from_rgb(0x3d, 0x43, 0x52)), egui::StrokeKind::Inside);
+        p.text(r.center(), Align2::CENTER_CENTER, label, f, Color32::from_rgb(0xc3, 0xc8, 0xd4));
+    }
+    resp
+}
+
+fn small_button(ui: &mut Ui, label: &str) -> egui::Response {
+    let f = FontId::proportional(12.0);
+    let g = ui.painter().layout_no_wrap(label.to_string(), f.clone(), Color32::WHITE);
+    let (r, resp) = ui.allocate_exact_size(vec2(g.size().x + 18.0, 24.0), Sense::click());
+    let fill = if resp.hovered() { Color32::from_rgb(0x26, 0x2b, 0x36) } else { Color32::from_rgb(0x1b, 0x1f, 0x28) };
+    ui.painter().rect_filled(r, 6.0, fill);
+    ui.painter().rect_stroke(r, 6.0, Stroke::new(1.0, Color32::from_rgb(0x3d, 0x43, 0x52)), egui::StrokeKind::Inside);
+    ui.painter().text(r.center(), Align2::CENTER_CENTER, label, f, Color32::from_rgb(0xc3, 0xc8, 0xd4));
+    resp
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn view_round_trip() {
+        let v = View { centre: pos2(100.0, 100.0), at: (50.0, 60.0), zoom: 2.0, turn: 0.7 };
+        let q = v.to_screen(70.0, 40.0);
+        let (x, y) = v.to_map(q);
+        assert!((x - 70.0).abs() < 1e-3 && (y - 40.0).abs() < 1e-3);
+        assert_eq!(v.to_screen(50.0, 60.0), pos2(100.0, 100.0));
+    }
+
+    #[test]
+    fn world_and_map() {
+        let (mx, my) = map_px(2.0, 10.0, -5.0);
+        assert_eq!((mx, my), (20.0, 10.0));
+        assert_eq!(world_of(2.0, mx, my), (10.0, -5.0));
+    }
+
+    #[test]
+    fn shared_waypoints() {
+        let mut st = State::default();
+        heard(&mut st, 102, "(Kotoko) Waypoint (F-8) (12, -40)");
+        assert_eq!(st.waypoint, Some((102, 12.0, -40.0)));
+        heard(&mut st, 102, "(Kotoko) Waypoint soon");
+        assert_eq!(st.waypoint, Some((102, 12.0, -40.0)));
+    }
+
+    #[test]
+    fn names() {
+        assert_eq!(point_name('H'), "Home Point");
+        assert_eq!(weather_name(1), "Sunshine");
+    }
+}
