@@ -585,6 +585,8 @@ pub enum Like {
     Slot(u16),
     Unwearable,
     Job(usize),
+    /// Gear a job can wear, all-jobs gear included ("Home for ▸ Job").
+    Wears(usize),
     Kind(Kind),
 }
 
@@ -597,7 +599,7 @@ impl Like {
                 c.next().map_or(String::new(), |f| f.to_uppercase().chain(c).collect())
             }
             Like::Unwearable => "Unwearable".into(),
-            Like::Job(j) => format!("{} gear", jobs().get(j).copied().unwrap_or("")),
+            Like::Job(j) | Like::Wears(j) => format!("{} gear", jobs().get(j).copied().unwrap_or("")),
             Like::Kind(k) => k.name().into(),
         }
     }
@@ -609,6 +611,7 @@ impl Like {
             Like::Job(j) => {
                 l.kind == Kind::Gear && it.is_some_and(|i| i.jobs & (1 << j) != 0 && i.jobs & 0x7f_fffe != 0x7f_fffe)
             }
+            Like::Wears(j) => l.kind == Kind::Gear && it.is_some_and(|i| i.jobs & (1 << j) != 0),
             Like::Kind(k) => l.kind == k,
         }
     }
@@ -1198,7 +1201,7 @@ fn bag_column(
             acts.menu = Some(Menu { on: MenuOn::Bag(c), at, path: Vec::new() });
         }
     }
-    head(ui, "Artisan", false);
+    head(ui, "Artisan (view only)", false);
     let kinds = artisan.values().filter(|&&n| n > 0).count();
     let label = if artisan.is_empty() { "—".to_string() } else { kinds.to_string() };
     if bag_entry(ui, m, "Crafting", &label, None, bag == Some(ARTISAN), false, "master bag artisan").0 {
@@ -1310,13 +1313,11 @@ fn toolbar(ui: &mut Ui, m: &super::Modern, search: &str, sort_by: SortBy, busy: 
             ),
             egui::StrokeKind::Inside,
         );
-        p.text(
-            pos2(r.min.x + 12.0, r.center().y),
-            Align2::LEFT_CENTER,
-            "⌕",
-            FontId::proportional(m.theme.small + 2.0),
-            Color32::from_rgb(0xc9, 0xa1, 0x4a),
-        );
+        // A magnifying glass, drawn (the fonts have no glyph for it).
+        let gold = Color32::from_rgb(0xc9, 0xa1, 0x4a);
+        let c = pos2(r.min.x + 13.0, r.center().y - 1.5);
+        p.circle_stroke(c, 4.5, egui::Stroke::new(1.6, gold));
+        p.line_segment([c + vec2(3.3, 3.3), c + vec2(7.0, 7.0)], egui::Stroke::new(1.8, gold));
         let t = ui.ctx().input(|i| i.time);
         if search.is_empty() {
             p.text(
@@ -1622,7 +1623,7 @@ fn row(
         }
     }
     if l.artisan > 0 {
-        tag(&p, m, x, sub_y, &format!("Artisan {}", l.artisan), true, false);
+        tag(&p, m, x, sub_y, "Artisan", true, false);
     }
     // The count at the right (gold on a full stack), and Gather for a split item.
     let mut right = r.max.x - 8.0;
@@ -1995,6 +1996,7 @@ const MOVE_ALL: usize = 2;
 const FILL: usize = 11;
 const EMPTY: usize = 12;
 const HOME_FOR: usize = 13;
+const HOME_JOB: usize = 14;
 
 /// One menu entry: its label, its count / free note, an action, or a submenu id; greyed.
 struct Entry {
@@ -2104,13 +2106,25 @@ fn entries(w: &World, on: MenuOn, path: &[usize], all: &[Line], search: &str) ->
             .filter(|&&t| t != c)
             .map(|&t| e(bag_name(t), free(w, t).to_string(), Some(Pick::Empty(c, t)), None, free(w, t) == 0))
             .collect(),
-        (MenuOn::Bag(c), [HOME_FOR]) => KINDS
-            .iter()
-            .filter(|k| **k == Kind::Gear || !matches!(c, 8 | 10..=16))
-            .map(|&k| {
-                let label = if k == Kind::Gear { "Unwearable" } else { k.name() };
-                let mark = if home_of(w, k) == Some(c) { "✓".to_string() } else { String::new() };
-                e(label, mark, Some(Pick::Home(c, k)), None, false)
+        (MenuOn::Bag(c), [HOME_FOR]) => {
+            let mut v: Vec<Entry> = KINDS
+                .iter()
+                .filter(|k| **k == Kind::Gear || !matches!(c, 8 | 10..=16))
+                .map(|&k| {
+                    let label = if k == Kind::Gear { "Unwearable" } else { k.name() };
+                    let mark = if home_of(w, k) == Some(c) { "✓".to_string() } else { String::new() };
+                    e(label, mark, Some(Pick::Home(c, k)), None, false)
+                })
+                .collect();
+            v.insert(1.min(v.len()), e("Job", "▸".into(), None, Some(HOME_JOB), false));
+            v
+        }
+        // Each job: moves all the gear that job can wear (all-jobs gear too) into this bag.
+        (MenuOn::Bag(c), [HOME_FOR, HOME_JOB]) => (1..jobs().len())
+            .filter_map(|j| {
+                let like = Like::Wears(j);
+                let n = moves_of(w, all, c, |l| like.test(w, l), true).len();
+                (j <= 20 || n > 0).then(|| e(jobs()[j], n.to_string(), Some(Pick::MoveAll(like, c)), None, n == 0))
             })
             .collect(),
         _ => Vec::new(),
@@ -2139,6 +2153,16 @@ fn draw_menu(
             (MenuOn::Bag(c), 0) => Some(format!("{} · {} free", bag_name(c), free(w, c))),
             _ => None,
         };
+        // As wide as the longest label and note need, and no wider.
+        let width = {
+            let wide = |t: &str, size: f32| {
+                ctx.fonts_mut(|f| f.layout_no_wrap(t.to_string(), FontId::proportional(size), Color32::WHITE).size().x)
+            };
+            let label = list.iter().map(|en| wide(&en.label, m.theme.small)).fold(0.0, f32::max);
+            let note = list.iter().map(|en| wide(&en.note, m.theme.small - 2.0)).fold(0.0, f32::max);
+            let head = header.as_deref().map_or(0.0, |h| wide(&h.to_uppercase(), m.theme.small - 3.0));
+            (10.0 + label + if note > 0.0 { 22.0 + note } else { 0.0 } + 10.0).max(head).max(110.0)
+        };
         let shown = egui::Area::new(Id::unique(("master menu", depth))).order(Order::Foreground).fixed_pos(at).show(
             ctx,
             |ui| {
@@ -2148,7 +2172,7 @@ fn draw_menu(
                     .corner_radius(7.0)
                     .inner_margin(5.0)
                     .show(ui, |ui| {
-                        ui.set_min_width(190.0);
+                        ui.set_width(width);
                         ui.spacing_mut().item_spacing.y = 0.0;
                         if let Some(h) = &header {
                             ui.label(
@@ -2161,7 +2185,7 @@ fn draw_menu(
                         let mut next = None;
                         for (k, en) in list.iter().enumerate() {
                             let (r, resp) =
-                                ui.allocate_exact_size(vec2(ui.available_width().max(190.0), 28.0), Sense::click());
+                                ui.allocate_exact_size(vec2(width, 28.0), Sense::click());
                             let open = menu.path.get(depth).is_some_and(|&s| Some(s) == en.sub);
                             if !en.off && (resp.hovered() || open) {
                                 ui.painter().rect_filled(r, 5.0, Color32::from_rgba_unmultiplied(226, 185, 85, 40));
