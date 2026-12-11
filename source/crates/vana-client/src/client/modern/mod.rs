@@ -198,6 +198,10 @@ pub struct Modern {
     captions: std::cell::RefCell<HashMap<(String, usize), Option<String>>>,
     /// The full log's wheel, in rows not yet scrolled.
     wheel: std::cell::Cell<f32>,
+    /// Timeless XI: the chat window scrolled back this many lines by the wheel (0 = the newest), and the wheel's
+    /// leftover part of a line.
+    chat_back: std::cell::Cell<usize>,
+    chat_wheel: std::cell::Cell<f32>,
     /// Where charlnk opens (beside the full log at the clicked line).
     charlnk_at: std::cell::Cell<Option<Pos2>>,
     /// The Status page's currencies: only those held.
@@ -292,6 +296,8 @@ impl Modern {
             captions: Default::default(),
             held_only: Default::default(),
             wheel: Default::default(),
+            chat_back: Default::default(),
+            chat_wheel: Default::default(),
             charlnk_at: Default::default(),
             journal_seen: Default::default(),
             journal_rows: Default::default(),
