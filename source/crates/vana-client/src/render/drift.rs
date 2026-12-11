@@ -83,6 +83,8 @@ struct Out {
   @location(0) uv: vec2<f32>,
   @location(1) colour: vec4<f32>,
   @location(2) @interpolate(flat) kind: u32,
+  // Leaves: how much of the sky's light the leaf's face takes (it tumbles), and its own hue shift.
+  @location(3) leaf: vec2<f32>,
 };
 
 fn hash(n: f32) -> f32 {
@@ -108,14 +110,16 @@ fn hash(n: f32) -> f32 {
   var base_y = 0.0;
   var colour = u.colours[ii % 3u].rgb;
   var alpha = 1.0;
-  var angle = 0.0;
+  // A falling leaf rocks like a pendulum as it drops: it swings to one side, tips, and swings back.
+  let swing = t * (1.1 + 0.9 * h2) + h1 * 31.0;
+  let heading = h3 * 6.2831 + t * 0.25 * (h4 - 0.5);
+  let side = vec3<f32>(cos(heading), 0.0, sin(heading));
   if (kind == 0u) {
-    // Leaves: carried on the wind, falling slowly, fluttering and tumbling
-    vel = u.wind.xyz * (0.45 + 0.3 * h4) + vec3<f32>(0.0, 0.7 + 0.5 * h4, 0.0);
-    wobble = vec3<f32>(sin(t * 1.7 + h1 * 20.0) * 0.7, sin(t * 2.6 + h2 * 11.0) * 0.25, cos(t * 1.3 + h3 * 17.0) * 0.7);
-    size = 0.09 + 0.06 * h3;
-    angle = t * (1.5 + 2.5 * h2) + h1 * 6.2831;
-    colour = colour * (0.8 + 0.4 * h2);
+    // Leaves: carried on the wind, drifting down, swinging side to side
+    vel = u.wind.xyz * (0.35 + 0.3 * h4) + vec3<f32>(0.0, 0.55 + 0.45 * h4, 0.0);
+    wobble = side * sin(swing) * (0.35 + 0.35 * h2) + vec3<f32>(0.0, -abs(cos(swing)) * 0.12, 0.0);
+    size = 0.11 + 0.08 * h3;
+    colour = colour * (0.75 + 0.5 * h2);
   } else if (kind == 1u) {
     // Pollen: tiny specks hanging in the air, drifting
     vel = u.wind.xyz * 0.15 + vec3<f32>(0.0, (h4 - 0.5) * 0.15, 0.0);
@@ -142,9 +146,12 @@ fn hash(n: f32) -> f32 {
     return o;
   }
   let centre = vec3<f32>(u.centre.x, select(u.centre.y, base_y, kind == 2u), u.centre.z);
+  // Each particle's own place in the world (not the camera's): carried on by the wind, and wrapped into the box
+  // round the camera only to come round again on the far side once it leaves it. Walking past a leaf leaves it
+  // where it is.
   let start = (vec3<f32>(h1, h2, h3) - 0.5) * 2.0 * ext;
   let moved = start + vel * t + wobble;
-  let rel = (fract(moved / (2.0 * ext) + 0.5) - 0.5) * 2.0 * ext;
+  let rel = (fract((moved - centre) / (2.0 * ext) + 0.5) - 0.5) * 2.0 * ext;
   let world = centre + rel;
   let edge = max(max(abs(rel.x) / ext.x, abs(rel.z) / ext.z), abs(rel.y) / ext.y);
   alpha = alpha * (1.0 - smoothstep(0.7, 1.0, edge));
@@ -153,10 +160,18 @@ fn hash(n: f32) -> f32 {
   var right = u.right.xyz;
   var up = u.up.xyz;
   if (kind == 0u) {
-    let ca = cos(angle);
-    let sa = sin(angle);
-    c = vec2<f32>(c.x * ca - c.y * sa, c.x * sa + c.y * ca);
-    c.y = c.y * (0.4 + 0.6 * abs(sin(angle * 0.7)));
+    // A real leaf in the world, not a flat sprite: it lies along its heading, tips with the swing (nose down at
+    // the ends of the swing), rolls a little, and now and then flips right over.
+    let down = vec3<f32>(0.0, 1.0, 0.0);
+    let ahead = vec3<f32>(-side.z, 0.0, side.x);
+    let tip = sin(swing) * 0.9 + sin(t * 0.37 + h4 * 9.0) * 0.4;
+    let roll = cos(swing) * 0.5 + step(0.82, fract(t * 0.11 + h1)) * fract(t * 0.11 + h1) * 31.4;
+    let along = normalize(ahead * cos(tip) + down * sin(tip));
+    let across = normalize(side * cos(roll) + down * sin(roll));
+    right = across * 0.62;
+    up = along;
+    let n = normalize(cross(across, along));
+    o.leaf = vec2<f32>(0.55 + 0.45 * abs(n.y), h4);
   } else if (kind == 3u) {
     // A streak along the wind as it falls on the screen
     let w = u.wind.xyz;
@@ -178,12 +193,24 @@ fn hash(n: f32) -> f32 {
 @fragment fn fs(i: Out) -> @location(0) vec4<f32> {
   var a = 0.0;
   var rgb = i.colour.rgb;
+  // Edge softening for the leaf's outline, taken before the kinds branch (derivatives need uniform control flow).
+  let aa = max(fwidth(abs(i.uv.x)), 0.01) * 1.5;
   if (i.kind == 0u) {
-    // A leaf: pointed oval, a darker vein down it
-    let q = vec2<f32>(i.uv.x, i.uv.y * 1.7);
-    let d = length(q) + abs(i.uv.y) * 0.25;
-    a = 1.0 - smoothstep(0.8, 0.95, d);
-    rgb = rgb * (1.0 - 0.35 * (1.0 - smoothstep(0.0, 0.08, abs(i.uv.x))));
+    // A leaf: a short stem, then a blade wide near its base and narrowing to a point, a midrib and side veins,
+    // browner and a little curled at its edge, its face lit by how it lies to the sky.
+    let y = i.uv.y;
+    let x = abs(i.uv.x);
+    let s = clamp((y + 0.78) / 1.74, 0.0, 1.0);
+    let half_w = 1.25 * pow(s, 0.6) * pow(1.0 - s, 0.95);
+    let blade = (1.0 - smoothstep(half_w - aa, half_w + aa, x)) * step(-0.78, y);
+    let stem = (1.0 - smoothstep(0.035, 0.035 + aa, x)) * step(y, -0.7) * step(-1.0, y);
+    a = max(blade, stem);
+    let edge = clamp(x / max(half_w, 0.001), 0.0, 1.0);
+    let rib = 1.0 - smoothstep(0.0, 0.05 + aa, x);
+    let veins = (1.0 - smoothstep(0.0, 0.09, abs(fract((y - x * 0.9) * 3.2) - 0.5))) * (1.0 - edge) * step(-0.6, y);
+    let brown = mix(rgb, vec3<f32>(0.36, 0.22, 0.10), 0.45 * edge * edge + 0.25 * i.leaf.y * edge);
+    rgb = brown * (1.0 - 0.32 * rib - 0.14 * veins) * (1.0 - 0.18 * edge) * i.leaf.x;
+    rgb = mix(rgb, vec3<f32>(0.30, 0.20, 0.09) * i.leaf.x, stem * (1.0 - blade));
   } else if (i.kind == 3u) {
     a = (1.0 - abs(i.uv.x)) * (1.0 - smoothstep(0.3, 1.0, abs(i.uv.y)));
   } else {
@@ -368,6 +395,23 @@ mod tests {
         wgpu::naga::valid::Validator::new(Default::default(), wgpu::naga::valid::Capabilities::all())
             .validate(&m)
             .expect("valid");
+    }
+
+    /// A leaf's place: the shader's wrap, in Rust. It stays where it is in the world while the box (the camera)
+    /// moves, until it leaves the box and comes round on the far side.
+    #[test]
+    fn particles_stay_put_as_the_camera_moves() {
+        // WGSL's fract is x - floor(x); the box is 44 yalms across.
+        let w = |m: f32, c: f32| {
+            let x = (m - c) / 44.0 + 0.5;
+            c + ((x - x.floor()) - 0.5) * 44.0
+        };
+        // The camera walks 10 yalms: the leaf at 5 is still at 5.
+        assert!((w(5.0, 0.0) - 5.0).abs() < 1e-4);
+        assert!((w(5.0, 10.0) - 5.0).abs() < 1e-4);
+        assert!((w(5.0, -12.0) - 5.0).abs() < 1e-4);
+        // Once it is more than half the box behind, it comes round ahead.
+        assert!((w(5.0, 30.0) - 49.0).abs() < 1e-4);
     }
 
     #[test]
