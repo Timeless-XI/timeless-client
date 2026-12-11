@@ -1598,27 +1598,21 @@ fn row(
             Color32::from_rgb(0x0e, 0x24, 0x33),
         );
     }
-    if l.rare {
-        bx = badge(
-            &p,
-            m,
-            bx,
-            name_y,
-            "Rare",
-            Color32::from_rgb(0xc9, 0xcf, 0x6a).gamma_multiply(a),
-            Color32::from_rgb(0x2c, 0x2f, 0x10),
-        );
-    }
-    if l.ex {
-        bx = badge(
-            &p,
-            m,
-            bx,
-            name_y,
-            "Ex",
-            Color32::from_rgb(0x5f, 0xd3, 0x8d).gamma_multiply(a),
-            Color32::from_rgb(0x0f, 0x2a, 0x1a),
-        );
+    // Rare and Ex as retail's badges (the equipment window's, upscaled), with what they mean on hover.
+    for (on, mark, title, body) in [
+        (l.rare, 294, "Rare", "You can only hold one of these."),
+        (l.ex, 295, "Exclusive", "It can't be traded, sold or sent."),
+    ] {
+        if !on {
+            continue;
+        }
+        if let Some(t) = super::items::mark_badge(ui.ctx(), mark) {
+            let d = 18.0;
+            let b = Rect::from_min_size(pos2(bx, name_y - d / 2.0), vec2(d, d));
+            p.image(t.id(), b, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE.gamma_multiply(a));
+            m.tip(ui, b, title, body);
+            bx = b.max.x + 3.0;
+        }
     }
     if l.new {
         bx = badge(&p, m, bx, name_y, "NEW", Color32::from_rgb(0xf2, 0xc9, 0x4c), dark);
@@ -1767,6 +1761,15 @@ fn grid_view(
                     Color32::from_rgb(0x1a, 0x14, 0x08),
                     Color32::from_rgb(0xe2, 0xb9, 0x55),
                 );
+            }
+            // Rare / Ex badges in the bottom left corner.
+            let mut bx = r.min.x + 3.0;
+            for (on, mark) in [(l.rare, 294), (l.ex, 295)] {
+                if on && let Some(t) = super::items::mark_badge(ui.ctx(), mark) {
+                    let b = Rect::from_min_size(pos2(bx, r.max.y - 17.0), vec2(14.0, 14.0));
+                    p.image(t.id(), b, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+                    bx = b.max.x + 1.0;
+                }
             }
             m.tip(ui, r, &l.name, &l.job_line);
             if resp.clicked() {

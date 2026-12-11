@@ -2759,7 +2759,8 @@ pub(super) fn record(w: &World, regions: &[Region]) -> Option<(Region, Show)> {
 
 pub(super) fn owned(w: &World, region: &Region) -> bool {
     match region.need() {
-        Need::Item(id) => w.opts.all_maps || w.has_key_item(id),
+        // Timeless XI: every player has every map (owner 2026-12-11); the key items still drop and list as retail's.
+        Need::Item(_) => true,
         _ => true,
     }
 }

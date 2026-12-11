@@ -99,8 +99,13 @@ pub struct State {
     pub trail_zone: u16,
     /// When the trail last lost a dot while we stood still.
     pub trail_pop: Option<Instant>,
-    /// Our waypoint: zone, world x, z.
+    /// Our waypoint: zone, world x, z; and its map square ("F-8") for sharing.
     pub waypoint: Option<(u16, f32, f32)>,
+    pub wp_grid: String,
+    /// A shared waypoint naming another zone, until its name is matched to a zone (update): name, x, z, square.
+    pub(crate) wp_heard: Option<(String, f32, f32, String)>,
+    /// When the full map last asked for a zone-wide scan, and for which zone.
+    pub(crate) scan_at: Option<(u16, Instant)>,
     pub nms: Vec<Nm>,
     pub points: Vec<Point>,
     pub feed_zone: u16,
@@ -120,6 +125,9 @@ impl Default for State {
             trail_zone: 0,
             trail_pop: None,
             waypoint: None,
+            wp_grid: String::new(),
+            wp_heard: None,
+            scan_at: None,
             nms: Vec::new(),
             points: Vec::new(),
             feed_zone: 0,
@@ -174,15 +182,55 @@ pub fn line(w: &mut World, text: &str) {
 
 /// A party member's shared waypoint ("Waypoint (F-8) (12, -40)", the full map's Shift-click) becomes ours: the last
 /// two numbers in brackets are its world x and z.
+/// "Waypoint Valkurm Dunes (F-8) (12, -40)" names its zone (a waypoint placed on a neighbouring zone's map); without
+/// a name it is the zone we're in.
 pub fn heard(st: &mut State, zone: u16, text: &str) {
     let Some(at) = text.find("Waypoint") else { return };
-    let rest = &text[at..];
+    let rest = &text[at + "Waypoint".len()..];
     let Some(open) = rest.rfind('(') else { return };
     let inner = rest[open + 1..].trim_end_matches(|c: char| c != ')').trim_end_matches(')');
     let mut nums = inner.split(',').map(|n| n.trim().parse::<f32>());
-    if let (Some(Ok(x)), Some(Ok(z)), None) = (nums.next(), nums.next(), nums.next()) {
+    let (Some(Ok(x)), Some(Ok(z)), None) = (nums.next(), nums.next(), nums.next()) else { return };
+    // The square: the bracket before the numbers; the zone's name: what comes before that.
+    let head = &rest[..open];
+    let (name, grid) = match head.rfind('(') {
+        Some(g) => (head[..g].trim(), head[g + 1..].trim().trim_end_matches(')').trim().to_string()),
+        None => (head.trim(), String::new()),
+    };
+    let name = name.trim_start_matches(':').trim();
+    if name.is_empty() {
         st.waypoint = Some((zone, x, z));
+        st.wp_grid = grid;
+    } else {
+        st.wp_heard = Some((name.to_string(), x, z, grid));
     }
+}
+
+/// Where the waypoint leads us in this zone: itself here, else the exit (nearest us) toward its zone; and that zone
+/// when it is elsewhere.
+fn wp_target(w: &World) -> Option<(u16, f32, f32, Option<u16>)> {
+    let (wz, x, z) = w.tlmap.waypoint?;
+    if wz == w.pos_zone {
+        return Some((wz, x, z, None));
+    }
+    w.zone_lines
+        .iter()
+        .filter(|r| destination(w.pos_zone, &r.name) == Some(wz))
+        .map(|r| (r.pos[0], r.pos[2]))
+        .min_by(|a, b| {
+            let d = |p: &(f32, f32)| (p.0 - w.pos.x).powi(2) + (p.1 - w.pos.z).powi(2);
+            d(a).total_cmp(&d(b))
+        })
+        .map(|(ex, ez)| (w.pos_zone, ex, ez, Some(wz)))
+}
+
+/// Shares our waypoint in party chat, with its zone's name: "Waypoint Valkurm Dunes (F-8) (12, -40)".
+fn share_wp(p: &Panels, w: &mut World) {
+    let Some((wz, x, z)) = w.tlmap.waypoint else { return };
+    let name = zone_name(p, w, wz);
+    let grid = if w.tlmap.wp_grid.is_empty() { String::new() } else { format!("({}) ", w.tlmap.wp_grid) };
+    let line = format!("/p Waypoint {name} {grid}({}, {})", x.round() as i32, z.round() as i32);
+    super::super::textcmd::run(w, &line, super::super::textcmd::Mode::Internal);
 }
 
 /// The zone lines' destinations (the server's data/zones/*/zone.yaml, assets/timeless/zonelines.tsv): zone, the
@@ -219,6 +267,23 @@ fn ask(w: &mut World) {
 /// Per frame before drawing: the map for where we stand, the trail, the feed asked for once a zone (and each minute
 /// while the full map is open, for the timers).
 pub(super) fn update(p: &Panels, w: &mut World) {
+    // A shared waypoint naming a zone: matched to its zone by name.
+    if let Some((name, x, z, grid)) = w.tlmap.wp_heard.take() {
+        let want = name.to_lowercase();
+        let zone = (1..=300u16).find(|&z| zone_name(p, w, z).to_lowercase() == want).unwrap_or(w.pos_zone);
+        w.tlmap.waypoint = Some((zone, x, z));
+        w.tlmap.wp_grid = grid;
+    }
+    // The full map open: a zone-wide scan (the server's widescan reaches the whole zone), again every 15 s.
+    if w.tlmap.full.is_some() && map_here(w) {
+        let due = w.tlmap.scan_at.is_none_or(|(z, t)| z != w.pos_zone || t.elapsed().as_secs() >= 15);
+        if due {
+            super::super::scan_request(w);
+            w.tlmap.scan_at = Some((w.pos_zone, Instant::now()));
+        }
+    } else {
+        w.tlmap.scan_at = None;
+    }
     let on = w.tlmap_mini || w.tlmap.full.is_some();
     if !on || !w.modern || !super::timeless_now() {
         return;
@@ -337,7 +402,7 @@ const MOB_THEIRS: Color32 = Color32::from_rgb(0xb3, 0x8c, 0xff);
 const GOLD: Color32 = Color32::from_rgb(0xf2, 0xc9, 0x4c);
 const ME: Color32 = Color32::from_rgb(0xff, 0x8a, 0x4c);
 
-fn dots(w: &World) -> Vec<Dot> {
+fn dots(w: &World, scanned: bool) -> Vec<Dot> {
     let mine: Vec<u32> = w.party.party().map(|m| m.id).collect();
     let all: Vec<u32> = w.party.members().map(|m| m.id).collect();
     let now = Instant::now();
@@ -370,6 +435,31 @@ fn dots(w: &World) -> Vec<Dot> {
         };
         let star = e.mob && w.roe_marks && !w.tl_roe.tags(w.zone, e.index, now).is_empty();
         v.push(Dot { x: e.pos.x, z: e.pos.z, colour, size, ring, star, pulse, name: e.name.replace('_', " ") });
+    }
+    // The zone-wide scan (the full map asks for it): what isn't in range shows where the scan found it.
+    if scanned {
+        let near: std::collections::HashSet<u16> = w.entities.values().map(|e| e.index).collect();
+        let (ox, oz) = w.scan.origin;
+        for e in w.scan.entries.values() {
+            if near.contains(&e.index) || e.name.is_empty() {
+                continue;
+            }
+            let (colour, size) = match e.kind {
+                0 => (PLAYER, 3.0),
+                1 => (NPC, 2.6),
+                _ => (MOB, 3.0),
+            };
+            v.push(Dot {
+                x: ox + e.dx as f32,
+                z: oz + e.dz as f32,
+                colour: colour.gamma_multiply(0.8),
+                size,
+                ring: false,
+                star: false,
+                pulse: false,
+                name: e.name.replace('_', " "),
+            });
+        }
     }
     v
 }
@@ -574,9 +664,9 @@ pub(super) fn draw_mini(p: &mut Panels, w: &mut World) {
     let d = [170.0, 210.0, 250.0][w.tlmap_size.min(2) as usize];
     let me = map_px(s, w.pos.x, w.pos.z);
     let turn = if w.tlmap_north { 0.0 } else { -camera_heading(w) };
-    let ds = dots(w);
+    let ds = dots(w, false);
     let trail: Vec<(f32, f32)> = w.tlmap.trail.iter().map(|t| (t.1, t.2)).collect();
-    let wp = w.tlmap.waypoint.filter(|w0| w0.0 == w.pos_zone);
+    let wp = wp_target(w).map(|t| (t.0, t.1, t.2));
     let party_away: Vec<(String, f32, f32)> = w
         .party
         .party()
@@ -825,6 +915,14 @@ fn draw_peek(p: &mut Panels, w: &mut World) {
     let zoom = full.zoom;
     let name = zone_name(p, w, zone);
     let here = zone_name(p, w, w.pos_zone);
+    let wp = w.tlmap.waypoint.filter(|t| t.0 == zone);
+    let wp_grid = w.tlmap.wp_grid.clone();
+    let grid_of = |x: f32, z: f32| -> String {
+        img.as_ref().map_or(String::new(), |i| {
+            let (px, py) = i.region.px(x, z);
+            i.region.grid(px, py)
+        })
+    };
     let mut acts = FullActs::default();
     let title = Title { icon: Some("icons/map"), text: &name, note: None, name: false };
     p.panel_closable(FULL, Some(title), 940.0, |ui| {
@@ -851,6 +949,32 @@ fn draw_peek(p: &mut Panels, w: &mut World) {
             if resp.dragged() && resp.drag_delta().length() > 0.0 {
                 acts.pan = Some(-resp.drag_delta() / v.zoom);
             }
+            // A waypoint here too: click sets it (Shift shares it), right-click clears it.
+            let s = scale_of(img.as_ref());
+            if resp.clicked()
+                && img.is_some()
+                && let Some(h) = resp.interact_pointer_pos()
+            {
+                let (mx, my) = v.to_map(h);
+                let (x, z) = world_of(s, mx, my);
+                acts.waypoint = Some((x, z, ui.input(|i| i.modifiers.shift)));
+            }
+            if resp.secondary_clicked() {
+                acts.clear_wp = true;
+            }
+            if let Some((_, x, z)) = wp {
+                let (mx, my) = map_px(s, x, z);
+                let q = v.to_screen(mx, my);
+                flag(&painter, q, 20.0, GOLD);
+                painter.text(q + vec2(9.0, -14.0), Align2::LEFT_CENTER, "Waypoint", FontId::proportional(11.0), GOLD);
+            }
+            painter.text(
+                area.left_bottom() + vec2(8.0, -8.0),
+                Align2::LEFT_BOTTOM,
+                "Click: waypoint · Shift-click: share to party · Right-click: clear",
+                FontId::proportional(11.0),
+                Color32::from_rgb(0x5a, 0x50, 0x40),
+            );
             ui.vertical(|ui| {
                 ui.set_width(250.0);
                 ui.label(egui::RichText::new("LOOKING AT").size(11.0).color(Color32::from_rgb(0xa9, 0x95, 0x72)));
@@ -858,6 +982,21 @@ fn draw_peek(p: &mut Panels, w: &mut World) {
                 ui.add_space(10.0);
                 if small_button(ui, &format!("◀ Back to {here}")).clicked() {
                     acts.unpeek = true;
+                }
+                ui.add_space(12.0);
+                ui.label(egui::RichText::new("WAYPOINT").size(11.0).color(Color32::from_rgb(0xa9, 0x95, 0x72)));
+                if wp.is_some() {
+                    ui.label(egui::RichText::new(format!("{name} ({wp_grid})")).size(13.0).color(Color32::from_rgb(0xc7, 0xcd, 0xdb)));
+                    ui.horizontal(|ui| {
+                        if small_button(ui, "Share").clicked() {
+                            acts.share = true;
+                        }
+                        if small_button(ui, "Clear").clicked() {
+                            acts.clear_wp = true;
+                        }
+                    });
+                } else {
+                    ui.label(egui::RichText::new("Click the map to set one.").size(12.0).color(Color32::from_rgb(0x8d, 0x95, 0xa6)));
                 }
             });
         });
@@ -877,6 +1016,19 @@ fn draw_peek(p: &mut Panels, w: &mut World) {
             (f.peek, f.centre) = (None, None);
             w.sounds.push(Se::Cancel as u32);
         }
+    }
+    if acts.clear_wp {
+        w.tlmap.waypoint = None;
+        w.sounds.push(Se::Cancel as u32);
+    }
+    if let Some((x, z, share)) = acts.waypoint {
+        w.tlmap.waypoint = Some((zone, x, z));
+        w.tlmap.wp_grid = grid_of(x, z);
+        w.sounds.push(Se::Select as u32);
+        acts.share |= share;
+    }
+    if acts.share {
+        share_wp(p, w);
     }
 }
 
@@ -911,12 +1063,15 @@ pub(super) fn draw_full(p: &mut Panels, w: &mut World) {
     let (zoom, centre, search) = (full.zoom, full.centre.unwrap_or(me), full.search.clone());
     let layers = w.tlmap.layers;
     let zone = zone_name(p, w, w.pos_zone);
-    let ds = dots(w);
+    let ds = dots(w, true);
     let nms: Vec<Nm> = if w.tlmap.feed_zone == w.pos_zone { w.tlmap.nms.clone() } else { Vec::new() };
     let mut points: Vec<Point> = if w.tlmap.feed_zone == w.pos_zone { w.tlmap.points.clone() } else { Vec::new() };
     seen_points(w, &mut points);
     let trail: Vec<(f32, f32)> = w.tlmap.trail.iter().map(|t| (t.1, t.2)).collect();
-    let wp = w.tlmap.waypoint.filter(|w0| w0.0 == w.pos_zone);
+    let wp_via = wp_target(w).and_then(|t| t.3);
+    let wp = wp_target(w).map(|t| (t.0, t.1, t.2));
+    let wp_far = w.tlmap.waypoint.filter(|t| t.0 != w.pos_zone).map(|t| zone_name(p, w, t.0));
+    let wp_set_grid = w.tlmap.wp_grid.clone();
     let my_facing = facing(w);
     // The zone's exits: its zone lines (the zone's RID boxes named z...).
     let exits: Vec<(f32, f32, Option<u16>, String)> = w
@@ -941,7 +1096,7 @@ pub(super) fn draw_full(p: &mut Panels, w: &mut World) {
             i.region.grid(px, py)
         })
     };
-    let wp_grid = wp.map(|(_, x, z)| grid_of(x, z)).unwrap_or_default();
+    let wp_grid = if wp_far.is_some() { wp_set_grid.clone() } else { wp.map(|(_, x, z)| grid_of(x, z)).unwrap_or_default() };
     let wp_dist = wp.map(|(_, x, z)| ((x - w.pos.x).powi(2) + (z - w.pos.z).powi(2)).sqrt()).unwrap_or(0.0);
     let q = search.trim().to_lowercase();
     // A name found by how it starts ("d" finds Dabih, not Goodal).
@@ -1114,7 +1269,12 @@ pub(super) fn draw_full(p: &mut Panels, w: &mut World) {
             if let Some((_, x, z)) = wp {
                 let q = at(x, z);
                 flag(&painter, q, 20.0, GOLD);
-                painter.text(q + vec2(9.0, -14.0), Align2::LEFT_CENTER, "Waypoint", FontId::proportional(11.0), GOLD);
+                // In another zone: the flag stands on the exit toward it.
+                let label = match &wp_far {
+                    Some(zn) if wp_via.is_some() => format!("Waypoint ▸ {zn}"),
+                    _ => "Waypoint".to_string(),
+                };
+                painter.text(q + vec2(9.0, -14.0), Align2::LEFT_CENTER, label, FontId::proportional(11.0), GOLD);
             }
             arrow(&painter, at(w.pos.x, w.pos.z), my_facing, 9.0, ME);
             painter.rect_stroke(
@@ -1267,9 +1427,14 @@ pub(super) fn draw_full(p: &mut Panels, w: &mut World) {
                     });
                 }
                 head(ui, "Waypoint");
-                if wp.is_some() {
+                if wp.is_some() || wp_far.is_some() {
+                    let text = match (&wp_far, wp.is_some()) {
+                        (Some(zn), true) => format!("{zn} ({wp_grid}) · exit {} yalms", wp_dist.round() as i32),
+                        (Some(zn), false) => format!("{zn} ({wp_grid})"),
+                        _ => format!("{wp_grid} · {} yalms", wp_dist.round() as i32),
+                    };
                     ui.label(
-                        egui::RichText::new(format!("{wp_grid} · {} yalms", wp_dist.round() as i32))
+                        egui::RichText::new(text)
                             .size(13.0)
                             .color(Color32::from_rgb(0xc7, 0xcd, 0xdb)),
                     );
@@ -1336,17 +1501,14 @@ pub(super) fn draw_full(p: &mut Panels, w: &mut World) {
     }
     if let Some((x, z, share)) = acts.waypoint {
         w.tlmap.waypoint = Some((w.pos_zone, x, z));
+        w.tlmap.wp_grid = grid_of(x, z);
         w.sounds.push(Se::Select as u32);
         if share {
             acts.share = true;
         }
     }
-    if acts.share
-        && let Some((_, x, z)) = w.tlmap.waypoint
-    {
-        let g = grid_of(x, z);
-        let line = format!("/p Waypoint {g} ({}, {})", x.round() as i32, z.round() as i32);
-        super::super::textcmd::run(w, &line, super::super::textcmd::Mode::Internal);
+    if acts.share {
+        share_wp(p, w);
     }
 }
 
@@ -1431,6 +1593,10 @@ mod tests {
         assert_eq!(st.waypoint, Some((102, 12.0, -40.0)));
         heard(&mut st, 102, "(Kotoko) Waypoint soon");
         assert_eq!(st.waypoint, Some((102, 12.0, -40.0)));
+        assert_eq!(st.wp_grid, "F-8");
+        // Another zone's: kept by name until matched to its zone.
+        heard(&mut st, 102, "(Kotoko) Waypoint Valkurm Dunes (H-7) (-310, 95)");
+        assert_eq!(st.wp_heard, Some(("Valkurm Dunes".to_string(), -310.0, 95.0, "H-7".to_string())));
     }
 
     #[test]
