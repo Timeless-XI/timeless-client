@@ -22,6 +22,9 @@ pub struct Settings {
     pub send_interval: u32,
     pub party_tp: bool,
     pub roe_marks: bool,
+    pub chat_fade: bool,
+    pub chat_toasts: bool,
+    pub chat_bubbles: u8,
     pub lamp_lights: bool,
     pub smooth_lights: bool,
     pub soft_zoning: bool,
@@ -78,6 +81,9 @@ impl Settings {
             send_interval: c.send_interval,
             party_tp: c.party_tp,
             roe_marks: c.roe_marks,
+            chat_fade: c.chat_fade,
+            chat_toasts: c.chat_toasts,
+            chat_bubbles: c.chat_bubbles,
             lamp_lights: c.lamp_lights,
             smooth_lights: c.smooth_lights,
             soft_zoning: c.soft_zoning,
@@ -130,6 +136,9 @@ impl Settings {
         c.send_interval = self.send_interval;
         c.party_tp = self.party_tp;
         c.roe_marks = self.roe_marks;
+        c.chat_fade = self.chat_fade;
+        c.chat_toasts = self.chat_toasts;
+        c.chat_bubbles = self.chat_bubbles;
         c.lamp_lights = self.lamp_lights;
         c.smooth_lights = self.smooth_lights;
         c.soft_zoning = self.soft_zoning;
@@ -192,6 +201,9 @@ enum Val {
     SendRate,
     PartyTp,
     RoeMarks,
+    ChatFade,
+    ChatToasts,
+    ChatBubbles,
     LampLights,
     SmoothLights,
     SoftZoning,
@@ -313,6 +325,8 @@ pub enum Edit {
 }
 
 const OFF_ON: &[(u32, &str)] = &[(1, "ON"), (0, "OFF")];
+/// Speech Bubbles' choices.
+const BUBBLES: &[(u32, &str)] = &[(0, "OFF"), (1, "PARTY"), (2, "PARTY + SAY")];
 /// The Mod Interface Size slider's stops: 100 .. 250 % in 5 % steps.
 const MOD_STEPS: usize = 31;
 // Timeless XI: down to 10%, for high-DPI screens with a big system scale (a 4K screen at 250% wanted about 25%).
@@ -810,7 +824,30 @@ fn rows(kind: Kind, tab: usize, in_game: bool, modern: bool) -> &'static [SRow] 
         OFF_ON,
         Now,
     )];
-    const EXTRA_MISC: &[SRow] = &[];
+    const EXTRA_MISC: &[SRow] = &[
+        row(
+            "Chat Idle Fade",
+            "The chat window keeps its size when chat is quiet: older lines fade back and the backdrop thins, and a new \
+             message or the pointer brings it back. OFF: the window folds away line by line.",
+            ChatFade,
+            OFF_ON,
+            Now,
+        ),
+        row(
+            "Chat Pop-ups",
+            "Tells, party invites and lines that name you also show at the top of the screen for a few seconds.",
+            ChatToasts,
+            OFF_ON,
+            Now,
+        ),
+        row(
+            "Speech Bubbles",
+            "What people say floats above them for a few seconds: party chat, or party chat and Say.",
+            ChatBubbles,
+            BUBBLES,
+            Now,
+        ),
+    ];
     match kind {
         Kind::Extras if modern => {
             [MAPS_MODERN, TIMERS_MODERN, EXTRA_BATTLE, EXTRA_MISC].get(tab).copied().unwrap_or(&[])
@@ -1093,6 +1130,9 @@ impl SettingsUi {
             Val::SendRate => self.s.send_interval,
             Val::PartyTp => self.s.party_tp as u32,
             Val::RoeMarks => self.s.roe_marks as u32,
+            Val::ChatFade => self.s.chat_fade as u32,
+            Val::ChatToasts => self.s.chat_toasts as u32,
+            Val::ChatBubbles => self.s.chat_bubbles as u32,
             Val::TimelessHotbar => self.s.timeless_hotbar as u32,
             Val::TimelessKeyLabels => self.s.timeless_key_labels,
             Val::TimelessChime => self.s.timeless_ready_chime as u32,
@@ -1146,6 +1186,9 @@ impl SettingsUi {
             Val::SendRate => self.s.send_interval = x,
             Val::PartyTp => self.s.party_tp = x != 0,
             Val::RoeMarks => self.s.roe_marks = x != 0,
+            Val::ChatFade => self.s.chat_fade = x != 0,
+            Val::ChatToasts => self.s.chat_toasts = x != 0,
+            Val::ChatBubbles => self.s.chat_bubbles = x.min(2) as u8,
             Val::TimelessHotbar => self.s.timeless_hotbar = x != 0,
             Val::TimelessKeyLabels => self.s.timeless_key_labels = x,
             Val::TimelessChime => self.s.timeless_ready_chime = x != 0,

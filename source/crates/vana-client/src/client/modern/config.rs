@@ -106,6 +106,10 @@ const PAGES: [(&str, &str, &[Item]); 13] = [
             Retail("conf3win", 1),
             Head("Colors"),
             Open(SUB_COLOURS),
+            Head("Following Chat"),
+            Ours("Chat Idle Fade"),
+            Ours("Chat Pop-ups"),
+            Ours("Speech Bubbles"),
         ],
     ),
     (

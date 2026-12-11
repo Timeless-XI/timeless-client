@@ -2652,6 +2652,11 @@ fn name_plates(gu: &mut GameUi, world: &World, sw: f32, sh: f32, view_proj: glam
     // FUN_10096000: outside a running event's cast, +0x130 bit 7 (0x00E @0x2B 0x08, LSB's HideName) leaves no name.
     let bound = |id: &u32| world.event.as_ref().is_some_and(|l| l.st.bound.contains(id));
     let now = std::time::Instant::now();
+    // Timeless XI: the speech bubbles stand over this frame's plates (modern/bubbles.rs).
+    let bubbles = world.modern && world.chat_bubbles > 0;
+    if bubbles {
+        world.bubbles.begin();
+    }
     for (id, e) in world.entities.iter().filter(|(id, e)| {
         !monstrosity::name(e).is_empty()
             && !e.name.starts_with('_')
@@ -2706,6 +2711,12 @@ fn name_plates(gu: &mut GameUi, world: &World, sw: f32, sh: f32, view_proj: glam
                     let tags = world.tl_roe.tags(world.zone, e.index, now);
                     modern::plates::roe_marks(gu, &tags, left, right, mid, scale, pulse, m);
                 }
+                if bubbles
+                    && let Some((left, right, mid)) = placed
+                    && world.bubbles.wants(monstrosity::name(e))
+                {
+                    world.bubbles.spot(monstrosity::name(e), (left + right) / 2.0, mid - 12.0 * scale[1]);
+                }
             } else {
                 gu.name_plate(&prefix, &name, x, y, scale, faded(tint), pulse, faded(icon), plate::stars(&p));
             }
@@ -2734,7 +2745,11 @@ fn name_plates(gu: &mut GameUi, world: &World, sw: f32, sh: f32, view_proj: glam
         let p = self_plate(world);
         let (prefix, icon) = plate::prefix(&p);
         if world.modern {
-            let _ = modern::plates::draw(gu, &prefix, name, x, y, scale, tint, 1.0, faded(icon), plate::stars(&p), m);
+            let placed =
+                modern::plates::draw(gu, &prefix, name, x, y, scale, tint, 1.0, faded(icon), plate::stars(&p), m);
+            if bubbles && let Some((left, right, mid)) = placed {
+                world.bubbles.spot(&world.name, (left + right) / 2.0, mid - 12.0 * scale[1]);
+            }
         } else {
             gu.name_plate(&prefix, name, x, y, scale, tint, 1.0, faded(icon), plate::stars(&p));
         }
@@ -8259,6 +8274,14 @@ struct World {
     tl_roe: timeless::roemarks::Marks,
     /// Config `roe_marks`: the markers drawn.
     roe_marks: bool,
+    /// Config `chat_fade`, `chat_toasts`, `chat_bubbles` (modern/chat.rs, modern/toasts.rs, modern/bubbles.rs).
+    chat_fade: bool,
+    chat_toasts: bool,
+    chat_bubbles: u8,
+    /// Speech bubbles waiting to be drawn over their speakers (modern/bubbles.rs).
+    bubbles: modern::bubbles::Bubbles,
+    /// The chat pop-ups showing (modern/toasts.rs).
+    chat_toast_list: modern::toasts::Toasts,
     /// Timeless XI: Director Mode, the filming toolkit (timeless/director.rs, the window in modern/tldirector.rs).
     director: timeless::director::Director,
     /// Config `modern_condense` (with `modern`): an action's battle lines merge (combat::condense).
@@ -9815,6 +9838,9 @@ impl App {
         if let Phase::World(w) = &mut self.phase {
             w.party_tp = self.cfg.party_tp;
             w.roe_marks = self.cfg.roe_marks;
+            w.chat_fade = self.cfg.chat_fade;
+            w.chat_toasts = self.cfg.chat_toasts;
+            w.chat_bubbles = self.cfg.chat_bubbles;
             w.modern = self.cfg.modern_ui;
             w.timeless = self.cfg.modern_ui && self.cfg.timeless_ui;
             w.tl_bars_on = self.cfg.timeless_hotbar;
@@ -11030,6 +11056,11 @@ impl App {
                             tl_live_mods: Default::default(),
                             tl_roe: Default::default(),
                             roe_marks: self.cfg.roe_marks,
+                            chat_fade: self.cfg.chat_fade,
+                            chat_toasts: self.cfg.chat_toasts,
+                            chat_bubbles: self.cfg.chat_bubbles,
+                            bubbles: Default::default(),
+                            chat_toast_list: Default::default(),
                             director: Default::default(),
                             condense: self.cfg.modern_condense,
                             condensed: Vec::new(),
