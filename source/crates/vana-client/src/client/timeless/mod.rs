@@ -26,3 +26,4 @@ pub mod livemods;
 pub mod lookcode;
 pub mod mirror;
 pub mod npclook;
+pub mod roemarks;

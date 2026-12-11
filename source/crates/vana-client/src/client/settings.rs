@@ -21,6 +21,7 @@ pub struct Settings {
     pub draw_distance: u32,
     pub send_interval: u32,
     pub party_tp: bool,
+    pub roe_marks: bool,
     pub lamp_lights: bool,
     pub smooth_lights: bool,
     pub soft_zoning: bool,
@@ -76,6 +77,7 @@ impl Settings {
             draw_distance: c.draw_distance,
             send_interval: c.send_interval,
             party_tp: c.party_tp,
+            roe_marks: c.roe_marks,
             lamp_lights: c.lamp_lights,
             smooth_lights: c.smooth_lights,
             soft_zoning: c.soft_zoning,
@@ -127,6 +129,7 @@ impl Settings {
         c.draw_distance = self.draw_distance;
         c.send_interval = self.send_interval;
         c.party_tp = self.party_tp;
+        c.roe_marks = self.roe_marks;
         c.lamp_lights = self.lamp_lights;
         c.smooth_lights = self.smooth_lights;
         c.soft_zoning = self.soft_zoning;
@@ -188,6 +191,7 @@ enum Val {
     DrawDistance,
     SendRate,
     PartyTp,
+    RoeMarks,
     LampLights,
     SmoothLights,
     SoftZoning,
@@ -798,7 +802,14 @@ fn rows(kind: Kind, tab: usize, in_game: bool, modern: bool) -> &'static [SRow] 
     // The modern UI places the minimap and the timers as edge windows.
     const MAPS_MODERN: &[SRow] = &[];
     // A page holds 7 rows: what touches battle has its page.
-    const EXTRA_BATTLE: &[SRow] = &[];
+    const EXTRA_BATTLE: &[SRow] = &[row(
+        "Records of Eminence Markers",
+        "Marks enemies that count toward your active Records of Eminence: a star and the kills left. Modern and \
+         Timeless interfaces.",
+        RoeMarks,
+        OFF_ON,
+        Now,
+    )];
     const EXTRA_MISC: &[SRow] = &[];
     match kind {
         Kind::Extras if modern => {
@@ -1081,6 +1092,7 @@ impl SettingsUi {
             Val::DrawDistance => self.s.draw_distance,
             Val::SendRate => self.s.send_interval,
             Val::PartyTp => self.s.party_tp as u32,
+            Val::RoeMarks => self.s.roe_marks as u32,
             Val::TimelessHotbar => self.s.timeless_hotbar as u32,
             Val::TimelessKeyLabels => self.s.timeless_key_labels,
             Val::TimelessChime => self.s.timeless_ready_chime as u32,
@@ -1133,6 +1145,7 @@ impl SettingsUi {
             Val::DrawDistance => self.s.draw_distance = x,
             Val::SendRate => self.s.send_interval = x,
             Val::PartyTp => self.s.party_tp = x != 0,
+            Val::RoeMarks => self.s.roe_marks = x != 0,
             Val::TimelessHotbar => self.s.timeless_hotbar = x != 0,
             Val::TimelessKeyLabels => self.s.timeless_key_labels = x,
             Val::TimelessChime => self.s.timeless_ready_chime = x != 0,

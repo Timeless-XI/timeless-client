@@ -2650,6 +2650,7 @@ fn name_plates(gu: &mut GameUi, world: &World, sw: f32, sh: f32, view_proj: glam
     };
     // FUN_10096000: outside a running event's cast, +0x130 bit 7 (0x00E @0x2B 0x08, LSB's HideName) leaves no name.
     let bound = |id: &u32| world.event.as_ref().is_some_and(|l| l.st.bound.contains(id));
+    let now = std::time::Instant::now();
     for (id, e) in world.entities.iter().filter(|(id, e)| {
         !monstrosity::name(e).is_empty()
             && !e.name.starts_with('_')
@@ -2683,7 +2684,7 @@ fn name_plates(gu: &mut GameUi, world: &World, sw: f32, sh: f32, view_proj: glam
             let p = entity_plate(*id, e);
             let (prefix, icon) = plate::prefix(&p);
             if world.modern {
-                modern::plates::draw(
+                let placed = modern::plates::draw(
                     gu,
                     &prefix,
                     &name,
@@ -2696,6 +2697,14 @@ fn name_plates(gu: &mut GameUi, world: &World, sw: f32, sh: f32, view_proj: glam
                     plate::stars(&p),
                     m,
                 );
+                // Timeless XI: Records of Eminence targets near us (timeless/roemarks.rs): a star and the kills left.
+                if world.roe_marks
+                    && *id >> 24 != 0
+                    && let Some((left, right, mid)) = placed
+                {
+                    let tags = world.tl_roe.tags(world.zone, e.index, now);
+                    modern::plates::roe_marks(gu, &tags, left, right, mid, scale, pulse, m);
+                }
             } else {
                 gu.name_plate(&prefix, &name, x, y, scale, faded(tint), pulse, faded(icon), plate::stars(&p));
             }
@@ -2724,7 +2733,7 @@ fn name_plates(gu: &mut GameUi, world: &World, sw: f32, sh: f32, view_proj: glam
         let p = self_plate(world);
         let (prefix, icon) = plate::prefix(&p);
         if world.modern {
-            modern::plates::draw(gu, &prefix, name, x, y, scale, tint, 1.0, faded(icon), plate::stars(&p), m);
+            let _ = modern::plates::draw(gu, &prefix, name, x, y, scale, tint, 1.0, faded(icon), plate::stars(&p), m);
         } else {
             gu.name_plate(&prefix, name, x, y, scale, tint, 1.0, faded(icon), plate::stars(&p));
         }
@@ -8245,6 +8254,10 @@ struct World {
     tl_mirror: timeless::mirror::Mirror,
     /// Timeless XI: mod updates while playing (timeless/livemods.rs).
     tl_live_mods: timeless::livemods::LiveMods,
+    /// Timeless XI: Records of Eminence target markers from the server (timeless/roemarks.rs).
+    tl_roe: timeless::roemarks::Marks,
+    /// Config `roe_marks`: the markers drawn.
+    roe_marks: bool,
     /// Timeless XI: Director Mode, the filming toolkit (timeless/director.rs, the window in modern/tldirector.rs).
     director: timeless::director::Director,
     /// Config `modern_condense` (with `modern`): an action's battle lines merge (combat::condense).
@@ -9800,6 +9813,7 @@ impl App {
         }
         if let Phase::World(w) = &mut self.phase {
             w.party_tp = self.cfg.party_tp;
+            w.roe_marks = self.cfg.roe_marks;
             w.modern = self.cfg.modern_ui;
             w.timeless = self.cfg.modern_ui && self.cfg.timeless_ui;
             w.tl_bars_on = self.cfg.timeless_hotbar;
@@ -11013,6 +11027,8 @@ impl App {
                             looks: Default::default(),
                             tl_mirror: Default::default(),
                             tl_live_mods: Default::default(),
+                            tl_roe: Default::default(),
+                            roe_marks: self.cfg.roe_marks,
                             director: Default::default(),
                             condense: self.cfg.modern_condense,
                             condensed: Vec::new(),
@@ -12977,6 +12993,11 @@ impl App {
                     // Timeless XI: the server asks for a mod update check now (timeless/livemods.rs).
                     if kind == timeless::livemods::KIND && text.starts_with(timeless::livemods::MARK) {
                         timeless::livemods::line(world, &text);
+                        continue;
+                    }
+                    // Timeless XI: Records of Eminence targets near us (timeless/roemarks.rs), kept out of the log.
+                    if kind == timeless::roemarks::KIND && text.starts_with(timeless::roemarks::MARK) {
+                        timeless::roemarks::line(world, &text);
                         continue;
                     }
                     // Timeless XI: the friends list's lines from the server, kept out of the log.
