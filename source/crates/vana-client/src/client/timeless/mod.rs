@@ -27,3 +27,4 @@ pub mod lookcode;
 pub mod mirror;
 pub mod npclook;
 pub mod roemarks;
+pub mod artisanfeed;

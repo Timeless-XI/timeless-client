@@ -376,6 +376,8 @@ pub struct Config {
     /// Favourites by character, in the strip's order (client/favs.rs), and whether the strip shows (/favs).
     pub modern_favourites: std::collections::BTreeMap<String, Vec<String>>,
     pub modern_fav_strip: bool,
+    /// Timeless XI: the master inventory's bag homes by character (a container per kind, 0xff none).
+    pub inv_homes: std::collections::BTreeMap<String, Vec<u8>>,
     /// How fast a mouse drag turns the camera, in % of the old fixed speed (ours; the controller is not touched).
     pub mouse_camera_speed: u32,
     /// Read a game controller (client/gamepad.rs; retail: padmode000's first flag).
@@ -686,6 +688,7 @@ impl Default for Config {
             modern_recent: Default::default(),
             modern_modes: Default::default(),
             modern_favourites: Default::default(),
+            inv_homes: Default::default(),
             modern_fav_strip: true,
             mouse_camera_speed: 100,
             gamepad: true,

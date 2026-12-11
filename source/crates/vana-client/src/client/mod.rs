@@ -3024,6 +3024,11 @@ fn world_hud(
     if mods_typing {
         keys.clear();
     }
+    // Timeless XI: the master inventory takes the text (its search) and keys while it is open.
+    let master_typing = !mods_typing && modern::master_events(world, &input.events);
+    if master_typing {
+        keys.clear();
+    }
     // The modern Settings window's search takes the text, Backspace, Escape and Ctrl+R while a topic page shows.
     let settings_typing = !mods_typing && modern::config_find_events(world, &input.events);
     if settings_typing {
@@ -3058,6 +3063,7 @@ fn world_hud(
         || list_typing
         || scan_typing
         || find_typing
+        || master_typing
         || settings_typing
         || gm_typing
         || pad_typing
@@ -8282,6 +8288,16 @@ struct World {
     bubbles: modern::bubbles::Bubbles,
     /// The chat pop-ups showing (modern/toasts.rs).
     chat_toast_list: modern::toasts::Toasts,
+    /// Timeless XI: the master inventory (modern/master.rs) while open; the totals when it last closed (its NEW
+    /// marks) and when each item was first seen (Newest); the bag homes by kind and their save; Artisan's crafting
+    /// storage counts as the Artisan mod last gave them.
+    master: Option<modern::Master>,
+    master_seen: HashMap<u16, u32>,
+    master_first: HashMap<u16, std::time::Instant>,
+    inv_homes: Vec<u8>,
+    inv_homes_save: bool,
+    artisan_counts: HashMap<u16, u32>,
+    artisan_feed: timeless::artisanfeed::Feed,
     /// Timeless XI: Director Mode, the filming toolkit (timeless/director.rs, the window in modern/tldirector.rs).
     director: timeless::director::Director,
     /// Config `modern_condense` (with `modern`): an action's battle lines merge (combat::condense).
@@ -11061,6 +11077,13 @@ impl App {
                             chat_bubbles: self.cfg.chat_bubbles,
                             bubbles: Default::default(),
                             chat_toast_list: Default::default(),
+                            master: None,
+                            master_seen: Default::default(),
+                            master_first: Default::default(),
+                            inv_homes: self.cfg.inv_homes.get(&login.name).cloned().unwrap_or_default(),
+                            inv_homes_save: false,
+                            artisan_counts: Default::default(),
+                            artisan_feed: Default::default(),
                             director: Default::default(),
                             condense: self.cfg.modern_condense,
                             condensed: Vec::new(),
@@ -13031,6 +13054,12 @@ impl App {
                     if kind == timeless::roemarks::KIND && text.starts_with(timeless::roemarks::MARK) {
                         timeless::roemarks::line(world, &text);
                         continue;
+                    }
+                    // Timeless XI: Artisan's storage list, read for the master inventory (left for the Artisan mod).
+                    if text.contains(timeless::artisanfeed::MARK)
+                        && let Some(counts) = timeless::artisanfeed::line(&mut world.artisan_feed, &text)
+                    {
+                        world.artisan_counts = counts;
                     }
                     // Timeless XI: the friends list's lines from the server, kept out of the log.
                     if kind == timeless::friends::KIND && text.starts_with(timeless::friends::MARK) {
@@ -18507,6 +18536,10 @@ impl App {
                 if std::mem::take(&mut world.fav_save) {
                     self.cfg.modern_favourites.insert(world.name.clone(), world.favourites.clone());
                     self.cfg.modern_fav_strip = world.fav_strip;
+                    save = true;
+                }
+                if std::mem::take(&mut world.inv_homes_save) {
+                    self.cfg.inv_homes.insert(world.name.clone(), world.inv_homes.clone());
                     save = true;
                 }
                 if std::mem::take(&mut world.recent_save) {
