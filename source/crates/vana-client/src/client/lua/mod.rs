@@ -6,7 +6,7 @@
 pub(in crate::client) mod actions;
 mod api;
 pub(super) mod audio;
-mod devices;
+pub(crate) mod devices;
 mod docs;
 mod draw;
 pub(super) mod hud;

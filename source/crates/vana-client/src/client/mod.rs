@@ -59,8 +59,9 @@ mod flash;
 mod footsteps;
 mod game_ui;
 mod gamepad;
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(target_os = "linux")]
 mod gamepad_sdl;
+mod pshid;
 mod hudtop;
 mod input;
 mod iteminfo;

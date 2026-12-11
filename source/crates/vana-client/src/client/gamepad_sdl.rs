@@ -1,5 +1,4 @@
-//! SDL2's GameController API for gamepad.rs. Windows: the reader of every pad that isn't Xbox-style (PlayStation, Switch,
-//! generic USB), through SDL's own drivers. Linux: the fallback when gilrs fails or finds no pad. DroidDeck
+//! SDL2's GameController API as gamepad.rs's fallback on Linux, used when gilrs fails or finds no pad. DroidDeck
 //! (Steam in proot on Android) fakes /dev/input/eventN with plain files and hooks open / read / ioctl / poll, but not
 //! epoll: gilrs's epoll_ctl on a pad gets EPERM and Gilrs::new fails. SDL reads the same nodes without epoll.
 //! SDL runs with no window (the pad events only), so it never takes the focus or the signals.
