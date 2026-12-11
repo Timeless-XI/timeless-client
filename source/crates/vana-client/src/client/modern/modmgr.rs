@@ -24,6 +24,16 @@ const PAGE_W: f32 = 800.0;
 const FORMS_W: f32 = 370.0;
 const ROW_H: f32 = 30.0;
 const TABS: [&str; 3] = ["Installed", "Get mods", "DATs"];
+/// Timeless XI: Get mods is closed (owner 2026-12-11: no outside mods for now); its tab is not shown and nothing turns
+/// to it. The tab row shows these (Installed, DATs), by their index in TABS.
+const GET: usize = 1;
+const SHOWN: [&str; 2] = ["Installed", "DATs"];
+fn shown_tab(t: usize) -> usize {
+    if t == 2 { 1 } else { 0 }
+}
+fn from_shown(k: usize) -> usize {
+    if k == 1 { 2 } else { 0 }
+}
 const SUBS: [&str; 3] = ["Settings", "Commands", "Permissions"];
 const SUB_SETTINGS: usize = 0;
 const SUB_COMMANDS: usize = 1;
@@ -518,7 +528,7 @@ fn close(w: &mut World) {
 
 fn turn(w: &mut World, t: usize) {
     let Some(mm) = w.modmgr.as_mut() else { return };
-    if t == mm.tab {
+    if t == mm.tab || t == GET {
         return;
     }
     (mm.tab, mm.field, mm.finding, mm.get_row) = (t, None, false, 0);
@@ -546,7 +556,7 @@ fn key(w: &mut World, key: egui::Key, shift: bool) {
     }
     // Tab turns the window's tabs, but in a form moves between its fields.
     if key == egui::Key::Tab && mm.field.is_none() && mm.editing.is_none() && form_stop(mm).is_none() {
-        let t = (mm.tab + if shift { TABS.len() - 1 } else { 1 }) % TABS.len();
+        let t = from_shown((shown_tab(mm.tab) + 1) % SHOWN.len());
         return turn(w, t);
     }
     match mm.tab {
@@ -1754,8 +1764,8 @@ fn window(p: &mut Panels, mm: &ModMgr, sel: Option<&Sel>, replies: &[&str]) -> V
         Some(Title { icon: Some("icons/config"), text: "Mods", note: Some("Vana Client"), name: false }),
         LIST_W + 16.0 + PAGE_W,
         |ui| {
-            if let Some(k) = kit::tab_strip(ui, m, "mods tabs", &TABS, mm.tab, false) {
-                click.push(Click::Tab(k));
+            if let Some(k) = kit::tab_strip(ui, m, "mods tabs", &SHOWN, shown_tab(mm.tab), false) {
+                click.push(Click::Tab(from_shown(k)));
             }
             let browsing = mm.s.mods_state().is_some_and(|s| s.browse.is_some());
             // One height whatever the tab or mod shows, so the window keeps its size.
