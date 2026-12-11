@@ -977,6 +977,10 @@ fn scan(m: &Modern, w: &mut World, now: f64) -> Vec<u16> {
                 at: now,
             });
         }
+        // Timeless XI: a party member's shared waypoint (tlmap.rs).
+        if !mine && matches!(mode as u8, 13 | 0xd2) && line.contains("Waypoint") {
+            super::tlmap::heard(&mut w.tlmap, w.pos_zone, &crate::dat::font::strip_codes(line));
+        }
         let bubble = match mode as u8 {
             5 | 13 | 0xd2 => w.chat_bubbles >= 1,
             1 | 9 => w.chat_bubbles >= 2,

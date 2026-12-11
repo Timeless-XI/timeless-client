@@ -165,6 +165,19 @@ pub fn line(w: &mut World, text: &str) {
     }
 }
 
+/// A party member's shared waypoint ("Waypoint (F-8) (12, -40)", the full map's Shift-click) becomes ours: the last
+/// two numbers in brackets are its world x and z.
+pub fn heard(st: &mut State, zone: u16, text: &str) {
+    let Some(at) = text.find("Waypoint") else { return };
+    let rest = &text[at..];
+    let Some(open) = rest.rfind('(') else { return };
+    let inner = rest[open + 1..].trim_end_matches(|c: char| c != ')').trim_end_matches(')');
+    let mut nums = inner.split(',').map(|n| n.trim().parse::<f32>());
+    if let (Some(Ok(x)), Some(Ok(z)), None) = (nums.next(), nums.next(), nums.next()) {
+        st.waypoint = Some((zone, x, z));
+    }
+}
+
 /// Asks the server's map feed for the zone (the addon packet: c2s 0x0B5, \x7F"CM|na mapfeed").
 fn ask(w: &mut World) {
     let mut body = vec![0u8, 0u8];
@@ -541,8 +554,8 @@ pub(super) fn draw_mini(p: &mut Panels, w: &mut World) {
         if let Some((_, x, z)) = wp {
             rim("⚑ Waypoint".into(), x, z, GOLD);
         }
-        // Us: the arrow by our facing on the turned map (map y grows south: facing east = 0 rad, counter-clockwise).
-        let ang = -my_facing + turn;
+        // Us: the arrow by our facing on the turned map (the facing is a screen angle on a north-up map, as extras::arrow_in).
+        let ang = my_facing + turn;
         arrow(painter, c, ang, 8.0, ME);
         // North on the rim.
         let n = c + vec2((-PI / 2.0 + turn).cos(), (-PI / 2.0 + turn).sin()) * (rad + 1.0);
@@ -859,7 +872,7 @@ pub(super) fn draw_full(p: &mut Panels, w: &mut World) {
                 painter.text(q, Align2::CENTER_BOTTOM, "⚑", FontId::proportional(20.0), GOLD);
                 painter.text(q + vec2(9.0, -14.0), Align2::LEFT_CENTER, "Waypoint", FontId::proportional(11.0), GOLD);
             }
-            arrow(&painter, at(w.pos.x, w.pos.z), -my_facing, 9.0, ME);
+            arrow(&painter, at(w.pos.x, w.pos.z), my_facing, 9.0, ME);
             painter.rect_stroke(
                 area,
                 6.0,
@@ -1124,6 +1137,15 @@ mod tests {
         let (mx, my) = map_px(2.0, 10.0, -5.0);
         assert_eq!((mx, my), (20.0, 10.0));
         assert_eq!(world_of(2.0, mx, my), (10.0, -5.0));
+    }
+
+    #[test]
+    fn shared_waypoints() {
+        let mut st = State::default();
+        heard(&mut st, 102, "(Kotoko) Waypoint (F-8) (12, -40)");
+        assert_eq!(st.waypoint, Some((102, 12.0, -40.0)));
+        heard(&mut st, 102, "(Kotoko) Waypoint soon");
+        assert_eq!(st.waypoint, Some((102, 12.0, -40.0)));
     }
 
     #[test]
