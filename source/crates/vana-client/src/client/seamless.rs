@@ -1,0 +1,253 @@
+//! Seamless zoning (ours, Timeless XI). A seamless border joins two zones: near it, the zone on the other side is
+//! loaded and drawn in place through the border's transform, and walking over the line zones with no fade. The
+//! borders and their transforms are in assets/timeless/borders.json (kept in step with the server's
+//! modules/seamless_zoning, which places a character who crosses at the matching spot). docs/seamless-zoning.md.
+
+use glam::{Mat4, Vec3};
+use serde::Deserialize;
+use std::sync::OnceLock;
+
+const TABLE: &str = include_str!("../../assets/timeless/borders.json");
+
+#[derive(Clone, Debug, Deserialize)]
+#[allow(dead_code)] // a_line / b_line / radius: the crossing (next round) and the server's check
+pub struct Border {
+    pub name: String,
+    pub a: u16,
+    pub a_line: String,
+    pub a_centre: [f32; 3],
+    pub b: u16,
+    pub b_line: String,
+    pub b_centre: [f32; 3],
+    /// A -> B: b = rotY(yaw) * a + offset, with x' = x cos - z sin, z' = x sin + z cos (the server's sense).
+    pub yaw: f32,
+    pub offset: [f32; 3],
+    /// Yalms from the line within which the other zone is drawn.
+    pub draw: f32,
+    /// Yalms from the line within which the other zone is loaded (kept loaded until past it).
+    pub load: f32,
+    /// How near its line a crossing must be for the server to place the character continuously.
+    pub radius: f32,
+}
+
+#[derive(Deserialize)]
+struct File {
+    borders: Vec<Border>,
+}
+
+pub fn borders() -> &'static [Border] {
+    static T: OnceLock<Vec<Border>> = OnceLock::new();
+    T.get_or_init(|| match serde_json::from_str::<File>(TABLE) {
+        Ok(f) => f.borders,
+        Err(e) => {
+            log::warn!("seamless: borders.json: {e}");
+            Vec::new()
+        }
+    })
+}
+
+/// The rotation about +Y in the server's sense, as a matrix on (x, y, z).
+fn rot_y(yaw: f32) -> Mat4 {
+    let (s, c) = yaw.sin_cos();
+    // x' = x c - z s, z' = x s + z c (columns are the images of the axes).
+    Mat4::from_cols_array(&[c, 0.0, s, 0.0, 0.0, 1.0, 0.0, 0.0, -s, 0.0, c, 0.0, 0.0, 0.0, 0.0, 1.0])
+}
+
+impl Border {
+    /// A's coordinates to B's.
+    pub fn a_to_b(&self) -> Mat4 {
+        Mat4::from_translation(Vec3::from(self.offset)) * rot_y(self.yaw)
+    }
+
+    /// The other zone from `zone`, and the transform from `zone`'s coordinates to it.
+    pub fn from(&self, zone: u16) -> Option<(u16, Mat4)> {
+        if zone == self.a {
+            Some((self.b, self.a_to_b()))
+        } else if zone == self.b {
+            Some((self.a, self.a_to_b().inverse()))
+        } else {
+            None
+        }
+    }
+
+    /// The centre of the line on `zone`'s side.
+    pub fn centre(&self, zone: u16) -> Option<Vec3> {
+        if zone == self.a {
+            Some(Vec3::from(self.a_centre))
+        } else if zone == self.b {
+            Some(Vec3::from(self.b_centre))
+        } else {
+            None
+        }
+    }
+
+    /// The line's tag on `zone`'s side (its first four letters, as the client's regions name it).
+    pub fn line(&self, zone: u16) -> Option<&str> {
+        if zone == self.a {
+            Some(&self.a_line)
+        } else if zone == self.b {
+            Some(&self.b_line)
+        } else {
+            None
+        }
+    }
+}
+
+/// Yalms across the ground.
+fn ground_dist(a: Vec3, b: Vec3) -> f32 {
+    ((a.x - b.x).powi(2) + (a.z - b.z).powi(2)).sqrt()
+}
+
+/// The nearest seamless border of `zone` within `reach(border)` of `pos`.
+pub fn near(zone: u16, pos: Vec3, reach: impl Fn(&Border) -> f32) -> Option<&'static Border> {
+    borders()
+        .iter()
+        .filter_map(|b| Some((ground_dist(b.centre(zone)?, pos), b)))
+        .filter(|(d, b)| *d <= reach(b))
+        .min_by(|x, y| x.0.total_cmp(&y.0))
+        .map(|(_, b)| b)
+}
+
+/// Whether the zone line `tag` of `zone` is a seamless border's.
+#[allow(dead_code)] // the crossing (next round)
+pub fn is_seamless_line(zone: u16, tag: &str) -> bool {
+    borders().iter().any(|b| b.line(zone).is_some_and(|l| tag.starts_with(l)))
+}
+
+/// A camera's eye, target and up carried into the other zone's coordinates (the other zone is drawn by moving the
+/// camera, not its geometry, so its renderer is untouched and can become the main one at the crossing).
+pub fn carry_camera(c: &crate::render::Camera, xf: Mat4) -> crate::render::Camera {
+    crate::render::Camera {
+        eye: xf.transform_point3(c.eye),
+        target: xf.transform_point3(c.target),
+        up: xf.transform_vector3(c.up),
+        fov_y: c.fov_y,
+    }
+}
+
+/// The client's facing (radians, atan2(x, z) of the forward vector) carried over by `xf`.
+#[allow(dead_code)] // the crossing (next round)
+pub fn carry_yaw(yaw: f32, xf: Mat4) -> f32 {
+    let f = xf.transform_vector3(Vec3::new(yaw.sin(), 0.0, yaw.cos()));
+    f.x.atan2(f.z)
+}
+
+/// Each frame, after the zone pass: the zone across a seamless border within its draw range, once loaded (the
+/// preload, client/preload.rs), over the same colour and depth, its camera carried into its coordinates. It takes
+/// the main zone's lighting and clipping for now (its own weather and hour come with the seam work).
+#[allow(clippy::too_many_arguments)]
+pub fn draw_neighbour(
+    (zone, pos, preload): (Option<u16>, Vec3, &mut Option<super::preload::Preload>),
+    main: &crate::render::ZoneRenderer,
+    gpu: &crate::render::Gpu,
+    encoder: &mut wgpu::CommandEncoder,
+    color: &wgpu::TextureView,
+    depth: &wgpu::TextureView,
+    camera: &crate::render::Camera,
+    aspect: f32,
+) {
+    let Some(zone) = zone else { return };
+    let Some((to, xf)) = near(zone, pos, |b| b.draw).and_then(|b| b.from(zone)) else { return };
+    let Some(ready) = preload.as_mut().filter(|p| p.zone == to).and_then(|p| p.ready.as_mut()) else { return };
+    let r = &mut ready.gpu.0;
+    (r.lighting, r.clip, r.light_boost) = (main.lighting, main.clip, main.light_boost);
+    (r.clear_color, r.clear_depth) = (false, false);
+    r.set_camera_list(gpu, 0, None);
+    r.render(gpu, encoder, color, depth, &carry_camera(camera, xf), aspect, &[]);
+}
+
+/// The line a seamless crossing arrived on: the arrival is on the line itself (the two lines are one doorway), so it
+/// does not send us back until we have stepped off it once.
+static LATCH: std::sync::Mutex<Option<(u16, String)>> = std::sync::Mutex::new(None);
+
+/// A zone-in from `from` into `to`: latch the line back if they share a seamless border.
+pub fn zoned(from: Option<u16>, to: u16) {
+    let line = from.and_then(|f| {
+        borders().iter().find(|b| b.from(f).is_some_and(|(t, _)| t == to)).and_then(|b| b.line(to)).map(String::from)
+    });
+    if let Some(l) = &line {
+        log::info!("seamless: arrived over {l}; it is latched until we step off it");
+    }
+    *LATCH.lock().unwrap() = line.map(|l| (to, l));
+}
+
+/// Each frame: the zone lines `at` touches, with a latched one left out (and the latch lifted once off it).
+pub fn touching<'a>(
+    zone: Option<u16>,
+    lines: &'a [crate::dat::zone::Region],
+    touches: impl Fn(&crate::dat::zone::Region) -> bool,
+) -> Option<&'a crate::dat::zone::Region> {
+    let mut latch = LATCH.lock().unwrap();
+    let held = latch.clone().filter(|(z, _)| Some(*z) == zone);
+    if held.is_none() {
+        *latch = None;
+    }
+    let on_latched =
+        held.as_ref().is_some_and(|(_, l)| lines.iter().any(|r| r.name.starts_with(l.as_str()) && touches(r)));
+    if held.is_some() && !on_latched {
+        log::info!("seamless: off the arrival line; latch lifted");
+        *latch = None;
+    }
+    let skip = latch.as_ref().map(|(_, l)| l.clone());
+    lines.iter().find(|r| skip.as_deref().is_none_or(|l| !r.name.starts_with(l)) && touches(r))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn table_loads_and_round_trips() {
+        let b = &borders()[0];
+        assert_eq!((b.a, b.b), (110, 245));
+        let (to, xf) = b.from(110).unwrap();
+        assert_eq!(to, 245);
+        let p = Vec3::new(330.0, 20.0, 600.0);
+        let back = b.from(245).unwrap().1.transform_point3(xf.transform_point3(p));
+        assert!((back - p).length() < 1e-3, "{back} vs {p}");
+    }
+
+    #[test]
+    fn rotation_matches_the_server() {
+        // x' = x c - z s, z' = x s + z c.
+        let m = rot_y(0.5);
+        let p = m.transform_point3(Vec3::new(1.0, 0.0, 0.0));
+        assert!((p - Vec3::new(0.5f32.cos(), 0.0, 0.5f32.sin())).length() < 1e-6);
+    }
+
+    #[test]
+    fn line_centres_meet() {
+        // The lines' centres are the same place (lateral and height aside).
+        let b = &borders()[0];
+        let p = b.a_to_b().transform_point3(Vec3::from(b.a_centre));
+        assert!(ground_dist(p, Vec3::from(b.b_centre)) < 0.5, "{p}");
+    }
+
+    #[test]
+    fn yaw_carries() {
+        let b = &borders()[0];
+        let xf = b.a_to_b();
+        // Walking into Jeuno in Rolanberry (+z) is walking into Lower Jeuno at (0.5, 0.866) there.
+        let y = carry_yaw(0.0, xf);
+        let f = Vec3::new(y.sin(), 0.0, y.cos());
+        assert!((f - Vec3::new(0.5, 0.0, 0.866)).length() < 0.01, "{f}");
+    }
+    #[test]
+    fn arrival_line_is_latched_until_stepped_off() {
+        use crate::dat::zone::Region;
+        let back = Region { name: "z6t0z327".into(), ..Default::default() };
+        let other = Region { name: "z6t2abcd".into(), ..Default::default() };
+        let lines = [back.clone(), other.clone()];
+        // Arrived in Lower Jeuno from Rolanberry, standing on the line back: not sent back.
+        zoned(Some(110), 245);
+        assert!(touching(Some(245), &lines, |r| r.name == back.name).is_none());
+        // Still on it: still latched. Another line works meanwhile.
+        assert_eq!(touching(Some(245), &lines, |_| true).map(|r| r.name.as_str()), Some("z6t2abcd"));
+        // Stepped off, then back on: it zones.
+        assert!(touching(Some(245), &lines, |_| false).is_none());
+        assert_eq!(touching(Some(245), &lines, |r| r.name == back.name).map(|r| r.name.as_str()), Some("z6t0z327"));
+        // A zone-in that is not over a border latches nothing.
+        zoned(Some(244), 245);
+        assert_eq!(touching(Some(245), &lines, |r| r.name == back.name).map(|r| r.name.as_str()), Some("z6t0z327"));
+    }
+}
