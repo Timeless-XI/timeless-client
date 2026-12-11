@@ -1,5 +1,5 @@
 {
-  "_comment": "Seamless zoning borders (docs/seamless-zoning.md). A -> B: b = rotY(yaw) * a + offset (game units, Y down; x' = x cos - z sin, z' = x sin + z cos). Keep in step with timeless-server modules/seamless_zoning/cpp/seamless_zoning.cpp BORDERS. a_out: the way from A into B in A's coordinates (each zone's scenery past its line is cut: within cut_radius of the line for the zone you are in, all of it for the zone across).",
+  "_comment": "Seamless zoning borders (docs/seamless-zoning.md). A -> B: b = rotY(yaw) * a + offset (game units, Y down; x' = x cos - z sin, z' = x sin + z cos). Keep in step with timeless-server modules/seamless_zoning/cpp/seamless_zoning.cpp BORDERS. a_out: the way from A into B in A's coordinates. a_cut / b_cut: each zone's scenery past its line is cut: as the zone you are in, within radius of the line (0 = never), margin yalms past it; as the zone across, all of it past across_margin.",
   "borders": [
     {
       "name": "Rolanberry Fields <-> Lower Jeuno",
@@ -31,8 +31,16 @@
       "draw": 180.0,
       "load": 220.0,
       "radius": 45.0,
-      "cut_margin": 1.0,
-      "cut_radius": 30.0
+      "a_cut": {
+        "radius": 0.0,
+        "margin": 1.0,
+        "across_margin": 1.0
+      },
+      "b_cut": {
+        "radius": 30.0,
+        "margin": 1.0,
+        "across_margin": 8.0
+      }
     }
   ]
 }

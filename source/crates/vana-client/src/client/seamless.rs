@@ -30,10 +30,18 @@ pub struct Border {
     pub radius: f32,
     /// The way from A into B, in A's coordinates (walking over the line).
     pub a_out: [f32; 3],
-    /// Yalms past the line before a zone's scenery is cut (the two sides overlap a little: no gap at the seam).
-    pub cut_margin: f32,
-    /// The zone you are in is cut only within this many yalms of the line (its far parts past the line's plane stay).
-    pub cut_radius: f32,
+    /// How each side's scenery is cut at the line.
+    pub a_cut: Cut,
+    pub b_cut: Cut,
+}
+
+/// A zone's cut at its line: as the zone you are in, within `radius` of the line (0 = not cut) and `margin` yalms past
+/// it; as the zone across, all of it past `across_margin` (the two sides overlap a little: no gap at the seam).
+#[derive(Clone, Copy, Debug, Deserialize)]
+pub struct Cut {
+    pub radius: f32,
+    pub margin: f32,
+    pub across_margin: f32,
 }
 
 #[derive(Deserialize)]
@@ -99,12 +107,35 @@ impl Border {
         }
     }
 
-    /// `zone`'s cut at this border (render::Seam): its scenery past the line is not drawn, within `radius`.
-    pub fn seam(&self, zone: u16, radius: f32) -> Option<crate::render::Seam> {
+    /// `zone`'s cut settings.
+    pub fn cut(&self, zone: u16) -> Option<Cut> {
+        if zone == self.a {
+            Some(self.a_cut)
+        } else if zone == self.b {
+            Some(self.b_cut)
+        } else {
+            None
+        }
+    }
+
+    /// `zone`'s cut at this border (render::Seam): its scenery more than `margin` past the line is not drawn, within
+    /// `radius` of it.
+    pub fn seam(&self, zone: u16, radius: f32, margin: f32) -> Option<crate::render::Seam> {
         let (n, c) = (self.out_of(zone)?, self.centre(zone)?);
         let n = Vec3::new(n.x, 0.0, n.z).normalize_or_zero();
         // Cut where n.p - n.c - margin > 0.
-        Some(crate::render::Seam { normal: n, d: -n.dot(c) - self.cut_margin, centre: c, radius })
+        (radius > 0.0).then_some(crate::render::Seam { normal: n, d: -n.dot(c) - margin, centre: c, radius })
+    }
+
+    /// `zone`'s cut as the zone you are in.
+    pub fn seam_here(&self, zone: u16) -> Option<crate::render::Seam> {
+        let c = self.cut(zone)?;
+        self.seam(zone, c.radius, c.margin)
+    }
+
+    /// `zone`'s cut as the zone across.
+    pub fn seam_across(&self, zone: u16) -> Option<crate::render::Seam> {
+        self.seam(zone, f32::MAX.sqrt(), self.cut(zone)?.across_margin)
     }
 
     /// The line's tag on `zone`'s side (its first four letters, as the client's regions name it).
@@ -160,7 +191,7 @@ pub fn carry_yaw(yaw: f32, xf: Mat4) -> f32 {
 /// Each frame, before the zone pass: the zone you are in is cut past a seamless border within its draw range.
 pub fn main_seam(zone: Option<u16>, pos: Vec3) -> Option<crate::render::Seam> {
     let zone = zone?;
-    near(zone, pos, |b| b.draw).and_then(|b| b.seam(zone, b.cut_radius))
+    near(zone, pos, |b| b.draw).and_then(|b| b.seam_here(zone))
 }
 
 /// Each frame, after the zone pass: the zone across a seamless border within its draw range, once loaded (the
@@ -184,7 +215,7 @@ pub fn draw_neighbour(
     let r = &mut ready.gpu.0;
     (r.lighting, r.clip, r.light_boost) = (main.lighting, main.clip, main.light_boost);
     // The zone across draws only on its own side of the line, all of it.
-    r.seam = border.seam(to, f32::MAX.sqrt());
+    r.seam = border.seam_across(to);
     (r.clear_color, r.clear_depth) = (false, false);
     r.set_camera_list(gpu, 0, None);
     r.render(gpu, encoder, color, depth, &carry_camera(camera, xf), aspect, &[]);
@@ -296,7 +327,7 @@ mod tests {
         let b = &borders()[0];
         // Rolanberry cuts towards Jeuno (+z), Lower Jeuno towards Rolanberry; a point past the Rolanberry line is in
         // Jeuno's half once carried over (not cut there).
-        let (sa, sb) = (b.seam(110, 150.0).unwrap(), b.seam(245, 150.0).unwrap());
+        let (sa, sb) = (b.seam(110, 150.0, 1.0).unwrap(), b.seam(245, 150.0, 1.0).unwrap());
         let cut = |s: &crate::render::Seam, p: Vec3| s.normal.dot(p) + s.d > 0.0;
         let past = Vec3::from(b.a_centre) + Vec3::new(0.0, 0.0, 10.0);
         assert!(cut(&sa, past));
