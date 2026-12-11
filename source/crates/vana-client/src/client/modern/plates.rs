@@ -179,7 +179,7 @@ pub fn draw(
 }
 
 /// Timeless XI: the Records of Eminence markers (client/timeless/roemarks.rs) beside a plate that `draw` placed at
-/// `left`..`right`, middle height `mid`: a star before the name, each record's "left/goal" counter after it in a dark
+/// `left`..`right`, middle height `mid`: a star before the name, each record's "done/goal" counter after it in a dark
 /// chip edged in its colour (gold, then blue), "Done" in green for a record just finished.
 pub fn roe_marks(
     gu: &mut GameUi,
