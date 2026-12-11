@@ -8590,6 +8590,9 @@ struct World {
     /// Timeless XI (Settings' Weather Particles, render/drift.rs): this frame's layers and their renderer.
     drift: Vec<crate::render::drift::Layer>,
     drift_fx: Option<crate::render::drift::Drift>,
+    /// Timeless XI: the falling leaves' trees, shakes and ground (client/timeless/leaves.rs), and this frame's.
+    leaves: timeless::leaves::Leaves,
+    leaf_frame: Box<crate::render::drift::LeafFrame>,
     /// Typing a chat line (game keys go to the input line instead).
     typing: bool,
     /// Space opened the chat line: its space may still come as text, now or a frame later (dropped once).
@@ -11300,6 +11303,8 @@ impl App {
                             water_fx: None,
                             drift: Vec::new(),
                             drift_fx: None,
+                            leaves: Default::default(),
+                            leaf_frame: Default::default(),
                             area: AreaSwitch::default(),
                             sub: Default::default(),
                             scene: None,
@@ -21296,6 +21301,21 @@ fn world_lighting(cx: &WorldDraw, w: &mut World, r: &mut ZoneRenderer, wf: &Worl
         } else {
             Vec::new()
         };
+        // Falling leaves come off the trees round the camera, in gusts and when shaken (client/timeless/leaves.rs)
+        if w.drift.iter().any(|l| l.kind == crate::render::drift::Kind::Leaves) {
+            let lnow = timeless::leaves::Leaves::clock(now);
+            let centre = wf.camera.target;
+            w.leaves.zone(w.zone.unwrap_or(0));
+            w.leaves.pick(&r.tree_spots, centre);
+            if let Some(g) = w.ground.as_ref() {
+                w.leaves.ground(centre, |x, z, y| g.settle(x, z, y));
+            }
+            w.leaves.moved(w.pos, lnow);
+            let weather = ev_weather.unwrap_or(w.weather);
+            let wind = timeless::daylight::wind(w.zone.unwrap_or(0), weather, now).length();
+            let gust = timeless::leaves::gust(w.zone.unwrap_or(0), weather, wind, minute, lnow);
+            *w.leaf_frame = w.leaves.frame(gust);
+        }
         // The shafts' and bloom's light (world_overlays runs the passes)
         w.daylight = Some(timeless::daylight::Frame {
             shafts: cx.cfg.light_shafts,
@@ -22761,6 +22781,7 @@ fn draw_effects(
                 camera.target,
                 w.started.elapsed().as_secs_f32(),
                 &w.drift,
+                &w.leaf_frame,
             );
         }
     }

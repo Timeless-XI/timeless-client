@@ -499,6 +499,8 @@ pub struct ZoneRenderer {
     pub water: [[f32; 4]; 8],
     /// Timeless XI (client/timeless/daylight.rs trees_uniform): Uniforms::trees; zero leaves retail's trees.
     pub trees: [f32; 4],
+    /// The zone's trees for the falling leaves (ZoneGeometry::tree_spots).
+    pub tree_spots: Vec<[f32; 4]>,
     /// Where and when the water round the camera was last looked for (client/timeless/daylight.rs scan).
     pub water_scan: Option<(Vec3, f32)>,
     /// The next set_lamps is a moving light's (logged at debug, not info).
@@ -2230,6 +2232,17 @@ pub fn tree_class(mesh: &crate::dat::zone::Mmb, green: &mut impl FnMut(&str) -> 
     if mesh.max[1] - mesh.min[1] > 3.0 { 1 } else { 2 }
 }
 
+/// Timeless XI (falling leaves): a tree placement's foot (x, y, z; y down, so its lowest point) and height, from its
+/// matrix and its mesh's box.
+pub fn tree_spot(model: &[[f32; 4]; 4], mesh: &crate::dat::zone::Mmb) -> [f32; 4] {
+    let m = Mat4::from_cols_array_2d(model);
+    let (cx, cz) = ((mesh.min[0] + mesh.max[0]) / 2.0, (mesh.min[2] + mesh.max[2]) / 2.0);
+    let a = m.transform_point3(Vec3::new(cx, mesh.min[1], cz));
+    let b = m.transform_point3(Vec3::new(cx, mesh.max[1], cz));
+    let foot = if a.y > b.y { a } else { b };
+    [foot.x, foot.y, foot.z, (a.y - b.y).abs()]
+}
+
 /// Whether a quarter or more of a texture's visible texels are green (leaves, grass, moss), for tree_class: a tree's
 /// texture holds its bark too (Ronfaure's ron_w01c is about a third leaves).
 pub fn green_texture(rgba: &[u8]) -> bool {
@@ -2320,6 +2333,9 @@ pub struct ZoneGeometry {
     sway_curves: crate::dat::zone::SwayCurves,
     /// Config 0017: the normal maps the bumped draws use.
     bumps: Vec<(u32, u32, Vec<u8>)>,
+    /// Timeless XI (falling leaves, client/timeless/leaves.rs): each tree (tree_class 1) as x, its foot's y, z, its
+    /// height.
+    pub tree_spots: Vec<[f32; 4]>,
 }
 
 impl ZoneGeometry {
@@ -2459,6 +2475,7 @@ impl ZoneGeometry {
         let mut bump_used: HashMap<usize, usize> = HashMap::new();
         // Timeless XI (Trees): which textures are green, looked at once each, only for the cut-out meshes.
         let mut greens: HashMap<String, bool> = HashMap::new();
+        let mut tree_spots: Vec<[f32; 4]> = Vec::new();
         let mut green_of = |name: &str| -> bool {
             *greens.entry(name.to_string()).or_insert_with(|| {
                 scene.textures.iter().find(|t| t.name == name).is_some_and(|t| green_texture(t.rgba()))
@@ -2474,6 +2491,11 @@ impl ZoneGeometry {
             let class = tree_class(mesh, &mut green_of);
             for (mut inst, link, _, reach, pi) in mats {
                 inst.area[3] = class;
+                // Leaves fall from trees as placed: one scaled down to a bush drops none.
+                let spot = if class == 1 { Some(tree_spot(&inst.model, mesh)) } else { None };
+                if let Some(spot) = spot.filter(|s| s[3] >= 4.0) {
+                    tree_spots.push(spot);
+                }
                 if link != 0 {
                     links.push((matrices.len() as u32, link, inst));
                 }
@@ -2641,6 +2663,7 @@ impl ZoneGeometry {
             sway_insts,
             sway_curves,
             bumps,
+            tree_spots,
         }
     }
 
@@ -2893,6 +2916,7 @@ impl ZoneRenderer {
             caustic: [0.0; 4],
             water: [[0.0; 4]; 8],
             trees: [0.0; 4],
+            tree_spots: geo.tree_spots.clone(),
             water_scan: None,
             lamps_quiet: false,
             scenery_bump: p.scenery_bump,

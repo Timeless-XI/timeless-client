@@ -5,6 +5,7 @@ pub mod angler;
 pub mod aquarium;
 pub mod book;
 pub mod daylight;
+pub mod leaves;
 pub mod director;
 pub mod fishing;
 pub mod friends;

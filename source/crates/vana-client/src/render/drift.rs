@@ -21,7 +21,7 @@ impl Kind {
     /// How many particles a full layer of this kind draws.
     pub fn count(self) -> u32 {
         match self {
-            Kind::Leaves => 260,
+            Kind::Leaves => LEAF_SLOTS as u32 * PER_TREE,
             Kind::Pollen => 500,
             Kind::Spray => 380,
             Kind::Sand => 1400,
@@ -48,6 +48,40 @@ pub struct Layer {
 /// The most layers in a frame.
 pub const LAYERS: usize = 2;
 
+/// Falling leaves come off trees: the trees round the camera it can drop from (client/timeless/leaves.rs picks them)
+/// and the leaves each tree can have in the air or on the ground at once.
+pub const LEAF_SLOTS: usize = 32;
+pub const PER_TREE: u32 = 16;
+/// The ground grid under the leaves (heights where they land): its side in cells.
+pub const GROUND_N: usize = 24;
+
+/// What the falling leaves need beyond the layer (client/timeless/leaves.rs `LeafFrame`).
+#[derive(Clone, Copy)]
+pub struct LeafFrame {
+    /// Each slot's tree: x, its foot's y, z, its height (0: none).
+    pub trees: [[f32; 4]; LEAF_SLOTS],
+    /// Each slot's last shake (seconds on the leaves' clock; 0 none), four a row.
+    pub shakes: [[f32; 4]; LEAF_SLOTS / 4],
+    /// x how often gusts come (0 never .. 1 every window), y how strong, z the zone's seed, w the layer's density.
+    pub gust: [f32; 4],
+    /// The ground grid: x, z of its first point, the spacing, how many a side (0: none).
+    pub ground_at: [f32; 4],
+    /// Heights (y down), row by row, four a vec4; 1e9 where there's no floor.
+    pub ground: [[f32; 4]; GROUND_N * GROUND_N / 4],
+}
+
+impl Default for LeafFrame {
+    fn default() -> Self {
+        Self {
+            trees: [[0.0; 4]; LEAF_SLOTS],
+            shakes: [[0.0; 4]; LEAF_SLOTS / 4],
+            gust: [0.0; 4],
+            ground_at: [0.0; 4],
+            ground: [[1e9; 4]; GROUND_N * GROUND_N / 4],
+        }
+    }
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct Uniforms {
@@ -63,6 +97,11 @@ struct Uniforms {
     colours: [[f32; 4]; 3],
     /// x the water's surface, y 1 when there is one, z how lit, w the kind's full count.
     extra: [f32; 4],
+    trees: [[f32; 4]; LEAF_SLOTS],
+    shakes: [[f32; 4]; LEAF_SLOTS / 4],
+    gust: [f32; 4],
+    ground_at: [f32; 4],
+    ground: [[f32; 4]; GROUND_N * GROUND_N / 4],
 }
 
 const WGSL: &str = r#"
@@ -75,8 +114,14 @@ struct U {
   params: vec4<f32>,
   colours: array<vec4<f32>, 3>,
   extra: vec4<f32>,
+  trees: array<vec4<f32>, 32>,
+  shakes: array<vec4<f32>, 8>,
+  gust: vec4<f32>,
+  ground_at: vec4<f32>,
+  ground: array<vec4<f32>, 144>,
 };
 @group(0) @binding(0) var<uniform> u: U;
+const PER_TREE: u32 = 16u;
 
 struct Out {
   @builtin(position) clip: vec4<f32>,
@@ -91,7 +136,168 @@ fn hash(n: f32) -> f32 {
   return fract(sin(n * 12.9898 + 4.1414) * 43758.5453);
 }
 
+fn ghash(x: f32) -> f32 {
+  return fract(sin(x * 78.233 + u.gust.z) * 43758.5453);
+}
+
+// The wind's gusts: time is cut into 40-second windows; some windows (more in a wind, fewer in rain) hold one gust,
+// starting somewhere in its first half and blowing 8 to 20 seconds, up and then down. 0 between them.
+fn gust_at(t: f32) -> f32 {
+  let w = 40.0;
+  var g = 0.0;
+  let j0 = floor(t / w);
+  for (var d = 0; d < 2; d++) {
+    let j = j0 - f32(d);
+    if (ghash(j * 1.7) < u.gust.x) {
+      let start = j * w + ghash(j * 2.9 + 3.0) * w * 0.5;
+      let dur = 8.0 + ghash(j * 4.3 + 7.0) * 12.0;
+      let x = (t - start) / dur;
+      if (x > 0.0 && x < 1.0) {
+        g = max(g, sin(x * 3.14159) * (0.6 + 0.4 * ghash(j * 5.1 + 1.0)) * u.gust.y);
+      }
+    }
+  }
+  return g;
+}
+
+fn ground_cell(x: u32, z: u32) -> f32 {
+  let n = u32(u.ground_at.w);
+  let k = z * n + x;
+  return u.ground[k / 4u][k % 4u];
+}
+
+// The ground's height under (x, z) from the grid round the camera, else `fallback` (the tree's foot).
+fn ground_y(p: vec2<f32>, fallback: f32) -> f32 {
+  let n = u.ground_at.w;
+  if (n < 2.0) {
+    return fallback;
+  }
+  let q = (p - u.ground_at.xy) / u.ground_at.z;
+  if (q.x < 0.0 || q.y < 0.0 || q.x >= n - 1.0 || q.y >= n - 1.0) {
+    return fallback;
+  }
+  let i = vec2<u32>(floor(q));
+  let f = q - floor(q);
+  let a = ground_cell(i.x, i.y);
+  let b = ground_cell(i.x + 1u, i.y);
+  let c = ground_cell(i.x, i.y + 1u);
+  let d = ground_cell(i.x + 1u, i.y + 1u);
+  if (max(max(a, b), max(c, d)) > 1e8) {
+    return fallback;
+  }
+  return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
+// Falling leaves (kind 0): sixteen to a tree, each with a turn of 45 seconds in which it may come loose once if a
+// gust blows just then, or when its tree is shaken. Loose, it rocks down from the canopy with the wind, lands, lies
+// on the ground a while and fades. Between gusts the air is still.
+fn leaf_vs(vi: u32, ii: u32) -> Out {
+  var corners = array<vec2<f32>, 6>(vec2(-1.0, -1.0), vec2(1.0, -1.0), vec2(1.0, 1.0), vec2(-1.0, -1.0), vec2(1.0, 1.0), vec2(-1.0, 1.0));
+  var o: Out;
+  o.kind = 0u;
+  o.clip = vec4<f32>(2.0, 2.0, 2.0, 1.0);
+  let slot = ii / PER_TREE;
+  let j = ii % PER_TREE;
+  if (slot >= 32u) {
+    return o;
+  }
+  let tr = u.trees[slot];
+  if (tr.w <= 0.0) {
+    return o;
+  }
+  let t = u.params.x;
+  // The tree's own leaves, the same whichever slot holds it.
+  let seed = fract(sin(tr.x * 0.1731 + tr.z * 0.2903) * 43758.5453) * 97.0 + f32(j) * 7.13;
+  let turn = 45.0;
+  let off = hash(seed) * turn;
+  var rel = -1.0;
+  let k = floor((t + off) / turn);
+  for (var d = 1; d >= 0; d--) {
+    let kk = k - f32(d);
+    let r = kk * turn - off + hash(seed + kk * 3.7) * turn * 0.8;
+    if (t >= r && hash(seed * 1.9 + kk * 5.3) < gust_at(r) * u.gust.w) {
+      rel = r;
+    }
+  }
+  let sh = u.shakes[slot / 4u][slot % 4u];
+  if (sh > 0.0 && hash(seed * 2.3) < 0.55) {
+    let r2 = sh + hash(seed * 3.1) * 1.5;
+    if (t >= r2 && t - r2 < 40.0 && r2 > rel) {
+      rel = r2;
+    }
+  }
+  if (rel < 0.0) {
+    return o;
+  }
+  let tau = t - rel;
+  let h1 = hash(seed * 1.31 + 0.1);
+  let h2 = hash(seed * 2.17 + 0.7);
+  let h3 = hash(seed * 3.73 + 1.9);
+  let h4 = hash(seed * 5.11 + 3.3);
+  let radius = 0.18 * tr.w + 1.0;
+  let ang = h1 * 6.2831;
+  let rr = sqrt(h2) * radius;
+  // Out of the canopy: somewhere round the trunk, in its upper half (y is down).
+  let start = vec3<f32>(tr.x + cos(ang) * rr, tr.y - tr.w * (0.45 + 0.4 * h3), tr.z + sin(ang) * rr);
+  let windv = u.wind.xyz * (0.35 + 0.3 * h4) * (1.0 + 0.8 * gust_at(rel));
+  let speed0 = 0.55 + 0.45 * h4;
+  let est = start.xz + windv.xz * ((tr.y - start.y) / speed0);
+  let gy = ground_y(est, tr.y);
+  let drop = max(gy - start.y, 0.5);
+  let speed = max(speed0, drop / 24.0);
+  let fall = drop / speed;
+  let rest = 14.0;
+  if (tau > fall + rest) {
+    return o;
+  }
+  // A falling leaf rocks like a pendulum: it swings to one side, tips, and swings back.
+  let ft = min(tau, fall);
+  let swing = ft * (1.1 + 0.9 * h2) + h1 * 31.0;
+  let heading = h3 * 6.2831 + ft * 0.25 * (h4 - 0.5);
+  let side = vec3<f32>(cos(heading), 0.0, sin(heading));
+  let ahead = vec3<f32>(-side.z, 0.0, side.x);
+  let down = vec3<f32>(0.0, 1.0, 0.0);
+  var world = start + windv * ft + side * sin(swing) * (0.35 + 0.35 * h2);
+  var alpha = smoothstep(0.0, 0.6, tau);
+  var right = side * 0.62;
+  var up = ahead;
+  var lit = 0.95;
+  if (tau < fall) {
+    world.y = start.y + speed * tau - abs(cos(swing)) * 0.12;
+    let tip = sin(swing) * 0.9 + sin(t * 0.37 + h4 * 9.0) * 0.4;
+    let flip = fract(t * 0.11 + h1);
+    let roll = cos(swing) * 0.5 + step(0.82, flip) * flip * 31.4;
+    let along = normalize(ahead * cos(tip) + down * sin(tip));
+    let across = normalize(side * cos(roll) + down * sin(roll));
+    right = across * 0.62;
+    up = along;
+    let n = normalize(cross(across, along));
+    lit = 0.55 + 0.45 * abs(n.y);
+  } else {
+    // On the ground: lying flat, fading away.
+    world.y = gy - 0.04;
+    alpha = alpha * (1.0 - smoothstep(rest - 5.0, rest, tau - fall));
+  }
+  // Far off they are too small to see: let them go before the edge of the trees kept.
+  let far = distance(world.xz, u.centre.xz);
+  alpha = alpha * (1.0 - smoothstep(38.0, 48.0, far));
+  if (alpha <= 0.002) {
+    return o;
+  }
+  let size = 0.11 + 0.08 * h3;
+  let c = corners[vi];
+  let p = world + (right * c.x + up * c.y) * size;
+  o.clip = u.view_proj * vec4<f32>(p, 1.0);
+  o.uv = c;
+  o.leaf = vec2<f32>(lit, h4);
+  o.colour = vec4<f32>(u.colours[ii % 3u].rgb * (0.75 + 0.5 * h2) * u.extra.z, alpha);
+  return o;
+}
+
 @vertex fn vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> Out {
+  if (u32(u.params.y) == 0u) {
+    return leaf_vs(vi, ii);
+  }
   var corners = array<vec2<f32>, 6>(vec2(-1.0, -1.0), vec2(1.0, -1.0), vec2(1.0, 1.0), vec2(-1.0, -1.0), vec2(1.0, 1.0), vec2(-1.0, 1.0));
   var o: Out;
   let kind = u32(u.params.y);
@@ -110,17 +316,7 @@ fn hash(n: f32) -> f32 {
   var base_y = 0.0;
   var colour = u.colours[ii % 3u].rgb;
   var alpha = 1.0;
-  // A falling leaf rocks like a pendulum as it drops: it swings to one side, tips, and swings back.
-  let swing = t * (1.1 + 0.9 * h2) + h1 * 31.0;
-  let heading = h3 * 6.2831 + t * 0.25 * (h4 - 0.5);
-  let side = vec3<f32>(cos(heading), 0.0, sin(heading));
-  if (kind == 0u) {
-    // Leaves: carried on the wind, drifting down, swinging side to side
-    vel = u.wind.xyz * (0.35 + 0.3 * h4) + vec3<f32>(0.0, 0.55 + 0.45 * h4, 0.0);
-    wobble = side * sin(swing) * (0.35 + 0.35 * h2) + vec3<f32>(0.0, -abs(cos(swing)) * 0.12, 0.0);
-    size = 0.11 + 0.08 * h3;
-    colour = colour * (0.75 + 0.5 * h2);
-  } else if (kind == 1u) {
+  if (kind == 1u) {
     // Pollen: tiny specks hanging in the air, drifting
     vel = u.wind.xyz * 0.15 + vec3<f32>(0.0, (h4 - 0.5) * 0.15, 0.0);
     wobble = vec3<f32>(sin(t * 0.7 + h1 * 30.0), sin(t * 0.9 + h2 * 20.0) * 0.5, cos(t * 0.8 + h3 * 25.0)) * 0.6;
@@ -159,20 +355,7 @@ fn hash(n: f32) -> f32 {
   var c = corners[vi];
   var right = u.right.xyz;
   var up = u.up.xyz;
-  if (kind == 0u) {
-    // A real leaf in the world, not a flat sprite: it lies along its heading, tips with the swing (nose down at
-    // the ends of the swing), rolls a little, and now and then flips right over.
-    let down = vec3<f32>(0.0, 1.0, 0.0);
-    let ahead = vec3<f32>(-side.z, 0.0, side.x);
-    let tip = sin(swing) * 0.9 + sin(t * 0.37 + h4 * 9.0) * 0.4;
-    let roll = cos(swing) * 0.5 + step(0.82, fract(t * 0.11 + h1)) * fract(t * 0.11 + h1) * 31.4;
-    let along = normalize(ahead * cos(tip) + down * sin(tip));
-    let across = normalize(side * cos(roll) + down * sin(roll));
-    right = across * 0.62;
-    up = along;
-    let n = normalize(cross(across, along));
-    o.leaf = vec2<f32>(0.55 + 0.45 * abs(n.y), h4);
-  } else if (kind == 3u) {
+  if (kind == 3u) {
     // A streak along the wind as it falls on the screen
     let w = u.wind.xyz;
     let sx = dot(w, right);
@@ -334,6 +517,7 @@ impl Drift {
         centre: Vec3,
         seconds: f32,
         layers: &[Layer],
+        leaves: &LeafFrame,
     ) {
         let layers: Vec<&Layer> = layers.iter().filter(|l| l.density > 0.0).take(LAYERS).collect();
         if layers.is_empty() {
@@ -351,13 +535,18 @@ impl Drift {
                 centre: [centre.x, centre.y, centre.z, 22.0],
                 wind: [l.wind.x, l.wind.y, l.wind.z, 0.0],
                 params: [
-                    seconds.rem_euclid(3600.0),
+                    seconds.rem_euclid(36000.0),
                     l.kind as u32 as f32,
                     (count as f32 * l.density.clamp(0.0, 1.0)).floor(),
                     self.format.is_srgb() as u32 as f32,
                 ],
                 colours: [c(0), c(1), c(2)],
                 extra: [l.water.unwrap_or(0.0), l.water.is_some() as u32 as f32, l.light, count as f32],
+                trees: leaves.trees,
+                shakes: leaves.shakes,
+                gust: [leaves.gust[0], leaves.gust[1], leaves.gust[2], l.density.clamp(0.0, 1.0)],
+                ground_at: leaves.ground_at,
+                ground: leaves.ground,
             };
             gpu.queue.put(buf, 0, bytemuck::bytes_of(&u));
         }
@@ -380,7 +569,12 @@ impl Drift {
         });
         pass.set_pipeline(&self.pipeline);
         for (l, (_, group)) in layers.iter().zip(&self.uniforms) {
-            let n = (l.kind.count() as f32 * l.density.clamp(0.0, 1.0)).floor() as u32;
+            // Leaves come off the trees: every tree's leaves are drawn (most hidden), the density is each one's chance.
+            let n = if l.kind == Kind::Leaves {
+                l.kind.count()
+            } else {
+                (l.kind.count() as f32 * l.density.clamp(0.0, 1.0)).floor() as u32
+            };
             pass.set_bind_group(0, group, &[]);
             pass.draw(0..6, 0..n);
         }
@@ -416,6 +610,6 @@ mod tests {
 
     #[test]
     fn uniforms_layout() {
-        assert_eq!(std::mem::size_of::<super::Uniforms>(), 64 + 16 * 9);
+        assert_eq!(std::mem::size_of::<super::Uniforms>(), 64 + 16 * 9 + 16 * (32 + 8 + 2 + 144));
     }
 }

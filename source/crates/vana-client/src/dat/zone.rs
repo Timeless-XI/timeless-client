@@ -1204,7 +1204,14 @@ mod tree_probe {
             let (mut trees, mut grass) = (Vec::new(), Vec::new());
             for m in s.meshes.iter().filter(|m| placed.contains(m.name.as_str())) {
                 match crate::render::tree_class(m, &mut green) {
-                    1 => trees.push(m.name.clone()),
+                    1 => {
+                        trees.push(m.name.clone());
+                        // The falling leaves' spot: a height as placed (some small trees are scaled down to bushes).
+                        for p in s.placements.iter().filter(|p| p.name == m.name).take(3) {
+                            let spot = crate::render::tree_spot(&p.matrix(), m);
+                            assert!((1.0..80.0).contains(&spot[3]), "{} {spot:?}", m.name);
+                        }
+                    }
                     2 => grass.push(m.name.clone()),
                     _ => {}
                 }
