@@ -84,23 +84,26 @@ fn noise2(p: vec2<f32>) -> f32 {
   return mix(mix(hash2(i), hash2(i + vec2<f32>(1.0, 0.0)), w.x), mix(hash2(i + vec2<f32>(0.0, 1.0)), hash2(i + vec2<f32>(1.0, 1.0)), w.x), w.y);
 }
 
-// The surface's slope (x, z) at a point: a few wave trains drifting different ways, and fine ripples on them
+// The surface's slope (x, z) at a point: gentle swells moving different ways (so no way reads as a current), and fine
+// ripples shimmering in place on them
 fn waves(p: vec2<f32>, t: f32) -> vec2<f32> {
   var g = vec2<f32>(0.0);
   var dirs = array<vec2<f32>, 4>(vec2<f32>(1.0, 0.3), vec2<f32>(-0.4, 1.0), vec2<f32>(0.7, -0.8), vec2<f32>(-1.0, -0.2));
   var freqs = array<f32, 4>(0.9, 1.4, 2.3, 3.7);
-  var speeds = array<f32, 4>(0.8, 1.1, 1.5, 2.0);
-  var amps = array<f32, 4>(0.05, 0.035, 0.022, 0.014);
+  var speeds = array<f32, 4>(0.35, 0.45, 0.6, 0.8);
+  var amps = array<f32, 4>(0.04, 0.03, 0.02, 0.012);
   for (var k = 0; k < 4; k = k + 1) {
     let d = normalize(dirs[k]);
     let phase = dot(p, d) * freqs[k] + t * speeds[k];
     g = g + d * cos(phase) * amps[k] * freqs[k];
   }
   let e = 0.15;
-  let n0 = noise2(p * 2.5 + vec2<f32>(t * 0.6, t * 0.4));
-  let nx = noise2((p + vec2<f32>(e, 0.0)) * 2.5 + vec2<f32>(t * 0.6, t * 0.4));
-  let nz = noise2((p + vec2<f32>(0.0, e)) * 2.5 + vec2<f32>(t * 0.6, t * 0.4));
-  g = g + vec2<f32>(nx - n0, nz - n0) / e * 0.025;
+  // In place: the pattern sways a little about where it is rather than sliding off one way
+  let sway = vec2<f32>(sin(t * 0.31), cos(t * 0.23)) * 0.35;
+  let n0 = noise2(p * 2.5 + sway);
+  let nx = noise2((p + vec2<f32>(e, 0.0)) * 2.5 + sway);
+  let nz = noise2((p + vec2<f32>(0.0, e)) * 2.5 + sway);
+  g = g + vec2<f32>(nx - n0, nz - n0) / e * 0.02;
   return g;
 }
 
@@ -201,11 +204,13 @@ fn waves(p: vec2<f32>, t: f32) -> vec2<f32> {
 
   // Foam where it's shallow: against the shore and round what stands in the water
   if (deep > 0.0 && deep < 0.6) {
-    let f = noise2(q.xz * 3.0 + vec2<f32>(tsec * 0.35, -tsec * 0.25)) * noise2(q.xz * 7.0 - vec2<f32>(tsec * 0.5, 0.0));
+    // Foam that laps where it is (no drift: still water has no current)
+    let lap = vec2<f32>(sin(tsec * 0.4), cos(tsec * 0.33)) * 0.25;
+    let f = noise2(q.xz * 3.0 + lap) * noise2(q.xz * 7.0 - lap * 1.3);
     let band = 1.0 - deep / 0.6;
     let foam = smoothstep(0.18, 0.4, f * band * 1.6) * band;
     let lit = mix(vec3<f32>(0.92, 0.95, 0.96), vec3<f32>(0.25, 0.28, 0.32), night);
-    rgb = mix(rgb, lit, foam * 0.8);
+    rgb = mix(rgb, lit, foam * 0.5);
   }
 
   let strength = clamp(u.params.z, 0.0, 1.0) * reach;
