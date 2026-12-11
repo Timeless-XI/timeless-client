@@ -1777,7 +1777,7 @@ fn main() -> Result<()> {
                 client::seamless::borders()
                     .iter()
                     .find(|b| b.from(zone as u16).is_some_and(|(to, _)| to == o as u16))
-                    .and_then(|b| b.seam(zone as u16, b.cut_radius))
+                    .and_then(|b| b.seam_here(zone as u16))
             });
             let setup = |gpu: &render::Gpu, r: &mut render::ZoneRenderer| {
                 r.seam = seam_main;
@@ -1874,7 +1874,7 @@ fn main() -> Result<()> {
                             }
                             r.set_camera_list(gpu, 0, None);
                             (r.clear_color, r.clear_depth) = (false, false);
-                            r.seam = border.seam(other as u16, f32::MAX.sqrt());
+                            r.seam = border.seam_across(other as u16);
                             r
                         });
                         let c = client::seamless::carry_camera(cam, xf);
