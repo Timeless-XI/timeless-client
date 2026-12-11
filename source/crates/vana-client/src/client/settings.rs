@@ -36,6 +36,7 @@ pub struct Settings {
     pub caustics: bool,
     pub fog_glow: bool,
     pub water_fx: bool,
+    pub drift: bool,
     pub actor_shadows: u32,
     pub shadow_map: u32,
     pub ssao: bool,
@@ -97,6 +98,7 @@ impl Settings {
             caustics: c.caustics,
             fog_glow: c.fog_glow,
             water_fx: c.water_fx,
+            drift: c.drift,
             actor_shadows: c.actor_shadows,
             shadow_map: c.shadow_map,
             ssao: c.ssao,
@@ -154,6 +156,7 @@ impl Settings {
         c.caustics = self.caustics;
         c.fog_glow = self.fog_glow;
         c.water_fx = self.water_fx;
+        c.drift = self.drift;
         c.actor_shadows = self.actor_shadows;
         c.shadow_map = self.shadow_map;
         c.ssao = self.ssao;
@@ -221,6 +224,7 @@ enum Val {
     Caustics,
     FogGlow,
     WaterFx,
+    Drift,
     ActorShadows,
     ShadowMap,
     Ssao,
@@ -867,6 +871,13 @@ fn rows(kind: Kind, tab: usize, in_game: bool, modern: bool) -> &'static [SRow] 
             OFF_ON,
             Now,
         ),
+        row(
+            "Weather Particles",
+            "Little things on the wind: leaves blowing through the woods, pollen over the meadows, spray off the sea at the coasts, sand streaming across the deserts and in dust storms (not retail).",
+            Drift,
+            OFF_ON,
+            Now,
+        ),
     ];
     match kind {
         Kind::Extras if modern => {
@@ -1182,6 +1193,7 @@ impl SettingsUi {
             Val::Caustics => self.s.caustics as u32,
             Val::FogGlow => self.s.fog_glow as u32,
             Val::WaterFx => self.s.water_fx as u32,
+            Val::Drift => self.s.drift as u32,
             Val::ActorShadows => self.s.actor_shadows,
             Val::ShadowMap => self.s.shadow_map,
             Val::Ssao => self.s.ssao as u32,
@@ -1236,6 +1248,7 @@ impl SettingsUi {
             Val::Caustics => self.s.caustics = x != 0,
             Val::FogGlow => self.s.fog_glow = x != 0,
             Val::WaterFx => self.s.water_fx = x != 0,
+            Val::Drift => self.s.drift = x != 0,
             Val::ActorShadows => self.s.actor_shadows = x,
             Val::ShadowMap => self.s.shadow_map = x,
             Val::Ssao => self.s.ssao = x != 0,

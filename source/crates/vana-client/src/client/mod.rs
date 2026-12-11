@@ -8477,6 +8477,9 @@ struct World {
     fog_glow: f32,
     /// Timeless XI (Settings' Water Reflections, render/waterfx.rs): the living water pass.
     water_fx: Option<crate::render::waterfx::WaterFx>,
+    /// Timeless XI (Settings' Weather Particles, render/drift.rs): this frame's layers and their renderer.
+    drift: Vec<crate::render::drift::Layer>,
+    drift_fx: Option<crate::render::drift::Drift>,
     /// Typing a chat line (game keys go to the input line instead).
     typing: bool,
     /// Space opened the chat line: its space may still come as text, now or a frame later (dropped once).
@@ -11154,6 +11157,8 @@ impl App {
                             daylight: None,
                             fog_glow: 0.0,
                             water_fx: None,
+                            drift: Vec::new(),
+                            drift_fx: None,
                             area: AreaSwitch::default(),
                             sub: Default::default(),
                             scene: None,
@@ -21071,6 +21076,20 @@ fn world_lighting(cx: &WorldDraw, w: &mut World, r: &mut ZoneRenderer, wf: &Worl
         };
         w.fog_glow += (fog_want - w.fog_glow) * (dt * 0.5).min(1.0);
         r.wet[3] = w.fog_glow;
+        // Timeless XI (Settings' Weather Particles, render/drift.rs): leaves, pollen, spray, sand on the wind
+        w.drift = if cx.cfg.drift {
+            let water = r.water.iter().find(|s| s[3] > 0.0).map(|s| s[2]);
+            timeless::daylight::drift(
+                w.zone.unwrap_or(0),
+                ev_weather.unwrap_or(w.weather),
+                outdoor && !fixed,
+                k,
+                water,
+                now,
+            )
+        } else {
+            Vec::new()
+        };
         // The shafts' and bloom's light (world_overlays runs the passes)
         w.daylight = Some(timeless::daylight::Frame {
             shafts: cx.cfg.light_shafts,
@@ -21092,6 +21111,7 @@ fn world_lighting(cx: &WorldDraw, w: &mut World, r: &mut ZoneRenderer, wf: &Worl
         r.caustic = [0.0; 4];
         w.daylight = None;
         w.fog_glow = 0.0;
+        w.drift.clear();
         w.wind_level = None;
     }
 }
@@ -22501,6 +22521,25 @@ fn draw_effects(
                 w.night.clock,
                 w.fog_glow,
                 &w.night.halos,
+            );
+        }
+    }
+    // Timeless XI (Settings' Weather Particles, render/drift.rs): leaves, pollen, spray and sand round the camera.
+    if !w.drift.is_empty() && r.ready(&gfx.gpu) {
+        if w.drift_fx.as_ref().is_none_or(|d| d.format() != scene_fmt) {
+            w.drift_fx = Some(crate::render::drift::Drift::new(&gfx.gpu, scene_fmt));
+        }
+        if let Some(d) = w.drift_fx.as_mut() {
+            d.draw(
+                &gfx.gpu,
+                &mut fg.encoder,
+                &scene_raw,
+                &scene_depth,
+                camera.view(),
+                camera.view_proj(aspect),
+                camera.target,
+                w.started.elapsed().as_secs_f32(),
+                &w.drift,
             );
         }
     }

@@ -271,6 +271,8 @@ pub struct Config {
     /// Timeless XI (Settings' Water Reflections, render/waterfx.rs): water mirrors what is round it, ripples, deepens
     /// and foams.
     pub water_fx: bool,
+    /// Timeless XI (Settings' Weather Particles, render/drift.rs): leaves, pollen, spray and sand on the wind.
+    pub drift: bool,
     /// Character shadows: 0 retail's (blob / silhouette), 1 real (a shadow map from the sun, render/sunshadow.rs,
     /// retail's where there is no sun). Not a retail option.
     pub actor_shadows: u32,
@@ -652,6 +654,7 @@ impl Default for Config {
             caustics: true,
             fog_glow: true,
             water_fx: true,
+            drift: true,
             actor_shadows: 0,
             shadow_map: 2048,
             ssao: false,

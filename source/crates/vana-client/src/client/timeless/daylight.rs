@@ -265,6 +265,90 @@ pub fn fog(weather: u16, fog_end: Option<f32>, outdoor: bool) -> f32 {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
+// Weather particles
+// ---------------------------------------------------------------------------------------------------------------
+
+use crate::render::drift::{Kind, Layer};
+
+const AUTUMN: [[f32; 3]; 3] = [[0.78, 0.38, 0.12], [0.62, 0.22, 0.10], [0.85, 0.62, 0.20]];
+const JUNGLE: [[f32; 3]; 3] = [[0.28, 0.50, 0.16], [0.40, 0.58, 0.20], [0.55, 0.62, 0.22]];
+const POLLEN: [[f32; 3]; 3] = [[1.0, 0.96, 0.75], [1.0, 1.0, 0.9], [0.95, 0.92, 0.6]];
+const SPRAY: [[f32; 3]; 3] = [[0.92, 0.95, 0.97], [0.85, 0.9, 0.95], [1.0, 1.0, 1.0]];
+const SAND: [[f32; 3]; 3] = [[0.82, 0.70, 0.48], [0.75, 0.62, 0.42], [0.88, 0.78, 0.56]];
+
+/// The woods whose leaves blow (autumn colours), and the jungles (green).
+fn leaves(zone: u16) -> Option<[[f32; 3]; 3]> {
+    match zone {
+        100 | 101 | 104 | 121 | 2 | 25 | 119 => Some(AUTUMN),
+        123 | 124 => Some(JUNGLE),
+        _ => None,
+    }
+}
+
+/// Meadows and grassland with pollen in the air.
+fn meadow(zone: u16) -> bool {
+    matches!(zone, 102 | 108 | 110 | 115 | 116 | 117 | 120 | 24 | 105 | 106 | 107)
+}
+
+/// Desert and dunes: sand blows (more in a dust or sand storm, anywhere outdoors).
+fn desert(zone: u16) -> f32 {
+    match zone {
+        113 | 114 | 125 => 0.45,
+        103 => 0.25,
+        _ => 0.0,
+    }
+}
+
+/// The coasts and harbours: spray off the water when it's near.
+fn coast(zone: u16) -> bool {
+    matches!(zone, 103 | 118 | 4 | 25 | 126 | 236 | 248 | 249 | 26 | 24 | 1 | 3)
+}
+
+/// The wind (yalms a second, y down): its strength by the weather, turning slowly.
+pub fn wind(zone: u16, weather: u16, seconds: f32) -> Vec3 {
+    let speed = match weather {
+        10 => 3.2,
+        11 => 5.5,
+        8 => 4.0,
+        9 => 6.5,
+        7 | 15 | 13 => 3.0,
+        _ => 1.3,
+    };
+    let a = zone as f32 * 1.7 + seconds * 0.004 + (seconds * 0.05).sin() * 0.3;
+    Vec3::new(a.cos(), 0.0, a.sin()) * speed
+}
+
+/// This frame's weather particles: what drifts in this zone and weather, how much, and lit how (night 0 day ..
+/// 1 night). Outdoors only. `water` the surface nearby (the caustics' scan), for spray.
+pub fn drift(zone: u16, weather: u16, outdoor: bool, night: f32, water: Option<f32>, seconds: f32) -> Vec<Layer> {
+    let mut out = Vec::new();
+    if !outdoor {
+        return out;
+    }
+    let wet = matches!(weather, 6 | 7 | 14 | 15);
+    let snow = matches!(weather, 12 | 13);
+    let windy = matches!(weather, 10 | 11);
+    let w = wind(zone, weather, seconds);
+    let light = 1.0 - 0.75 * night;
+    let layer = |kind, density: f32, colours| Layer { kind, density: density.clamp(0.0, 1.0), wind: w, colours, light, water };
+    if let Some(c) = leaves(zone).filter(|_| !snow) {
+        out.push(layer(Kind::Leaves, if windy { 1.0 } else if wet { 0.35 } else { 0.55 }, c));
+    }
+    let sand = if matches!(weather, 8 | 9) { 1.0 } else { desert(zone) * if wet { 0.2 } else { 1.0 } * if windy { 2.0 } else { 1.0 } };
+    if sand > 0.0 {
+        out.push(layer(Kind::Sand, sand, SAND));
+    }
+    if meadow(zone) && !wet && !snow && !matches!(weather, 8 | 9) {
+        out.push(layer(Kind::Pollen, 0.7 * (1.0 - 0.6 * night), POLLEN));
+    }
+    if coast(zone) && water.is_some() && !snow {
+        out.push(layer(Kind::Spray, if windy || wet { 0.9 } else { 0.4 }, SPRAY));
+    }
+    out.truncate(crate::render::drift::LAYERS);
+    out
+}
+
+// ---------------------------------------------------------------------------------------------------------------
 // Water caustics
 // ---------------------------------------------------------------------------------------------------------------
 
@@ -399,6 +483,25 @@ mod tests {
         assert!(fog(6, None, true) > 0.2 && fog(6, None, true) < fog(3, None, true));
         assert!(fog(1, Some(60.0), true) > 0.4, "a zone's own close fog");
         assert_eq!(fog(18, Some(30.0), false), 0.0, "not indoors");
+    }
+
+    #[test]
+    fn particles_by_zone_and_weather() {
+        let kinds = |z, w, water| drift(z, w, true, 0.0, water, 10.0).iter().map(|l| l.kind).collect::<Vec<_>>();
+        assert_eq!(kinds(100, 1, None), [Kind::Leaves], "Ronfaure's leaves");
+        assert_eq!(kinds(102, 1, None), [Kind::Pollen], "La Theine's pollen");
+        assert!(kinds(102, 6, None).is_empty(), "no pollen in the rain");
+        assert_eq!(kinds(114, 1, None), [Kind::Sand], "Altepa's sand");
+        assert_eq!(kinds(236, 1, Some(-2.0)), [Kind::Spray], "spray at the docks");
+        assert!(kinds(236, 1, None).is_empty(), "none away from the water");
+        assert_eq!(kinds(107, 9, None)[0], Kind::Sand, "a sand storm anywhere");
+        assert!(drift(100, 1, false, 0.0, None, 0.0).is_empty(), "nothing indoors");
+        let calm = drift(100, 1, true, 0.0, None, 0.0)[0].density;
+        let gale = drift(100, 11, true, 0.0, None, 0.0)[0].density;
+        assert!(gale > calm, "more leaves in a gale");
+        assert!(wind(100, 11, 0.0).length() > wind(100, 1, 0.0).length() * 3.0);
+        assert!(drift(100, 1, true, 1.0, None, 0.0)[0].light < 0.5, "dim at night");
+        assert!(drift(103, 7, true, 0.0, Some(0.0), 0.0).len() <= crate::render::drift::LAYERS);
     }
 
     #[test]
