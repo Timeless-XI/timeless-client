@@ -3029,6 +3029,11 @@ fn world_hud(
     if master_typing {
         keys.clear();
     }
+    // Timeless XI: the full Timeless map takes the text (its search) and Escape while it is open.
+    let tlmap_typing = !mods_typing && !master_typing && modern::tlmap::events(world, &input.events);
+    if tlmap_typing {
+        keys.clear();
+    }
     // The modern Settings window's search takes the text, Backspace, Escape and Ctrl+R while a topic page shows.
     let settings_typing = !mods_typing && modern::config_find_events(world, &input.events);
     if settings_typing {
@@ -3064,6 +3069,7 @@ fn world_hud(
         || scan_typing
         || find_typing
         || master_typing
+        || tlmap_typing
         || settings_typing
         || gm_typing
         || pad_typing
@@ -3878,6 +3884,11 @@ fn world_hud(
                 }
             }
             // Item 12 Map (FUN_1013b3f0 case 0xc).
+            // Timeless XI: the Timeless map in the Timeless interface (the classic map stays on /map).
+            (0, 12) if world.modern && modern::timeless_now() => {
+                modern::tlmap::open_full(world);
+                world.menu = None;
+            }
             (0, 12) => match map::MapWin::open(world, gu.map_regions(), sw, sh) {
                 Some(mut m) => {
                     world.sounds.push(crate::audio::Ui::Select as u32);
@@ -8298,6 +8309,13 @@ struct World {
     inv_homes_save: bool,
     artisan_counts: HashMap<u16, u32>,
     artisan_feed: timeless::artisanfeed::Feed,
+    /// Timeless XI: the Timeless map (modern/tlmap.rs) and its settings; its north and layers saved when changed.
+    tlmap: modern::tlmap::State,
+    tlmap_mini: bool,
+    tlmap_size: u8,
+    tlmap_north: bool,
+    tlmap_trail: u8,
+    tlmap_save: bool,
     /// Timeless XI: Director Mode, the filming toolkit (timeless/director.rs, the window in modern/tldirector.rs).
     director: timeless::director::Director,
     /// Config `modern_condense` (with `modern`): an action's battle lines merge (combat::condense).
@@ -9857,6 +9875,10 @@ impl App {
             w.chat_fade = self.cfg.chat_fade;
             w.chat_toasts = self.cfg.chat_toasts;
             w.chat_bubbles = self.cfg.chat_bubbles;
+            w.tlmap_mini = self.cfg.tlmap_mini;
+            w.tlmap_size = self.cfg.tlmap_size;
+            w.tlmap_north = self.cfg.tlmap_north;
+            w.tlmap_trail = self.cfg.tlmap_trail;
             w.modern = self.cfg.modern_ui;
             w.timeless = self.cfg.modern_ui && self.cfg.timeless_ui;
             w.tl_bars_on = self.cfg.timeless_hotbar;
@@ -11084,6 +11106,12 @@ impl App {
                             inv_homes_save: false,
                             artisan_counts: Default::default(),
                             artisan_feed: Default::default(),
+                            tlmap: modern::tlmap::State { layers: self.cfg.tlmap_layers, ..Default::default() },
+                            tlmap_mini: self.cfg.tlmap_mini,
+                            tlmap_size: self.cfg.tlmap_size,
+                            tlmap_north: self.cfg.tlmap_north,
+                            tlmap_trail: self.cfg.tlmap_trail,
+                            tlmap_save: false,
                             director: Default::default(),
                             condense: self.cfg.modern_condense,
                             condensed: Vec::new(),
@@ -13053,6 +13081,11 @@ impl App {
                     // Timeless XI: Records of Eminence targets near us (timeless/roemarks.rs), kept out of the log.
                     if kind == timeless::roemarks::KIND && text.starts_with(timeless::roemarks::MARK) {
                         timeless::roemarks::line(world, &text);
+                        continue;
+                    }
+                    // Timeless XI: the Timeless map's feed (modern/tlmap.rs), kept out of the log.
+                    if kind == modern::tlmap::KIND && text.contains(modern::tlmap::MARK) {
+                        modern::tlmap::line(world, &text);
                         continue;
                     }
                     // Timeless XI: Artisan's storage list, read for the master inventory (left for the Artisan mod).
@@ -15709,7 +15742,12 @@ impl App {
             } else if self.input.test(0xb9, input::mode::PRESS) {
                 send_chat(world, "/jump".into());
             } else if self.input.test(0xba, input::mode::PRESS) {
-                send_chat(world, "/map".into());
+                // Timeless XI: the map key opens the Timeless map in the Timeless interface.
+                if world.modern && modern::timeless_now() {
+                    modern::tlmap::toggle_full(world);
+                } else {
+                    send_chat(world, "/map".into());
+                }
             }
         }
         // Key function 0x13 (Pause, FUN_101609f0): the log-out prompt, in the field, not engaged, with the UI shown.
@@ -18536,6 +18574,11 @@ impl App {
                 if std::mem::take(&mut world.fav_save) {
                     self.cfg.modern_favourites.insert(world.name.clone(), world.favourites.clone());
                     self.cfg.modern_fav_strip = world.fav_strip;
+                    save = true;
+                }
+                if std::mem::take(&mut world.tlmap_save) {
+                    self.cfg.tlmap_north = world.tlmap_north;
+                    self.cfg.tlmap_layers = world.tlmap.layers;
                     save = true;
                 }
                 if std::mem::take(&mut world.inv_homes_save) {

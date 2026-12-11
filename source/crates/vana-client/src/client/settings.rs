@@ -25,6 +25,10 @@ pub struct Settings {
     pub chat_fade: bool,
     pub chat_toasts: bool,
     pub chat_bubbles: u8,
+    pub tlmap_mini: bool,
+    pub tlmap_size: u8,
+    pub tlmap_north: bool,
+    pub tlmap_trail: u8,
     pub lamp_lights: bool,
     pub smooth_lights: bool,
     pub soft_zoning: bool,
@@ -84,6 +88,10 @@ impl Settings {
             chat_fade: c.chat_fade,
             chat_toasts: c.chat_toasts,
             chat_bubbles: c.chat_bubbles,
+            tlmap_mini: c.tlmap_mini,
+            tlmap_size: c.tlmap_size,
+            tlmap_north: c.tlmap_north,
+            tlmap_trail: c.tlmap_trail,
             lamp_lights: c.lamp_lights,
             smooth_lights: c.smooth_lights,
             soft_zoning: c.soft_zoning,
@@ -139,6 +147,10 @@ impl Settings {
         c.chat_fade = self.chat_fade;
         c.chat_toasts = self.chat_toasts;
         c.chat_bubbles = self.chat_bubbles;
+        c.tlmap_mini = self.tlmap_mini;
+        c.tlmap_size = self.tlmap_size;
+        c.tlmap_north = self.tlmap_north;
+        c.tlmap_trail = self.tlmap_trail;
         c.lamp_lights = self.lamp_lights;
         c.smooth_lights = self.smooth_lights;
         c.soft_zoning = self.soft_zoning;
@@ -204,6 +216,10 @@ enum Val {
     ChatFade,
     ChatToasts,
     ChatBubbles,
+    MapMini,
+    MapSize,
+    MapNorth,
+    MapTrail,
     LampLights,
     SmoothLights,
     SoftZoning,
@@ -325,6 +341,10 @@ pub enum Edit {
 }
 
 const OFF_ON: &[(u32, &str)] = &[(1, "ON"), (0, "OFF")];
+/// The Timeless map's choices.
+const MAP_SIZES: &[(u32, &str); 3] = &[(0, "SMALL"), (1, "MEDIUM"), (2, "LARGE")];
+const MAP_TURNS: &[(u32, &str); 2] = &[(0, "CAMERA"), (1, "NORTH")];
+const MAP_TRAIL: &[(u32, &str); 3] = &[(0, "OFF"), (2, "2 MIN"), (5, "5 MIN")];
 /// Speech Bubbles' choices.
 const BUBBLES: &[(u32, &str)] = &[(0, "OFF"), (1, "PARTY"), (2, "PARTY + SAY")];
 /// The Mod Interface Size slider's stops: 100 .. 250 % in 5 % steps.
@@ -847,6 +867,17 @@ fn rows(kind: Kind, tab: usize, in_game: bool, modern: bool) -> &'static [SRow] 
             BUBBLES,
             Now,
         ),
+        row("Show Minimap", "The Timeless minimap on the screen: the zone's map round you, the party, monsters and NPCs.", MapMini, OFF_ON, Now),
+        row("Map Size", "How large the minimap is.", MapSize, MAP_SIZES, Now),
+        row(
+            "Map Turns",
+            "CAMERA: the minimap turns as the camera does, ahead always up. NORTH: north always up. Double-clicking \
+             the minimap swaps them too.",
+            MapNorth,
+            MAP_TURNS,
+            Now,
+        ),
+        row("Map Trail", "A faint trail on the maps where you walked in the last minutes.", MapTrail, MAP_TRAIL, Now),
     ];
     match kind {
         Kind::Extras if modern => {
@@ -1133,6 +1164,10 @@ impl SettingsUi {
             Val::ChatFade => self.s.chat_fade as u32,
             Val::ChatToasts => self.s.chat_toasts as u32,
             Val::ChatBubbles => self.s.chat_bubbles as u32,
+            Val::MapMini => self.s.tlmap_mini as u32,
+            Val::MapSize => self.s.tlmap_size as u32,
+            Val::MapNorth => self.s.tlmap_north as u32,
+            Val::MapTrail => self.s.tlmap_trail as u32,
             Val::TimelessHotbar => self.s.timeless_hotbar as u32,
             Val::TimelessKeyLabels => self.s.timeless_key_labels,
             Val::TimelessChime => self.s.timeless_ready_chime as u32,
@@ -1189,6 +1224,10 @@ impl SettingsUi {
             Val::ChatFade => self.s.chat_fade = x != 0,
             Val::ChatToasts => self.s.chat_toasts = x != 0,
             Val::ChatBubbles => self.s.chat_bubbles = x.min(2) as u8,
+            Val::MapMini => self.s.tlmap_mini = x != 0,
+            Val::MapSize => self.s.tlmap_size = x.min(2) as u8,
+            Val::MapNorth => self.s.tlmap_north = x != 0,
+            Val::MapTrail => self.s.tlmap_trail = x.min(10) as u8,
             Val::TimelessHotbar => self.s.timeless_hotbar = x != 0,
             Val::TimelessKeyLabels => self.s.timeless_key_labels = x,
             Val::TimelessChime => self.s.timeless_ready_chime = x != 0,

@@ -33,6 +33,7 @@ mod keyboard;
 mod kit;
 mod lists;
 pub mod master;
+pub mod tlmap;
 mod lobby;
 mod loot;
 mod macros;
@@ -494,6 +495,10 @@ impl Modern {
         master::update(w);
         items::draw(&mut p, w);
         master::draw(&mut p, w);
+        // Timeless XI: the Timeless map (minimap and full map).
+        tlmap::update(&p, w);
+        tlmap::draw_mini(&mut p, w);
+        tlmap::draw_full(&mut p, w);
         equip::draw(&mut p, w);
         config::draw(&mut p, w);
         gmwin::draw(&mut p, w);
@@ -974,6 +979,9 @@ fn default_place(id: &str) -> Place {
         "countdown" => at(0.02, 0.28),
         "objective" => at(0.02, 0.35),
         "timers" => at(0.0, 0.2187),
+        // Timeless XI: the minimap at the top right, under the network meter; the full map left of centre.
+        "tl_minimap" => at(-0.012, 0.06),
+        "tl_fullmap" => at(0.2, 0.08),
         // The Timers' three windows down the same edge (the recasts where the one window was).
         "timers_recasts" => at(0.0, 0.2187),
         // The training regime lower on the same edge.
