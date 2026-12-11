@@ -1052,6 +1052,9 @@ enum Cmd {
         /// A ship zone's voyage at this progress 0..1 (`r` after it: reversed), on its `c000` path.
         #[arg(long)]
         voyage: Option<String>,
+        /// Also draw this zone across their seamless border (assets/timeless/borders.json), in place.
+        #[arg(long)]
+        with: Option<u32>,
     },
     /// Dump every table of an MSI as TSV, for inspection.
     DumpMsi { msi: PathBuf, out: PathBuf },
@@ -1695,7 +1698,7 @@ fn main() -> Result<()> {
         }
         Cmd::FxSoak { out, cycles, ticks, settle, model } => fx_soak(&out, cycles, ticks, settle, model),
         Cmd::WeatherSweep { out, zones, ticks } => weather_sweep(&out, zones, ticks),
-        Cmd::ZoneShot { zone, out, eye, target, hour, weather, effects, moon, start, sched, sub, voyage } => {
+        Cmd::ZoneShot { zone, out, eye, target, hour, weather, effects, moon, start, sched, sub, voyage, with } => {
             use glam::Vec3;
             let cfg = config::Config::load();
             let index = dat::DatIndex::open(&cfg.ffxi_dir())?;
@@ -1742,7 +1745,14 @@ fn main() -> Result<()> {
             }
             let v3 = |v: Vec<f32>| Vec3::new(v[0], v[1], v[2]);
             let (eye, target, up) = match (eye, target) {
-                (Some(e), Some(t)) => (v3(e), v3(t), Vec3::NEG_Y),
+                (Some(e), Some(t)) => {
+                    // FFXI_UP=x,y,z: the camera's up (a top-down view takes 0,0,1).
+                    let up = std::env::var("FFXI_UP").ok().and_then(|s| {
+                        let v: Vec<f32> = s.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+                        (v.len() == 3).then(|| Vec3::new(v[0], v[1], v[2]))
+                    });
+                    (v3(e), v3(t), up.unwrap_or(Vec3::NEG_Y))
+                }
                 _ => (centre + Vec3::new(0.0, -(hi - lo).max_element() * 0.9, 0.01), centre, Vec3::Z),
             };
             let camera = render::Camera { eye, target, up, fov_y: 60f32.to_radians() };
@@ -1821,6 +1831,50 @@ fn main() -> Result<()> {
                 Vec::new()
             };
             let draws = match effects {
+                None if with.is_some() => {
+                    // The seamless border's other zone: drawn over the same colour and depth by moving the camera
+                    // into its coordinates (client/seamless.rs).
+                    let other = with.unwrap_or_default();
+                    let border = client::seamless::borders()
+                        .iter()
+                        .find(|b| b.from(zone as u16).is_some_and(|(to, _)| to == other as u16))
+                        .ok_or_else(|| anyhow::anyhow!("no seamless border between {zone} and {other}"))?;
+                    let xf = border.from(zone as u16).map(|f| f.1).unwrap_or_default();
+                    let ofile = index.read(dat::zone::file_id(other))?;
+                    let oscene = dat::zone::load_scene(&keys, &ofile)?;
+                    let olight = hour.and_then(|h| {
+                        let w = dat::weather::ZoneWeather::parse(&ofile)
+                            .ok()
+                            .filter(|w| w.at(&weather, h * 60.0).is_some())
+                            .unwrap_or_else(dat::weather::ZoneWeather::retail_default);
+                        w.at(&weather, h * 60.0).map(|e| dat::weather::Lighting::from_env(&e, h * 60.0))
+                    });
+                    let mut oren: Option<render::ZoneRenderer> = None;
+                    let mut post = |gpu: &render::Gpu,
+                                    enc: &mut wgpu::CommandEncoder,
+                                    (view, tex): (&wgpu::TextureView, &wgpu::Texture),
+                                    depth: &wgpu::TextureView,
+                                    cam: &render::Camera,
+                                    _: Option<&dat::weather::Lighting>,
+                                    _: &mut render::ZoneRenderer| {
+                        let r = oren.get_or_insert_with(|| {
+                            let mut r = render::ZoneRenderer::new(gpu, &oscene, tex.format());
+                            r.lighting = olight;
+                            if let Some(l) = olight {
+                                let (d, k) = dat::weather::clipping(l.draw_dist, 1.0, other as u16);
+                                r.clip = [d.max(400.0), k];
+                            }
+                            r.set_camera_list(gpu, 0, None);
+                            (r.clear_color, r.clear_depth) = (false, false);
+                            r
+                        });
+                        let c = client::seamless::carry_camera(cam, xf);
+                        let size = tex.size();
+                        r.render(gpu, enc, view, depth, &c, size.width as f32 / size.height as f32, &[]);
+                    };
+                    println!("with zone {other} through {}", border.name);
+                    render::render_pngs_post(&scene, &[(&camera, out.as_path(), lighting)], 1600, 900, &setup, &mut post)?
+                }
                 None => render::render_pngs_lit(&scene, &[(&camera, out.as_path(), lighting)], 1600, 900, &setup)?,
                 Some(ticks) => {
                     let mut fx = fx::Effects::new();
