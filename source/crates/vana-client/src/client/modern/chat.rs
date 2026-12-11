@@ -97,9 +97,9 @@ fn room_default(p: &Panels) -> Vec2 {
 const FONT_SIZES: std::ops::RangeInclusive<f32> = 10.0..=32.0;
 /// The tab row's height and the gap under it.
 const TAB_H: f32 = 26.0;
-/// Timeless XI: the chat line stands this much above the window's floor, with its channel tab hanging under it
-/// (owner 2026-12-11: the tab over the line hid the newest chat).
-const UNDER: f32 = 20.0;
+/// Timeless XI: the channel tab's height. It hangs under the chat line, in the window's bottom padding, so the line
+/// stays where it was and the newest chat above it stays clear (owner 2026-12-11).
+const UNDER: f32 = 18.0;
 const GAP: f32 = 4.0;
 
 /// An FFXI colour (b, g, r, a at 0x80 = 1.0).
@@ -624,11 +624,13 @@ fn input(ui: &mut Ui, m: &Modern, v: &InputView, t: f32, size: f32, r: Rect) {
     // The channel as a tab hanging from the line's bottom edge (it takes no click), clear of the chat above.
     let tf = FontId::proportional(m.theme.small - 1.0);
     let tw = ui.fonts_mut(|f| f.layout_no_wrap(v.channel.to_string(), tf.clone(), Color32::WHITE).size().x);
-    let tab = Rect::from_min_size(pos2(r.min.x + 10.0, r.max.y - 2.0), vec2(tw + 22.0, UNDER - 1.0));
+    let tab = Rect::from_min_size(pos2(r.min.x + 10.0, r.max.y - 1.0), vec2(tw + 22.0, UNDER));
     let round = egui::CornerRadius { nw: 0, ne: 0, sw: 5, se: 5 };
-    ui.painter().rect_filled(tab, round, m.theme.color("charcoal"));
-    ui.painter().rect_stroke(tab, round, egui::Stroke::new(1.0, m.theme.color("bronze")), egui::StrokeKind::Inside);
-    ui.painter().text(tab.center(), egui::Align2::CENTER_CENTER, v.channel, tf, m.theme.color("gold"));
+    // In the window's padding, outside the lines' clip: an unclipped painter on the window's own layer.
+    let tp = ui.ctx().layer_painter(ui.layer_id());
+    tp.rect_filled(tab, round, m.theme.color("charcoal"));
+    tp.rect_stroke(tab, round, egui::Stroke::new(1.0, m.theme.color("bronze")), egui::StrokeKind::Inside);
+    tp.text(tab.center(), egui::Align2::CENTER_CENTER, v.channel, tf, m.theme.color("gold"));
     let p = ui.painter().with_clip_rect(r.shrink(4.0));
     let mut x = r.min.x + 12.0;
     // The mouse: a press puts the caret, a drag selects, a right click opens the menu (chatsel.rs).
@@ -1177,10 +1179,7 @@ fn full(p: &mut Panels, w: &mut World) {
             let full_area = area;
             // The chat line in the bottom row while typing.
             let input_r = v.input.as_ref().map(|_| {
-                Rect::from_min_max(
-                    pos2(area.min.x, area.max.y - row - 5.0 - UNDER),
-                    pos2(area.max.x, area.max.y + 5.0 - UNDER),
-                )
+                Rect::from_min_max(pos2(area.min.x, area.max.y - row - 5.0), pos2(area.max.x, area.max.y + 5.0))
             });
             // The find's field at the top of the lines.
             let area = match &find {
@@ -1430,14 +1429,8 @@ pub fn draw(p: &mut Panels, v: &ChatView, s: Shown, lift: bool) {
             let input_r = v
                 .input
                 .as_ref()
-                .map(|_| {
-                    Rect::from_min_max(pos2(area.min.x, floor - row - 5.0 - UNDER), pos2(area.max.x, floor + 5.0 - UNDER))
-                });
-            // While typing, the newest line stands just over the chat line (its channel tab hangs below it).
-            let base = match input_r {
-                Some(r) => r.min.y - 3.0,
-                None => floor - if lift { 2.0 * row } else { 0.0 },
-            } + s.slide as f32 * row / 16.0;
+                .map(|_| Rect::from_min_max(pos2(area.min.x, floor - row - 5.0), pos2(area.max.x, floor + 5.0)));
+            let base = floor - if lift { 2.0 * row } else { 0.0 } + s.slide as f32 * row / 16.0;
             let top = area.min.y.max(base - s.draw_n as f32 * row);
             // Room left of the lines for the mention mark.
             let clip = Rect::from_min_max(
@@ -1445,7 +1438,18 @@ pub fn draw(p: &mut Panels, v: &ChatView, s: Shown, lift: bool) {
                 pos2(area.max.x + 8.0, input_r.map_or(floor + if s.slide == 0 { 4.0 } else { 0.0 }, |r| r.min.y)),
             );
             let painter = ui.painter().with_clip_rect(clip.intersect(ui.clip_rect()));
-            let mut y = base + s.pending as f32 * row;
+            // Timeless XI: the wheel scrolls back through the window's lines (owner 2026-12-11), up to the oldest kept.
+            let showing = v.lines.iter().filter(|l| shows(tab, l.3, battle_in_all)).count();
+            if resp.hovered() {
+                let d = ui.input(|i| i.smooth_scroll_delta.y) / row + m.chat_wheel.get();
+                let steps = d.trunc();
+                m.chat_wheel.set(d - steps);
+                let back = (m.chat_back.get() as f32 + steps).clamp(0.0, showing.saturating_sub(1) as f32);
+                m.chat_back.set(back as usize);
+            }
+            let back = m.chat_back.get().min(showing.saturating_sub(1));
+            let mut skipped = 0;
+            let mut y = base + if back > 0 { 0.0 } else { s.pending as f32 * row };
             let mut newest = None;
             let sel = *m.log_sel.borrow();
             let mut drawn: chatsel::Drawn = Vec::new();
@@ -1455,6 +1459,10 @@ pub fn draw(p: &mut Panels, v: &ChatView, s: Shown, lift: bool) {
                 if !shows(tab, *mode, battle_in_all) {
                     continue;
                 }
+                if skipped < back {
+                    skipped += 1;
+                    continue;
+                }
                 if y <= clip.min.y {
                     break;
                 }
@@ -1462,7 +1470,8 @@ pub fn draw(p: &mut Panels, v: &ChatView, s: Shown, lift: bool) {
                 let galley =
                     painter.layout_job(styled_job((st, m.theme.color("muted")), line, *c, &font, wrap - gut, &look));
                 y -= galley.size().y + space;
-                let a = v.alpha.get(i).copied().unwrap_or(1.0);
+                // Scrolled back, every line shows in full (the idle fade is for the newest).
+                let a = if back > 0 { 1.0 } else { v.alpha.get(i).copied().unwrap_or(1.0) };
                 let mut lp = painter.clone();
                 lp.multiply_opacity(a);
                 let whole = Rect::from_min_size(pos2(area.min.x, y), vec2(gut + galley.size().x, galley.size().y));
@@ -1495,6 +1504,25 @@ pub fn draw(p: &mut Panels, v: &ChatView, s: Shown, lift: bool) {
             {
                 let kw = row * 1.6;
                 painter.add(paint::image(&k, pos2(at.x + 6.0, at.y - kw / 4.0), kw, Color32::WHITE));
+            }
+            // Scrolled back: how many newer lines are below, and a click (or scrolling down) back to the newest.
+            if back > 0 {
+                let label = format!("\u{25be} {back} newer");
+                let f = FontId::proportional(m.theme.small - 1.0);
+                let g = ui.painter().layout_no_wrap(label, f, m.theme.color("gold"));
+                let bottom = input_r.map_or(floor, |r| r.min.y - 2.0);
+                let pill = Rect::from_min_size(
+                    pos2(area.max.x - g.size().x - 22.0, bottom - g.size().y - 8.0),
+                    g.size() + vec2(16.0, 6.0),
+                );
+                let pr = ui.interact(pill, Id::unique("chat back to newest"), Sense::click());
+                let edge = if pr.hovered() { m.theme.color("gold") } else { m.theme.color("bronze") };
+                ui.painter().rect_filled(pill, 9.0, m.theme.color("charcoal"));
+                ui.painter().rect_stroke(pill, 9.0, egui::Stroke::new(1.0, edge), egui::StrokeKind::Inside);
+                ui.painter().galley(pill.min + vec2(8.0, 3.0), g, Color32::WHITE);
+                if pr.clicked() {
+                    m.chat_back.set(0);
+                }
             }
             if let (Some(i), Some(r)) = (&v.input, input_r) {
                 input(ui, m, i, t, size, r);
