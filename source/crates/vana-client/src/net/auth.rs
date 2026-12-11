@@ -312,7 +312,7 @@ mod reply_tests {
     #[test]
     fn timeless_refusals_ask_for_no_version() {
         let v3 = LOADER_VERSION;
-        let wrong = "TimelessXI is played with the Timeless client.\nDownload it at https://timelessxi.gg";
+        let wrong = "Timeless XI is played with the Timeless client.\nDownload it at https://timelessxi.gg";
         let old = "Your Timeless client is out of date (build 1, this server needs build 2).\nGet the new one at https://timelessxi.gg";
         assert_eq!((asked_version(wrong, v3), asked_version(old, v3)), (None, None));
     }
