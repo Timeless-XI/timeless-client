@@ -1,6 +1,6 @@
 [package]
 name = "vana-client"
-version = "1.0.14-timeless.26"
+version = "1.0.14-timeless.27"
 edition = "2024"
 license = "MIT"
 
@@ -80,8 +80,12 @@ windows-sys = { version = "0.61.2", features = ["Win32_System_Time", "Win32_Foun
 [target."cfg(target_os = \"linux\")".dependencies]
 # Keeps the screen awake while a controller plays (client/keepawake.rs); already in the tree through rfd.
 zbus = "5.19"
-# The pad fallback when gilrs fails or finds none (client/gamepad_sdl.rs): DroidDeck's fake /dev/input nodes refuse
-# gilrs's epoll, and SDL reads them by polling. Built from source and linked in, so nothing new to install.
+
+[target."cfg(any(target_os = \"linux\", windows))".dependencies]
+# SDL's pads (client/gamepad_sdl.rs). Linux: the fallback when gilrs fails or finds none (DroidDeck's fake /dev/input
+# nodes refuse gilrs's epoll; SDL reads them by polling). Windows: every pad that isn't an Xbox-style one (PlayStation,
+# Switch, generic USB pads), which Windows.Gaming.Input hands gilrs raw and SDL's own drivers read properly. Built from
+# source and linked in, so nothing new to install.
 sdl2 = { version = "0.38.0", default-features = false, features = ["bundled", "static-link"] }
 
 [target."cfg(target_os = \"macos\")".dependencies]
