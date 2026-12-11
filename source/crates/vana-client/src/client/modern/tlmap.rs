@@ -72,7 +72,15 @@ pub const L_HOME: u32 = 8;
 pub const L_GUIDES: u32 = 16;
 pub const L_TRAIL: u32 = 32;
 pub const L_EXITS: u32 = 64;
-const LAYERS: [(u32, &str); 7] = [
+/// Hide bits (set = hidden, so they start shown for saved layer sets that predate them): monsters, NPCs, players.
+pub const L_NO_MOBS: u32 = 128;
+pub const L_NO_NPCS: u32 = 256;
+pub const L_NO_PCS: u32 = 512;
+const SHOWN_BY_DEFAULT: u32 = L_NO_MOBS | L_NO_NPCS | L_NO_PCS;
+const LAYERS: [(u32, &str); 10] = [
+    (L_NO_MOBS, "Monsters"),
+    (L_NO_NPCS, "NPCs"),
+    (L_NO_PCS, "Players"),
     (L_NMS, "NMs"),
     (L_ROE, "RoE targets"),
     (L_GATHER, "HELM Points"),
@@ -390,6 +398,8 @@ struct Dot {
     star: bool,
     pulse: bool,
     name: String,
+    /// Which filter it falls under: 0 a player (party and alliance included), 1 an NPC, 2 a monster.
+    kind: u8,
 }
 
 const PARTY: Color32 = Color32::from_rgb(0x5a, 0xa9, 0xff);
@@ -415,33 +425,39 @@ fn dots(w: &World, scanned: bool) -> Vec<Dot> {
             continue;
         }
         let ring = w.target == Some(id);
-        let (colour, size, pulse) = if mine.contains(&id) {
-            (PARTY, 4.5, false)
+        let (colour, size, pulse, kind) = if mine.contains(&id) {
+            (PARTY, 4.5, false, 0)
         } else if all.contains(&id) {
-            (ALLIANCE, 4.0, false)
+            (ALLIANCE, 4.0, false, 0)
         } else if e.mob && id >> 24 != 0 {
             if e.hpp == 0 {
                 continue;
             }
             match e.claim {
-                0 => (MOB, 3.2, false),
-                c if c == w.my_id || mine.contains(&c) => (MOB_OURS, 4.0, true),
-                _ => (MOB_THEIRS, 3.2, false),
+                0 => (MOB, 3.2, false, 2),
+                c if c == w.my_id || mine.contains(&c) => (MOB_OURS, 4.0, true, 2),
+                _ => (MOB_THEIRS, 3.2, false, 2),
             }
         } else if e.kind == super::super::net::EntityKind::Player {
-            (PLAYER, 3.0, false)
+            (PLAYER, 3.0, false, 0)
         } else {
-            (NPC, 2.6, false)
+            (NPC, 2.6, false, 1)
         };
         let star = e.mob && w.roe_marks && !w.tl_roe.tags(w.zone, e.index, now).is_empty();
-        v.push(Dot { x: e.pos.x, z: e.pos.z, colour, size, ring, star, pulse, name: e.name.replace('_', " ") });
+        v.push(Dot { x: e.pos.x, z: e.pos.z, colour, size, ring, star, pulse, name: e.name.replace('_', " "), kind });
     }
     // The zone-wide scan (the full map asks for it): what isn't in range shows where the scan found it.
     if scanned {
         let near: std::collections::HashSet<u16> = w.entities.values().map(|e| e.index).collect();
         let (ox, oz) = w.scan.origin;
         for e in w.scan.entries.values() {
-            if near.contains(&e.index) || e.name.is_empty() {
+            if near.contains(&e.index) {
+                continue;
+            }
+            // The server names only renamed entities; the rest are named from the zone's own data by their id.
+            let id = 0x0100_0000 | (w.pos_zone as u32) << 12 | e.index as u32;
+            let name = if e.name.is_empty() { w.npc_names.get(&id).cloned().unwrap_or_default() } else { e.name.clone() };
+            if name.trim().is_empty() || name.starts_with('_') {
                 continue;
             }
             let (colour, size) = match e.kind {
@@ -457,7 +473,8 @@ fn dots(w: &World, scanned: bool) -> Vec<Dot> {
                 ring: false,
                 star: false,
                 pulse: false,
-                name: e.name.replace('_', " "),
+                name: name.replace('_', " "),
+                kind: if e.kind == 0 { 0 } else if e.kind == 1 { 1 } else { 2 },
             });
         }
     }
@@ -968,13 +985,7 @@ fn draw_peek(p: &mut Panels, w: &mut World) {
                 flag(&painter, q, 20.0, GOLD);
                 painter.text(q + vec2(9.0, -14.0), Align2::LEFT_CENTER, "Waypoint", FontId::proportional(11.0), GOLD);
             }
-            painter.text(
-                area.left_bottom() + vec2(8.0, -8.0),
-                Align2::LEFT_BOTTOM,
-                "Click: waypoint · Shift-click: share to party · Right-click: clear",
-                FontId::proportional(11.0),
-                Color32::from_rgb(0x5a, 0x50, 0x40),
-            );
+            help_strip(&painter, area, "Click: waypoint · Shift-click: share to party · Right-click: clear");
             ui.vertical(|ui| {
                 ui.set_width(250.0);
                 ui.label(egui::RichText::new("LOOKING AT").size(11.0).color(Color32::from_rgb(0xa9, 0x95, 0x72)));
@@ -1101,6 +1112,13 @@ pub(super) fn draw_full(p: &mut Panels, w: &mut World) {
     let q = search.trim().to_lowercase();
     // A name found by how it starts ("d" finds Dabih, not Goodal).
     let hit = |name: &str| !q.is_empty() && name.trim().to_lowercase().starts_with(&q);
+    // The Monsters / NPCs / Players filters; a search hit shows whatever its filter.
+    let hidden = |d: &Dot| match d.kind {
+        2 => layers & L_NO_MOBS != 0,
+        1 => layers & L_NO_NPCS != 0,
+        _ => layers & L_NO_PCS != 0,
+    };
+    let ds: Vec<Dot> = ds.into_iter().filter(|d| !hidden(d) || hit(&d.name)).collect();
     let t = p.ctx.input(|i| i.time) as f32;
     let mut acts = FullActs::default();
     let title = Title { icon: Some("icons/map"), text: &zone, note: None, name: false };
@@ -1138,8 +1156,9 @@ pub(super) fn draw_full(p: &mut Panels, w: &mut World) {
                         3 | 4 => Color32::from_rgb(0xf2, 0xc9, 0x4c),
                         _ => Color32::from_rgb(0xe0, 0x5a, 0x5a),
                     };
-                    dashed_circle(&painter, q, r, col);
-                    painter.circle_filled(q, r, col.gamma_multiply(0.08));
+                    painter.circle_filled(q, r, col.gamma_multiply(0.14));
+                    dashed_circle(&painter, q, r, Color32::from_black_alpha(150), 4.0);
+                    dashed_circle(&painter, q, r, col, 2.2);
                     let left = n.minutes.saturating_sub(n.at.elapsed().as_secs() as u32 / 60);
                     let status = match n.state {
                         1 => "Up now".to_string(),
@@ -1149,20 +1168,16 @@ pub(super) fn draw_full(p: &mut Panels, w: &mut World) {
                         _ => "Status unknown".to_string(),
                     };
                     let lit = hit(&n.name);
-                    painter.text(
-                        q + vec2(0.0, r + 2.0),
-                        Align2::CENTER_TOP,
-                        &n.name,
-                        strong(12.0),
-                        if lit { GOLD } else { col.lerp_to_gamma(Color32::WHITE, 0.4) },
-                    );
-                    painter.text(
-                        q + vec2(0.0, r + 17.0),
-                        Align2::CENTER_TOP,
-                        status,
-                        FontId::proportional(11.0),
-                        Color32::from_rgb(0xd7, 0xdb, 0xe4),
-                    );
+                    // The name and status on a small dark plate under the circle, readable on the parchment.
+                    let g1 = painter.layout_no_wrap(n.name.clone(), strong(12.0), if lit { GOLD } else { col.lerp_to_gamma(Color32::WHITE, 0.35) });
+                    let g2 = painter.layout_no_wrap(status, FontId::proportional(11.0), Color32::from_rgb(0xd7, 0xdb, 0xe4));
+                    let pw = g1.size().x.max(g2.size().x) + 12.0;
+                    let plate = Rect::from_min_size(pos2(q.x - pw / 2.0, q.y + r + 3.0), vec2(pw, g1.size().y + g2.size().y + 6.0));
+                    painter.rect_filled(plate, 4.0, Color32::from_rgba_unmultiplied(0x12, 0x15, 0x1c, 200));
+                    painter.rect_stroke(plate, 4.0, Stroke::new(1.0, col.gamma_multiply(0.6)), egui::StrokeKind::Inside);
+                    let (h1, w1, w2) = (g1.size().y, g1.size().x, g2.size().x);
+                    painter.galley(pos2(q.x - w1 / 2.0, plate.min.y + 3.0), g1, Color32::WHITE);
+                    painter.galley(pos2(q.x - w2 / 2.0, plate.min.y + 3.0 + h1), g2, Color32::WHITE);
                     if lit {
                         painter.circle_stroke(q, r + 5.0, Stroke::new(2.0, GOLD));
                     }
@@ -1283,13 +1298,7 @@ pub(super) fn draw_full(p: &mut Panels, w: &mut World) {
                 Stroke::new(1.0, Color32::from_rgb(0x3a, 0x32, 0x26)),
                 egui::StrokeKind::Inside,
             );
-            painter.text(
-                area.left_bottom() + vec2(8.0, -8.0),
-                Align2::LEFT_BOTTOM,
-                "Click: waypoint · Shift-click: share to party · Right-click: clear · Drag: move · Wheel: zoom",
-                FontId::proportional(10.5),
-                Color32::from_rgb(0xc7, 0xcd, 0xdb),
-            );
+            help_strip(&painter, area, "Click: waypoint · Shift-click: share to party · Right-click: clear · Drag: move · Wheel: zoom");
             // The search, over the map's top.
             // As wide as what it shows (never past the map).
             let wide = ui.fonts_mut(|f| {
@@ -1362,7 +1371,8 @@ pub(super) fn draw_full(p: &mut Panels, w: &mut World) {
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
                     for (bit, label) in LAYERS {
-                        if chip(ui, label, layers & bit != 0).clicked() {
+                        let on = if bit & SHOWN_BY_DEFAULT != 0 { layers & bit == 0 } else { layers & bit != 0 };
+                        if chip(ui, label, on).clicked() {
                             acts.layer = Some(bit);
                         }
                     }
@@ -1512,12 +1522,20 @@ pub(super) fn draw_full(p: &mut Panels, w: &mut World) {
     }
 }
 
-fn dashed_circle(p: &egui::Painter, c: Pos2, r: f32, col: Color32) {
+/// The map's help line: light text on a thin dark strip along the map's bottom edge, quiet but readable.
+fn help_strip(p: &egui::Painter, area: Rect, text: &str) {
+    let g = p.layout_no_wrap(text.to_string(), FontId::proportional(11.0), Color32::from_rgb(0xd7, 0xdb, 0xe4));
+    let strip = Rect::from_min_max(pos2(area.min.x, area.max.y - g.size().y - 8.0), area.max);
+    p.rect_filled(strip, egui::CornerRadius { nw: 0, ne: 0, sw: 6, se: 6 }, Color32::from_rgba_unmultiplied(0x12, 0x15, 0x1c, 170));
+    p.galley(pos2(strip.min.x + 10.0, strip.center().y - g.size().y / 2.0), g, Color32::WHITE);
+}
+
+fn dashed_circle(p: &egui::Painter, c: Pos2, r: f32, col: Color32, width: f32) {
     let n = ((r * TAU) / 8.0).clamp(12.0, 96.0) as usize;
     for k in (0..n).step_by(2) {
         let a0 = k as f32 / n as f32 * TAU;
         let a1 = (k + 1) as f32 / n as f32 * TAU;
-        p.line_segment([c + vec2(a0.cos(), a0.sin()) * r, c + vec2(a1.cos(), a1.sin()) * r], Stroke::new(2.0, col));
+        p.line_segment([c + vec2(a0.cos(), a0.sin()) * r, c + vec2(a1.cos(), a1.sin()) * r], Stroke::new(width, col));
     }
 }
 
