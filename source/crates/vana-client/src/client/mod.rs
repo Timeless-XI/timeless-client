@@ -8475,6 +8475,8 @@ struct World {
     /// Timeless XI (Settings' Fog Glow, client/timeless/daylight.rs): how foggy it is, eased (0 .. 1): the halos
     /// spread and the fog glows round the lamps.
     fog_glow: f32,
+    /// Timeless XI (Settings' Water Reflections, render/waterfx.rs): the living water pass.
+    water_fx: Option<crate::render::waterfx::WaterFx>,
     /// Typing a chat line (game keys go to the input line instead).
     typing: bool,
     /// Space opened the chat line: its space may still come as text, now or a frame later (dropped once).
@@ -11151,6 +11153,7 @@ impl App {
                             light_acc: 0.0,
                             daylight: None,
                             fog_glow: 0.0,
+                            water_fx: None,
                             area: AreaSwitch::default(),
                             sub: Default::default(),
                             scene: None,
@@ -21039,7 +21042,7 @@ fn world_lighting(cx: &WorldDraw, w: &mut World, r: &mut ZoneRenderer, wf: &Worl
         // Timeless XI (Settings' Water Caustics, client/timeless/daylight.rs): the water round the camera, looked for
         // again once the camera has moved or every two seconds; the ripples strongest by day.
         let now = w.started.elapsed().as_secs_f32();
-        if cx.cfg.caustics {
+        if cx.cfg.caustics || cx.cfg.water_fx {
             let c = wf.camera.target;
             if r.water_scan.is_none_or(|(p, t)| p.distance(c) > 6.0 || now - t > 2.0) {
                 let spots = w
@@ -21055,7 +21058,8 @@ fn world_lighting(cx: &WorldDraw, w: &mut World, r: &mut ZoneRenderer, wf: &Worl
             }
             let spots = r.water.iter().filter(|s| s[3] > 0.0).count();
             let day = r.lighting.map_or(0.0, |l| (l.diffuse.max_element()).clamp(0.0, 1.0));
-            r.caustic = timeless::daylight::caustic_uniform(spots, now, 0.3 + 0.7 * day * (1.0 - k));
+            let strength = if cx.cfg.caustics { 0.3 + 0.7 * day * (1.0 - k) } else { 0.0 };
+            r.caustic = timeless::daylight::caustic_uniform(spots, now, strength);
         } else {
             r.caustic = [0.0; 4];
         }
@@ -22526,6 +22530,29 @@ fn world_overlays(
     r.render_lines(&mut fg.encoder, &scene_raw);
     // The mods' post-process passes over the scene, under the fades; Timeless XI's light shafts and bloom
     // (client/timeless/daylight.rs) ahead of them.
+    // Timeless XI (Settings' Water Reflections, render/waterfx.rs): living water over the finished scene (its
+    // lamps and halos included), ahead of the other passes.
+    if cx.cfg.water_fx && r.water.iter().any(|s| s[3] > 0.0) {
+        if w.water_fx.as_ref().is_none_or(|p| p.format() != scene_fmt) {
+            w.water_fx = Some(crate::render::waterfx::WaterFx::new(&gfx.gpu, scene_fmt));
+        }
+        let (tw, th) = (scene_tex.width().max(1), scene_tex.height().max(1));
+        let day = r.lighting.map_or(0.0, |l| if l.fixed { 0.0 } else { l.diffuse.max_element().clamp(0.0, 1.0) });
+        let night = w.night.sky.amount;
+        let frame = crate::render::waterfx::Frame {
+            view_proj: camera.view_proj(tw as f32 / th as f32),
+            eye: camera.eye,
+            sun: r.lighting.map_or(glam::Vec3::Y, |l| l.dir),
+            sun_strength: day * (1.0 - night * 0.8),
+            seconds: w.started.elapsed().as_secs_f32(),
+            strength: 1.0,
+            night,
+            water: r.water.iter().filter(|s| s[3] > 0.0).map(|s| [s[0], s[1], s[2], 14.0]).collect(),
+        };
+        if let Some(p) = w.water_fx.as_mut() {
+            p.draw(&gfx.gpu, &mut fg.encoder, &scene_tex, &scene_raw, &scene_depth, &frame);
+        }
+    }
     let mut want = match w.daylight.as_mut() {
         Some(f) => {
             let (tw, th) = (scene_tex.width().max(1), scene_tex.height().max(1));

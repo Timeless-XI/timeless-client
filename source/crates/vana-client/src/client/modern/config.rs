@@ -165,6 +165,7 @@ const PAGES: [(&str, &str, &[Item]); 13] = [
             Ours("Light Shafts"),
             Ours("Water Caustics"),
             Ours("Fog Glow"),
+            Ours("Water Reflections"),
             Head("Shadows"),
             Ours("Character Shadows"),
             Retail("conf3win", 6),

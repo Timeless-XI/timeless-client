@@ -19,6 +19,7 @@ pub mod points;
 pub mod mirror;
 pub mod portrait;
 pub mod postfx;
+pub mod waterfx;
 pub mod scale;
 pub mod screenfx;
 // Timeless XI: the title screen's nostalgia filter.
