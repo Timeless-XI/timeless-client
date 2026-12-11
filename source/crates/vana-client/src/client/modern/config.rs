@@ -1187,6 +1187,11 @@ fn mods_act(s: &mut SettingsUi, act: kit::Act, at: At) -> ModOut {
             s.sounds.push(Se::Cursor);
         }
         kit::Act::Press(0, 0) => {
+            // Timeless XI: no Lua mods from a file for now (modsui::OUTSIDE_LUA).
+            if lua && !super::super::modsui::OUTSIDE_LUA {
+                s.sounds.push(Se::Error);
+                return ModOut::Stay;
+            }
             if let Some(m) = s.mods_mut() {
                 m.browse = Some(super::super::modsui::Browse::open(lua));
                 m.error = None;
@@ -1853,7 +1858,9 @@ pub(super) fn mods_page(
     let busy = state.and_then(|m| m.installing());
     let top: &[&str] =
         if lua && s.in_game { &["Install from File...", "Download Standard Mods"] } else { &["Install from File..."] };
-    if let Some(k) = kit::buttons(ui, m, top, on(0), 0, if busy.is_some() { 0b11 } else { 0 }) {
+    // Timeless XI: Install from File greyed out on the Mods page while outside mods are closed.
+    let closed = if lua && !super::super::modsui::OUTSIDE_LUA { 0b01 } else { 0 };
+    if let Some(k) = kit::buttons(ui, m, top, on(0), 0, if busy.is_some() { 0b11 } else { closed }) {
         act.push(ModDo::Press(0, k));
     }
     if let Some((slug, pm)) = &busy {

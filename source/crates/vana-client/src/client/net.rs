@@ -1651,7 +1651,12 @@ fn name_len(size: usize, lim: usize) -> usize {
 fn npc_name(p: &SubPacket) -> Option<Option<String>> {
     let (index, mask, sub) = (p.u16(8), p.u8(10), p.u8(0x30) & 7);
     let size = (p.u16(0) >> 9) as usize * 4;
-    let sized = |at: usize| Some(Some(text(p, at, name_len(size, at + 4))));
+    // Timeless XI: our server sends a longer packet for a name past 15 letters (the Time Rift echoes); read to the
+    // packet's end then (up to 31 letters). Retail's stop at 0x48, read as before.
+    let sized = |at: usize| {
+        let n = if at == 0x34 && (0x4c..=0x54).contains(&size) { size - at } else { name_len(size, at + 4) };
+        Some(Some(text(p, at, n.min(31))))
+    };
     if matches!(sub, 0 | 1 | 5 | 6 | 7) && mask & 0x08 != 0 && index >= 0x700 {
         return sized(0x34);
     }
