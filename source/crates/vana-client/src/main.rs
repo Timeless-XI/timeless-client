@@ -1772,7 +1772,15 @@ fn main() -> Result<()> {
                 println!("voyage t {t} reversed {rev}: {m}");
                 Some(m)
             });
+            // --with: this zone's scenery past the border is cut, as in game (client/seamless.rs).
+            let seam_main = with.and_then(|o| {
+                client::seamless::borders()
+                    .iter()
+                    .find(|b| b.from(zone as u16).is_some_and(|(to, _)| to == o as u16))
+                    .and_then(|b| b.seam(zone as u16, b.cut_radius))
+            });
             let setup = |gpu: &render::Gpu, r: &mut render::ZoneRenderer| {
+                r.seam = seam_main;
                 // Config 0011 at this weather; one frame, so the instances stand at their random start.
                 // FFXI_SWAY_TICKS=N: the environment animation that many ticks on.
                 let sway_t = std::env::var("FFXI_SWAY_TICKS").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0);
@@ -1866,6 +1874,7 @@ fn main() -> Result<()> {
                             }
                             r.set_camera_list(gpu, 0, None);
                             (r.clear_color, r.clear_depth) = (false, false);
+                            r.seam = border.seam(other as u16, f32::MAX.sqrt());
                             r
                         });
                         let c = client::seamless::carry_camera(cam, xf);
