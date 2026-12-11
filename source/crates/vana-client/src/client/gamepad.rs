@@ -405,10 +405,11 @@ pub struct Gamepad {
     /// When Gilrs::new may be tried (again), and its last error (logged once, not every retry).
     next_try: Option<Instant>,
     gilrs_err: Option<String>,
-    /// SDL's pads (Linux): started once when gilrs fails or finds none.
-    #[cfg(target_os = "linux")]
+    /// SDL's pads: on Linux started once when gilrs fails or finds none; on Windows always, for every pad that isn't an
+    /// Xbox-style one (a PS5 controller reached gilrs only as a raw Windows.Gaming.Input device and did nothing).
+    #[cfg(any(target_os = "linux", windows))]
     sdl: Option<super::gamepad_sdl::Sdl>,
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     sdl_tried: bool,
     active: Option<GamepadId>,
     maps: Option<(String, String, PadMap, PadMap)>,
@@ -636,8 +637,8 @@ impl Gamepad {
                 }
             }
         }
-        #[cfg(target_os = "linux")]
-        if !self.sdl_tried && self.gilrs.as_ref().is_none_or(|g| g.gamepads().next().is_none()) {
+        #[cfg(any(target_os = "linux", windows))]
+        if !self.sdl_tried && (cfg!(windows) || self.gilrs.as_ref().is_none_or(|g| g.gamepads().next().is_none())) {
             self.sdl_tried = true;
             match super::gamepad_sdl::Sdl::new() {
                 Ok(s) => {
@@ -651,7 +652,7 @@ impl Gamepad {
 
     /// The pad that plays (the last one touched): gilrs's, else SDL's.
     fn read_pad(&mut self) -> Option<Pad> {
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", windows))]
         if let Some(s) = &mut self.sdl {
             s.update();
         }
@@ -672,10 +673,19 @@ impl Gamepad {
                 }
             }
             if let Some(p) = self.active.and_then(|id| g.connected_gamepad(id)) {
-                return Some(gilrs_pad(&p));
+                // Windows: gilrs reads Xbox-style pads itself (the driver's own layout); any other pad it gets raw from
+                // Windows.Gaming.Input, so SDL reads that one when it can.
+                #[cfg(windows)]
+                let mine = p.mapping_source() == gilrs::MappingSource::Driver
+                    || self.sdl.as_ref().is_none_or(|s| s.state().is_none());
+                #[cfg(not(windows))]
+                let mine = true;
+                if mine {
+                    return Some(gilrs_pad(&p));
+                }
             }
         }
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", windows))]
         if let Some(p) = self.sdl.as_ref().and_then(|s| s.state()) {
             return Some(p);
         }
@@ -707,7 +717,7 @@ impl Gamepad {
         v.sort();
         let mut v: Vec<String> = v.into_iter().map(|p| p.1).collect();
         // SDL sees gilrs's pads too: its list only when gilrs has none.
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", windows))]
         if let (true, Some(s)) = (v.is_empty(), &self.sdl) {
             v = s.names();
         }
