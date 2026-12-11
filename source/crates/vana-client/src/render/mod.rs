@@ -297,6 +297,11 @@ pub struct Uniforms {
     looks: [f32; 4],
     /// Timeless XI (Settings' Weather Modern, client/storm.rs): x how wet the ground is, y the rain falling, z seconds.
     wet: [f32; 4],
+    /// Timeless XI (Settings' Water Caustics, client/timeless/daylight.rs): x how many `water` spots, y seconds,
+    /// z strength.
+    caustic: [f32; 4],
+    /// The water surfaces round the camera: x, z, the surface height, 1.
+    water: [[f32; 4]; 8],
 }
 
 /// Windowed mode's light boost (FUN_1000be50, the SetLight wrapper FUN_1000bf30's helper; only while config 0034 !=
@@ -483,6 +488,11 @@ pub struct ZoneRenderer {
     pub weather: [f32; 4],
     /// Timeless XI (client/storm.rs): wet ground after rain (Uniforms::wet); zero leaves it dry.
     pub wet: [f32; 4],
+    /// Timeless XI (client/timeless/daylight.rs): water caustics (Uniforms::caustic, water); zero leaves none.
+    pub caustic: [f32; 4],
+    pub water: [[f32; 4]; 8],
+    /// Where and when the water round the camera was last looked for (client/timeless/daylight.rs scan).
+    pub water_scan: Option<(Vec3, f32)>,
     /// The next set_lamps is a moving light's (logged at debug, not info).
     lamps_quiet: bool,
     /// The zone's scenery culled on the GPU (render/cull.rs) when the device draws indirectly, and its passes.
@@ -2830,6 +2840,9 @@ impl ZoneRenderer {
             slot_scale: [1.0; LIGHTS],
             weather: [0.0; 4],
             wet: [0.0; 4],
+            caustic: [0.0; 4],
+            water: [[0.0; 4]; 8],
+            water_scan: None,
             lamps_quiet: false,
             scenery_bump: p.scenery_bump,
             scenery: p.scenery,
@@ -4074,6 +4087,8 @@ impl ZoneRenderer {
             weather: self.weather,
             looks: [self.soft_skin as u32 as f32, 0.0, 0.0, 0.0],
             wet: self.wet,
+            caustic: self.caustic,
+            water: self.water,
         };
         let mut clear = self.fog_color;
         if let Some(l) = &self.lighting {

@@ -45,6 +45,17 @@ pub fn rain(weather: u16) -> f32 {
     }
 }
 
+/// Timeless XI (client/timeless/daylight.rs): how much the weather hides the sun (0 clear .. 1 overcast).
+pub fn cloud(weather: u16) -> f32 {
+    match weather {
+        0 | 1 | 4 | 5 | 16 | 17 => 0.0,
+        2 | 10 => 0.5,
+        3 | 8 | 9 | 11 | 18 => 0.7,
+        RAIN | THUNDER => 0.85,
+        _ => 1.0,
+    }
+}
+
 /// How strong a storm the weather is: 0 none, a light snow, a full blizzard.
 pub fn strength(weather: u16) -> f32 {
     match weather {

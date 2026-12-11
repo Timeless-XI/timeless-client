@@ -257,6 +257,15 @@ pub struct Config {
     pub modern_weather: bool,
     /// With Modern weather: frost creeps in at the screen's edges in a blizzard's gusts (Screen Frost).
     pub screen_frost: bool,
+    /// Timeless XI (Settings' Daylight, client/timeless/daylight.rs): Modern moves the sun and moon smoothly along a
+    /// tilted arc with the Vana'diel hour (long shadows at dawn and dusk, warm low light); false is retail's.
+    pub modern_sun: bool,
+    /// Timeless XI (Settings' Bloom): a soft glow bleeding from bright lights.
+    pub bloom: bool,
+    /// Timeless XI (Settings' Light Shafts): beams of sunlight through gaps toward the sun.
+    pub light_shafts: bool,
+    /// Timeless XI (Settings' Water Caustics): rippling light near water.
+    pub caustics: bool,
     /// Character shadows: 0 retail's (blob / silhouette), 1 real (a shadow map from the sun, render/sunshadow.rs,
     /// retail's where there is no sun). Not a retail option.
     pub actor_shadows: u32,
@@ -632,6 +641,10 @@ impl Default for Config {
             own_light: true,
             modern_weather: true,
             screen_frost: true,
+            modern_sun: true,
+            bloom: true,
+            light_shafts: true,
+            caustics: true,
             actor_shadows: 0,
             shadow_map: 2048,
             ssao: false,

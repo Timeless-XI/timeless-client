@@ -8470,6 +8470,8 @@ struct World {
     light_ease: crate::dat::weather::LightEase,
     area_ease: HashMap<(bool, u32), crate::dat::weather::LightEase>,
     light_acc: f32,
+    /// Timeless XI (client/timeless/daylight.rs): this frame's light for the shafts and bloom passes.
+    daylight: Option<timeless::daylight::Frame>,
     /// Typing a chat line (game keys go to the input line instead).
     typing: bool,
     /// Space opened the chat line: its space may still come as text, now or a frame later (dropped once).
@@ -11144,6 +11146,7 @@ impl App {
                             light_ease: Default::default(),
                             area_ease: HashMap::new(),
                             light_acc: 0.0,
+                            daylight: None,
                             area: AreaSwitch::default(),
                             sub: Default::default(),
                             scene: None,
@@ -20977,6 +20980,23 @@ fn world_lighting(cx: &WorldDraw, w: &mut World, r: &mut ZoneRenderer, wf: &Worl
             let e = sub.or_else(|| zw.areas.get(&k)).and_then(|a| mix(&|t| a.at(t, minute)));
             lights.push(e.map(|e| step(w.area_ease.entry((sub.is_some(), k)).or_default(), &e)));
         }
+        // Timeless XI (Settings' Daylight Modern, client/timeless/daylight.rs): the sun and moon on a smooth, tilted
+        // arc, the low sun warmer; before the night's grade.
+        if cx.cfg.modern_sun {
+            if let Some(l) = r.lighting.as_mut() {
+                timeless::daylight::apply(l, minute);
+            }
+            for l in lights.iter_mut().flatten() {
+                timeless::daylight::apply(l, minute);
+            }
+            if r.lighting.is_some_and(|l| !l.fixed) {
+                r.shadow_soft = if timeless::daylight::elevation(timeless::daylight::to_sun(minute)) >= 0.0 {
+                    1.0
+                } else {
+                    2.0
+                };
+            }
+        }
         // Settings' Night Lighting Modern (client/night.rs): the night's grade over the zone's and the areas' light.
         let (outdoor, fixed) = r.lighting.map_or((false, false), |l| (l.sky.is_some(), l.fixed));
         let amount = night::amount(minute);
@@ -21012,11 +21032,49 @@ fn world_lighting(cx: &WorldDraw, w: &mut World, r: &mut ZoneRenderer, wf: &Worl
         r.weather = w.storm.uniform(on);
         r.wet = w.storm.wet_uniform(on);
         w.wind_level = w.storm.wind_level(on);
+        // Timeless XI (Settings' Water Caustics, client/timeless/daylight.rs): the water round the camera, looked for
+        // again once the camera has moved or every two seconds; the ripples strongest by day.
+        let now = w.started.elapsed().as_secs_f32();
+        if cx.cfg.caustics {
+            let c = wf.camera.target;
+            if r.water_scan.is_none_or(|(p, t)| p.distance(c) > 6.0 || now - t > 2.0) {
+                let spots = w
+                    .ground
+                    .as_ref()
+                    .map(|g| timeless::daylight::scan(c, |x, z, y| g.water_at(x, z, y, 25.0)))
+                    .unwrap_or_default();
+                r.water = [[0.0; 4]; 8];
+                for (slot, s) in r.water.iter_mut().zip(&spots) {
+                    *slot = *s;
+                }
+                r.water_scan = Some((c, now));
+            }
+            let spots = r.water.iter().filter(|s| s[3] > 0.0).count();
+            let day = r.lighting.map_or(0.0, |l| (l.diffuse.max_element()).clamp(0.0, 1.0));
+            r.caustic = timeless::daylight::caustic_uniform(spots, now, 0.3 + 0.7 * day * (1.0 - k));
+        } else {
+            r.caustic = [0.0; 4];
+        }
+        // The shafts' and bloom's light (world_overlays runs the passes)
+        w.daylight = Some(timeless::daylight::Frame {
+            shafts: cx.cfg.light_shafts,
+            bloom: cx.cfg.bloom,
+            minute,
+            view_proj: glam::Mat4::IDENTITY,
+            eye: glam::Vec3::ZERO,
+            outdoor: outdoor && !fixed,
+            sun_colour: r.lighting.map_or(glam::Vec3::ONE, |l| l.diffuse),
+            cloud: storm::cloud(ev_weather.unwrap_or(w.weather)),
+            after_rain: if w.storm.raining > 0.0 { 0.0 } else { w.storm.wet },
+            night: k,
+        });
         r.set_area_lights(lights);
     } else {
         w.night.sky = night::Sky::default();
         r.weather = [0.0; 4];
         r.wet = [0.0; 4];
+        r.caustic = [0.0; 4];
+        w.daylight = None;
         w.wind_level = None;
     }
 }
@@ -22452,11 +22510,24 @@ fn world_overlays(
     // The Lua mods' world shapes, then layout mode's overlay over the finished scene.
     r.render_world_shapes(&mut fg.encoder, &scene_raw, &scene_depth);
     r.render_lines(&mut fg.encoder, &scene_raw);
-    // The mods' post-process passes over the scene, under the fades.
-    let want = w.lua.shaders();
+    // The mods' post-process passes over the scene, under the fades; Timeless XI's light shafts and bloom
+    // (client/timeless/daylight.rs) ahead of them.
+    let mut want = match w.daylight.as_mut() {
+        Some(f) => {
+            let (tw, th) = (scene_tex.width().max(1), scene_tex.height().max(1));
+            f.view_proj = camera.view_proj(tw as f32 / th as f32);
+            f.eye = camera.eye;
+            timeless::daylight::passes(f)
+        }
+        None => Vec::new(),
+    };
+    want.extend(w.lua.shaders());
     if !want.is_empty() || cx.post_fx.is_some() {
         let post = cx.post_fx.get_or_insert_with(|| crate::render::postfx::PostFx::new(&gfx.gpu, scene_fmt));
         for (m, id, e) in post.sync(&gfx.gpu, &want) {
+            if m == timeless::daylight::PASSES {
+                log::warn!("daylight pass {id}: {e}");
+            }
             w.lua.shader_error(&m, &id, &e);
         }
         post.draw(

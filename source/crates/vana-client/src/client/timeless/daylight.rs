@@ -1,0 +1,387 @@
+//! Timeless XI: daylight (Settings' Daylight, Bloom, Light Shafts, Water Caustics; none of it retail).
+//!
+//! * Daylight Modern: the sun and the moon move smoothly along a tilted arc with the Vana'diel hour (`sun_moon`):
+//!   they rise in the east, stand highest due south at noon and midnight, and set in the west, so shadows are long
+//!   at dawn and dusk and short at noon; the low sun is warmer (`golden`). Retail's swings straight overhead.
+//! * Light Shafts and Bloom: two of the client's own post passes over the scene (render/postfx.rs, as the mods'
+//!   are): beams of sunlight streaming from the sky toward the sun's place on the screen, and a soft glow
+//!   bleeding from whatever is bright.
+//! * Water Caustics: the water surfaces round the camera (the collision's type-9 floors, client/ground.rs) go to
+//!   zone.wgsl, which ripples light on what lies under them and on the docks, piers and walls just above.
+
+use std::sync::{Arc, OnceLock};
+
+use glam::{Mat4, Vec3, Vec4};
+
+use crate::dat::weather::Lighting;
+
+/// The arc's tilt from the zenith (degrees): how far south the sun stands at noon. Timeless Night's sky (its
+/// `K.LAT`) uses the same, so its moon and stars match.
+pub const LAT: f32 = 40.0;
+/// The lowest a body's light comes from while it is up (degrees above the horizon): grazing light would light the
+/// ground from the side and stretch shadows past any map.
+pub const LOW: f32 = 7.0;
+
+fn arc_basis() -> (Vec3, Vec3, Vec3) {
+    let lat = LAT.to_radians();
+    let pole = Vec3::new(0.0, -lat.sin(), lat.cos());
+    let up = Vec3::NEG_Y;
+    let top = (up - pole * up.dot(pole)).normalize();
+    (pole, top, Vec3::X)
+}
+
+/// Where the sun is (a unit vector toward it, +y down) at `minute` (Vana'diel, 0..1440): east (+x) at 06:00,
+/// highest due south at noon, west at 18:00.
+pub fn to_sun(minute: f32) -> Vec3 {
+    let (_, top, east) = arc_basis();
+    let h = (minute / 1440.0 - 0.5) * std::f32::consts::TAU;
+    (top * h.cos() - east * h.sin()).normalize()
+}
+
+/// A body's height above the horizon (radians) from the vector toward it.
+pub fn elevation(to: Vec3) -> f32 {
+    (-to.y).clamp(-1.0, 1.0).asin()
+}
+
+/// The vector toward a body raised to at least LOW above the horizon (the same compass direction).
+fn lifted(to: Vec3) -> Vec3 {
+    let low = LOW.to_radians();
+    if elevation(to) >= low {
+        return to;
+    }
+    let flat = Vec3::new(to.x, 0.0, to.z);
+    let flat = if flat.length_squared() < 1e-8 { Vec3::X } else { flat.normalize() };
+    (flat * low.cos() + Vec3::NEG_Y * low.sin()).normalize()
+}
+
+/// The sun's and the moon's light directions (the way the light travels, +y down; as dat::weather::sun_moon) at
+/// `minute`, each raised to LOW while it is up. The moon stands opposite the sun.
+pub fn sun_moon(minute: f32) -> (Vec3, Vec3) {
+    let s = to_sun(minute);
+    (-lifted(s), -lifted(-s))
+}
+
+/// How golden the light is (0 .. 1): 1 with the sun on the horizon, none from 25 degrees up, none at night.
+pub fn golden(minute: f32) -> f32 {
+    let e = elevation(to_sun(minute)).to_degrees();
+    if e < 0.0 { 0.0 } else { (1.0 - e / 25.0).clamp(0.0, 1.0) }
+}
+
+/// The light warmed toward sunrise colours by `g` (golden).
+fn warm(c: Vec3, g: f32) -> Vec3 {
+    c * Vec3::ONE.lerp(Vec3::new(1.16, 0.95, 0.74), g * 0.65)
+}
+
+/// Daylight Modern over a zone's (or an area's) light: the sun's or the moon's direction from the arc (the moon's
+/// between 18:00 and 06:00, as retail switches), both bodies for the two-light path, and the low sun warmer.
+/// Interiors (fixed light) are left alone.
+pub fn apply(l: &mut Lighting, minute: f32) {
+    if l.fixed {
+        return;
+    }
+    let (sun, moon) = sun_moon(minute);
+    let day = elevation(to_sun(minute)) >= 0.0;
+    let dir = if day { sun } else { moon };
+    l.dir = dir;
+    l.actor_dir = dir;
+    l.two[0] = sun;
+    l.two[2] = moon;
+    let g = golden(minute);
+    if g > 0.0 {
+        l.diffuse = warm(l.diffuse, g);
+        l.actor_diffuse = warm(l.actor_diffuse, g);
+        l.two[1] = warm(l.two[1], g);
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The post passes (render/postfx.rs runs them, ahead of the mods')
+// ---------------------------------------------------------------------------------------------------------------
+
+/// Light shafts: from each pixel toward the sun's place on the screen, how much open sky lies between (the depth
+/// buffer's far plane, weighted by how bright that sky is), fading with each step and away from the sun.
+/// p[0] = (sun u, sun v, strength, 0); p[1] = the light's colour.
+pub const SHAFTS: &str = r#"
+@fragment fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
+  let c = textureSample(scene, samp, in.uv);
+  let sun = post.p[0].xy;
+  let strength = post.p[0].z;
+  let colour = post.p[1].rgb;
+  let aspect = post.size.x / max(post.size.y, 1.0);
+  let to_sun = sun - in.uv;
+  let reach = length(vec2<f32>(to_sun.x * aspect, to_sun.y));
+  let falloff = exp(-reach * 1.6);
+  let n = 40;
+  let delta = to_sun * (0.95 / f32(n));
+  var coord = in.uv;
+  var decay = 1.0;
+  var sum = 0.0;
+  for (var i = 0; i < n; i = i + 1) {
+    coord = coord + delta;
+    if (coord.x < 0.0 || coord.x > 1.0 || coord.y < 0.0 || coord.y > 1.0) { break; }
+    let px = vec2<i32>(coord * post.size);
+    let d = textureLoad(depth, px, 0);
+    if (d >= 0.99999) {
+      let s = textureSampleLevel(scene, samp, coord, 0.0).rgb;
+      let bright = dot(s, vec3<f32>(0.299, 0.587, 0.114));
+      sum = sum + decay * clamp(bright * 1.3, 0.0, 1.0);
+    }
+    decay = decay * 0.955;
+  }
+  let shafts = sum / f32(n) * strength * falloff;
+  return vec4<f32>(c.rgb + colour * shafts, c.a);
+}
+"#;
+
+/// Bloom: whatever is brighter than the threshold bleeds into what is round it, through 32 taps on a spiral.
+/// p[0] = (strength, threshold, radius in pixels, 0).
+pub const BLOOM: &str = r#"
+@fragment fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
+  let c = textureSample(scene, samp, in.uv);
+  let strength = post.p[0].x;
+  let threshold = post.p[0].y;
+  let radius = post.p[0].z;
+  let px = 1.0 / max(post.size, vec2<f32>(1.0));
+  var sum = vec3<f32>(0.0);
+  var weight = 0.0;
+  for (var i = 0; i < 32; i = i + 1) {
+    let k = f32(i) + 0.5;
+    let r = sqrt(k / 32.0);
+    let a = k * 2.39996323;
+    let off = vec2<f32>(cos(a), sin(a)) * r * radius * px;
+    let s = textureSampleLevel(scene, samp, in.uv + off, 0.0).rgb;
+    let l = dot(s, vec3<f32>(0.299, 0.587, 0.114));
+    let b = max(l - threshold, 0.0) / max(1.0 - threshold, 0.001);
+    let w = exp(-r * r * 2.5);
+    sum = sum + s * b * w;
+    weight = weight + w;
+  }
+  return vec4<f32>(c.rgb + sum / weight * strength, c.a);
+}
+"#;
+
+fn src(cell: &'static OnceLock<Arc<str>>, s: &'static str) -> Arc<str> {
+    cell.get_or_init(|| Arc::from(s)).clone()
+}
+
+static SHAFTS_SRC: OnceLock<Arc<str>> = OnceLock::new();
+static BLOOM_SRC: OnceLock<Arc<str>> = OnceLock::new();
+
+/// The mod name the client's own passes go by (render/postfx.rs keys passes by mod and id).
+pub const PASSES: &str = "timeless-daylight";
+
+/// Where the sun stands on the screen (u, v, 0..1 when on it) and how far it is from facing it, or None behind
+/// the camera.
+pub fn sun_on_screen(view_proj: Mat4, eye: Vec3, to: Vec3) -> Option<(f32, f32)> {
+    let p = view_proj * Vec4::from((eye + to * 1000.0, 1.0));
+    if p.w <= 0.0 {
+        return None;
+    }
+    let (x, y) = (p.x / p.w, p.y / p.w);
+    Some((x * 0.5 + 0.5, 0.5 - y * 0.5))
+}
+
+/// What the daylight passes need this frame.
+pub struct Frame {
+    pub shafts: bool,
+    pub bloom: bool,
+    pub minute: f32,
+    pub view_proj: Mat4,
+    pub eye: Vec3,
+    /// Outdoors under the sky (not an interior's fixed light).
+    pub outdoor: bool,
+    /// The sun's light colour as the zone gives it (Lighting::diffuse).
+    pub sun_colour: Vec3,
+    /// 0 clear .. 1 overcast (clouds, rain and snow hide the sun).
+    pub cloud: f32,
+    /// How wet the ground still is after rain (client/storm.rs): the sun breaking through after it.
+    pub after_rain: f32,
+    /// Night Lighting's night (0 day .. 1 night): the lamps bloom more after dark.
+    pub night: f32,
+}
+
+/// The client's own passes for this frame, ahead of the mods'.
+pub fn passes(f: &Frame) -> Vec<crate::render::postfx::Want> {
+    let mut out = Vec::new();
+    if f.shafts && f.outdoor {
+        let to = to_sun(f.minute);
+        let e = elevation(to).to_degrees();
+        // Up, and strongest low in the sky; less through cloud, more as the sun breaks through after rain.
+        let height = if e <= 0.0 { 0.0 } else { (e / 6.0).min(1.0) * (1.0 - (e / 90.0) * 0.5) };
+        let clear = (1.0 - f.cloud * 0.8).max(0.0);
+        let strength = 0.9 * height * clear * (1.0 + 0.6 * f.after_rain);
+        if let Some((u, v)) = sun_on_screen(f.view_proj, f.eye, to).filter(|_| strength > 0.01) {
+            // Off the screen the beams still reach in, a little way
+            if (-0.5..=1.5).contains(&u) && (-0.5..=1.5).contains(&v) {
+                let c = f.sun_colour.max(Vec3::splat(0.05));
+                let c = warm(c / c.max_element(), golden(f.minute));
+                out.push((
+                    PASSES.to_string(),
+                    "shafts".to_string(),
+                    1,
+                    src(&SHAFTS_SRC, SHAFTS),
+                    [[u, v, strength, 0.0], [c.x, c.y, c.z, 0.0], [0.0; 4], [0.0; 4]],
+                ));
+            }
+        }
+    }
+    if f.bloom {
+        // By day only the brightest (the sun on water, spells) glow; after dark the lamps and fires too.
+        let strength = 0.3 + 0.3 * f.night;
+        let threshold = 0.8 - 0.2 * f.night;
+        out.push((
+            PASSES.to_string(),
+            "bloom".to_string(),
+            1,
+            src(&BLOOM_SRC, BLOOM),
+            [[strength, threshold, 26.0, 0.0], [0.0; 4], [0.0; 4], [0.0; 4]],
+        ));
+    }
+    out
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Water caustics
+// ---------------------------------------------------------------------------------------------------------------
+
+/// Water surfaces the shader takes at most (zone.wgsl `water`).
+pub const WATER_SPOTS: usize = 8;
+/// The scan round the camera's target: a grid this many cells across, this far apart (yalms).
+const GRID: i32 = 9;
+const CELL: f32 = 6.0;
+/// Water found this close (yalms) is one spot.
+const JOIN: f32 = 10.0;
+
+/// The water round `centre`: up to WATER_SPOTS spots (x, z, surface height, 1), nearest first, from `water_at`
+/// (the surface at x, z near a height, client/ground.rs).
+pub fn scan(centre: Vec3, water_at: impl Fn(f32, f32, f32) -> Option<f32>) -> Vec<[f32; 4]> {
+    let mut found: Vec<(f32, [f32; 4])> = Vec::new();
+    let half = (GRID / 2) as f32;
+    for i in 0..GRID {
+        for j in 0..GRID {
+            let x = centre.x + (i as f32 - half) * CELL;
+            let z = centre.z + (j as f32 - half) * CELL;
+            let Some(h) = water_at(x, z, centre.y) else { continue };
+            if found.iter().any(|(_, s)| (s[0] - x).hypot(s[1] - z) < JOIN) {
+                continue;
+            }
+            found.push(((x - centre.x).hypot(z - centre.z), [x, z, h, 1.0]));
+        }
+    }
+    found.sort_by(|a, b| a.0.total_cmp(&b.0));
+    found.into_iter().take(WATER_SPOTS).map(|(_, s)| s).collect()
+}
+
+/// zone.wgsl's `caustic`: x how many water spots, y the clock (seconds, wrapped), z strength (daylight shows them
+/// best), w 0.
+pub fn caustic_uniform(spots: usize, clock: f32, strength: f32) -> [f32; 4] {
+    if spots == 0 || strength <= 0.0 {
+        return [0.0; 4];
+    }
+    [spots as f32, clock.rem_euclid(1000.0), strength, 0.0]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_sun_rises_east_stands_south_and_sets_west() {
+        let dawn = to_sun(360.0);
+        assert!(dawn.x > 0.99 && elevation(dawn).abs() < 0.01, "east on the horizon at 06:00: {dawn}");
+        let noon = to_sun(720.0);
+        assert!((elevation(noon).to_degrees() - (90.0 - LAT)).abs() < 0.1, "50 degrees up at noon");
+        assert!(noon.z < 0.0, "due south (z north): {noon}");
+        let dusk = to_sun(1080.0);
+        assert!(dusk.x < -0.99 && elevation(dusk).abs() < 0.01, "west at 18:00");
+        assert!(elevation(to_sun(0.0)) < 0.0, "under the world at midnight");
+        // Smooth: no jumps minute to minute
+        for m in 0..1440 {
+            let a = to_sun(m as f32);
+            let b = to_sun(m as f32 + 1.0);
+            assert!(a.dot(b) > 0.9999, "a smooth arc at {m}");
+        }
+    }
+
+    #[test]
+    fn light_comes_from_the_body_that_is_up_and_never_grazes() {
+        let (sun, moon) = sun_moon(720.0);
+        assert!(sun.y > 0.0 && moon.y > 0.0, "light travels down");
+        assert!((sun + to_sun(720.0)).length() < 1e-4, "the noon sun unlifted");
+        let (sun, _) = sun_moon(362.0);
+        assert!((elevation(-sun).to_degrees() - LOW).abs() < 0.01, "the dawn sun lifted to LOW");
+        let (_, moon) = sun_moon(0.0);
+        assert!(elevation(-moon).to_degrees() > 45.0, "the moon high at midnight");
+    }
+
+    #[test]
+    fn the_low_sun_is_golden() {
+        assert!(golden(372.0) > 0.8);
+        assert_eq!(golden(720.0), 0.0);
+        assert_eq!(golden(0.0), 0.0);
+        let w = warm(Vec3::ONE, 1.0);
+        assert!(w.x > 1.0 && w.z < 1.0);
+    }
+
+    #[test]
+    fn sun_on_screen_and_behind() {
+        let cam = crate::render::Camera { eye: Vec3::ZERO, target: Vec3::new(0.0, 0.0, -1.0), up: Vec3::NEG_Y, fov_y: 0.8 };
+        let vp = cam.view_proj(1.0);
+        let (u, v) = sun_on_screen(vp, cam.eye, Vec3::new(0.0, 0.0, -1.0)).unwrap();
+        assert!((u - 0.5).abs() < 1e-3 && (v - 0.5).abs() < 1e-3, "straight ahead: the middle");
+        let (_, v) = sun_on_screen(vp, cam.eye, Vec3::new(0.0, -0.3, -1.0).normalize()).unwrap();
+        assert!(v < 0.5, "above the view's middle: higher on the screen");
+        assert!(sun_on_screen(vp, cam.eye, Vec3::new(0.0, 0.0, 1.0)).is_none(), "behind: none");
+    }
+
+    #[test]
+    fn passes_by_setting_and_sky() {
+        let cam = crate::render::Camera {
+            eye: Vec3::ZERO,
+            target: -to_sun(400.0) * -1.0,
+            up: Vec3::NEG_Y,
+            fov_y: 0.8,
+        };
+        let mut f = Frame {
+            shafts: true,
+            bloom: true,
+            minute: 400.0,
+            view_proj: cam.view_proj(1.6),
+            eye: cam.eye,
+            outdoor: true,
+            sun_colour: Vec3::new(0.8, 0.7, 0.6),
+            cloud: 0.0,
+            after_rain: 0.0,
+            night: 0.0,
+        };
+        let p = passes(&f);
+        assert_eq!(p.iter().map(|w| w.1.as_str()).collect::<Vec<_>>(), ["shafts", "bloom"]);
+        assert!(p[0].4[0][2] > 0.3, "facing the low sun: strong shafts");
+        f.minute = 0.0;
+        assert_eq!(passes(&f).len(), 1, "no shafts at night");
+        f.minute = 400.0;
+        f.outdoor = false;
+        assert_eq!(passes(&f).len(), 1, "none indoors");
+        f.outdoor = true;
+        f.shafts = false;
+        f.bloom = false;
+        assert!(passes(&f).is_empty(), "both off");
+    }
+
+    #[test]
+    fn water_round_the_camera() {
+        // A river along x = 10 .. 20 at height -7; dry elsewhere
+        let water = |x: f32, _z: f32, _y: f32| (10.0..=20.0).contains(&x).then_some(-7.0);
+        let spots = scan(Vec3::new(0.0, -5.0, 0.0), water);
+        assert!(!spots.is_empty() && spots.len() <= WATER_SPOTS);
+        assert!(spots.iter().all(|s| (10.0..=20.0).contains(&s[0]) && s[2] == -7.0));
+        for (i, a) in spots.iter().enumerate() {
+            for b in &spots[i + 1..] {
+                assert!((a[0] - b[0]).hypot(a[1] - b[1]) >= JOIN, "spots apart");
+            }
+        }
+        assert!(scan(Vec3::ZERO, |_, _, _| None).is_empty());
+        assert_eq!(caustic_uniform(0, 5.0, 1.0), [0.0; 4]);
+        assert_eq!(caustic_uniform(3, 5.0, 0.5), [3.0, 5.0, 0.5, 0.0]);
+    }
+}

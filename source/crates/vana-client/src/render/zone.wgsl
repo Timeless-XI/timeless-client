@@ -42,6 +42,10 @@ struct Uniforms {
     // Timeless XI (Settings' Weather Modern, client/storm.rs): x how wet the ground is (0 dry), y the rain falling
     // (the rings on the puddles), z seconds.
     wet: vec4<f32>,
+    // Timeless XI (Settings' Water Caustics, client/timeless/daylight.rs): x how many `water` spots, y seconds,
+    // z strength; water: the surfaces round the camera (x, z, the surface height, 1).
+    caustic: vec4<f32>,
+    water: array<vec4<f32>, 8>,
 };
 
 // FUN_1000bf30 -> FUN_1000be50 on every SetLight while windowed: a diffuse colour all of whose parts are below 0.8 is
@@ -846,6 +850,7 @@ fn lit_zone(in: VertexOut, t: vec4<f32>) -> vec4<f32> {
     var rgb = clamp(to_gamma(t.rgb) * lit * 2.0, vec3<f32>(0.0), vec3<f32>(1.0));
     rgb = snow_cover(rgb, lit, n, in.world);
     rgb = wet_ground(rgb, n, in.world, in.lights);
+    rgb = caustics(rgb, n, in.world);
     let f = clamp((fog.y - d) / (fog.y - fog.x), 0.0, 1.0);
     let c = mix(fog_color, rgb, f);
     return vec4<f32>(select(pow(c, vec3<f32>(2.2)), c, u.fog.z > 0.5), 1.0);
@@ -966,6 +971,57 @@ fn wet_ground(rgb: vec3<f32>, n: vec3<f32>, world: vec3<f32>, lights: vec4<u32>)
     return clamp(c, vec3<f32>(0.0), vec3<f32>(1.0));
 }
 
+// Timeless XI (client/timeless/daylight.rs): water caustics. Near a water surface round the camera, sunlight
+// focused by the ripples plays over what lies under the water (fading with depth), and light thrown back off the
+// water plays over the undersides and walls just above it: docks, piers, bridges, the grotto's rock.
+fn caustic_lines(p: vec2<f32>, t: f32) -> f32 {
+    let a = p * 0.55 + vec2<f32>(t * 0.13, t * 0.09);
+    let w = vec2<f32>(sin(a.y * 2.1 + t * 0.9), cos(a.x * 1.7 - t * 0.7));
+    let q = a + w * 0.38;
+    let v = abs(sin(q.x * 3.1) + sin(q.y * 2.9 + q.x * 0.7));
+    let b = abs(sin(q.y * 2.3 - t * 0.5) + sin(q.x * 2.7 + q.y * 0.9 + t * 0.3));
+    return pow(clamp(1.0 - v * 0.55, 0.0, 1.0), 6.0) + 0.6 * pow(clamp(1.0 - b * 0.55, 0.0, 1.0), 8.0);
+}
+
+fn caustics(rgb: vec3<f32>, n: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
+    let count = u32(u.caustic.x);
+    if (count == 0u) {
+        return rgb;
+    }
+    // The nearest water spot within reach of this point
+    var level = 0.0;
+    var near = 1e9;
+    for (var i = 0u; i < 8u; i = i + 1u) {
+        if (i >= count) { break; }
+        let s = u.water[i];
+        let d = length(world.xz - s.xy);
+        if (d < near) {
+            near = d;
+            level = s.z;
+        }
+    }
+    let reach = 1.0 - smoothstep(9.0, 14.0, near);
+    if (reach <= 0.0) {
+        return rgb;
+    }
+    let t = u.caustic.y;
+    var amount = 0.0;
+    let below = world.y - level; // y down: positive under the surface
+    if (below > 0.0 && below < 8.0) {
+        // Under the water: strongest just under the surface, on what faces up most
+        amount = (1.0 - below / 8.0) * (0.45 + 0.55 * clamp(-n.y, 0.0, 1.0));
+    } else if (below <= 0.0 && below > -3.0) {
+        // Just above it: thrown back up onto undersides and walls
+        let face = clamp(n.y, 0.0, 1.0) + 0.6 * (1.0 - abs(n.y));
+        amount = (1.0 + below / 3.0) * face * 0.6;
+    }
+    if (amount <= 0.0) {
+        return rgb;
+    }
+    let lines = caustic_lines(world.xz + vec2<f32>(world.y * 0.3, 0.0), t);
+    return clamp(rgb + vec3<f32>(0.75, 0.92, 1.0) * lines * amount * reach * u.caustic.z * 0.45, vec3<f32>(0.0), vec3<f32>(1.0));
+}
+
 // Ours (client/storm.rs settle): a fine dusting of snow on a character, as much as has settled on them (`s`): loose
 // grains on what faces the sky, thickest across the shoulders and the tops of things, thinning down the sides, never
 // a solid cap. The grain follows the mesh (its texture coordinates), so it stays put as they move.
@@ -1016,6 +1072,7 @@ fn fs_bump(in: VertexOut) -> @location(0) vec4<f32> {
     let t3 = clamp((min(boost(ambient), vec3<f32>(1.0)) * 0.5 + point_lights(in.lights, in.world, n)) * in.color.rgb + in.point, vec3<f32>(0.0), vec3<f32>(1.0));
     var rgb = clamp(2.0 * (r1 * t2 + t3) * to_gamma(t0.rgb), vec3<f32>(0.0), vec3<f32>(1.0));
     rgb = wet_ground(rgb, n, in.world, in.lights);
+    rgb = caustics(rgb, n, in.world);
     let f = clamp((fog.y - in.depth) / (fog.y - fog.x), 0.0, 1.0);
     let c = mix(fog_color, rgb, f);
     return vec4<f32>(select(pow(c, vec3<f32>(2.2)), c, u.fog.z > 0.5), 1.0);

@@ -30,6 +30,10 @@ pub struct Settings {
     pub own_light: bool,
     pub modern_weather: bool,
     pub screen_frost: bool,
+    pub modern_sun: bool,
+    pub bloom: bool,
+    pub light_shafts: bool,
+    pub caustics: bool,
     pub actor_shadows: u32,
     pub shadow_map: u32,
     pub ssao: bool,
@@ -85,6 +89,10 @@ impl Settings {
             own_light: c.own_light,
             modern_weather: c.modern_weather,
             screen_frost: c.screen_frost,
+            modern_sun: c.modern_sun,
+            bloom: c.bloom,
+            light_shafts: c.light_shafts,
+            caustics: c.caustics,
             actor_shadows: c.actor_shadows,
             shadow_map: c.shadow_map,
             ssao: c.ssao,
@@ -136,6 +144,10 @@ impl Settings {
         c.own_light = self.own_light;
         c.modern_weather = self.modern_weather;
         c.screen_frost = self.screen_frost;
+        c.modern_sun = self.modern_sun;
+        c.bloom = self.bloom;
+        c.light_shafts = self.light_shafts;
+        c.caustics = self.caustics;
         c.actor_shadows = self.actor_shadows;
         c.shadow_map = self.shadow_map;
         c.ssao = self.ssao;
@@ -197,6 +209,10 @@ enum Val {
     OwnLight,
     ModernWeather,
     ScreenFrost,
+    ModernSun,
+    Bloom,
+    LightShafts,
+    Caustics,
     ActorShadows,
     ShadowMap,
     Ssao,
@@ -799,7 +815,37 @@ fn rows(kind: Kind, tab: usize, in_game: bool, modern: bool) -> &'static [SRow] 
     const MAPS_MODERN: &[SRow] = &[];
     // A page holds 7 rows: what touches battle has its page.
     const EXTRA_BATTLE: &[SRow] = &[];
-    const EXTRA_MISC: &[SRow] = &[];
+    // Timeless XI: daylight (client/timeless/daylight.rs).
+    const EXTRA_MISC: &[SRow] = &[
+        row(
+            "Daylight",
+            "Original keeps the game's sun. Modern moves the sun and moon smoothly across a tilted sky with the hour: long shadows at dawn and dusk, short at noon, and warm low light at sunrise and sunset (not retail).",
+            ModernSun,
+            &[(0, "Original"), (1, "Modern")],
+            Now,
+        ),
+        row(
+            "Bloom",
+            "A soft glow bleeds from bright things: lamps, spells, the sun on water (not retail).",
+            Bloom,
+            OFF_ON,
+            Now,
+        ),
+        row(
+            "Light Shafts",
+            "Beams of sunlight through trees, cave mouths, windows and clouds when you look toward the sun (not retail).",
+            LightShafts,
+            OFF_ON,
+            Now,
+        ),
+        row(
+            "Water Caustics",
+            "Rippling light patterns under the water and on docks, bridges and walls beside it (not retail).",
+            Caustics,
+            OFF_ON,
+            Now,
+        ),
+    ];
     match kind {
         Kind::Extras if modern => {
             [MAPS_MODERN, TIMERS_MODERN, EXTRA_BATTLE, EXTRA_MISC].get(tab).copied().unwrap_or(&[])
@@ -1108,6 +1154,10 @@ impl SettingsUi {
             Val::OwnLight => self.s.own_light as u32,
             Val::ModernWeather => self.s.modern_weather as u32,
             Val::ScreenFrost => self.s.screen_frost as u32,
+            Val::ModernSun => self.s.modern_sun as u32,
+            Val::Bloom => self.s.bloom as u32,
+            Val::LightShafts => self.s.light_shafts as u32,
+            Val::Caustics => self.s.caustics as u32,
             Val::ActorShadows => self.s.actor_shadows,
             Val::ShadowMap => self.s.shadow_map,
             Val::Ssao => self.s.ssao as u32,
@@ -1156,6 +1206,10 @@ impl SettingsUi {
             Val::OwnLight => self.s.own_light = x != 0,
             Val::ModernWeather => self.s.modern_weather = x != 0,
             Val::ScreenFrost => self.s.screen_frost = x != 0,
+            Val::ModernSun => self.s.modern_sun = x != 0,
+            Val::Bloom => self.s.bloom = x != 0,
+            Val::LightShafts => self.s.light_shafts = x != 0,
+            Val::Caustics => self.s.caustics = x != 0,
             Val::ActorShadows => self.s.actor_shadows = x,
             Val::ShadowMap => self.s.shadow_map = x,
             Val::Ssao => self.s.ssao = x != 0,
