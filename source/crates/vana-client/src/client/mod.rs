@@ -6006,6 +6006,19 @@ fn logout_lost(world: &World) -> bool {
     world.logging_out && world.logout_asked.is_some_and(|t| t.elapsed() >= LOGOUT_COUNTDOWN) && quiet >= LOGOUT_QUIET_MS
 }
 
+/// Timeless XI: how long the server may say nothing at all before the link counts as lost (a restart, a dropped
+/// network). Retail leaves the player standing in a dead world; the owner left a character on through a server restart
+/// and the client sat there with no way out (2026-12-11). Long enough for any zone change or slow load.
+const LINK_LOST_MS: u64 = 60_000;
+
+/// Nothing from the server for LINK_LOST_MS while in the world.
+fn link_lost(world: &World) -> bool {
+    use std::sync::atomic::Ordering::Relaxed;
+    let last = world.net.stats.last_rx_ms.load(Relaxed);
+    // 0: nothing received yet this session (the world still coming up): the lobby's own waits cover that.
+    last != 0 && world.net.stats.now_ms().saturating_sub(last) >= LINK_LOST_MS
+}
+
 /// The yes / no prompt's question: group 0xe (log out, shut down, or cancelling either) or the Mog House door's.
 fn confirm_msg(gu: &GameUi, world: &World, kind: Confirm) -> String {
     match (kind, world.logging_out) {
@@ -12317,6 +12330,13 @@ impl App {
         let Phase::World(world) = &mut self.phase else { return };
         // Timeless XI (owner 2026-12-10): a /shutdown whose logout never arrived (the server had ended the session and
         // went quiet, the client sat on a dying link). Past the countdown with the server quiet, it is the logout.
+        if link_lost(world) && !logout_lost(world) {
+            log::warn!("link: no word from the server for {}s; back to the title", LINK_LOST_MS / 1000);
+            self.status = "Lost connection to the server. It may be restarting: try again in a minute.".into();
+            self.exit_requested = world.logging_out && world.shutdown;
+            self.back_to_login(true);
+            return;
+        }
         if logout_lost(world) {
             log::info!("logout: no word from the server {}s after the countdown; taking it as the logout", LOGOUT_QUIET_MS / 1000);
             self.status = "Logged out.".into();
