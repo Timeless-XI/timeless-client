@@ -1,6 +1,6 @@
 [package]
 name = "vana-client"
-version = "1.0.14-timeless.29"
+version = "1.0.14-timeless.30"
 edition = "2024"
 license = "MIT"
 

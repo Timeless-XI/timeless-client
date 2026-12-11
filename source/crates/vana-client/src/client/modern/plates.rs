@@ -211,7 +211,7 @@ pub fn roe_marks(
     // The star before the name, in the first tag's colour.
     let d = EM * 0.95 * scale[1];
     if let Some(key) = star(gu) {
-        gu.image_rect(&key, left - 3.0 * scale[0] - d, mid - d / 2.0, d, d, lit(colour(&tags[0])));
+        gu.image_rect(&key, (left - 3.0 * scale[0] - d).round(), (mid - d / 2.0).round(), d, d, lit(colour(&tags[0])));
     }
     // The counters after it.
     let em = EM * 0.92 * scale[1];
@@ -235,11 +235,12 @@ pub fn roe_marks(
             }
         };
         let text_w = (raster.right - raster.left) * k;
-        // Not rounded: every piece keeps the same offset from the name, frame to frame.
-        let (pad_x, h) = (4.5 * scale[0], em * 1.2);
-        let (x0, y0, w) = (cx, mid - h / 2.0, text_w + 2.0 * pad_x);
+        // Whole pixels, from the name's own snapped position (left, right, mid): the offsets stay the same frame to
+        // frame (no wobble against the name), and the thin border never lands between pixels (no shimmer).
+        let (pad_x, h) = (4.5 * scale[0], (em * 1.2).round());
+        let (x0, y0, w) = (cx.round(), (mid - h / 2.0).round(), (text_w + 2.0 * pad_x).round());
         let c = colour(t);
-        let edge = scale[1].clamp(1.0, 2.0);
+        let edge = scale[1].clamp(1.0, 2.0).round();
         gu.rect(x0, y0, w, h, [0.08 * shade[0].min(1.0), 0.06 * shade[1].min(1.0), 0.03, 0.72 * a]);
         for (rx, ry, rw, rh) in
             [(x0, y0, w, edge), (x0, y0 + h - edge, w, edge), (x0, y0, edge, h), (x0 + w - edge, y0, edge, h)]
@@ -250,13 +251,13 @@ pub fn roe_marks(
         let top = mid + 0.36 * em - raster.baseline * k;
         gu.image_rect(
             &key,
-            x0 + pad_x - raster.left * k,
-            top,
+            (x0 + pad_x - raster.left * k).round(),
+            top.round(),
             raster.w as f32 * k,
             raster.h as f32 * k,
             lit(c),
         );
-        cx = x0 + w + 3.0 * scale[0];
+        cx = x0 + w + (3.0 * scale[0]).round();
     }
 }
 
