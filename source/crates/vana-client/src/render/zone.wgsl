@@ -39,7 +39,20 @@ struct Uniforms {
     weather: vec4<f32>,
     // Timeless XI (`/look` "Soft skin lighting"): x 1 on.
     looks: vec4<f32>,
+    // Ours (seamless zoning): scenery where seam.x x + seam.z z + seam.w > 0 and within seam_centre.z of
+    // seam_centre.xy is not drawn; seam_centre.w = 1 on.
+    seam: vec4<f32>,
+    seam_centre: vec4<f32>,
 };
+
+// Seamless zoning (client/seamless.rs): this point of the scenery lies past the border.
+fn seam_cut(w: vec3<f32>) -> bool {
+    if (u.seam_centre.w < 0.5) {
+        return false;
+    }
+    let off = vec2<f32>(w.x, w.z) - u.seam_centre.xy;
+    return dot(u.seam.xz, vec2<f32>(w.x, w.z)) + u.seam.w > 0.0 && dot(off, off) < u.seam_centre.z * u.seam_centre.z;
+}
 
 // FUN_1000bf30 -> FUN_1000be50 on every SetLight while windowed: a diffuse colour all of whose parts are below 0.8 is
 // multiplied by the channel factors and capped at 1.
@@ -617,6 +630,9 @@ fn shade(in: VertexOut, color: vec4<f32>) -> vec4<f32> {
 // Most scenery is opaque; its texture alpha carries something other than coverage.
 @fragment
 fn fs_opaque(in: VertexOut) -> @location(0) vec4<f32> {
+    if (seam_cut(in.world)) {
+        discard;
+    }
     if (u.sun.w > 0.5) {
         return lit_zone(in, textureSample(tex, samp, in.uv));
     }
@@ -756,6 +772,9 @@ fn fs_faded(in: FadedOut) -> @location(0) vec4<f32> {
 // the texture alpha already doubled).
 @fragment
 fn fs_alpha_test(in: VertexOut) -> @location(0) vec4<f32> {
+    if (seam_cut(in.world)) {
+        discard;
+    }
     let color = textureSample(tex, samp, in.uv) * in.color * 2.0;
     if (color.a <= 96.0 / 255.0) {
         discard;
@@ -778,11 +797,17 @@ fn blended(in: VertexOut) -> vec4<f32> {
 
 @fragment
 fn fs_blend(in: VertexOut) -> @location(0) vec4<f32> {
+    if (seam_cut(in.world)) {
+        discard;
+    }
     return blended(in);
 }
 
 @fragment
 fn fs_blend_test(in: VertexOut) -> @location(0) vec4<f32> {
+    if (seam_cut(in.world)) {
+        discard;
+    }
     let c = blended(in);
     if (c.a <= 96.0 / 255.0) {
         discard;
@@ -893,6 +918,9 @@ fn snow_dust(rgb: vec3<f32>, lit: vec3<f32>, n: vec3<f32>, uv: vec2<f32>, s: f32
 
 @fragment
 fn fs_bump(in: VertexOut) -> @location(0) vec4<f32> {
+    if (seam_cut(in.world)) {
+        discard;
+    }
     let t0 = textureSample(tex, samp, in.uv);
     let t1 = textureSample(bump_tex, bump_samp, in.uv).rgb;
     var sun_color = u.sun_color.rgb;
