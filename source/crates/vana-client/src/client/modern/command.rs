@@ -24,6 +24,9 @@ enum Kind {
     Friends,
     /// Timeless XI: Director Mode's window (timeless/director.rs).
     Director,
+    /// Timeless XI: Synthesis opens the Timeless Artisan mod's window (`//artisan`); without the mod, retail's
+    /// Synthesis row as before (owner 2026-12-10).
+    Artisan,
     /// Timeless XI: a bag carried anywhere (Mog Satchel, Sack, Case, the wardrobes), opened as retail's /satchel etc.
     /// do (items::open_daf70); owner 2026-12-09: the bags belong under Items, not only Social > View House.
     Bag(u8),
@@ -46,7 +49,6 @@ const SOCIAL: &[Entry] = &[
 const JOURNAL: &[Entry] = &[
     row("Missions", "icons/quest", 1, 1),
     row("Quests", "icons/quest_log", 1, 2),
-    Entry { label: "Records of Eminence", icon: "icons/quest_log", kind: Kind::Roe },
     row("Key Items", "icons/key", 1, 3),
 ];
 const WORLD: &[Entry] = &[
@@ -89,8 +91,10 @@ const TOP: &[Entry] = &[
     row("Abilities", "icons/abilities", 0, 5),
     Entry { label: "Social", icon: "icons/party", kind: Kind::Sub(SOCIAL) },
     Entry { label: "Journal", icon: "icons/quest_log", kind: Kind::Sub(JOURNAL) },
+    // Timeless XI: its own row below Journal (owner 2026-12-10).
+    Entry { label: "Records of Eminence", icon: "icons/quest_log", kind: Kind::Roe },
     Entry { label: "Map", icon: "icons/map", kind: Kind::Sub(WORLD) },
-    row("Synthesis", "icons/craft", 0, 10),
+    Entry { label: "Synthesis", icon: "icons/craft", kind: Kind::Artisan },
     Entry { label: "System", icon: "icons/system", kind: Kind::Sub(SYSTEM) },
 ];
 /// In the Mog House retail's row 12 is Mog House, not Map (FUN_1013ff90): a separate row here, the map's
@@ -105,8 +109,10 @@ const TOP_MH: &[Entry] = &[
     row("Mog House", "icons/mog_house", 0, 12),
     Entry { label: "Social", icon: "icons/party", kind: Kind::Sub(SOCIAL) },
     Entry { label: "Journal", icon: "icons/quest_log", kind: Kind::Sub(JOURNAL) },
+    // Timeless XI: its own row below Journal (owner 2026-12-10).
+    Entry { label: "Records of Eminence", icon: "icons/quest_log", kind: Kind::Roe },
     Entry { label: "World", icon: "icons/map", kind: Kind::Sub(WORLD_MH) },
-    row("Synthesis", "icons/craft", 0, 10),
+    Entry { label: "Synthesis", icon: "icons/craft", kind: Kind::Artisan },
     Entry { label: "System", icon: "icons/system", kind: Kind::Sub(SYSTEM) },
 ];
 
@@ -138,6 +144,23 @@ pub struct CmdMenu {
     /// The submenu opens at the menu's left: no room at its right (the menu at the screen's right edge, its default).
     /// The category rows' arrows point that way.
     pub left: bool,
+    /// Timeless XI: the menu was on screen last frame; opened again, it starts at the top level's first row
+    /// (owner 2026-12-10: it came back on the submenu row it was left at).
+    pub shown: bool,
+}
+
+/// Timeless XI: the menu just opened starts fresh: the top level, its first row, no submenu.
+fn fresh(w: &mut World) {
+    if w.menu.is_none() {
+        w.cmd.shown = false;
+    } else if !w.cmd.shown {
+        w.cmd = CmdMenu { left: w.cmd.left, shown: true, ..Default::default() };
+    }
+}
+
+/// Whether the Timeless Artisan mod is on (its /artisan command is there).
+fn artisan_on(w: &World) -> bool {
+    w.lua.command_list().iter().any(|c| c.name == "artisan")
 }
 
 /// A row's label where the retail menu swaps it (FUN_10140070): Customization in Monstrosity.
@@ -153,6 +176,7 @@ fn disabled(w: &World, e: &Entry) -> bool {
         Kind::Row(page, id) => menu_disabled_on(w, page).contains(&id),
         // As Quests.
         Kind::Roe => menu_disabled_on(w, 1).contains(&2),
+        Kind::Artisan => !artisan_on(w) && menu_disabled_on(w, 0).contains(&10),
         Kind::Bag(c) => !bag_usable(w, c),
         Kind::Sub(_) | Kind::Gm | Kind::Director | Kind::Friends => false,
     }
@@ -170,12 +194,13 @@ fn bag_usable(w: &World, c: u8) -> bool {
 /// runs it; Escape on the top level closes the menu.
 pub fn key(w: &mut World, key: egui::Key) {
     use egui::Key as K;
+    fresh(w);
     let mut c = w.cmd;
     let top = top(w);
     c.top = c.top.min(top.len() - 1);
     let sub = match top[c.top].kind {
         Kind::Sub(s) => Some(s),
-        Kind::Row(..) | Kind::Roe | Kind::Gm | Kind::Director | Kind::Friends | Kind::Bag(_) => None,
+        Kind::Row(..) | Kind::Roe | Kind::Artisan | Kind::Gm | Kind::Director | Kind::Friends | Kind::Bag(_) => None,
     };
     match (c.sub, key) {
         (None, K::ArrowDown | K::ArrowUp) => {
@@ -227,6 +252,12 @@ pub fn bar_focus(w: &World) -> BarFocus {
         Kind::Roe => {
             BarFocus::Text("Records of Eminence", "View your Records of Eminence objectives and progress.".into())
         }
+        Kind::Artisan if artisan_on(w) => BarFocus::Text(
+            "Synthesis",
+            "Timeless Artisan: every recipe with your chances, Favorites, guild items, the craft queue and crafting storage."
+                .into(),
+        ),
+        Kind::Artisan => BarFocus::Row(0, 10),
         Kind::Gm => BarFocus::Text("Game Master", format!("GM commands for your level ({}).", w.gm.level)),
         Kind::Friends => BarFocus::Text("Friends", "See who is online and where, and add friends.".into()),
         Kind::Director => BarFocus::Text(
@@ -254,6 +285,12 @@ fn pick(w: &mut World, e: &Entry) {
             w.menu_click = Some((1, 2));
             w.journal_roe = Some(0);
         }
+        Kind::Artisan if artisan_on(w) => {
+            w.menu = None;
+            w.sounds.push(Se::Select as u32);
+            super::super::textcmd::run(w, "//artisan", super::super::textcmd::Mode::Internal);
+        }
+        Kind::Artisan => w.menu_click = Some((0, 10)),
         Kind::Gm => {
             w.gm.open = true;
             w.menu = None;
@@ -317,6 +354,7 @@ const SUB_WIDTH: f32 = 250.0;
 const SUB_GAP: f32 = 12.0;
 
 pub fn draw(p: &mut Panels, w: &mut World) {
+    fresh(w);
     if w.menu.is_none() || w.main_off {
         return;
     }
@@ -337,7 +375,9 @@ pub fn draw(p: &mut Panels, w: &mut World) {
                 c.sub = Some(0);
                 w.sounds.push(Se::Select as u32);
             }
-            Kind::Row(..) | Kind::Roe | Kind::Gm | Kind::Director | Kind::Friends | Kind::Bag(_) => pick(w, list_top[k]),
+            Kind::Row(..) | Kind::Roe | Kind::Artisan | Kind::Gm | Kind::Director | Kind::Friends | Kind::Bag(_) => {
+                pick(w, list_top[k])
+            }
         }
     }
     // The submenu opens at the right of the menu, as the rows' arrows point, level with its category; at the left when

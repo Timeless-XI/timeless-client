@@ -1703,7 +1703,10 @@ pub fn draw(p: &mut Panels, w: &mut World) {
         (Some((id, seq, _)), Some(s)) if *id == s.id => w.lua.printed_since(id, *seq),
         _ => Vec::new(),
     };
-    let clicks = window(p, mm, sel.as_ref(), &replies);
+    let mut clicks = window(p, mm, sel.as_ref(), &replies);
+    if p.m.take_closed("mods") {
+        clicks.push(Click::Close);
+    }
     apply(w, clicks);
 }
 
@@ -1745,7 +1748,8 @@ fn window(p: &mut Panels, mm: &ModMgr, sel: Option<&Sel>, replies: &[&str]) -> V
         })
         .collect();
     let mut help = String::new();
-    p.panel(
+    // Timeless XI: its close X (owner 2026-12-10: the Mods window had none).
+    p.panel_closable(
         "mods",
         Some(Title { icon: Some("icons/config"), text: "Mods", note: Some("Vana Client"), name: false }),
         LIST_W + 16.0 + PAGE_W,

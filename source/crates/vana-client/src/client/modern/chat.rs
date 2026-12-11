@@ -833,6 +833,7 @@ pub fn panel(p: &mut Panels, w: &mut World) {
     let fresh = scan(p.m, w, now);
     toasts_and_bubbles(p, w, now);
     if w.full_log.is_some() {
+        p.m.chat_quiet.set(0.0);
         full(p, w);
         return;
     }
@@ -930,6 +931,7 @@ pub fn panel(p: &mut Panels, w: &mut World) {
         };
     }
     let (quiet, arrived) = (ml.quiet, if fade { Some(ml.arrived.clone()) } else { None });
+    m.chat_quiet.set(if fade { quiet } else { 0.0 });
     let mut v = view(w);
     v.unread = unread(m, w, *p.battle_in_all);
     if let Some(arrived) = arrived {

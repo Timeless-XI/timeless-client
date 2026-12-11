@@ -406,6 +406,32 @@ fn info(p: &mut Panels, w: &World) {
     });
 }
 
+/// Timeless XI: retail's Rare (windowps 294) and Ex (295) badges, upscaled as the status icons were
+/// (tools/timeless/marks_hd), loaded once with mipmaps so they stay smooth at any size.
+fn mark_badge(ctx: &egui::Context, mark: usize) -> Option<egui::TextureHandle> {
+    let (name, png): (&str, &[u8]) = match mark {
+        294 => ("rare", include_bytes!("../../../assets/timeless/marks_hd/rare.png")),
+        295 => ("ex", include_bytes!("../../../assets/timeless/marks_hd/ex.png")),
+        _ => return None,
+    };
+    let id = egui::Id::unique(("timeless mark badge", name));
+    if let Some(t) = ctx.data(|d| d.get_temp::<egui::TextureHandle>(id)) {
+        return Some(t);
+    }
+    let mut d = png::Decoder::new(std::io::Cursor::new(png));
+    d.set_transformations(png::Transformations::normalize_to_color8() | png::Transformations::ALPHA);
+    let mut r = d.read_info().ok()?;
+    let mut buf = vec![0u8; r.output_buffer_size()?];
+    let info = r.next_frame(&mut buf).ok()?;
+    let size = [info.width as usize, info.height as usize];
+    buf.truncate(size[0] * size[1] * 4);
+    let img = egui::ColorImage::from_rgba_unmultiplied(size, &buf);
+    let opts = egui::TextureOptions { mipmap_mode: Some(egui::TextureFilter::Linear), ..egui::TextureOptions::LINEAR };
+    let t = ctx.load_texture(format!("timeless mark {name}"), img, opts);
+    ctx.data_mut(|d| d.insert_temp(id, t.clone()));
+    Some(t)
+}
+
 /// One item's description in the panel.
 fn body(ui: &mut Ui, m: &super::Modern, info: &iteminfo::Info, icon: Option<egui::TextureId>) {
     let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 38.0), Sense::hover());
@@ -428,6 +454,20 @@ fn body(ui: &mut Ui, m: &super::Modern, info: &iteminfo::Info, icon: Option<egui
     // The marks as tags after the name (windowps 293 Aug, 294 Rare, 295 Ex, 296 Tmp, 842 Alt).
     let mut x = name.max.x + 8.0;
     for mark in &info.marks {
+        // Timeless XI: Rare and Ex as retail's badges, upscaled (assets/timeless/marks_hd).
+        if let Some(t) = mark_badge(ui.ctx(), *mark) {
+            let d = 22.0;
+            let b = Rect::from_min_size(pos2(x, r.center().y - d / 2.0), vec2(d, d));
+            ui.painter().image(t.id(), b, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+            m.tip(
+                ui,
+                b,
+                if *mark == 294 { "Rare" } else { "Exclusive" },
+                if *mark == 294 { "You can only hold one of these." } else { "It can't be traded, sold or sent." },
+            );
+            x = b.max.x + 4.0;
+            continue;
+        }
         let label = match mark {
             293 => "Aug",
             294 => "Rare",

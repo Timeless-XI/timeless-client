@@ -448,6 +448,8 @@ pub struct ModernPlace {
     pub float: bool,
     /// An edge window held by the top (1) or the bottom (2) edge, x its left; 0 the left or right edge by x's sign.
     pub edge: u8,
+    /// Timeless XI: its size as the player set it by a corner (1 = as made; 0 = not set).
+    pub s: f32,
 }
 
 /// A panel sitting on another: `gap` points between its bottom and the other's top, `dx` from the other's left, or
