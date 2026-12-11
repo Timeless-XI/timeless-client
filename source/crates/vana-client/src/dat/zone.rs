@@ -1184,3 +1184,35 @@ mod tests {
         println!("'c' refs whose record-order predecessor sets a light there: {prev_set}");
     }
 }
+
+#[cfg(test)]
+mod tree_probe {
+    /// Ours (Trees, render/mod.rs tree_class): in West and East Ronfaure the '_ron_w..' trees are class 1, the
+    /// '_ron_k..' grass class 2, and nothing else is a tree. Needs the game's files (skipped without them).
+    #[test]
+    fn ronfaure_trees() {
+        let cfg = crate::config::Config::load();
+        let dir = cfg.ffxi_dir();
+        let Ok(dll) = std::fs::read(crate::dat::ffximain(&dir)) else { return };
+        let Ok(index) = crate::dat::DatIndex::open_stock(&dir) else { return };
+        let keys = super::Keys::from_ffximain(&dll).unwrap();
+        for zone in [100u32, 101] {
+            let Ok(file) = index.read(super::file_id(zone)) else { return };
+            let s = super::load_scene(&keys, &file).unwrap();
+            let placed: std::collections::HashSet<&str> = s.placements.iter().map(|p| p.name.as_str()).collect();
+            let mut green = |n: &str| s.textures.iter().find(|t| t.name == n).is_some_and(|t| crate::render::green_texture(t.rgba()));
+            let (mut trees, mut grass) = (Vec::new(), Vec::new());
+            for m in s.meshes.iter().filter(|m| placed.contains(m.name.as_str())) {
+                match crate::render::tree_class(m, &mut green) {
+                    1 => trees.push(m.name.clone()),
+                    2 => grass.push(m.name.clone()),
+                    _ => {}
+                }
+            }
+            println!("zone {zone}: trees {trees:?} grass {grass:?}");
+            assert!(["_ron_w01_m", "_ron_w03_m", "_ron_w04_m"].iter().all(|n| trees.contains(&n.to_string())), "{zone}: {trees:?}");
+            assert!(trees.iter().all(|n| n.starts_with("_ron_w")), "{zone}: {trees:?}");
+            assert!(grass.iter().any(|n| n.starts_with("_ron_k")), "{zone}: {grass:?}");
+        }
+    }
+}

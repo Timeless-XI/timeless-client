@@ -304,6 +304,9 @@ pub struct Uniforms {
     caustic: [f32; 4],
     /// The water surfaces round the camera: x, z, the surface height, 1.
     water: [[f32; 4]; 8],
+    /// Timeless XI (Settings > Extras > Trees, client/timeless/daylight.rs trees_uniform): x the parts on, y seconds,
+    /// z the wind's strength, w its heading.
+    trees: [f32; 4],
 }
 
 /// Windowed mode's light boost (FUN_1000be50, the SetLight wrapper FUN_1000bf30's helper; only while config 0034 !=
@@ -443,6 +446,7 @@ pub struct ZoneRenderer {
     scenery: [[wgpu::RenderPipeline; 3]; 4],
     /// Modes 2 / 3 (the blended classes) for furniture: depth writes on, no bias (batch 7 item 23).
     scenery_furn: [[wgpu::RenderPipeline; 3]; 2],
+    scenery_fringe: [wgpu::RenderPipeline; 3],
     scenery_bump: [wgpu::RenderPipeline; 3],
     /// The scenery as lines by cull, where the device draws lines (a mod's wireframe switch).
     scenery_wire: Option<[wgpu::RenderPipeline; 3]>,
@@ -493,6 +497,8 @@ pub struct ZoneRenderer {
     /// Timeless XI (client/timeless/daylight.rs): water caustics (Uniforms::caustic, water); zero leaves none.
     pub caustic: [f32; 4],
     pub water: [[f32; 4]; 8],
+    /// Timeless XI (client/timeless/daylight.rs trees_uniform): Uniforms::trees; zero leaves retail's trees.
+    pub trees: [f32; 4],
     /// Where and when the water round the camera was last looked for (client/timeless/daylight.rs scan).
     pub water_scan: Option<(Vec3, f32)>,
     /// The next set_lamps is a moving light's (logged at debug, not info).
@@ -1335,6 +1341,8 @@ pub struct ZonePipes {
     /// Scenery by Draw::mode (opaque, cut out, blend, blend + cut out) and cull (none, back, front).
     scenery: [[wgpu::RenderPipeline; 3]; 4],
     scenery_furn: [[wgpu::RenderPipeline; 3]; 2],
+    /// Timeless XI (Soft Leaf Edges): the cut-out scenery's blended edges (zone.wgsl fs_alpha_fringe), by cull.
+    scenery_fringe: [wgpu::RenderPipeline; 3],
     scenery_bump: [wgpu::RenderPipeline; 3],
     scenery_wire: Option<[wgpu::RenderPipeline; 3]>,
     actor_pipeline: wgpu::RenderPipeline,
@@ -1621,6 +1629,7 @@ impl ZonePipes {
         // The same two blended classes for furniture, with depth writes on.
         let scenery_furn = [("fs_blend", true), ("fs_blend_test", true)]
             .map(|(f, b)| culls.map(|c| make_scenery_z(f, b, c, false, true)));
+        let scenery_fringe = culls.map(|c| make_scenery("fs_alpha_fringe", true, c, false));
         let scenery_wire = device
             .features()
             .contains(wgpu::Features::POLYGON_MODE_LINE)
@@ -2150,6 +2159,7 @@ impl ZonePipes {
             pose_layout,
             scenery,
             scenery_furn,
+            scenery_fringe,
             scenery_bump,
             scenery_wire,
             actor_pipeline,
@@ -2199,11 +2209,40 @@ const LAMP_REACH: f32 = 16.0;
 pub struct Instance {
     model: [[f32; 4]; 4],
     lights: [u32; 4],
-    /// x: the area slot it is lit by (0 = the zone's); y: the sway step (sway.rs); z: 1 with NORMALIZENORMALS.
+    /// x: the area slot it is lit by (0 = the zone's); y: the sway step (sway.rs); z: 1 with NORMALIZENORMALS; w: ours,
+    /// the Trees kind (tree_class).
     area: [u32; 4],
     /// Level of detail: drawn while near² < d² <= far² from the camera to its origin; far 0 = always. z: the part,
     /// w: 1 for a voyage zone's world (drawn through the voyage matrix).
     band: [f32; 4],
+}
+
+/// Timeless XI (Settings > Extras > Trees): what a mesh is to the tree effects. Cut-out meshes (named '_') with a
+/// green texture are trees (1, taller than 3 yalms: Ronfaure's `_ron_w01_m`..) or grass and bushes (2, `_ron_k01`..);
+/// anything else (fences, flags, grilles) is 0. zone.wgsl tells the leaves from the bark by each texel's colour.
+pub fn tree_class(mesh: &crate::dat::zone::Mmb, green: &mut impl FnMut(&str) -> bool) -> u32 {
+    if !mesh.name.starts_with('_') || mesh.models.iter().all(|m| m.indices.is_empty()) {
+        return 0;
+    }
+    if !mesh.models.iter().any(|m| !m.indices.is_empty() && green(&m.texture)) {
+        return 0;
+    }
+    if mesh.max[1] - mesh.min[1] > 3.0 { 1 } else { 2 }
+}
+
+/// Whether a quarter or more of a texture's visible texels are green (leaves, grass, moss), for tree_class: a tree's
+/// texture holds its bark too (Ronfaure's ron_w01c is about a third leaves).
+pub fn green_texture(rgba: &[u8]) -> bool {
+    let (mut vis, mut leaf) = (0u64, 0u64);
+    for px in rgba.chunks_exact(4).step_by(3) {
+        if px[3] >= 64 {
+            vis += 1;
+            if px[1] as i32 * 2 > px[0] as i32 + px[2] as i32 + 8 {
+                leaf += 1;
+            }
+        }
+    }
+    vis > 0 && leaf * 4 >= vis
 }
 
 /// FUN_101844c0: furniture is lit as scenery with one point light, the zone light keyed 'l_01' (slot +0x394b0; every
@@ -2418,6 +2457,13 @@ impl ZoneGeometry {
         };
         let mut bumps: Vec<(u32, u32, Vec<u8>)> = Vec::new();
         let mut bump_used: HashMap<usize, usize> = HashMap::new();
+        // Timeless XI (Trees): which textures are green, looked at once each, only for the cut-out meshes.
+        let mut greens: HashMap<String, bool> = HashMap::new();
+        let mut green_of = |name: &str| -> bool {
+            *greens.entry(name.to_string()).or_insert_with(|| {
+                scene.textures.iter().find(|t| t.name == name).is_some_and(|t| green_texture(t.rgba()))
+            })
+        };
         for mesh in &scene.meshes {
             let Some(mut mats) = by_mesh.remove(mesh.name.as_str()) else { continue };
             // Normal placements first, then the mirrored ones (culled the other way).
@@ -2425,7 +2471,9 @@ impl ZoneGeometry {
             let start = matrices.len() as u32;
             let split = start + mats.iter().filter(|m| !m.2).count() as u32;
             let mut reaches = Vec::with_capacity(mats.len());
-            for (inst, link, _, reach, pi) in mats {
+            let class = tree_class(mesh, &mut green_of);
+            for (mut inst, link, _, reach, pi) in mats {
+                inst.area[3] = class;
                 if link != 0 {
                     links.push((matrices.len() as u32, link, inst));
                 }
@@ -2844,11 +2892,13 @@ impl ZoneRenderer {
             wet: [0.0; 4],
             caustic: [0.0; 4],
             water: [[0.0; 4]; 8],
+            trees: [0.0; 4],
             water_scan: None,
             lamps_quiet: false,
             scenery_bump: p.scenery_bump,
             scenery: p.scenery,
             scenery_furn: p.scenery_furn,
+            scenery_fringe: p.scenery_fringe,
             scenery_wire: p.scenery_wire,
             wireframe: false,
             actor_pipeline: p.actor_pipeline,
@@ -4091,6 +4141,7 @@ impl ZoneRenderer {
             wet: self.wet,
             caustic: self.caustic,
             water: self.water,
+            trees: self.trees,
         };
         let mut clear = self.fog_color;
         if let Some(l) = &self.lighting {
@@ -4337,6 +4388,28 @@ impl ZoneRenderer {
             }
             if mode == 4 {
                 break;
+            }
+            // Timeless XI (Soft Leaf Edges): the cut-out scenery's edges, blended, once everything solid is down.
+            if mode == 2 && self.trees[0] as u32 & 4 != 0 {
+                let mut bound = usize::MAX;
+                for d in self.draws.iter().filter(|d| d.mode == 1) {
+                    self.draw_fringe(&mut pass, d, &mut bound, zone_args);
+                }
+                if let Some(s) = self.sub.as_ref().filter(|s| s.shown) {
+                    let (inst, args) = match &s.cull {
+                        Some(c) => (&c.out, Some((c, &c.args, sub_shown.as_slice()))),
+                        None => (&s.instances, None),
+                    };
+                    pass.set_vertex_buffer(1, inst.slice(..));
+                    pass.set_vertex_buffer(0, s.vertices.slice(..));
+                    pass.set_index_buffer(s.indices.slice(..), wgpu::IndexFormat::Uint16);
+                    for d in s.draws.iter().filter(|d| d.mode == 1) {
+                        self.draw_fringe(&mut pass, d, &mut bound, args);
+                    }
+                    pass.set_vertex_buffer(1, zone_inst.slice(..));
+                    pass.set_vertex_buffer(0, self.vertices.slice(..));
+                    pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint16);
+                }
             }
             let mut bound = usize::MAX;
             let mut pipe = usize::MAX;
@@ -4997,6 +5070,32 @@ impl ZoneRenderer {
         culled: Option<(&cull::Cull, &wgpu::Buffer, &[bool])>,
     ) {
         self.draw_scenery_pipes(pass, d, mode, bound, pipe, culled, false)
+    }
+
+    /// Timeless XI (Soft Leaf Edges): a cut-out draw again through the fringe pipelines.
+    fn draw_fringe(
+        &self,
+        pass: &mut wgpu::RenderPass,
+        d: &Draw,
+        bound: &mut usize,
+        culled: Option<(&cull::Cull, &wgpu::Buffer, &[bool])>,
+    ) {
+        let runs = d.runs();
+        let live = |k: usize| !runs[k].1.is_empty() && culled.is_none_or(|(c, _, shown)| shown[c.run_of(d.args[k])]);
+        for (k, (c, range)) in runs.clone().into_iter().enumerate() {
+            if !live(k) {
+                continue;
+            }
+            if d.texture != *bound {
+                pass.set_bind_group(1, &self.textures[d.texture], &[]);
+                *bound = d.texture;
+            }
+            pass.set_pipeline(&self.scenery_fringe[c]);
+            match culled {
+                Some((_, a, _)) => pass.draw_indexed_indirect(a, d.args[k] as u64 * 20),
+                None => pass.draw_indexed(d.first_index..d.first_index + d.index_count, d.base_vertex, range),
+            }
+        }
     }
 
     /// `furn`: the furniture pipelines for a blended mode (depth writes on, no bias).

@@ -38,6 +38,11 @@ pub struct Settings {
     pub water_fx: bool,
     pub drift: bool,
     pub ambience: u32,
+    pub tree_sway: bool,
+    pub leaf_light: bool,
+    pub soft_leaves: bool,
+    pub tree_fade: bool,
+    pub tree_far: bool,
     pub actor_shadows: u32,
     pub shadow_map: u32,
     pub ssao: bool,
@@ -101,6 +106,11 @@ impl Settings {
             water_fx: c.water_fx,
             drift: c.drift,
             ambience: c.ambience,
+            tree_sway: c.tree_sway,
+            leaf_light: c.leaf_light,
+            soft_leaves: c.soft_leaves,
+            tree_fade: c.tree_fade,
+            tree_far: c.tree_far,
             actor_shadows: c.actor_shadows,
             shadow_map: c.shadow_map,
             ssao: c.ssao,
@@ -160,6 +170,11 @@ impl Settings {
         c.water_fx = self.water_fx;
         c.drift = self.drift;
         c.ambience = self.ambience;
+        c.tree_sway = self.tree_sway;
+        c.leaf_light = self.leaf_light;
+        c.soft_leaves = self.soft_leaves;
+        c.tree_fade = self.tree_fade;
+        c.tree_far = self.tree_far;
         c.actor_shadows = self.actor_shadows;
         c.shadow_map = self.shadow_map;
         c.ssao = self.ssao;
@@ -229,6 +244,11 @@ enum Val {
     WaterFx,
     Drift,
     Ambience,
+    TreeSway,
+    LeafLight,
+    SoftLeaves,
+    TreeFade,
+    TreeFar,
     ActorShadows,
     ShadowMap,
     Ssao,
@@ -402,7 +422,7 @@ const TABS: [&str; 11] = [
 /// The DAT Packs and Mods pages (client/modsui.rs): their rows come from the mods folder, not a table.
 const PACKS: usize = 9;
 const MODS: usize = 10;
-const EXTRA_TABS: [&str; 4] = ["Maps", "Timers", "Battle", "Misc."];
+const EXTRA_TABS: [&str; 5] = ["Maps", "Timers", "Battle", "Misc.", "Trees"];
 
 /// `in_game`: the volumes are the Gameplay page's there, so the Sound page leaves them out. `modern`: the minimap's and
 /// the Timers' place and size are set by dragging them there, so those rows are left out.
@@ -891,11 +911,49 @@ fn rows(kind: Kind, tab: usize, in_game: bool, modern: bool) -> &'static [SRow] 
             Now,
         ),
     ];
+    // Timeless XI: the trees (zone.wgsl tree_sway, lit_zone, fs_alpha_fringe; client/timeless/daylight.rs).
+    const EXTRA_TREES: &[SRow] = &[
+        row(
+            "Swaying Trees",
+            "Trees bend and their leaves flutter in the wind, harder in a gale; grass and bushes sway (not retail).",
+            TreeSway,
+            OFF_ON,
+            Now,
+        ),
+        row(
+            "Light Through Leaves",
+            "Leaves glow green-gold with the sun behind them, and leaves deep in a tree sit in its shade (not retail).",
+            LeafLight,
+            OFF_ON,
+            Now,
+        ),
+        row(
+            "Soft Leaf Edges",
+            "Smooth, soft edges on leaves, grass and other cut-out shapes instead of jagged ones that shimmer (not retail).",
+            SoftLeaves,
+            OFF_ON,
+            Now,
+        ),
+        row(
+            "Tree Fade-in",
+            "Trees and grass fade in at the edge of the draw distance instead of popping in (not retail).",
+            TreeFade,
+            OFF_ON,
+            Now,
+        ),
+        row(
+            "Tree Distance",
+            "Far draws trees a quarter further than the rest of the scenery (not retail).",
+            TreeFar,
+            &[(0, "Normal"), (1, "Far")],
+            Now,
+        ),
+    ];
     match kind {
         Kind::Extras if modern => {
-            [MAPS_MODERN, TIMERS_MODERN, EXTRA_BATTLE, EXTRA_MISC].get(tab).copied().unwrap_or(&[])
+            [MAPS_MODERN, TIMERS_MODERN, EXTRA_BATTLE, EXTRA_MISC, EXTRA_TREES].get(tab).copied().unwrap_or(&[])
         }
-        Kind::Extras => [MAPS, TIMERS, EXTRA_BATTLE, EXTRA_MISC].get(tab).copied().unwrap_or(&[]),
+        Kind::Extras => [MAPS, TIMERS, EXTRA_BATTLE, EXTRA_MISC, EXTRA_TREES].get(tab).copied().unwrap_or(&[]),
         Kind::Settings if in_game && tab == 4 => &SOUND[..4],
         Kind::Settings if tab >= PACKS => &[],
         // UI Setup (the last Linux row) is a character's: in game only.
@@ -1207,6 +1265,11 @@ impl SettingsUi {
             Val::WaterFx => self.s.water_fx as u32,
             Val::Drift => self.s.drift as u32,
             Val::Ambience => self.s.ambience,
+            Val::TreeSway => self.s.tree_sway as u32,
+            Val::LeafLight => self.s.leaf_light as u32,
+            Val::SoftLeaves => self.s.soft_leaves as u32,
+            Val::TreeFade => self.s.tree_fade as u32,
+            Val::TreeFar => self.s.tree_far as u32,
             Val::ActorShadows => self.s.actor_shadows,
             Val::ShadowMap => self.s.shadow_map,
             Val::Ssao => self.s.ssao as u32,
@@ -1263,6 +1326,11 @@ impl SettingsUi {
             Val::WaterFx => self.s.water_fx = x != 0,
             Val::Drift => self.s.drift = x != 0,
             Val::Ambience => self.s.ambience = x.min(100),
+            Val::TreeSway => self.s.tree_sway = x != 0,
+            Val::LeafLight => self.s.leaf_light = x != 0,
+            Val::SoftLeaves => self.s.soft_leaves = x != 0,
+            Val::TreeFade => self.s.tree_fade = x != 0,
+            Val::TreeFar => self.s.tree_far = x != 0,
             Val::ActorShadows => self.s.actor_shadows = x,
             Val::ShadowMap => self.s.shadow_map = x,
             Val::Ssao => self.s.ssao = x != 0,
@@ -2657,7 +2725,7 @@ mod tests {
         assert_eq!(Settings::of(&back), ui.s);
     }
 
-    /// Extras: pages as Settings (Maps, Timers, Battle, Misc.), opened on the page name; buttons pick with Left / Right
+    /// Extras: pages as Settings (Maps, Timers, Battle, Misc., Trees), opened on the page name; buttons pick with Left / Right
     /// and Enter; Up from the page name wraps to the last row.
     #[test]
     fn extras_buttons() {
@@ -2666,7 +2734,7 @@ mod tests {
         let mut ui = SettingsUi::open_kind(&c, [1280, 800], Kind::Extras);
         assert_eq!((ui.tab, ui.row), (0, 0));
         ui.key(egui::Key::ArrowLeft);
-        assert_eq!(ui.tab, 3);
+        assert_eq!(ui.tab, 4);
         ui.key(egui::Key::ArrowRight);
         // The first row is Minimap Position (the Map Overlay's rows are its mod's); Up from it to the page name, and Up
         // again wraps to the last row, Minimap Size (Small / Medium / Large): Large; then its place, top left.

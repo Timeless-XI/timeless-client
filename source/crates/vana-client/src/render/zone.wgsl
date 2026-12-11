@@ -46,6 +46,10 @@ struct Uniforms {
     // z strength; water: the surfaces round the camera (x, z, the surface height, 1).
     caustic: vec4<f32>,
     water: array<vec4<f32>, 8>,
+    // Timeless XI (Settings > Extras > Trees, client/timeless/daylight.rs trees_uniform): x the parts on (1 sway,
+    // 2 light through the leaves, 4 soft leaf edges, 8 fade in, 16 far), y seconds, z the wind's strength (1 a
+    // breeze), w the wind's heading (radians, in x / z).
+    trees: vec4<f32>,
 };
 
 // FUN_1000bf30 -> FUN_1000be50 on every SetLight while windowed: a diffuse colour all of whose parts are below 0.8 is
@@ -172,9 +176,71 @@ struct VertexOut {
     @location(12) nscale: f32,
     // Actors: the snow settled on them (client/storm.rs settle, 0..1); 0 for scenery.
     @location(13) @interpolate(flat) snow: f32,
-    // Timeless XI: actors, the texture's number in the model (`/look` debug colours, SkinMesh::build); 0 otherwise.
+    // Timeless XI: actors, the texture's number in the model (`/look` debug colours, SkinMesh::build). Scenery (Trees):
+    // the placement's kind in bits 0..7 (0 none, 1 a tree, 2 grass or a bush: render/mod.rs tree_class) and how far
+    // it has faded out in bits 8..15 (0 shown .. 255 gone); tsl.x then holds how far out in the canopy it is.
     @location(14) @interpolate(flat) piece: u32,
 };
+
+// Timeless XI (Trees, scenery only): the placement's kind, its fade (0 shown .. 1 gone) and the canopy (0 by the
+// trunk .. 1 the outside), as vs_main packs them.
+fn fol_kind(in: VertexOut) -> u32 {
+    return in.piece & 0xffu;
+}
+fn fol_fade(in: VertexOut) -> f32 {
+    return f32((in.piece >> 8u) & 0xffu) / 255.0;
+}
+fn fol_canopy(in: VertexOut) -> f32 {
+    return in.tsl.x;
+}
+
+// Timeless XI (Trees): whether a part is on (trees.x bits).
+fn tree_on(bit: u32) -> bool {
+    return (u32(u.trees.x) & bit) != 0u;
+}
+
+// The draw distance trees and grass are cut at: the zone's D (none at 0), a quarter further for trees with Far.
+fn tree_far(kind: u32) -> f32 {
+    let far = u.area_info.z;
+    return select(far, far * 1.25, kind == 1u && tree_on(16u));
+}
+
+// Wind on a tree or grass vertex at `world`, `h` yalms above its origin, `r` out from its trunk's axis: the whole
+// tree bends with the wind (more the higher), gusting slowly and out of step with its neighbours; leaves away from
+// the trunk flutter. Grass sways quicker and from the root.
+fn tree_sway(kind: u32, origin: vec3<f32>, world: vec3<f32>, h: f32, r: f32) -> vec3<f32> {
+    let t = u.trees.y;
+    let k = u.trees.z;
+    let dir = vec3<f32>(cos(u.trees.w), 0.0, sin(u.trees.w));
+    let phase = origin.x * 0.31 + origin.z * 0.17;
+    if (kind == 2u) {
+        let g = clamp(h / 0.9, 0.0, 1.0);
+        let s = sin(t * 2.1 + phase + world.x * 0.6) * 0.6 + sin(t * 3.7 + world.z * 0.9) * 0.4;
+        return dir * (0.05 + 0.07 * k) * g * (0.6 + s);
+    }
+    let hh = clamp(h, 0.0, 30.0);
+    let bend = min(0.0016 * pow(hh, 1.6), 0.9) * k;
+    let gust = 0.55 + 0.45 * sin(t * 0.55 + phase) * sin(t * 0.21 + phase * 1.7);
+    let back = sin(t * 1.3 + phase * 2.0) * 0.25;
+    var d = dir * bend * (gust + back);
+    let leaf = clamp((r - 0.8) / 2.5, 0.0, 1.0) * clamp(h / 3.0, 0.0, 1.0);
+    let f = vec3<f32>(sin(t * 4.3 + world.x * 1.7 + world.y), sin(t * 3.1 + world.y * 1.3) * 0.5, sin(t * 5.2 + world.z * 1.9));
+    d = d + f * (0.025 + 0.02 * k) * leaf;
+    return d;
+}
+
+// How leafy a texel is (green over red and blue), for the light through the leaves and the canopy's shade.
+fn leafy(t: vec4<f32>) -> f32 {
+    return smoothstep(0.03, 0.12, t.g - 0.5 * (t.r + t.b));
+}
+
+// A 4 x 4 ordered dither, for fading trees in without sorting them.
+fn bayer4(p: vec2<f32>) -> f32 {
+    let x = u32(p.x) & 3u;
+    let y = u32(p.y) & 3u;
+    let m = array<f32, 16>(0.0, 8.0, 2.0, 10.0, 12.0, 4.0, 14.0, 6.0, 3.0, 11.0, 1.0, 9.0, 15.0, 7.0, 13.0, 5.0);
+    return (m[y * 4u + x] + 0.5) / 16.0;
+}
 
 // Ours (Night Lighting Modern): a point light's intensity (the table's, plights[2 (s - 1) + 1].w) for slot s + 1,
 // scaled by its slot's level and, for a warm (firelight) colour, a flicker. Original: the table's as it is.
@@ -321,7 +387,25 @@ fn vs_main(v: VertexIn) -> VertexOut {
     if (di != 0u && !bumped) {
         pos = pos + bitcast<f32>(v.area.y) * deltas[di - 1u].xyz;
     }
-    let world = model * vec4<f32>(pos, 1.0);
+    var world = model * vec4<f32>(pos, 1.0);
+    // Timeless XI (Trees): the wind in the trees and grass, and their fade in at the draw distance.
+    let kind = v.area.w;
+    var canopy = 0.0;
+    var fade = 0.0;
+    if (kind != 0u) {
+        let o = select(v.m3.xyz, (u.voyage * v.m3).xyz, voyaged);
+        let up = o.y - world.y;
+        let r = length(world.xz - o.xz);
+        canopy = clamp(r / max(2.5, 0.4 * up), 0.0, 1.0);
+        if (tree_on(1u)) {
+            world = vec4<f32>(world.xyz + tree_sway(kind, o, world.xyz, up, r), 1.0);
+        }
+        let far = tree_far(kind);
+        if (tree_on(8u) && far > 0.0) {
+            let dd = distance(u.eye.xyz, o);
+            fade = clamp((dd - far * 0.86) / (far * 0.14), 0.0, 1.0);
+        }
+    }
     var out: VertexOut;
     out.clip = u.view_proj * world;
     out.color = v.color;
@@ -373,6 +457,11 @@ fn vs_main(v: VertexIn) -> VertexOut {
         } else {
             out.point = clamp(v.color.rgb * ff_points(v.lights, world.xyz, out.normal * out.nscale), vec3<f32>(0.0), vec3<f32>(1.0));
         }
+    }
+    // Timeless XI (Trees): the kind, fade and canopy for the fragment shaders (a '_' mesh is never drawn bumped).
+    if (kind != 0u) {
+        out.piece = kind | (u32(round(fade * 255.0)) << 8u);
+        out.tsl = vec3<f32>(canopy, 0.0, 0.0);
     }
     out.depth = out.clip.w;
     out.flash = vec2<f32>(0.0, 1.0);
@@ -764,13 +853,47 @@ fn fs_faded(in: FadedOut) -> @location(0) vec4<f32> {
 @fragment
 fn fs_alpha_test(in: VertexOut) -> @location(0) vec4<f32> {
     let color = textureSample(tex, samp, in.uv) * in.color * 2.0;
-    if (color.a <= 96.0 / 255.0) {
+    // Timeless XI (Trees): with Soft Leaf Edges the solid part stops a little inside the edge (the fringe pass,
+    // fs_alpha_fringe, blends the rest); a fading tree drops pixels in a dither.
+    if (tree_on(4u)) {
+        if (edge_cover(color.a) < 0.75) {
+            discard;
+        }
+    } else if (color.a <= 96.0 / 255.0) {
+        discard;
+    }
+    if (fol_fade(in) > 0.0 && fol_fade(in) >= bayer4(in.clip.xy)) {
         discard;
     }
     if (u.sun.w > 0.5) {
         return lit_zone(in, textureSample(tex, samp, in.uv));
     }
     return shade(in, color);
+}
+
+// Timeless XI (Soft Leaf Edges): how much of a pixel a cut-out texel covers, from its alpha against retail's cut
+// (0x60) over the alpha's change across the pixel: 0.5 at the cut, sharp up close, soft far off.
+fn edge_cover(a: f32) -> f32 {
+    let w = max(fwidth(a) * 1.4, 0.004);
+    return clamp((a - 96.0 / 255.0) / w + 0.5, 0.0, 1.0);
+}
+
+// Timeless XI (Soft Leaf Edges): the cut-out scenery again, blended, only its edge (what fs_alpha_test left): no
+// depth written, drawn after the solid scenery so the leaves' edges fade into what is behind them.
+@fragment
+fn fs_alpha_fringe(in: VertexOut) -> @location(0) vec4<f32> {
+    let t = textureSample(tex, samp, in.uv);
+    let color = t * in.color * 2.0;
+    let c = edge_cover(color.a);
+    if (c >= 0.75 || c <= 0.01) {
+        discard;
+    }
+    var a = c / 0.75;
+    a = a * (1.0 - fol_fade(in));
+    if (u.sun.w > 0.5) {
+        return vec4<f32>(lit_zone(in, t).rgb, a);
+    }
+    return vec4<f32>(shade(in, color).rgb, a);
 }
 
 // MMB models with bit 31: blended by that alpha (SRCALPHA / INVSRCALPHA), alpha-tested only on '_' placements.
@@ -846,8 +969,18 @@ fn lit_zone(in: VertexOut, t: vec4<f32>) -> vec4<f32> {
         d = in.depth;
     }
     // Every N.L takes the normal's length (NORMALIZENORMALS off).
-    let lit = clamp(in.color.rgb * (ambient_rs(ambient) / 255.0 + in.nscale * (direct + point_lights(in.lights, in.world, n))) + in.point, vec3<f32>(0.0), vec3<f32>(1.0));
-    var rgb = clamp(to_gamma(t.rgb) * lit * 2.0, vec3<f32>(0.0), vec3<f32>(1.0));
+    var lit = clamp(in.color.rgb * (ambient_rs(ambient) / 255.0 + in.nscale * (direct + point_lights(in.lights, in.world, n))) + in.point, vec3<f32>(0.0), vec3<f32>(1.0));
+    // Timeless XI (Light Through Leaves): leaves deep in a canopy sit in its shade; with the sun behind them the
+    // leaves glow, a warm green, as the light comes through.
+    var glow = vec3<f32>(0.0);
+    if (fol_kind(in) != 0u && tree_on(2u)) {
+        let leaf = leafy(t);
+        let inner = select(fol_canopy(in), 1.0, fol_kind(in) == 2u);
+        lit = lit * mix(1.0, mix(0.62, 1.0, inner), leaf);
+        let toward = pow(clamp(dot(normalize(in.world - u.eye.xyz), -sun), 0.0, 1.0), 3.0);
+        glow = to_gamma(t.rgb) * boost(sun_color) * vec3<f32>(1.15, 1.25, 0.7) * toward * leaf * (0.35 + 0.65 * inner) * 0.9;
+    }
+    var rgb = clamp(to_gamma(t.rgb) * lit * 2.0 + glow, vec3<f32>(0.0), vec3<f32>(1.0));
     rgb = snow_cover(rgb, lit, n, in.world);
     rgb = wet_ground(rgb, n, in.world, in.lights);
     rgb = caustics(rgb, n, in.world);
@@ -1244,7 +1377,8 @@ fn cull_visible(i: u32) -> bool {
     }
     let c = cull_bounds[2u * i];
     let h = cull_bounds[2u * i + 1u];
-    let far = u.area_info.z;
+    // Timeless XI (Trees Far): trees ('_' meshes of kind 1, area.w) reach a quarter further.
+    let far = tree_far(cull_src[i * INST_WORDS + 23u]);
     // Its distance always holds; D 0 (Settings' Unlimited) lifts only the zone's.
     let own = u.area_info.w * c.w;
     let zone_d = select(3.4e38, far * far, far > 0.0);

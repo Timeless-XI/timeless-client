@@ -276,6 +276,16 @@ pub struct Config {
     /// Timeless XI (Settings' Ambient Sounds): the level, 0..100, of the zone's ambient loop and its looping scenery
     /// sounds (running water, fountains, machinery); 100 is retail's.
     pub ambience: u32,
+    /// Timeless XI (Settings > Extras > Trees, zone.wgsl tree_sway): trees and grass move in the wind.
+    pub tree_sway: bool,
+    /// Timeless XI (Trees: Light Through Leaves): leaves glow with the sun behind them; deep leaves are shaded.
+    pub leaf_light: bool,
+    /// Timeless XI (Trees: Soft Leaf Edges): cut-out edges blended (zone.wgsl fs_alpha_fringe).
+    pub soft_leaves: bool,
+    /// Timeless XI (Trees: Fade In): trees and grass dissolve in at the draw distance instead of popping.
+    pub tree_fade: bool,
+    /// Timeless XI (Trees: Tree Distance Far): trees drawn a quarter further.
+    pub tree_far: bool,
     /// Character shadows: 0 retail's (blob / silhouette), 1 real (a shadow map from the sun, render/sunshadow.rs,
     /// retail's where there is no sun). Not a retail option.
     pub actor_shadows: u32,
@@ -659,6 +669,11 @@ impl Default for Config {
             water_fx: true,
             drift: true,
             ambience: 100,
+            tree_sway: true,
+            leaf_light: true,
+            soft_leaves: true,
+            tree_fade: true,
+            tree_far: true,
             actor_shadows: 0,
             shadow_map: 2048,
             ssao: false,

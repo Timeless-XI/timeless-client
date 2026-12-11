@@ -21105,8 +21105,23 @@ fn world_lighting(cx: &WorldDraw, w: &mut World, r: &mut ZoneRenderer, wf: &Worl
             after_rain: if w.storm.raining > 0.0 { 0.0 } else { w.storm.wet },
             night: k,
         });
+        // Timeless XI (Settings > Extras > Trees): the wind in the trees, leaf light, soft edges, fade in
+        r.trees = timeless::daylight::trees_uniform(
+            timeless::daylight::Trees {
+                sway: cx.cfg.tree_sway,
+                leaf_light: cx.cfg.leaf_light,
+                soft_edges: cx.cfg.soft_leaves,
+                fade: cx.cfg.tree_fade,
+                far: cx.cfg.tree_far,
+            },
+            w.zone.unwrap_or(0),
+            ev_weather.unwrap_or(w.weather),
+            outdoor && !fixed,
+            now,
+        );
         r.set_area_lights(lights);
     } else {
+        r.trees = [0.0; 4];
         w.night.sky = night::Sky::default();
         r.weather = [0.0; 4];
         r.wet = [0.0; 4];

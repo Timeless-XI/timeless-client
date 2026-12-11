@@ -389,9 +389,52 @@ pub fn caustic_uniform(spots: usize, clock: f32, strength: f32) -> [f32; 4] {
     [spots as f32, clock.rem_euclid(1000.0), strength, 0.0]
 }
 
+/// Settings > Extras > Trees: which parts are on.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Trees {
+    pub sway: bool,
+    pub leaf_light: bool,
+    pub soft_edges: bool,
+    pub fade: bool,
+    pub far: bool,
+}
+
+/// zone.wgsl's `trees`: x the parts on (1 sway, 2 light through the leaves, 4 soft edges, 8 fade in, 16 far), y the
+/// clock (seconds, wrapped so the sway's sines stay smooth in f32), z the wind's strength (a breeze 1, a gale about
+/// 2; indoors and under cover a still 0.15), w its heading in x / z (`wind`).
+pub fn trees_uniform(t: Trees, zone: u16, weather: u16, outdoor: bool, seconds: f32) -> [f32; 4] {
+    let bits = t.sway as u32 | (t.leaf_light as u32) << 1 | (t.soft_edges as u32) << 2 | (t.fade as u32) << 3 | (t.far as u32) << 4;
+    if bits == 0 {
+        return [0.0; 4];
+    }
+    let w = wind(zone, weather, seconds);
+    let speed = w.length();
+    let strength = if outdoor { (speed / 1.3).sqrt().min(2.2) } else { 0.15 };
+    [bits as f32, seconds.rem_euclid(3600.0), strength, w.z.atan2(w.x)]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The tree parts as bits; off is all zero (retail's trees); a gale bends them harder than a breeze; indoors
+    /// they barely move.
+    #[test]
+    fn trees_uniform_bits_and_wind() {
+        assert_eq!(trees_uniform(Trees::default(), 100, 1, true, 5.0), [0.0; 4]);
+        let all = Trees { sway: true, leaf_light: true, soft_edges: true, fade: true, far: true };
+        let calm = trees_uniform(all, 100, 1, true, 5.0);
+        assert_eq!(calm[0] as u32, 31);
+        assert!((calm[2] - 1.0).abs() < 1e-4, "{calm:?}");
+        let gale = trees_uniform(all, 100, 11, true, 5.0);
+        assert!(gale[2] > 1.8, "{gale:?}");
+        let inside = trees_uniform(Trees { sway: true, ..Default::default() }, 100, 11, false, 5.0);
+        assert_eq!(inside[0] as u32, 1);
+        assert!(inside[2] < 0.2);
+        let w = wind(100, 1, 5.0);
+        assert!((calm[3] - w.z.atan2(w.x)).abs() < 1e-5);
+        assert!(trees_uniform(all, 100, 1, true, 7300.0)[1] < 3600.0);
+    }
 
     #[test]
     fn the_sun_rises_east_stands_south_and_sets_west() {
