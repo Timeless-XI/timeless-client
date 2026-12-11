@@ -295,6 +295,20 @@ pub struct Uniforms {
     weather: [f32; 4],
     /// Timeless XI (`/look` "Soft skin lighting"): x 1 on (zone.wgsl `soft_skin`), yzw 0.
     looks: [f32; 4],
+    /// Ours (seamless zoning, client/seamless.rs): scenery past the border is not drawn. plane (nx, 0, nz, d): a
+    /// point is cut where nx x + nz z + d > 0; centre (x, z, radius, 1 on): only within radius of the line.
+    seam: [f32; 4],
+    seam_centre: [f32; 4],
+}
+
+/// A seamless border's cut in a zone's own coordinates (client/seamless.rs): scenery on the plane's positive side
+/// and within `radius` of `centre` is not drawn.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Seam {
+    pub normal: Vec3,
+    pub d: f32,
+    pub centre: Vec3,
+    pub radius: f32,
 }
 
 /// Windowed mode's light boost (FUN_1000be50, the SetLight wrapper FUN_1000bf30's helper; only while config 0034 !=
@@ -586,6 +600,8 @@ pub struct ZoneRenderer {
     pub clear_color: bool,
     /// False draws over the depth already there (ours: a seamless border's neighbour zone, client/seamless.rs).
     pub clear_depth: bool,
+    /// Ours: the seamless border's cut (scenery past it is not drawn), None off.
+    pub seam: Option<Seam>,
     /// Retail D3D8 lighting from the zone's weather keys; None keeps the placeholder shading.
     pub lighting: Option<crate::dat::weather::Lighting>,
     /// Posed actor points read back (footsteps).
@@ -2916,6 +2932,7 @@ impl ZoneRenderer {
             fog_color: [0.55, 0.65, 0.8],
             clear_color: true,
             clear_depth: true,
+            seam: None,
             lighting: None,
             points: points::Points::new(gpu),
             occl: occlusion::Occlusion::new(gpu),
@@ -4071,6 +4088,8 @@ impl ZoneRenderer {
             slot_scale: bytemuck::cast(self.slot_scale),
             weather: self.weather,
             looks: [self.soft_skin as u32 as f32, 0.0, 0.0, 0.0],
+            seam: self.seam.map_or([0.0; 4], |c| [c.normal.x, 0.0, c.normal.z, c.d]),
+            seam_centre: self.seam.map_or([0.0; 4], |c| [c.centre.x, c.centre.z, c.radius, 1.0]),
         };
         let mut clear = self.fog_color;
         if let Some(l) = &self.lighting {
