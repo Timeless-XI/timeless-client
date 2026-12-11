@@ -43,6 +43,11 @@ struct Uniforms {
     // seam_centre.xy is not drawn; seam_centre.w = 1 on.
     seam: vec4<f32>,
     seam_centre: vec4<f32>,
+    // Ours: the zone across a border, past its line, only where seen through the opening (portal.w = 1 on):
+    // portal = line plane (nx, nz, d), past it where < 0; door = (x, z, half width); door_y = (top, bottom).
+    portal: vec4<f32>,
+    door: vec4<f32>,
+    door_y: vec4<f32>,
 };
 
 // Seamless zoning (client/seamless.rs): this point of the scenery lies past the border.
@@ -51,7 +56,21 @@ fn seam_cut(w: vec3<f32>) -> bool {
         return false;
     }
     let off = vec2<f32>(w.x, w.z) - u.seam_centre.xy;
-    return dot(u.seam.xz, vec2<f32>(w.x, w.z)) + u.seam.w > 0.0 && dot(off, off) < u.seam_centre.z * u.seam_centre.z;
+    if (dot(u.seam.xz, vec2<f32>(w.x, w.z)) + u.seam.w > 0.0 && dot(off, off) < u.seam_centre.z * u.seam_centre.z) {
+        return true;
+    }
+    if (u.portal.w > 0.5) {
+        // The eye on the near side of the line, this point past it: seen only through the opening.
+        let sp = dot(u.portal.xy, vec2<f32>(w.x, w.z)) + u.portal.z;
+        let se = dot(u.portal.xy, u.eye.xz) + u.portal.z;
+        if (sp < 0.0 && se > 0.0) {
+            let x = u.eye.xyz + (w - u.eye.xyz) * (se / (se - sp));
+            let side = vec2<f32>(-u.portal.y, u.portal.x);
+            let lat = dot(side, vec2<f32>(x.x, x.z) - u.door.xy);
+            return abs(lat) > u.door.z || x.y < u.door_y.x || x.y > u.door_y.y;
+        }
+    }
+    return false;
 }
 
 // FUN_1000bf30 -> FUN_1000be50 on every SetLight while windowed: a diffuse colour all of whose parts are below 0.8 is
