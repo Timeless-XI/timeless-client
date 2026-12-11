@@ -175,7 +175,10 @@ pub fn draw(
         }
     }
     // The name's left edge (left of any badges), its right edge and its middle height, for what goes beside it.
-    Some((bx, x + text_w / 2.0, mid))
+    // From where the name was drawn (its left edge rounded to a pixel), so what goes beside it moves with it and
+    // doesn't wobble a pixel against it as the plate slides.
+    let snap = (x - text_w / 2.0).round() - (x - text_w / 2.0);
+    Some((bx + snap, x + text_w / 2.0 + snap, mid))
 }
 
 /// Timeless XI: the Records of Eminence markers (client/timeless/roemarks.rs) beside a plate that `draw` placed at
@@ -208,10 +211,10 @@ pub fn roe_marks(
     // The star before the name, in the first tag's colour.
     let d = EM * 0.95 * scale[1];
     if let Some(key) = star(gu) {
-        gu.image_rect(&key, (left - 3.0 * scale[0] - d).round(), (mid - d / 2.0).round(), d, d, lit(colour(&tags[0])));
+        gu.image_rect(&key, left - 3.0 * scale[0] - d, mid - d / 2.0, d, d, lit(colour(&tags[0])));
     }
     // The counters after it.
-    let em = EM * 0.78 * scale[1];
+    let em = EM * 0.92 * scale[1];
     let px = BUCKETS.iter().copied().find(|&b| b >= em).unwrap_or(BUCKETS[3]);
     let k = em / px;
     let mut cx = right + 5.0 * scale[0];
@@ -232,8 +235,9 @@ pub fn roe_marks(
             }
         };
         let text_w = (raster.right - raster.left) * k;
-        let (pad_x, h) = (4.0 * scale[0], em * 1.25);
-        let (x0, y0, w) = (cx.round(), (mid - h / 2.0).round(), (text_w + 2.0 * pad_x).round());
+        // Not rounded: every piece keeps the same offset from the name, frame to frame.
+        let (pad_x, h) = (4.5 * scale[0], em * 1.2);
+        let (x0, y0, w) = (cx, mid - h / 2.0, text_w + 2.0 * pad_x);
         let c = colour(t);
         let edge = scale[1].clamp(1.0, 2.0);
         gu.rect(x0, y0, w, h, [0.08 * shade[0].min(1.0), 0.06 * shade[1].min(1.0), 0.03, 0.72 * a]);
@@ -246,8 +250,8 @@ pub fn roe_marks(
         let top = mid + 0.36 * em - raster.baseline * k;
         gu.image_rect(
             &key,
-            (x0 + pad_x - raster.left * k).round(),
-            top.round(),
+            x0 + pad_x - raster.left * k,
+            top,
             raster.w as f32 * k,
             raster.h as f32 * k,
             lit(c),
