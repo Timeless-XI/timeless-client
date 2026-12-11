@@ -1,0 +1,31 @@
+{
+  "_comment": "Seamless zoning borders (docs/seamless-zoning.md). A -> B: b = rotY(yaw) * a + offset (game units, Y down; x' = x cos - z sin, z' = x sin + z cos). Keep in step with timeless-server modules/seamless_zoning/cpp/seamless_zoning.cpp BORDERS.",
+  "borders": [
+    {
+      "name": "Rolanberry Fields <-> Lower Jeuno",
+      "a": 110,
+      "a_line": "z326",
+      "a_centre": [
+        340.051,
+        17.423,
+        613.388
+      ],
+      "b": 245,
+      "b_line": "z6t0",
+      "b_centre": [
+        -123.065,
+        -4.435,
+        -200.691
+      ],
+      "yaw": -0.5235988,
+      "offset": [
+        -724.252,
+        -23.851,
+        -561.875
+      ],
+      "draw": 180.0,
+      "load": 220.0,
+      "radius": 30.0
+    }
+  ]
+}

@@ -7,7 +7,7 @@ use glam::Vec3;
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
-/// Off for now (user, 2026-11-04): nothing is preloaded while false.
+/// Off for now (user, 2026-11-04): nothing is preloaded while false, but a seamless border's zone (seamless.rs).
 pub const ENABLED: bool = false;
 
 const TABLE: &str = include_str!("../../data/zonelines.txt");
@@ -35,20 +35,25 @@ pub struct Ready {
 /// Each frame: the zone to start loading, if the nearest known zone line within RANGE leads to one not loading yet. A
 /// preload goes once no line to its zone is within KEEP, or another zone's line is the nearest in range.
 pub fn step(w: &mut super::World) -> Option<(u16, u16)> {
-    if !ENABLED {
-        return None;
-    }
     let zone = w.zone?;
     if !w.in_scene() || w.zoning_since.is_some() || w.loading.is_some() || w.preload.as_ref().is_some_and(|p| p.claimed)
     {
         return None;
     }
-    let want = nearest(&w.zone_lines, zone, w.pos, RANGE);
+    // A seamless border's zone (client/seamless.rs) always loads ahead, to be drawn across it; the other lines only
+    // with ENABLED.
+    let across = |reach: f32| {
+        super::seamless::near(zone, w.pos, |b| b.load * reach)
+            .and_then(|b| b.from(zone))
+            .map(|(to, _)| (to, map_of(to)))
+    };
+    let seam = across(1.0);
+    let want = seam.or_else(|| if ENABLED { nearest(&w.zone_lines, zone, w.pos, RANGE) } else { None });
     if let Some(p) = &w.preload {
         let have = (p.zone, p.map);
         match want {
             Some(t) if t == have => return None,
-            None if keep(&w.zone_lines, zone, w.pos, have) => return None,
+            None if across(1.25) == Some(have) || (ENABLED && keep(&w.zone_lines, zone, w.pos, have)) => return None,
             _ => {
                 log::info!("preload: zone {} dropped", p.zone);
                 w.preload = None;
