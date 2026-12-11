@@ -408,7 +408,7 @@ fn info(p: &mut Panels, w: &World) {
 
 /// Timeless XI: retail's Rare (windowps 294) and Ex (295) badges, upscaled as the status icons were
 /// (tools/timeless/marks_hd), loaded once with mipmaps so they stay smooth at any size.
-fn mark_badge(ctx: &egui::Context, mark: usize) -> Option<egui::TextureHandle> {
+pub(super) fn mark_badge(ctx: &egui::Context, mark: usize) -> Option<egui::TextureHandle> {
     let (name, png): (&str, &[u8]) = match mark {
         294 => ("rare", include_bytes!("../../../assets/timeless/marks_hd/rare.png")),
         295 => ("ex", include_bytes!("../../../assets/timeless/marks_hd/ex.png")),
