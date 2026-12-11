@@ -1,4 +1,4 @@
--- TimelessMenu's tests: lua tests/run.lua (from the mod folder).
+-- Timeless Menu's tests: lua tests/run.lua (from the mod folder).
 
 local H = dofile("tests/harness.lua")
 local n = 0
@@ -10,7 +10,7 @@ end
 -- The other mods: Journal running and giving its own card, Gauges installed but off, Companions running (an older
 -- version that gives no card), and someone else's mod giving a card.
 H.installed = {
-  { id = "timeless-menu", name = "TimelessMenu", version = "1.0.0", loaded = true, enabled = true },
+  { id = "timeless-menu", name = "Timeless Menu", version = "1.0.0", loaded = true, enabled = true },
   { id = "timeless-companions", name = "Timeless Companions", version = "1.4.0", loaded = true, enabled = true },
   { id = "timeless-journal", name = "Timeless Journal", version = "1.0.0", loaded = true, enabled = true },
   { id = "timeless-gauges", name = "Timeless Gauges", version = "1.0.0", loaded = false, enabled = false },

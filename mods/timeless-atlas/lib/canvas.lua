@@ -105,7 +105,7 @@ function Builder:tip(x, y, w, h, title, text)
   self.draw[#self.draw + 1] = { type = "tip", x = x, y = y, w = w, h = h, title = title or "", text = text or "" }
 end
 
--- A live portrait of a model (TimelessXI client with mod.model_portraits): o = { model, spin, turn, bg, frame, shape }.
+-- A live portrait of a model (Timeless XI client with mod.model_portraits): o = { model, spin, turn, bg, frame, shape }.
 function Builder:portrait(x, y, w, h, o)
   o = o or {}
   self.draw[#self.draw + 1] = { type = "portrait", x = x, y = y, w = w, h = h, model = o.model, entity = o.entity,

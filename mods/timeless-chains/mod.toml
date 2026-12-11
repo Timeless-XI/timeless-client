@@ -1,6 +1,6 @@
 name = "Timeless Chains"
-version = "1.0.0"
-authors = ["TimelessXI", "vana-client (skillchain tracking and data)"]
+version = "1.0.1"
+authors = ["Timeless XI", "vana-client (skillchain tracking and data)"]
 description = "Skillchains made easy (/chains): when you or your party land a weapon skill on your target, a small window lists the weapon skills you have that continue it, the skillchain each one makes and the seconds you have, waiting out the first 3 seconds and then counting down. It only shows while one of your weapon skills applies."
 permissions = []
 

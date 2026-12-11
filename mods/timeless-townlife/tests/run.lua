@@ -170,7 +170,7 @@ ok(H.take_sent()[1] == "tl town", "Refresh asks again")
 H.command("/town")
 ok(not ui.is_open("town"), "/town closes it")
 
--- Real lights (TimelessXI's Night Lighting Modern): the lamp posts on his round, the lantern and torches
+-- Real lights (Timeless XI's Night Lighting Modern): the lamp posts on his round, the lantern and torches
 local L, Z = {}, {}
 render.light = function(id, spec) L[id] = spec end
 render.lamp_zone = function(id, spec) Z[id] = spec end

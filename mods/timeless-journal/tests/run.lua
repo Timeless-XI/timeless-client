@@ -144,7 +144,7 @@ H.fire("zone_change", 231, 232)
 H.run(6)
 ok(#H.take_sent() == 0, "nothing shown: no ask")
 
--- TimelessMenu card
+-- Timeless Menu card
 local card = mods.call("timeless-journal", "timeless_menu")
 ok(card.title == "Journal" and card.open == "//ql" and #card.buttons == 4, "menu card")
 

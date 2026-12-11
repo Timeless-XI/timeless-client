@@ -1,7 +1,7 @@
 -- Timeless NM Atlas: every notorious monster of the open world, on the Timeless menu.
 --
 -- Search by name, by an item it drops or by its placeholder; filter to the ones up now, the ones in your zone or a
--- level band. Pick one to see its model turning slowly (TimelessXI client build 6 and up), where it lives, its level
+-- level band. Pick one to see its model turning slowly (Timeless XI client build 6 and up), where it lives, its level
 -- and family, how it spawns (lottery from placeholders, a timer, the items to trade at its ???), whether it is up or
 -- how long until it can spawn, what it is weak to (elements, enfeebles, immunities, damage types) and what it drops,
 -- with each item's chance.

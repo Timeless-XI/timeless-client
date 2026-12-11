@@ -1,5 +1,5 @@
 -- Timeless Gauges: your job's own meters on screen (replaces the timelessgauges Ashita addon): Faith, Beast Essence and
--- Unleash, Ki, Hot Streak, Shadow Step, Attunement and the rest of the TimelessXI job perks.
+-- Unleash, Ki, Hot Streak, Shadow Step, Attunement and the rest of the Timeless XI job perks.
 --
 -- An edge window shows the gauges of your main job (jobs without any, like Paladin, show nothing); drag it along the
 -- screen's edges like the Timers, or fold it to a tab. Full or ready gauges glow; point at one to see what it does.
@@ -100,7 +100,7 @@ end
 apply_key()
 events.on("settings_changed", apply_key)
 
--- TimelessMenu's card.
+-- Timeless Menu's card.
 mods.provide("timeless_menu", function()
   return {
     title = "Job Gauges",

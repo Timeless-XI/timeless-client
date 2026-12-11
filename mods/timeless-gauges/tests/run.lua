@@ -126,7 +126,7 @@ ok(H.take_sent()[1] == "ga on full", "zoning asks again")
 H.fire("unload")
 ok(H.take_sent()[1] == "ga off", "unload says ga off")
 
--- TimelessMenu card
+-- Timeless Menu card
 local card = mods.call("timeless-gauges", "timeless_menu")
 ok(card.title == "Job Gauges" and card.open == "//gauges" and #card.buttons == 3, "menu card")
 

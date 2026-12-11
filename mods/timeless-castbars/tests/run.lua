@@ -41,7 +41,7 @@ local casts = require("lib.casts")
 local protocol = require("lib.protocol")
 
 ok(H.commands.castbars, "the command")
-ok(H.provided["timeless-castbars"].timeless_menu().title == "Cast Bars", "a TimelessMenu card")
+ok(H.provided["timeless-castbars"].timeless_menu().title == "Cast Bars", "a Timeless Menu card")
 H.run(1.6)
 ok(H.take_sent()[1] == "cb on", "asks the server")
 H.fire("login")

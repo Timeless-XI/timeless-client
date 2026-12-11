@@ -1,6 +1,6 @@
 name = "Timeless Artisan"
-version = "2.0.0"
-authors = ["TimelessXI"]
+version = "2.0.1"
+authors = ["Timeless XI"]
 description = "Crafting made easy (/artisan, or the Timeless menu): every recipe with your success, high-quality and skill-up chances, recipe search by name or material, Favorites, today's guild point items with a Craft button for the number still needed, a craft queue of up to 12 synths, and an account-wide crafting storage (crystals, clusters and materials) that crafting takes from, with Deposit all, Withdraw and auto-deposit. A small HUD window keeps the queue, Repeat and your favorites on screen. Needs the server's timeless_artisan module."
 permissions = ["packets.write"]
 

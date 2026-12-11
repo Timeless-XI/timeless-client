@@ -3123,9 +3123,9 @@
       "id": "timeless-artisan",
       "name": "Timeless Artisan",
       "kind": "lua",
-      "version": "2.0.0",
+      "version": "2.0.1",
       "authors": [
-        "TimelessXI"
+        "Timeless XI"
       ],
       "description": "Crafting made easy (/artisan, or the Timeless menu): every recipe with your success, high-quality and skill-up chances, recipe search by name or material, Favorites, today's guild point items with a Craft button for the number still needed, a craft queue of up to 12 synths, and an account-wide crafting storage (crystals, clusters and materials) that crafting takes from, with Deposit all, Withdraw and auto-deposit. A small HUD window keeps the queue, Repeat and your favorites on screen. Needs the server's timeless_artisan module.",
       "files": [
@@ -3198,8 +3198,8 @@
         {
           "path": "mod.toml",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-artisan/mod.toml",
-          "sha256": "7076b7faf621ed3b6835e600c8eff7f501502de7636f7d8061562babf733a0fe",
-          "size": 2845
+          "sha256": "3f092be4702582c3c039300797e51ec101fb52671d5a92500862cf50b0179c02",
+          "size": 2846
         }
       ],
       "required": true,
@@ -3256,17 +3256,17 @@
       "id": "timeless-atlas",
       "name": "Timeless NM Atlas",
       "kind": "lua",
-      "version": "1.0.3",
+      "version": "1.0.4",
       "authors": [
-        "TimelessXI"
+        "Timeless XI"
       ],
-      "description": "Every notorious monster of the open world, searchable by name, drop or placeholder: whether it's up or how long until it can spawn, how it spawns (its timer, a lottery, the items for its ???), what it's weak to and what it drops with each chance, and its model turning slowly (TimelessXI client build 6). Open it from the Timeless menu. Needs the server's nm_atlas module.",
+      "description": "Every notorious monster of the open world, searchable by name, drop or placeholder: whether it's up or how long until it can spawn, how it spawns (its timer, a lottery, the items for its ???), what it's weak to and what it drops with each chance, and its model turning slowly (Timeless XI client build 6). Open it from the Timeless menu. Needs the server's nm_atlas module.",
       "files": [
         {
           "path": "init.lua",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-atlas/init.lua",
-          "sha256": "3f317c2f5fba14edf1ff6f6cf8ef5ba12be80474c454fa054122e1b595479471",
-          "size": 3266
+          "sha256": "4d10c0f7db90757652a91ec5066af4fa062b38d4051835f7277b7c22a40db020",
+          "size": 3267
         },
         {
           "path": "lib/action.lua",
@@ -3277,14 +3277,14 @@
         {
           "path": "lib/atlas.lua",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-atlas/lib/atlas.lua",
-          "sha256": "095b7874253c18f24cb8a0494ff021703ccca8f7fb5aee10a26d8b7d92435381",
-          "size": 20332
+          "sha256": "93456746d97cab00002b5968df40b22880efc96b9a19c6954df8e09815744bf9",
+          "size": 20334
         },
         {
           "path": "lib/canvas.lua",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-atlas/lib/canvas.lua",
-          "sha256": "5175f90aa28ce5f428ed0b4cb6cecab2bfbdee721638318689b90793ea11e402",
-          "size": 11085
+          "sha256": "a554f48c8c39e5944ffe1839ac2369aac95702dc69000004bc072442ea245895",
+          "size": 11086
         },
         {
           "path": "lib/protocol.lua",
@@ -3301,8 +3301,8 @@
         {
           "path": "mod.toml",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-atlas/mod.toml",
-          "sha256": "e6d01b3984c1c40a587bb19d728c6291a15a6801e7a10d7078cd385e04bb7e9e",
-          "size": 762
+          "sha256": "99cfeefa9a23ae258a1e0cc6083a9a4976802c2c89d18b6f999904ebc90a04bc",
+          "size": 764
         }
       ],
       "required": true,
@@ -3317,17 +3317,17 @@
       "id": "timeless-castbars",
       "name": "Timeless Cast Bars",
       "kind": "lua",
-      "version": "1.0.1",
+      "version": "1.0.2",
       "authors": [
-        "TimelessXI"
+        "Timeless XI"
       ],
-      "description": "See what monsters are casting (/castbars): a bar over each casting monster's head with the spell or move, the seconds until it lands and its element's color, framed red when it's aimed at you or hits an area. Exact times on the TimelessXI server.",
+      "description": "See what monsters are casting (/castbars): a bar over each casting monster's head with the spell or move, the seconds until it lands and its element's color, framed red when it's aimed at you or hits an area. Exact times on the Timeless XI server.",
       "files": [
         {
           "path": "init.lua",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-castbars/init.lua",
-          "sha256": "de4473446d74d6cecc5d442397375af157118fd08b2eeb1b7099e6ca5cc7bf3d",
-          "size": 6605
+          "sha256": "601db4623c0efe93bd10ab65113df850c91d5ecd9264c136e839b372ab1b131b",
+          "size": 6606
         },
         {
           "path": "lib/action.lua",
@@ -3356,8 +3356,8 @@
         {
           "path": "mod.toml",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-castbars/mod.toml",
-          "sha256": "932286645c6260abafe6a8304ea84b5aa1adbc4f4a393d8b1b46e8be9216676f",
-          "size": 790
+          "sha256": "b6935bcf5adea0ef107ab9861957ddb73878516e5aec3ba9e4289342d47c60a6",
+          "size": 792
         }
       ],
       "required": true,
@@ -3394,9 +3394,9 @@
       "id": "timeless-chains",
       "name": "Timeless Chains",
       "kind": "lua",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "authors": [
-        "TimelessXI",
+        "Timeless XI",
         "vana-client (skillchain tracking and data)"
       ],
       "description": "Skillchains made easy (/chains): when you or your party land a weapon skill on your target, a small window lists the weapon skills you have that continue it, the skillchain each one makes and the seconds you have, waiting out the first 3 seconds and then counting down. It only shows while one of your weapon skills applies.",
@@ -3428,8 +3428,8 @@
         {
           "path": "mod.toml",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-chains/mod.toml",
-          "sha256": "3b6d233416e2a9b0dfbb816ab86fdd1a4f03f69bf07b019909a6c8fb564aa4f1",
-          "size": 628
+          "sha256": "ca1d21c2c42fb0c1bd35a900b2221df2f954f3e4bd3917fd275ba8d6968088f9",
+          "size": 629
         }
       ],
       "required": true,
@@ -3450,17 +3450,17 @@
       "id": "timeless-champions",
       "name": "Timeless Champions",
       "kind": "lua",
-      "version": "1.2.1",
+      "version": "1.2.2",
       "authors": [
-        "TimelessXI"
+        "Timeless XI"
       ],
       "description": "Champions you can see coming (/champs): a glowing aura in their rank's color, their affixes as badges over their heads (hover for what each does), hazards such as an Alpha's rally range, thorns and shields drawn round them, lines to the monsters an Alpha rallied, their whole names (the game cuts them at 24 letters), a Gilded one's sparkle and clock, a Nightborne one's night glow, a Rift-touched one's rift and a Juggernaut's bigger size.",
       "files": [
         {
           "path": "init.lua",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-champions/init.lua",
-          "sha256": "410bc836e5e575ffe5f6493d9f0473971b946981594d5697dc0f9ea7db22a833",
-          "size": 9796
+          "sha256": "77ee2b60e83772b439556840e64c9fac95ad535e30f440dd2f5b1637c17a576d",
+          "size": 9797
         },
         {
           "path": "lib/action.lua",
@@ -3495,8 +3495,8 @@
         {
           "path": "mod.toml",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-champions/mod.toml",
-          "sha256": "7fe3c75cc36d960b939cf363192a9c04ffdc9cf8dde650dfa73278c5b701883a",
-          "size": 1647
+          "sha256": "c5a948336e431dfd0a30fbbf7678ad7397dc544f443d4b24bff5618670ed420c",
+          "size": 1648
         }
       ],
       "required": true,
@@ -3561,23 +3561,23 @@
       "id": "timeless-companions",
       "name": "Timeless Companions",
       "kind": "lua",
-      "version": "1.5.2",
+      "version": "1.5.3",
       "authors": [
-        "TimelessXI"
+        "Timeless XI"
       ],
-      "description": "TimelessXI companions, live: Companion View (/cv) for gear, stats and role, Companion Manager (/cmgr) to call, keep, save and set them up; role-colored name plates, rings and speech bubbles in the world.",
+      "description": "Timeless XI companions, live: Companion View (/cv) for gear, stats and role, Companion Manager (/cmgr) to call, keep, save and set them up; role-colored name plates, rings and speech bubbles in the world.",
       "files": [
         {
           "path": "README.md",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-companions/README.md",
-          "sha256": "0d1573eb67693dcdce5a0a494f16e54ac896aaf3b5bf8df65439441ddaa128ca",
-          "size": 4802
+          "sha256": "69d9b8f1e306ee38721c12b4e9184b774f0961855bd9a972c83b63b76156cb51",
+          "size": 4803
         },
         {
           "path": "init.lua",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-companions/init.lua",
-          "sha256": "f20216dd8c0324d5052c5b6e0537e32a42cd3271359411613602ae0f219996b8",
-          "size": 5446
+          "sha256": "ce1229e7666fde1e6cc9625a8227bfd436d37f9e8dfe6672175e0855d8ca65da",
+          "size": 5448
         },
         {
           "path": "lib/action.lua",
@@ -3648,8 +3648,8 @@
         {
           "path": "mod.toml",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-companions/mod.toml",
-          "sha256": "0c0af348b88ee10dc70d4e99f1e20da4af066b77785f41c1a6a6608bb9c67886",
-          "size": 1803
+          "sha256": "cb273376d21e19df224b7c28f05d9926c3ffe990b15127e16d01582f4b81498f",
+          "size": 1805
         }
       ],
       "required": true,
@@ -3684,17 +3684,17 @@
       "id": "timeless-gauges",
       "name": "Timeless Gauges",
       "kind": "lua",
-      "version": "1.0.1",
+      "version": "1.0.2",
       "authors": [
-        "TimelessXI"
+        "Timeless XI"
       ],
-      "description": "TimelessXI's Job Gauges (/gauges): your main job's own meters from the TimelessXI job perks (Faith, Essence, Ki, Hot Streak...) on the screen's edge. Full or ready gauges glow; point at one to see what it does.",
+      "description": "Timeless XI's Job Gauges (/gauges): your main job's own meters from the Timeless XI job perks (Faith, Essence, Ki, Hot Streak...) on the screen's edge. Full or ready gauges glow; point at one to see what it does.",
       "files": [
         {
           "path": "init.lua",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-gauges/init.lua",
-          "sha256": "143f09062246350f85e5545b2c30fa02345b532140484c8304cdc9d1f152c73d",
-          "size": 5378
+          "sha256": "ab0567fef8664c1b8820a3e16c8034144812f5346fb831b0519c62983baef761",
+          "size": 5380
         },
         {
           "path": "lib/action.lua",
@@ -3711,8 +3711,8 @@
         {
           "path": "lib/gauges.lua",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-gauges/lib/gauges.lua",
-          "sha256": "c721978f13ee40847ba8c13fcb6882add2750ca070f8084503390bee647a8ad4",
-          "size": 9789
+          "sha256": "a024bef239e72f0f3811ebc68282c1b58697c96040240d30f8e67d4efec092ba",
+          "size": 9790
         },
         {
           "path": "lib/protocol.lua",
@@ -3729,8 +3729,8 @@
         {
           "path": "mod.toml",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-gauges/mod.toml",
-          "sha256": "e451bccade9ce8a0a8def837b8982d9ad50231c189914148067394110acb36b5",
-          "size": 953
+          "sha256": "1eb4b437a81ae633aa88b52fbec6505524e8eeb80ee85b902fec8e94c8ff854a",
+          "size": 956
         }
       ],
       "required": true,
@@ -3771,17 +3771,17 @@
       "id": "timeless-journal",
       "name": "Timeless Journal",
       "kind": "lua",
-      "version": "1.1.1",
+      "version": "1.1.2",
       "authors": [
-        "TimelessXI"
+        "Timeless XI"
       ],
-      "description": "TimelessXI's Journal (/ql): your missions and quests and what to do next, without spoilers unless you want them, and a tracker with your current missions on the screen's edge, and your companions' stories as a book.",
+      "description": "Timeless XI's Journal (/ql): your missions and quests and what to do next, without spoilers unless you want them, and a tracker with your current missions on the screen's edge, and your companions' stories as a book.",
       "files": [
         {
           "path": "init.lua",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-journal/init.lua",
-          "sha256": "46f19747e02d9b85d5010c533e4554f8739815d00248a3d8cc4e8a5fa1adea7a",
-          "size": 5579
+          "sha256": "53e98e3c52540f1203c68d9a65a51767756bb182726b58e89d584cbda1b95e7a",
+          "size": 5580
         },
         {
           "path": "lib/action.lua",
@@ -3822,8 +3822,8 @@
         {
           "path": "mod.toml",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-journal/mod.toml",
-          "sha256": "30b85b7ab0ef13867f1dae5ddc0cb94404f1a3af44236855ea9e8f3f949418d6",
-          "size": 1039
+          "sha256": "fef0371539edb33ad6ac5d34efc0a21b14636e9b603fafeedce7459aa99bec5f",
+          "size": 1041
         }
       ],
       "required": true,
@@ -3864,9 +3864,9 @@
       "id": "timeless-map",
       "name": "Timeless Map",
       "kind": "lua",
-      "version": "1.1.0",
+      "version": "1.1.1",
       "authors": [
-        "TimelessXI"
+        "Timeless XI"
       ],
       "description": "What is happening across Vana'diel right now (/worldmap): conquest owners, open rifts, beastman warbands, Fomor bands and roaming Champions (Gilded ones too) on a map, with pillars of light over the ones in your zone.",
       "files": [
@@ -3915,8 +3915,8 @@
         {
           "path": "mod.toml",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-map/mod.toml",
-          "sha256": "b3af0e46bd30fdaa2071e6870af671d0ba8682c7fd808cf9533f98744f09363e",
-          "size": 873
+          "sha256": "be9434f37a70ff6ef181006b4f87f4a374d65749df84c31b21fa5558f5b31c73",
+          "size": 874
         }
       ],
       "required": true,
@@ -3949,9 +3949,9 @@
       "id": "timeless-masterworks",
       "name": "Timeless Masterworks",
       "kind": "lua",
-      "version": "1.1.1",
+      "version": "1.1.2",
       "authors": [
-        "TimelessXI"
+        "Timeless XI"
       ],
       "description": "Your crafting ledger (/masterworks): skills and guild ranks, recipe mastery with the Masterwork chance each recipe has reached, Masterworks made, rested synths and Flash of Insight, today's craft orders and your apprentice. A high-quality synth flashes and chimes; a Masterwork bursts gold, eases the camera in on you and saves a screenshot.",
       "files": [
@@ -4000,8 +4000,8 @@
         {
           "path": "mod.toml",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-masterworks/mod.toml",
-          "sha256": "42ba98306a7fbcbdb092f8d24d3a9f85f8ece291ef0d22f72ac80aef0d5b0988",
-          "size": 1479
+          "sha256": "a51d2279e50cf3e10023bbf2e248dbda17e0e015b9605df490e1263f96af4c21",
+          "size": 1480
         },
         {
           "path": "sounds/chime.wav",
@@ -4036,13 +4036,13 @@
     },
     {
       "id": "timeless-menu",
-      "name": "TimelessMenu",
+      "name": "Timeless Menu",
       "kind": "lua",
-      "version": "1.1.3",
+      "version": "1.1.4",
       "authors": [
-        "TimelessXI"
+        "Timeless XI"
       ],
-      "description": "Every TimelessXI mod in one menu (/tm or the hourglass button), sorted into categories (Companions, World, Combat, Crafting & Shops, Games) with your pinned mods first: open them, jump to their tabs, start a mod that isn't running, and say the server's commands.",
+      "description": "Every Timeless XI mod in one menu (/tm or the hourglass button), sorted into categories (Companions, World, Combat, Crafting & Shops, Games) with your pinned mods first: open them, jump to their tabs, start a mod that isn't running, and say the server's commands.",
       "files": [
         {
           "path": "img/hourglass.png",
@@ -4053,8 +4053,8 @@
         {
           "path": "init.lua",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-menu/init.lua",
-          "sha256": "5401937e74d4136ab78d003877dcb96f8f12ebff5cfb9a847e01c16190b3570f",
-          "size": 4549
+          "sha256": "56b6893451de65db611aea45fad2f44e1d96c22a7d72efaafa7f2b12f067ca83",
+          "size": 4561
         },
         {
           "path": "lib/canvas.lua",
@@ -4065,8 +4065,8 @@
         {
           "path": "lib/menu.lua",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-menu/lib/menu.lua",
-          "sha256": "7ce2bc69232b308c1d0b855d6b051f557be6ce8930321af3503b5a6a6bd2a7d4",
-          "size": 14475
+          "sha256": "289e8451d42c0037a032aaba1d41093aca6c6b73b840761ac5d499b06e049708",
+          "size": 14486
         },
         {
           "path": "lib/style.lua",
@@ -4077,14 +4077,14 @@
         {
           "path": "mod.toml",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-menu/mod.toml",
-          "sha256": "e7c511bcfd2fd8ca1f30b20e93e343f553930fca4d48a9ad55b732bfe3cf4435",
-          "size": 824
+          "sha256": "24b208af60c681094a2f657788978ee4a15de743356e72708abeea48488bf986",
+          "size": 831
         }
       ],
       "required": true,
       "commands": {
         "tm": {
-          "help": "Shows or hides TimelessMenu: every TimelessXI mod and the server's commands.",
+          "help": "Shows or hides Timeless Menu: every Timeless XI mod and the server's commands.",
           "args": "",
           "forms": [
             {
@@ -4107,9 +4107,9 @@
       "id": "timeless-music",
       "name": "Timeless Music",
       "kind": "lua",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "authors": [
-        "TimelessXI"
+        "Timeless XI"
       ],
       "description": "Timeless XI's own music, played where the server asks for it: music960, Through the Rift, the Time Rift battle theme.",
       "files": [
@@ -4122,8 +4122,8 @@
         {
           "path": "mod.toml",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-music/mod.toml",
-          "sha256": "b753458e1d96a984d3f62edda69eb02dc62ab207eec7cfdabdf5d2eecc6a3adc",
-          "size": 201
+          "sha256": "9f22c954ec8c44b1a6c7ea8b9498ee1e4099dece4c696697a9120f45299eaf14",
+          "size": 202
         },
         {
           "path": "sound/win/music/data/music960.bgw",
@@ -4138,9 +4138,9 @@
       "id": "timeless-reputation",
       "name": "Timeless Reputation",
       "kind": "lua",
-      "version": "1.0.2",
+      "version": "1.0.3",
       "authors": [
-        "TimelessXI"
+        "Timeless XI"
       ],
       "description": "Your fame in San d'Oria, Bastok, Windurst, Jeuno, Selbina and Rabao, and Norg: each area's crest, its fame level and what people there think of you, how far to the next level, and your nation and rank. Open it from the Timeless menu. Needs the server's reputation module.",
       "files": [
@@ -4183,8 +4183,8 @@
         {
           "path": "mod.toml",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-reputation/mod.toml",
-          "sha256": "8619efc2307067117378e21ad66a37c7175d4f956692955e22833b9784bf5d94",
-          "size": 695
+          "sha256": "12ca28737ea4ca764228f6fcfc207c455ab0cff09866413302b664a28413b8c1",
+          "size": 696
         }
       ],
       "required": true,
@@ -4199,9 +4199,9 @@
       "id": "timeless-shop",
       "name": "Timeless Shop",
       "kind": "lua",
-      "version": "1.1.2",
+      "version": "1.1.3",
       "authors": [
-        "TimelessXI"
+        "Timeless XI"
       ],
       "description": "The Goblin Bazaar, the Wandering Merchant and the Everglass Shop as real shop windows with item previews, dressed for the shopkeeper's race: a goblin's patched sack, a moogle's pom-pom, Elvaan gilt, Tarutaru stars... Each keeper has their own voice, sounds and remarks, and remembers their regulars.",
       "files": [
@@ -4244,8 +4244,8 @@
         {
           "path": "lib/themes.lua",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-shop/lib/themes.lua",
-          "sha256": "abf1e2ccf5c3b8aa17b6afae85af9ccb8ee5429aaeacba5f012ad2fbd84ff1c4",
-          "size": 22924
+          "sha256": "1e67ef77a37d933e42b603c5f5dda7bc54a5ae716f6830bec05c4b46a63ca4f8",
+          "size": 22925
         },
         {
           "path": "lib/window.lua",
@@ -4256,8 +4256,8 @@
         {
           "path": "mod.toml",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-shop/mod.toml",
-          "sha256": "643ea01437ee68faa10b61904de0a97508ff175f365b69b24195151a0ea46d21",
-          "size": 860
+          "sha256": "a07cad3a83e41763fd2d3944766d603ee29781745c59aab36e5140bea5c17ba6",
+          "size": 861
         },
         {
           "path": "sounds/anvil_buy.wav",
@@ -4434,17 +4434,17 @@
       "id": "timeless-tarot",
       "name": "Timeless Tarot",
       "kind": "lua",
-      "version": "2.5.2",
+      "version": "2.5.3",
       "authors": [
-        "TimelessXI"
+        "Timeless XI"
       ],
-      "description": "Vana'diel's tarot card game: four numbers a card, a 3x3 board over three real regions, capture by beating the touching number. Monsters drop their own cards, notorious monsters rare ones and Champions foils; keep them in the deck (/deck, or the Timeless menu), pick a hand of five, and play the Steaming Sheep's regulars after dark, Shaali the traveling card shark, or other players. The big cards show each monster's real model from your game files (TimelessXI client). Shaali reads your fortune once a day from your own deck, the 22 jobs are the Major Arcana, and any card can come Reversed and be laid upright or reversed. Captures whose elements chain make skillchains, and you can team up with a Companion for pair games. Needs the server's tarot module.",
+      "description": "Vana'diel's tarot card game: four numbers a card, a 3x3 board over three real regions, capture by beating the touching number. Monsters drop their own cards, notorious monsters rare ones and Champions foils; keep them in the deck (/deck, or the Timeless menu), pick a hand of five, and play the Steaming Sheep's regulars after dark, Shaali the traveling card shark, or other players. The big cards show each monster's real model from your game files (Timeless XI client). Shaali reads your fortune once a day from your own deck, the 22 jobs are the Major Arcana, and any card can come Reversed and be laid upright or reversed. Captures whose elements chain make skillchains, and you can team up with a Companion for pair games. Needs the server's tarot module.",
       "files": [
         {
           "path": "init.lua",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-tarot/init.lua",
-          "sha256": "c139dc7fe6c3db5e6ae76971c5183aea867818d3d40a5bdfffc204ba46efb74d",
-          "size": 9403
+          "sha256": "44b6625376a6d57c5bea57a4c19ac72a49720232e34b146a8fbb144f30c1b981",
+          "size": 9404
         },
         {
           "path": "lib/action.lua",
@@ -4455,8 +4455,8 @@
         {
           "path": "lib/art.lua",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-tarot/lib/art.lua",
-          "sha256": "b855a23c5b840bc1ab833013e4928e0015280d1eb293e1fb4bfef38ca57c73fb",
-          "size": 30578
+          "sha256": "d4f0a042c229f9a911ec6422591d476fada9d13fccdf7104a1e4969410370753",
+          "size": 30579
         },
         {
           "path": "lib/book.lua",
@@ -4467,8 +4467,8 @@
         {
           "path": "lib/canvas.lua",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-tarot/lib/canvas.lua",
-          "sha256": "ddc06cdf017f3b6a60119d77d5fd3bc4850887df0f31defc750c4f139a1210e1",
-          "size": 11451
+          "sha256": "1467329ad3e1f7d83d66eb495cc363395efbefd6b8ca6f7101cfcff4ffb970e5",
+          "size": 11452
         },
         {
           "path": "lib/cards.lua",
@@ -4539,8 +4539,8 @@
         {
           "path": "mod.toml",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-tarot/mod.toml",
-          "sha256": "785aa5bbd1e2c757f0acf0f429e2f6f713fda37097b735a15f068b704d0aa6d7",
-          "size": 1331
+          "sha256": "65021b1ee21561e3f1cc0c93edce1bb0fe9abd9d985f33d3ecbc01218f10dafe",
+          "size": 1333
         },
         {
           "path": "sounds/flip.wav",
@@ -4589,9 +4589,9 @@
       "id": "timeless-telegraphs",
       "name": "Timeless Telegraphs",
       "kind": "lua",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "authors": [
-        "TimelessXI"
+        "Timeless XI"
       ],
       "description": "Monsters' area moves marked on the ground as they ready them (/telegraphs): circles and cones that fill up until the move goes off. Step out in time and it misses you.",
       "files": [
@@ -4604,8 +4604,8 @@
         {
           "path": "init.lua",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-telegraphs/init.lua",
-          "sha256": "bacd1b59a4c29ee4f734093557e4efd1c23d91e2a6a3f20a1c2db4d8bab47148",
-          "size": 7647
+          "sha256": "be91a20592beb69f3c89e8fd109f616cfca5cc6bdff100e59f1f51e7cd452f42",
+          "size": 7648
         },
         {
           "path": "lib/action.lua",
@@ -4634,8 +4634,8 @@
         {
           "path": "mod.toml",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-telegraphs/mod.toml",
-          "sha256": "e9bf7c38a90392630cbb20a849fe43db978e570e6fe320e8dd1034ba39c76331",
-          "size": 733
+          "sha256": "d59cd0e3c6e77f178ccab6235294eecdd87fb5cea72c324407a44b8dc5496114",
+          "size": 734
         }
       ],
       "required": true,
@@ -4672,17 +4672,17 @@
       "id": "timeless-threat",
       "name": "Timeless Threat",
       "kind": "lua",
-      "version": "1.0.1",
+      "version": "1.0.2",
       "authors": [
-        "TimelessXI"
+        "Timeless XI"
       ],
-      "description": "Exact enmity from the TimelessXI server (/threat): every monster you fight, everyone on its enmity list, and who it's attacking. Warns you before you pull hate.",
+      "description": "Exact enmity from the Timeless XI server (/threat): every monster you fight, everyone on its enmity list, and who it's attacking. Warns you before you pull hate.",
       "files": [
         {
           "path": "init.lua",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-threat/init.lua",
-          "sha256": "259d5b8198c8d2bfa7746788d3a96ba0a7d7a7c7160a78c185b8657612ae5fb6",
-          "size": 4898
+          "sha256": "5a07b2b2e4fe811ed4db96d26170b44d2922f37a2c9cf3d06e3e1f633e685842",
+          "size": 4899
         },
         {
           "path": "lib/action.lua",
@@ -4717,8 +4717,8 @@
         {
           "path": "mod.toml",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-threat/mod.toml",
-          "sha256": "f1fa82e283d66c43b11ac5a8bc972e591feaceb1399d0dd608472de09e022d90",
-          "size": 996
+          "sha256": "a385d9dc85025a310a4a7f383e099ee020fbe7682acd2a8e40b83d189446a5bc",
+          "size": 998
         }
       ],
       "required": true,
@@ -4763,9 +4763,9 @@
       "id": "timeless-townlife",
       "name": "Timeless Town Life",
       "kind": "lua",
-      "version": "1.3.0",
+      "version": "1.3.1",
       "authors": [
-        "TimelessXI"
+        "Timeless XI"
       ],
       "description": "Bastok, lived in, by day and by night: speech bubbles over the townsfolk, lamp posts the lamplighter lights at dusk, the night watch's lanterns, sounds by place (hammering, crowds, gulls, the tavern's lute and card game after dark, the docks at dawn), apprentices at work by the furnaces and a Town window (/town) with the headlines, the caravan, market day and the gossip. Needs the server's townlife module.",
       "files": [
@@ -4826,14 +4826,14 @@
         {
           "path": "lib/world.lua",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-townlife/lib/world.lua",
-          "sha256": "0959225870a6190b942c76f303c35283b3698346349a6ce3159877207635dd77",
-          "size": 7174
+          "sha256": "7d1b39d078bf5afad17ada230b8e6407631aa409f2b7351b948a9fc6f4379685",
+          "size": 7175
         },
         {
           "path": "mod.toml",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-townlife/mod.toml",
-          "sha256": "89fb55903f55f3fe0e88a5df38b2282d9b5b3e3f6217e61f6c63176c325147cf",
-          "size": 1772
+          "sha256": "61739014fbab8add7971d99abcf018d5d9bdbecb5282a3ab1461bda26573bfca",
+          "size": 1774
         },
         {
           "path": "sounds/bubble.wav",

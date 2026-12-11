@@ -10,7 +10,7 @@
 --   Play cards: a button by a Card Club member or your job's master when you target them, close by
 --
 -- Cards wear the game's own window with a header dressed for their family, as the shop windows dress for their
--- shopkeeper; the big card shows the monster's real model from your game files, turning slowly (TimelessXI client).
+-- shopkeeper; the big card shows the monster's real model from your game files, turning slowly (Timeless XI client).
 -- The mod asks the server with a packet (not chat): "tt on" every 20 s, and the feed lines are taken out of the log.
 
 local action = require("lib.action")

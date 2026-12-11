@@ -1,7 +1,7 @@
 name = "Timeless Cast Bars"
-version = "1.0.1"
-authors = ["TimelessXI"]
-description = "See what monsters are casting (/castbars): a bar over each casting monster's head with the spell or move, the seconds until it lands and its element's color, framed red when it's aimed at you or hits an area. Exact times on the TimelessXI server."
+version = "1.0.2"
+authors = ["Timeless XI"]
+description = "See what monsters are casting (/castbars): a bar over each casting monster's head with the spell or move, the seconds until it lands and its element's color, framed red when it's aimed at you or hits an area. Exact times on the Timeless XI server."
 permissions = ["packets.write"]
 
 [commands.castbars]

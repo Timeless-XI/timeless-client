@@ -1,6 +1,6 @@
 -- Timeless Champions: Champions you can see coming.
 --
--- The TimelessXI server tells the client about the Champions near you (rank, affixes, and what those affixes are doing
+-- The Timeless XI server tells the client about the Champions near you (rank, affixes, and what those affixes are doing
 -- right now). This mod draws:
 --   Auras      a ring on the ground under each Champion and a light that follows it: pale blue for a Champion, gold
 --              for an Elite, orange-red for a Legendary. It pulses red once an Enraged one flies into its rage. The

@@ -37,7 +37,7 @@ local A = require("lib.affixes")
 local scene = require("lib.scene")
 
 ok(H.commands.champs and H.commands.timelesschampions, "commands")
-ok(H.provided["timeless-champions"].timeless_menu().title == "Champions", "a TimelessMenu card")
+ok(H.provided["timeless-champions"].timeless_menu().title == "Champions", "a Timeless Menu card")
 
 -- Asking: "ch on full" at login, then "ch on" every 20 s
 H.run(1.6)

@@ -36,7 +36,7 @@ end
 ok(H.commands.worldmap and H.commands.wmap, "commands")
 ok(H.windows.worldmap and not H.windows.worldmap.spec.edge, "a normal window")
 ok(not ui.is_open("worldmap"), "closed at first")
-ok(H.provided["timeless-map"].timeless_menu().open == "//worldmap", "a TimelessMenu card")
+ok(H.provided["timeless-map"].timeless_menu().open == "//worldmap", "a Timeless Menu card")
 
 -- Asking: full a second after load, "still here" every 30 s
 H.run(1.5)

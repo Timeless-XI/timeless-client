@@ -1,6 +1,6 @@
 name = "Timeless Map"
-version = "1.1.0"
-authors = ["TimelessXI"]
+version = "1.1.1"
+authors = ["Timeless XI"]
 description = "What is happening across Vana'diel right now (/worldmap): conquest owners, open rifts, beastman warbands, Fomor bands and roaming Champions (Gilded ones too) on a map, with pillars of light over the ones in your zone."
 permissions = ["packets.write"]
 

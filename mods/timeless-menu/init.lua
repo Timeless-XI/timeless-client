@@ -1,11 +1,11 @@
--- TimelessMenu: one menu for every TimelessXI mod (replaces the timelessmenu Ashita addon).
+-- Timeless Menu: one menu for every Timeless XI mod (replaces the timelessmenu Ashita addon).
 --
 --   The hourglass button (drag it anywhere; right-click to hide it) or /tm (also /timeless) opens it.
---   Each TimelessXI mod has a card: what it does, Open, and buttons for its tabs. A mod installed but not running has
+--   Each Timeless XI mod has a card: what it does, Open, and buttons for its tabs. A mod installed but not running has
 --   Load; one not installed yet says so. The Server row says the server's commands (!welcome, !companion status,
 --   !guild, ...); the answers come in chat.
 --
--- The cards come from the mods (their "timeless_menu" offer), so a new TimelessXI mod shows up without a menu update.
+-- The cards come from the mods (their "timeless_menu" offer), so a new Timeless XI mod shows up without a menu update.
 
 local menu = require("lib.menu")
 
@@ -46,18 +46,18 @@ local function place_button()
   x = math.max(0, math.min(s.width - size, x))
   y = math.max(0, math.min(s.height - size, y))
   hud.image(BUTTON, { x = x, y = y, w = size, h = size, path = "img/hourglass.png", layer = 5,
-    tip = { title = "TimelessMenu", text = "Click: every TimelessXI mod and the server's commands (/tm).\nDrag to move it; right-click to hide it." } })
+    tip = { title = "Timeless Menu", text = "Click: every Timeless XI mod and the server's commands (/tm).\nDrag to move it; right-click to hide it." } })
   hud.on(BUTTON, function(_, e)
     if e.kind == "click" and e.button == "left" then
       menu.toggle()
     elseif e.kind == "click" and e.button == "right" then
-      ui.menu({ "Open TimelessMenu", "Hide this button" }, function(i)
+      ui.menu({ "Open Timeless Menu", "Hide this button" }, function(i)
         if i == 1 then menu.open()
         elseif i == 2 then
           prefs().hidden = true
           storage.save()
           place_button()
-          print("TimelessMenu: button hidden. /tm button brings it back; /tm opens the menu.")
+          print("Timeless Menu: button hidden. /tm button brings it back; /tm opens the menu.")
         end
       end)
     elseif e.kind == "drag_start" then
@@ -82,7 +82,7 @@ local function tm_command(sub)
     prefs().hidden = not prefs().hidden
     storage.save()
     place_button()
-    print(prefs().hidden and "TimelessMenu: button hidden (/tm button shows it)." or "TimelessMenu: button shown.")
+    print(prefs().hidden and "Timeless Menu: button hidden (/tm button shows it)." or "Timeless Menu: button shown.")
   elseif sub == "reset" then
     prefs().x, prefs().y, prefs().hidden = nil, nil, false
     storage.save()
@@ -111,7 +111,7 @@ events.on("zone_change", place_button)
 if not prefs().hinted then
   prefs().hinted = true
   storage.save()
-  print("TimelessMenu: click the hourglass button or type /tm for every TimelessXI mod.")
+  print("Timeless Menu: click the hourglass button or type /tm for every Timeless XI mod.")
 end
 
 -- While the menu is open: redraw after a button (a window opened, a mod loaded) and every 2 s (mods coming and going).
