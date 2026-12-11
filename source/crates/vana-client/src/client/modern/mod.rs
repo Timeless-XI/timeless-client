@@ -32,6 +32,7 @@ mod journal;
 mod keyboard;
 mod kit;
 mod lists;
+pub mod master;
 mod lobby;
 mod loot;
 mod macros;
@@ -113,6 +114,7 @@ pub use journal::key as journal_key;
 pub use lists::key as magic_key;
 pub use macros::key as macro_key;
 pub use modmgr::{ModMgr, events as mods_events, open as open_mods, takes_keys as mods_takes_keys};
+pub use master::{Master, events as master_events};
 pub use padwin::{events as pad_events, takes_keys as pad_takes_keys};
 pub use status::key as status_key;
 pub use storage::key as storage_key;
@@ -487,7 +489,11 @@ impl Modern {
         command::draw(&mut p, w);
         combat::draw(&mut p, w);
         lists::draw(&mut p, w);
+        // Timeless XI: the master inventory takes over the Items list and the storage view (Timeless interface).
+        master::take_over(w);
+        master::update(w);
         items::draw(&mut p, w);
+        master::draw(&mut p, w);
         equip::draw(&mut p, w);
         config::draw(&mut p, w);
         gmwin::draw(&mut p, w);

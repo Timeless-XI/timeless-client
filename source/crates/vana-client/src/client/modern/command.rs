@@ -24,6 +24,8 @@ enum Kind {
     Friends,
     /// Timeless XI: Director Mode's window (timeless/director.rs).
     Director,
+    /// Timeless XI: the master inventory (master.rs): Items as one row, every bag in it (owner 2026-12-11).
+    Master,
     /// Timeless XI: Synthesis opens the Timeless Artisan mod's window (`//artisan`); without the mod, retail's
     /// Synthesis row as before (owner 2026-12-10).
     Artisan,
@@ -125,9 +127,18 @@ fn top(w: &World) -> Vec<&'static Entry> {
     let dev = crate::client::timeless::looks::dev_enabled();
     list.iter()
         .map(|e| if dev && matches!(e.kind, Kind::Sub(_)) && e.label == "System" { &SYSTEM_DEV_ENTRY } else { e })
+        .map(|e| {
+            if super::timeless_now() && matches!(e.kind, Kind::Sub(_)) && e.label == "Items" {
+                &MASTER_ENTRY
+            } else {
+                e
+            }
+        })
         .chain((w.gm.level > 0).then_some(&GM))
         .collect()
 }
+/// Timeless XI: Items in the Timeless interface, the master inventory in place of the bags' submenu.
+const MASTER_ENTRY: Entry = Entry { label: "Items", icon: "icons/items", kind: Kind::Master };
 const SYSTEM_DEV_ENTRY: Entry = Entry { label: "System", icon: "icons/system", kind: Kind::Sub(SYSTEM_DEV) };
 
 /// The top level's and Journal's rows (label, icon, opens a submenu), for modern-shot's row comparison.
@@ -178,7 +189,7 @@ fn disabled(w: &World, e: &Entry) -> bool {
         Kind::Roe => menu_disabled_on(w, 1).contains(&2),
         Kind::Artisan => !artisan_on(w) && menu_disabled_on(w, 0).contains(&10),
         Kind::Bag(c) => !bag_usable(w, c),
-        Kind::Sub(_) | Kind::Gm | Kind::Director | Kind::Friends => false,
+        Kind::Sub(_) | Kind::Gm | Kind::Director | Kind::Friends | Kind::Master => false,
     }
 }
 
@@ -200,7 +211,14 @@ pub fn key(w: &mut World, key: egui::Key) {
     c.top = c.top.min(top.len() - 1);
     let sub = match top[c.top].kind {
         Kind::Sub(s) => Some(s),
-        Kind::Row(..) | Kind::Roe | Kind::Artisan | Kind::Gm | Kind::Director | Kind::Friends | Kind::Bag(_) => None,
+        Kind::Row(..)
+        | Kind::Roe
+        | Kind::Artisan
+        | Kind::Master
+        | Kind::Gm
+        | Kind::Director
+        | Kind::Friends
+        | Kind::Bag(_) => None,
     };
     match (c.sub, key) {
         (None, K::ArrowDown | K::ArrowUp) => {
@@ -258,6 +276,7 @@ pub fn bar_focus(w: &World) -> BarFocus {
                 .into(),
         ),
         Kind::Artisan => BarFocus::Row(0, 10),
+        Kind::Master => BarFocus::Text("Items", "Every bag in one place: search, move and put things away.".into()),
         Kind::Gm => BarFocus::Text("Game Master", format!("GM commands for your level ({}).", w.gm.level)),
         Kind::Friends => BarFocus::Text("Friends", "See who is online and where, and add friends.".into()),
         Kind::Director => BarFocus::Text(
@@ -291,6 +310,10 @@ fn pick(w: &mut World, e: &Entry) {
             super::super::textcmd::run(w, "//artisan", super::super::textcmd::Mode::Internal);
         }
         Kind::Artisan => w.menu_click = Some((0, 10)),
+        Kind::Master => {
+            w.menu = None;
+            super::master::open(w, None, None);
+        }
         Kind::Gm => {
             w.gm.open = true;
             w.menu = None;
@@ -375,9 +398,14 @@ pub fn draw(p: &mut Panels, w: &mut World) {
                 c.sub = Some(0);
                 w.sounds.push(Se::Select as u32);
             }
-            Kind::Row(..) | Kind::Roe | Kind::Artisan | Kind::Gm | Kind::Director | Kind::Friends | Kind::Bag(_) => {
-                pick(w, list_top[k])
-            }
+            Kind::Row(..)
+            | Kind::Roe
+            | Kind::Artisan
+            | Kind::Master
+            | Kind::Gm
+            | Kind::Director
+            | Kind::Friends
+            | Kind::Bag(_) => pick(w, list_top[k]),
         }
     }
     // The submenu opens at the right of the menu, as the rows' arrows point, level with its category; at the left when

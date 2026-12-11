@@ -696,6 +696,17 @@ pub(super) fn run_unfiltered(w: &mut World, line: &str, mode: Mode) {
         super::timeless::angler::command(w, &args);
         return;
     }
+    // Timeless XI: /deposit [now] puts things away to their bag homes (modern/master.rs): the preview, or at once;
+    // /inventory opens the master inventory.
+    if first.eq_ignore_ascii_case("/deposit") || first.eq_ignore_ascii_case("/putaway") {
+        let now = line.split_whitespace().nth(1).is_some_and(|a| a.eq_ignore_ascii_case("now"));
+        super::modern::master::deposit_command(w, now);
+        return;
+    }
+    if first.eq_ignore_ascii_case("/inventory") || first.eq_ignore_ascii_case("/inv") {
+        super::modern::master::toggle_window(w);
+        return;
+    }
     // Timeless XI: /friends [add | accept | remove <name>] (timeless/friends.rs).
     if first.eq_ignore_ascii_case("/friends") {
         let args: Vec<&str> = line.split_whitespace().skip(1).collect();
