@@ -17,6 +17,7 @@ mod friends;
 mod gm;
 mod gmtell;
 pub mod ground;
+pub mod seamless;
 mod modern;
 mod moncustom;
 mod monstrosity;
@@ -12069,7 +12070,11 @@ impl App {
                 if let Some(gfx) = &self.gfx {
                     world.effects.reg.light_keys = geometry.light_keys.clone();
                     world.renderer = Some(match pre {
-                        Some((r, _)) => r,
+                        // A seamless border's zone was drawn over another (seamless.rs): it is the main one now.
+                        Some((mut r, _)) => {
+                            (r.clear_color, r.clear_depth) = (true, true);
+                            r
+                        }
                         None => ZoneRenderer::streamed(
                             &gfx.gpu,
                             geometry,
@@ -12639,6 +12644,8 @@ impl App {
                     (world.costumes, world.costume_base) = (HashMap::new(), HashMap::new());
                     world.effects.reset_equip(char_id);
                     (world.zoning_since, world.zone_touch) = (None, None);
+                    // Over a seamless border we arrive on the line back: it waits until we step off (seamless.rs).
+                    seamless::zoned(world.zone, zone);
                     world.pos = Vec3::from(pos);
                     world.pos_zone = zone;
                     world.unsettled = true;
@@ -15345,7 +15352,7 @@ impl App {
             && world.zoning_since.is_none_or(|t| t.elapsed().as_secs_f32() > 5.0)
         {
             let (at, drawn) = (world.pos.to_array(), event::own_step(world).unwrap_or(world.pos).to_array());
-            world.zone_touch = world.zone_lines.iter().find(|r| r.touches(at, drawn)).cloned();
+            world.zone_touch = seamless::touching(world.zone, &world.zone_lines, |r| r.touches(at, drawn)).cloned();
         }
         if !in_event && let Some(line) = world.zone_touch.take() {
             world.zoning_since = Some(Instant::now());
@@ -22348,6 +22355,9 @@ fn draw_scene(
         || "zone render".into(),
         || r.render(&gfx.gpu, &mut fg.encoder, &scene_raw, &scene_depth, camera, aspect, &actors),
     );
+    // Seamless zoning: the zone across a border, drawn in place (client/seamless.rs).
+    let near = (w.zone, w.pos, &mut w.preload);
+    seamless::draw_neighbour(near, r, &gfx.gpu, &mut fg.encoder, &scene_raw, &scene_depth, camera, aspect);
     fg.mark("scene");
     // The portraits, of actors drawn this frame.
     let want: Vec<(lua::hud::Wanted, crate::render::Camera, &crate::render::ActorGpu)> =

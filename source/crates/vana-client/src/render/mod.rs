@@ -584,6 +584,8 @@ pub struct ZoneRenderer {
     pub fog_color: [f32; 3],
     /// Clear the colour target to the fog colour first (off to draw over something, e.g. the lobby art).
     pub clear_color: bool,
+    /// False draws over the depth already there (ours: a seamless border's neighbour zone, client/seamless.rs).
+    pub clear_depth: bool,
     /// Retail D3D8 lighting from the zone's weather keys; None keeps the placeholder shading.
     pub lighting: Option<crate::dat::weather::Lighting>,
     /// Posed actor points read back (footsteps).
@@ -2913,6 +2915,7 @@ impl ZoneRenderer {
             encode_gamma: !color_format.is_srgb(),
             fog_color: [0.55, 0.65, 0.8],
             clear_color: true,
+            clear_depth: true,
             lighting: None,
             points: points::Points::new(gpu),
             occl: occlusion::Occlusion::new(gpu),
@@ -4243,7 +4246,10 @@ impl ZoneRenderer {
             })],
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                 view: depth,
-                depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }),
+                depth_ops: Some(wgpu::Operations {
+                    load: if self.clear_depth { wgpu::LoadOp::Clear(1.0) } else { wgpu::LoadOp::Load },
+                    store: wgpu::StoreOp::Store,
+                }),
                 stencil_ops: None,
             }),
             timestamp_writes: None,
