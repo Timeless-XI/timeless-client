@@ -2757,7 +2757,7 @@ pub(super) fn record(w: &World, regions: &[Region]) -> Option<(Region, Show)> {
     ))
 }
 
-fn owned(w: &World, region: &Region) -> bool {
+pub(super) fn owned(w: &World, region: &Region) -> bool {
     match region.need() {
         Need::Item(id) => w.opts.all_maps || w.has_key_item(id),
         _ => true,

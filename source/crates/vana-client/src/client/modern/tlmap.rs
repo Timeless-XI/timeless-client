@@ -85,6 +85,8 @@ const LAYERS: [(u32, &str); 7] = [
 /// The full map while it is open.
 pub struct Full {
     pub search: String,
+    /// Looking at a neighbouring zone through an exit: its zone and map.
+    pub peek: Option<(u16, Overlay)>,
     /// Map pixels per point (zoom) and the map pixel at the view's centre.
     pub zoom: f32,
     pub centre: Option<(f32, f32)>,
@@ -178,6 +180,25 @@ pub fn heard(st: &mut State, zone: u16, text: &str) {
     if let (Some(Ok(x)), Some(Ok(z)), None) = (nums.next(), nums.next(), nums.next()) {
         st.waypoint = Some((zone, x, z));
     }
+}
+
+/// The zone lines' destinations (the server's data/zones/*/zone.yaml, assets/timeless/zonelines.tsv): zone, the
+/// line's 4-letter tag, the zone it leads to.
+fn destination(zone: u16, tag: &str) -> Option<u16> {
+    static T: std::sync::OnceLock<std::collections::HashMap<(u16, String), u16>> = std::sync::OnceLock::new();
+    let t = T.get_or_init(|| {
+        include_str!("../../../assets/timeless/zonelines.tsv")
+            .lines()
+            .filter(|l| !l.starts_with('#'))
+            .filter_map(|l| {
+                let mut f = l.split('\t');
+                let z = f.next()?.parse().ok()?;
+                let tag = f.next()?.to_string();
+                Some(((z, tag), f.next()?.trim().parse().ok()?))
+            })
+            .collect()
+    });
+    t.get(&(zone, tag.chars().take(4).collect())).copied()
 }
 
 /// Asks the server's map feed for the zone (the addon packet: c2s 0x0B5, \x7F"CM|na mapfeed").
@@ -619,7 +640,7 @@ pub(super) fn draw_mini(p: &mut Panels, w: &mut World) {
 
 pub fn open_full(w: &mut World) {
     if w.tlmap.full.is_none() {
-        w.tlmap.full = Some(Full { search: String::new(), zoom: 1.2, centre: None });
+        w.tlmap.full = Some(Full { search: String::new(), peek: None, zoom: 1.2, centre: None });
         w.tlmap.asked = None;
         w.sounds.push(Se::Select as u32);
     }
@@ -680,6 +701,8 @@ pub fn events(w: &mut World, events: &[egui::Event]) -> bool {
 /// What the full map was asked this frame.
 #[derive(Default)]
 struct FullActs {
+    peek: Option<u16>,
+    unpeek: bool,
     waypoint: Option<(f32, f32, bool)>,
     clear_wp: bool,
     share: bool,
@@ -689,7 +712,79 @@ struct FullActs {
     recentre: bool,
 }
 
+/// The full map looking at a neighbouring zone through an exit: its map, moved and zoomed, and the way back.
+fn draw_peek(p: &mut Panels, w: &mut World) {
+    let m = p.m;
+    let Some((zone, img)) = w.tlmap.full.as_mut().and_then(|f| f.peek.as_mut()).map(|(z, o)| (*z, o.modern_image())) else {
+        return;
+    };
+    let Some(full) = w.tlmap.full.as_ref() else { return };
+    let tex = img.as_ref().map(|i| super::extras::map_texture(m, p.ctx, i));
+    let centre = full.centre.unwrap_or_else(|| {
+        img.as_ref().map_or((0.0, 0.0), |i| (i.region.ox as f32 + 256.0, i.region.oy as f32 + 256.0))
+    });
+    let zoom = full.zoom;
+    let name = zone_name(p, w, zone);
+    let here = zone_name(p, w, w.pos_zone);
+    let mut acts = FullActs::default();
+    let title = Title { icon: Some("icons/map"), text: &name, note: None, name: false };
+    p.panel_closable(FULL, Some(title), 940.0, |ui| {
+        let side = (ui.ctx().content_rect().height() * 0.66).clamp(420.0, 680.0);
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = 14.0;
+            let (area, resp) = ui.allocate_exact_size(vec2(side, side), Sense::click_and_drag());
+            let painter = ui.painter().with_clip_rect(area);
+            painter.rect_filled(area, 6.0, Color32::from_rgb(0x1c, 0x21, 0x1a));
+            let v = View { centre: area.center(), at: centre, zoom: zoom * side / 512.0 * 2.0, turn: 0.0 };
+            match (tex, img.as_ref()) {
+                (Some(tex), Some(img)) => paint_image(&painter, tex, img, &v, area, false, 1.0),
+                _ => {
+                    painter.text(area.center(), Align2::CENTER_CENTER, "You don't have this map.", FontId::proportional(13.0), Color32::from_rgb(0x9a, 0xa3, 0xb5));
+                }
+            }
+            painter.rect_stroke(area, 6.0, Stroke::new(1.0, Color32::from_rgb(0x3a, 0x32, 0x26)), egui::StrokeKind::Inside);
+            if resp.hovered() {
+                let wheel = ui.input(|i| i.smooth_scroll_delta.y);
+                if wheel != 0.0 {
+                    acts.zoom = Some((zoom * (1.0 + wheel / 300.0)).clamp(0.5, 6.0));
+                }
+            }
+            if resp.dragged() && resp.drag_delta().length() > 0.0 {
+                acts.pan = Some(-resp.drag_delta() / v.zoom);
+            }
+            ui.vertical(|ui| {
+                ui.set_width(250.0);
+                ui.label(egui::RichText::new("LOOKING AT").size(11.0).color(Color32::from_rgb(0xa9, 0x95, 0x72)));
+                ui.label(egui::RichText::new(&name).size(14.0).color(Color32::WHITE));
+                ui.add_space(10.0);
+                if small_button(ui, &format!("◀ Back to {here}")).clicked() {
+                    acts.unpeek = true;
+                }
+            });
+        });
+    });
+    if m.take_closed(FULL) {
+        close_full(w);
+        return;
+    }
+    if let Some(f) = w.tlmap.full.as_mut() {
+        if let Some(z) = acts.zoom {
+            f.zoom = z;
+        }
+        if let Some(d) = acts.pan {
+            f.centre = Some((centre.0 + d.x, centre.1 + d.y));
+        }
+        if acts.unpeek {
+            (f.peek, f.centre) = (None, None);
+            w.sounds.push(Se::Cancel as u32);
+        }
+    }
+}
+
 pub(super) fn draw_full(p: &mut Panels, w: &mut World) {
+    if w.tlmap.full.as_ref().is_some_and(|f| f.peek.is_some()) {
+        return draw_peek(p, w);
+    }
     let Some(full) = w.tlmap.full.as_ref() else { return };
     if !super::timeless_now() {
         return;
@@ -710,7 +805,14 @@ pub(super) fn draw_full(p: &mut Panels, w: &mut World) {
     let wp = w.tlmap.waypoint.filter(|w0| w0.0 == w.pos_zone);
     let my_facing = facing(w);
     // The zone's exits: its zone lines (the zone's RID boxes named z...).
-    let exits: Vec<(f32, f32)> = w.zone_lines.iter().map(|r| (r.pos[0], r.pos[2])).collect();
+    let exits: Vec<(f32, f32, Option<u16>, String)> = w
+        .zone_lines
+        .iter()
+        .map(|r| {
+            let to = destination(w.pos_zone, &r.name);
+            (r.pos[0], r.pos[2], to, to.map(|z| zone_name(p, w, z)).unwrap_or_default())
+        })
+        .collect();
     let party: Vec<(String, u8, u16, bool)> = w
         .party
         .party()
@@ -837,14 +939,25 @@ pub(super) fn draw_full(p: &mut Panels, w: &mut World) {
             }
             // The exits: a gold chevron where a zone line is.
             if layers & L_EXITS != 0 {
-                for (x, z) in &exits {
+                for (x, z, to, name) in &exits {
                     let q = at(*x, *z);
                     let col = Color32::from_rgb(0xe2, 0xb9, 0x55);
                     painter.circle_filled(q, 7.0, Color32::from_rgba_unmultiplied(18, 21, 28, 220));
                     painter.circle_stroke(q, 7.0, Stroke::new(1.5, col));
                     painter.text(q, Align2::CENTER_CENTER, "»", FontId::proportional(12.0), col);
-                    if resp.hover_pos().is_some_and(|h| (h - q).length() < 8.0) {
-                        m.tip(ui, Rect::from_center_size(q, vec2(14.0, 14.0)), "Zone exit", "");
+                    if !name.is_empty() && v.zoom > 1.5 {
+                        painter.text(q + vec2(10.0, 0.0), Align2::LEFT_CENTER, name, FontId::proportional(11.0), col.gamma_multiply(0.9));
+                    }
+                    let near = resp.hover_pos().is_some_and(|h| (h - q).length() < 9.0);
+                    if near {
+                        let body = if to.is_some() { "Click to look at its map." } else { "" };
+                        m.tip(ui, Rect::from_center_size(q, vec2(14.0, 14.0)), if name.is_empty() { "Zone exit" } else { name }, body);
+                    }
+                    if near
+                        && resp.clicked()
+                        && let Some(z) = to
+                    {
+                        acts.peek = Some(*z);
                     }
                 }
             }
@@ -942,6 +1055,7 @@ pub(super) fn draw_full(p: &mut Panels, w: &mut World) {
                 acts.pan = Some(-resp.drag_delta() / v.zoom);
             }
             if resp.clicked()
+                && acts.peek.is_none()
                 && let Some(h) = resp.interact_pointer_pos()
                 && !sr.contains(h)
             {
@@ -1075,6 +1189,24 @@ pub(super) fn draw_full(p: &mut Panels, w: &mut World) {
             f.centre = None;
         }
     }
+    if let Some(z) = acts.peek
+        && let Some(gu) = p.gu
+    {
+        let regions = gu.map_regions();
+        let region = super::super::map::Region::find(regions, z).filter(|r| super::super::map::owned(w, r));
+        let o = Overlay::new(z, region, w.index.clone());
+        if let Some(f) = w.tlmap.full.as_mut() {
+            f.peek = Some((z, o));
+            f.centre = None;
+        }
+        w.sounds.push(Se::Select as u32);
+    }
+    if acts.unpeek
+        && let Some(f) = w.tlmap.full.as_mut()
+    {
+        (f.peek, f.centre) = (None, None);
+        w.sounds.push(Se::Cancel as u32);
+    }
     if let Some(bit) = acts.layer {
         w.tlmap.layers ^= bit;
         w.tlmap_save = true;
@@ -1138,6 +1270,14 @@ fn small_button(ui: &mut Ui, label: &str) -> egui::Response {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn exits_lead_somewhere() {
+        // Tahrongi Canyon (117): z390 goes to East Sarutabaruta (116), z392 to Meriphataud Mountains (119).
+        assert_eq!(super::destination(117, "z390"), Some(116));
+        assert_eq!(super::destination(117, "z392abcd"), Some(119));
+        assert_eq!(super::destination(117, "zzzz"), None);
+    }
+
     use super::*;
 
     #[test]
