@@ -4603,7 +4603,7 @@ dependencies = [
 
 [[package]]
 name = "vana-client"
-version = "1.0.14-timeless.27"
+version = "1.0.14-timeless.28"
 dependencies = [
  "ab_glyph",
  "anyhow",

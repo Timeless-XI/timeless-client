@@ -9,8 +9,8 @@
 //!   of the enemies near us that count. A record with many may come in several lines; they add up.
 //! - `RM1|E`: the set is complete; it replaces the one drawn.
 //!
-//! Drawn on the modern name plates (client/modern/plates.rs): a star before the name, a "left/goal" counter after
-//! it per record. A record that finishes (it leaves the set, or a repeating one starts over) shows a green "Done"
+//! Drawn on the modern name plates (client/modern/plates.rs): a star before the name, a "done/goal" counter after
+//! it per record (counting up). A record that finishes (it leaves the set, or a repeating one starts over) shows a green "Done"
 //! on its enemies for DONE. The Interface option "Records of Eminence Markers" turns them off.
 
 use super::super::World;
@@ -55,7 +55,8 @@ pub enum Tag {
 impl Tag {
     pub fn text(&self) -> String {
         match self {
-            Tag::Count { left, goal, .. } => format!("{left}/{goal}"),
+            // Counted up, kills done of the goal (owner 2026-12-10); the server sends the kills left.
+            Tag::Count { left, goal, .. } => format!("{}/{goal}", goal.saturating_sub(*left)),
             Tag::Done => "Done".into(),
         }
     }
@@ -158,7 +159,8 @@ mod tests {
         assert_eq!(m.tags(Some(102), 12, t), vec![Tag::Count { left: 2, goal: 5, slot: 0 }]);
         assert_eq!(m.tags(Some(102), 55, t), vec![Tag::Count { left: 2, goal: 5, slot: 0 }]);
         assert_eq!(m.tags(Some(102), 40, t).len(), 2);
-        assert_eq!(m.tags(Some(102), 40, t)[1].text(), "7/10");
+        // Kills done of the goal: 7 left of 10 reads 3/10.
+        assert_eq!(m.tags(Some(102), 40, t)[1].text(), "3/10");
         assert!(m.tags(Some(102), 13, t).is_empty());
         // Another zone: nothing until its set comes.
         assert!(m.tags(Some(103), 12, t).is_empty());
