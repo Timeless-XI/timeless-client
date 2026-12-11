@@ -4,7 +4,7 @@
 -- its element's colour; moves being readied show orange. A red frame means it is aimed at you or hits an area
 -- ("AREA"). Interrupt it and the bar turns red ("Interrupted!").
 --
--- The bars come from the game's own action packets, so they work anywhere; with the TimelessXI server (combat_feed,
+-- The bars come from the game's own action packets, so they work anywhere; with the Timeless XI server (combat_feed,
 -- "cb on", asked with a packet and renewed every 20 s, taken out of the chat log) their times are exact: the real
 -- cast time (fast cast counted) and how long a move takes to ready.
 --

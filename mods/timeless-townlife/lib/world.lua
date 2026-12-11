@@ -7,7 +7,7 @@ W.BUBBLE_SECONDS = 5
 W.SOUND_EVERY = { hammer = 5, crowd = 4.5, gulls = 6, music = 12, cards = 6, docks = 5 } -- seconds between plays (about the sound's length)
 W.SOUND_VOLUME = { hammer = 0.45, crowd = 0.35, gulls = 0.4, music = 0.5, cards = 0.55, docks = 0.5 }
 
--- Real lights (TimelessXI's Night Lighting Modern: render.lamp_zone / render.light): the zone's lamp posts by the
+-- Real lights (Timeless XI's Night Lighting Modern: render.lamp_zone / render.light): the zone's lamp posts by the
 -- lamplighter's round stay dark at night until he lights them, then fade on; his lantern and the guards' torches give
 -- light. Without them (Original lighting, an older client) the lamps are the game's own.
 W.LAMP_FADE = 1.5 -- seconds a lamp takes to come on

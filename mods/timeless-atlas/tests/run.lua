@@ -149,7 +149,7 @@ local asked = table.concat(again, "; ")
 ok(asked:find("na list ", 1, true) and asked:find("na info 17215868", 1, true), "opened again: the list and her detail asked afresh: " .. asked)
 play(d1, z1)
 A.render()
-ok(texts():find("Update your TimelessXI client", 1, true), "an older client: a note in place of the model")
+ok(texts():find("Update your Timeless", 1, true), "an older client: a note in place of the model")
 
 -- A former lottery NM the server now spawns on a timer (modules/timed_nms), and a scripted window (Roc)
 mod.model_portraits = true

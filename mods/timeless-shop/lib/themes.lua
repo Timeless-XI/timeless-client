@@ -381,7 +381,7 @@ T.tonberry = {
 }
 
 ----------------------------------------------------------------------------------------------------------------------
--- The Artisans Guild (the Everglass Shop from !shop): TimelessXI's charcoal and gold, an hourglass
+-- The Artisans Guild (the Everglass Shop from !shop): Timeless XI's charcoal and gold, an hourglass
 ----------------------------------------------------------------------------------------------------------------------
 T.guild = {
   key = "guild", label = "Artisans Guild",

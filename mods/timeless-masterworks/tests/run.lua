@@ -42,7 +42,7 @@ local STATUS = {
 }
 
 ok(H.commands.masterworks and H.commands.timelessmasterworks, "commands")
-ok(H.provided["timeless-masterworks"].timeless_menu().open == "//masterworks", "a TimelessMenu card")
+ok(H.provided["timeless-masterworks"].timeless_menu().open == "//masterworks", "a Timeless Menu card")
 H.run(5)
 local first = H.take_sent()
 ok(#first == 1 and first[1] == "cb status 1", "only the Masterwork count is asked while closed: " .. table.concat(first, ","))

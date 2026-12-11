@@ -29,7 +29,7 @@ end
 ok(H.commands.threat and H.commands.timelessthreat, "commands")
 ok(H.windows.threat.spec.edge == true, "an edge window")
 ok(not ui.is_open("threat"), "hidden out of combat")
-ok(H.provided["timeless-threat"].timeless_menu().open == "//threat", "a TimelessMenu card")
+ok(H.provided["timeless-threat"].timeless_menu().open == "//threat", "a Timeless Menu card")
 
 -- Asking: the full ask a second after load, then a heartbeat every 20 s
 H.run(1.5)

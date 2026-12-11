@@ -1,4 +1,4 @@
--- Timeless Companions: TimelessXI's companions for vana-client, live.
+-- Timeless Companions: Timeless XI's companions for vana-client, live.
 --
 --   /cv  Companion View: each companion's gear, stats and role (replaces the companionview Ashita addon)
 --   /cmgr  Companion Manager: call, keep, save and set up companions (replaces companionmanager)
@@ -59,7 +59,7 @@ end
 commands.register("cmgr", cm_command)
 commands.register("companionmanager", cm_command)
 
--- TimelessMenu's cards (/tm): one per window.
+-- Timeless Menu's cards (/tm): one per window.
 if mods and mods.provide then
   mods.provide("timeless_menu", function()
     return {

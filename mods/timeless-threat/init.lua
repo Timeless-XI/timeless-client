@@ -1,4 +1,4 @@
--- Timeless Threat: exact enmity from the TimelessXI server, on screen.
+-- Timeless Threat: exact enmity from the Timeless XI server, on screen.
 --
 -- An edge window shows each monster you, your party, your companions and your pets are fighting (your target first):
 -- its HP, and a bar for everyone on its enmity list, measured against whoever it is attacking (►). The numbers are

@@ -183,7 +183,7 @@ function G.define()
     title = "Job Gauges",
     heading = "Job Gauges",
     edge = true,
-    help = "Your main job's own meters from the TimelessXI job perks. Full or ready gauges glow; point at one to see what it does.",
+    help = "Your main job's own meters from the Timeless XI job perks. Full or ready gauges glow; point at one to see what it does.",
     elements = { { type = "canvas", id = "bar", w = w, h = 40, draw = {} } },
   })
   Canvas.add(G.WIN, "bar", w, G.draw)

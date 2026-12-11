@@ -22,7 +22,7 @@ local protocol = require("lib.protocol")
 local shapes = require("lib.shapes")
 
 ok(H.commands.telegraphs and H.commands.timelesstelegraphs, "commands")
-ok(H.provided["timeless-telegraphs"].timeless_menu().title == "Telegraphs", "a TimelessMenu card")
+ok(H.provided["timeless-telegraphs"].timeless_menu().title == "Telegraphs", "a Timeless Menu card")
 
 -- Asking: "tg on" soon after load, then every 20 s
 H.run(1.6)

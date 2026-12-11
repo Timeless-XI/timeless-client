@@ -1,6 +1,6 @@
 name = "Timeless Telegraphs"
-version = "1.0.0"
-authors = ["TimelessXI"]
+version = "1.0.1"
+authors = ["Timeless XI"]
 description = "Monsters' area moves marked on the ground as they ready them (/telegraphs): circles and cones that fill up until the move goes off. Step out in time and it misses you."
 permissions = ["packets.write"]
 

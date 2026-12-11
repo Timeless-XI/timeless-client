@@ -1,7 +1,7 @@
 name = "Timeless Threat"
-version = "1.0.1"
-authors = ["TimelessXI"]
-description = "Exact enmity from the TimelessXI server (/threat): every monster you fight, everyone on its enmity list, and who it's attacking. Warns you before you pull hate."
+version = "1.0.2"
+authors = ["Timeless XI"]
+description = "Exact enmity from the Timeless XI server (/threat): every monster you fight, everyone on its enmity list, and who it's attacking. Warns you before you pull hate."
 permissions = ["packets.write"]
 
 [settings.key_threat]

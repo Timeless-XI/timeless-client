@@ -1,8 +1,8 @@
--- TimelessMenu's window: the TimelessXI mods by category (Pinned, Companions, World, Combat, Crafting & Shops,
+-- Timeless Menu's window: the Timeless XI mods by category (Pinned, Companions, World, Combat, Crafting & Shops,
 -- Games, Other), each a compact row (what it does, Open and its tab buttons), and the server's commands.
 --
 -- The cards come from the mods themselves: a loaded mod that offers "timeless_menu" (mods.provide) gives its card(s)
--- when the menu draws, so a new mod shows up here without a change to the menu. The TimelessXI mods the menu knows
+-- when the menu draws, so a new mod shows up here without a change to the menu. The Timeless XI mods the menu knows
 -- also get a card when they are installed but not running (with Load) or not installed yet.
 
 local S = require("lib.style")
@@ -14,7 +14,7 @@ M.WIN = "timeless_menu"
 M.WIDTH = 720
 local CW = 696
 
--- The TimelessXI mods: their cards when they aren't running to give their own.
+-- The Timeless XI mods: their cards when they aren't running to give their own.
 M.KNOWN = {
   {
     id = "timeless-companions", order = 10,
@@ -54,7 +54,7 @@ M.KNOWN = {
 
 -- The server's commands, said in /say; the answers come in chat.
 M.SERVER = {
-  { label = "Welcome", command = "/say !welcome", tip = "What TimelessXI adds, and where to start." },
+  { label = "Welcome", command = "/say !welcome", tip = "What Timeless XI adds, and where to start." },
   { label = "Companions", command = "/say !companion status", tip = "Your companions, bond and Everglass." },
   { label = "Guild", command = "/say !guild", tip = "The Artisan Guild: your standing and its stock." },
   { label = "Expedition", command = "/say !expedition", tip = "The guild's gathering expeditions." },
@@ -85,7 +85,7 @@ function M.entries()
   for _, m in ipairs(mods.installed()) do installed[m.id] = m end
   for _, m in ipairs(mods.list()) do running[m.id] = m end
   local out, seen = {}, {}
-  -- Running mods that give their own cards (any mod, TimelessXI's or not)
+  -- Running mods that give their own cards (any mod, Timeless XI's or not)
   for id, m in pairs(running) do
     local gives = false
     for _, name in ipairs(m.provides or {}) do
@@ -100,7 +100,7 @@ function M.entries()
       end
     end
   end
-  -- TimelessXI's mods that didn't give one: running (an older version), off, or not installed
+  -- Timeless XI's mods that didn't give one: running (an older version), off, or not installed
   for _, k in ipairs(M.KNOWN) do
     if not seen[k.id] then
       local state = running[k.id] and "running" or (installed[k.id] and "off" or "missing")
@@ -118,7 +118,7 @@ end
 -----------------------------------
 -- The layout: categories down the left, the chosen one's mods on the right as compact rows (title, one line of
 -- what it does with the rest in its tip, Open and its tabs). A mod names its category in its card
--- (category = "Combat"); the menu knows TimelessXI's own; anything else goes under Other. Pin a mod (the star)
+-- (category = "Combat"); the menu knows Timeless XI's own; anything else goes under Other. Pin a mod (the star)
 -- and it's also under Pinned, which opens first. The window keeps one height: its tallest category's.
 -----------------------------------
 M.CATEGORIES = {
@@ -132,7 +132,7 @@ M.CATEGORIES = {
   { key = "Server", tip = "The server's commands; the answers come in chat." },
 }
 
--- TimelessXI's mods, by card title, for cards that don't say (older versions)
+-- Timeless XI's mods, by card title, for cards that don't say (older versions)
 M.CATEGORY_OF = {
   ["Companion Manager"] = "Companions", ["Companion View"] = "Companions",
   ["World Map"] = "World", ["Town"] = "World", ["NM Atlas"] = "World", ["Journal"] = "World", ["Reputation"] = "World",
@@ -332,9 +332,9 @@ end
 
 function M.setup()
   ui.window(M.WIN, {
-    title = "TimelessMenu",
+    title = "Timeless Menu",
     width = M.WIDTH,
-    help = "Every TimelessXI mod in one place: open them and jump to their tabs, and the server's commands.",
+    help = "Every Timeless XI mod in one place: open them and jump to their tabs, and the server's commands.",
     elements = { { type = "canvas", id = "cards", w = CW, h = 200, draw = {} } },
   })
   Canvas.add(M.WIN, "cards", CW, M.draw)

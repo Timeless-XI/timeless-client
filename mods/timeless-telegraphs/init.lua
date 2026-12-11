@@ -1,6 +1,6 @@
 -- Timeless Telegraphs: when a monster readies an area move, its reach is marked on the ground.
 --
--- The TimelessXI server tells the client the moment a monster you're near starts readying a move that hits an area:
+-- The Timeless XI server tells the client the moment a monster you're near starts readying a move that hits an area:
 -- a circle around it, a circle around its target, or a cone ahead of or behind it, with how long it takes. This mod
 -- draws that area where it is, filling up until the move goes off, and follows the monster as it turns and moves.
 -- The server picks who is hit when the move goes off, so stepping out of the marker in time avoids it. Notorious

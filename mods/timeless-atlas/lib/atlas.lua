@@ -1,5 +1,5 @@
 -- The NM Atlas window: a search box and filters, the list of notorious monsters (up now, a timer, can pop, unknown),
--- and the one picked: its model turning slowly (TimelessXI client), where and how it spawns, whether it's up, what
+-- and the one picked: its model turning slowly (Timeless XI client), where and how it spawns, whether it's up, what
 -- it's weak to and what it drops.
 
 local Canvas = require("lib.canvas")
@@ -245,7 +245,7 @@ local function detail(c, x0, y0, w)
     c:portrait(px + 2, y0 + 2, pw - 4, pw - 4, { model = i.model, spin = 24 })
   else
     c:rect(px, y0, pw, pw, { 12, 14, 22, 230 }, { round = 8 })
-    c:para(px + 12, y0 + pw / 2 - 18, pw - 24, i.model > 0 and "Update your TimelessXI client to see the monster here."
+    c:para(px + 12, y0 + pw / 2 - 18, pw - 24, i.model > 0 and "Update your Timeless XI client to see the monster here."
       or "No model to show.", { size = 0.8, colour = S.FAINT })
     c:rect(px, y0, pw, pw, S.EDGE, { round = 8, line = 1 })
   end

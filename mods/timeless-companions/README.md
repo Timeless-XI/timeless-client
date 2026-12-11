@@ -1,6 +1,6 @@
 # Timeless Companions (vana-client mod)
 
-TimelessXI's companions for vana-client, live. The two windows replace the Ashita addons companionview and
+Timeless XI's companions for vana-client, live. The two windows replace the Ashita addons companionview and
 companionmanager and talk to the server the same way, so the server needs no change. The world touches are things
 only vana-client can do.
 

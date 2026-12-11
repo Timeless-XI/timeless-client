@@ -106,7 +106,7 @@ end
 apply_key()
 events.on("settings_changed", apply_key)
 
--- TimelessMenu's card.
+-- Timeless Menu's card.
 mods.provide("timeless_menu", function()
   return {
     title = "Journal",

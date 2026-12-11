@@ -1,17 +1,17 @@
-name = "TimelessMenu"
-version = "1.1.3"
-authors = ["TimelessXI"]
-description = "Every TimelessXI mod in one menu (/tm or the hourglass button), sorted into categories (Companions, World, Combat, Crafting & Shops, Games) with your pinned mods first: open them, jump to their tabs, start a mod that isn't running, and say the server's commands."
+name = "Timeless Menu"
+version = "1.1.4"
+authors = ["Timeless XI"]
+description = "Every Timeless XI mod in one menu (/tm or the hourglass button), sorted into categories (Companions, World, Combat, Crafting & Shops, Games) with your pinned mods first: open them, jump to their tabs, start a mod that isn't running, and say the server's commands."
 permissions = ["actions", "mods"]
 
 [settings.key_menu]
 type = "key"
 default = ""
-label = "TimelessMenu Key"
-help = "A key that shows or hides TimelessMenu."
+label = "Timeless Menu Key"
+help = "A key that shows or hides Timeless Menu."
 
 [commands.tm]
-help = "Shows or hides TimelessMenu: every TimelessXI mod and the server's commands."
+help = "Shows or hides Timeless Menu: every Timeless XI mod and the server's commands."
 args = ""
 forms = [
   { args = "button", help = "Shows or hides the hourglass button." },

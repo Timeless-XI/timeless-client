@@ -3,7 +3,7 @@
 -- the Goblin's patched leather, the guild's charcoal and gold for notorious monsters, Galkan stone and Hume planks
 -- for townsfolk...), with its four numbers in a diamond over the picture's top-left corner, as in the old card
 -- games. In the big card the picture is the monster's real model from your game files, turning slowly on a clear
--- backdrop (TimelessXI client); smaller cards show its element's crystal.
+-- backdrop (Timeless XI client); smaller cards show its element's crystal.
 --
 -- Art.card(c, x, y, s, id, o) draws card `id` at (x, y), s times 130 x 190 units. o: portrait (the live model),
 -- count (a badge), missing (not in your collection: a dark silhouette), selected / staged (a highlight), owner (on
