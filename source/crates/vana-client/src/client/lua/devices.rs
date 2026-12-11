@@ -10,18 +10,18 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 /// One HID interface: where it opens, its ids and product name, its USB interface, its report descriptor.
-struct Dev {
-    path: String,
-    vendor: u16,
-    product: u16,
-    name: String,
+pub(crate) struct Dev {
+    pub(crate) path: String,
+    pub(crate) vendor: u16,
+    pub(crate) product: u16,
+    pub(crate) name: String,
     interface: Option<i32>,
     descriptor: Vec<u8>,
 }
 
 /// Linux: the hidraw nodes, from sysfs (HID_ID=bus:vendor:product, HID_NAME).
 #[cfg(target_os = "linux")]
-fn list() -> Vec<Dev> {
+pub(crate) fn list() -> Vec<Dev> {
     let mut out = Vec::new();
     for e in std::fs::read_dir("/sys/class/hidraw").into_iter().flatten().flatten() {
         let node = e.file_name().to_string_lossy().into_owned();
@@ -48,7 +48,7 @@ fn list() -> Vec<Dev> {
 
 /// Windows: the HID class's interfaces (SetupAPI), each opened for its attributes and product string.
 #[cfg(windows)]
-fn list() -> Vec<Dev> {
+pub(crate) fn list() -> Vec<Dev> {
     use windows_sys::Win32::Devices::DeviceAndDriverInstallation::*;
     use windows_sys::Win32::Devices::HumanInterfaceDevice::*;
     use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
@@ -124,7 +124,7 @@ fn list() -> Vec<Dev> {
 }
 
 #[cfg(not(any(target_os = "linux", windows)))]
-fn list() -> Vec<Dev> {
+pub(crate) fn list() -> Vec<Dev> {
     Vec::new()
 }
 

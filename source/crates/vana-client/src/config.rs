@@ -229,6 +229,24 @@ pub struct Config {
     pub send_interval: u32,
     /// Party and alliance rows show TP (retail config 0xae bit 0, default off; ours on, as the add-ons do).
     pub party_tp: bool,
+    /// Timeless XI: Records of Eminence markers on target enemies' names (default on).
+    pub roe_marks: bool,
+    /// Timeless XI: the chat window keeps its size when quiet and fades instead (lines age out, the backdrop thins);
+    /// off: retail's rule, folding away line by line.
+    pub chat_fade: bool,
+    /// Timeless XI: tells, party invites and lines naming you also show as a notice at the top for about 5 seconds.
+    pub chat_toasts: bool,
+    /// Timeless XI: speech bubbles over the speaker: 0 off, 1 party, 2 party and say.
+    pub chat_bubbles: u8,
+    /// Timeless XI: the Timeless map (modern/tlmap.rs): the minimap shown, its size (0..2), north up (else turning
+    /// with the camera), the trail's minutes (0 off), and the full map's layers (bits).
+    pub tlmap_mini: bool,
+    pub tlmap_size: u8,
+    /// Saved under a new key (owner 2026-12-11: north up by default), so the old turning default doesn't carry over.
+    #[serde(rename = "tlmap_north_up")]
+    pub tlmap_north: bool,
+    pub tlmap_trail: u8,
+    pub tlmap_layers: u32,
     /// Per-window opacity the player set (no row for it yet), by window: a modern panel's id, a mod's window
     /// ("mod:<mod>:<window>") or a mod's HUD window ("hud:<mod>:<window>"). It wins over a mod's.
     #[serde(default)]
@@ -396,6 +414,8 @@ pub struct Config {
     /// Favourites by character, in the strip's order (client/favs.rs), and whether the strip shows (/favs).
     pub modern_favourites: std::collections::BTreeMap<String, Vec<String>>,
     pub modern_fav_strip: bool,
+    /// Timeless XI: the master inventory's bag homes by character (a container per kind, 0xff none).
+    pub inv_homes: std::collections::BTreeMap<String, Vec<u8>>,
     /// How fast a mouse drag turns the camera, in % of the old fixed speed (ours; the controller is not touched).
     pub mouse_camera_speed: u32,
     /// Read a game controller (client/gamepad.rs; retail: padmode000's first flag).
@@ -468,6 +488,8 @@ pub struct ModernPlace {
     pub float: bool,
     /// An edge window held by the top (1) or the bottom (2) edge, x its left; 0 the left or right edge by x's sign.
     pub edge: u8,
+    /// Timeless XI: its size as the player set it by a corner (1 = as made; 0 = not set).
+    pub s: f32,
 }
 
 /// A panel sitting on another: `gap` points between its bottom and the other's top, `dx` from the other's left, or
@@ -649,6 +671,15 @@ impl Default for Config {
             draw_distance: 0,
             send_interval: 400,
             party_tp: true,
+            roe_marks: true,
+            chat_fade: true,
+            chat_toasts: true,
+            chat_bubbles: 1,
+            tlmap_mini: true,
+            tlmap_size: 1,
+            tlmap_north: true,
+            tlmap_trail: 5,
+            tlmap_layers: 0x67,
             window_opacity: Default::default(),
             gm_window: false,
             notes_seen: env!("CARGO_PKG_VERSION").into(),
@@ -713,6 +744,7 @@ impl Default for Config {
             modern_recent: Default::default(),
             modern_modes: Default::default(),
             modern_favourites: Default::default(),
+            inv_homes: Default::default(),
             modern_fav_strip: true,
             mouse_camera_speed: 100,
             gamepad: true,

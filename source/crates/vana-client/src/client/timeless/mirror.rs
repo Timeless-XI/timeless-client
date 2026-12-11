@@ -273,8 +273,18 @@ impl Edit {
 pub struct Other {
     pub ver: u32,
     pub settings: Option<Settings>,
+    /// Timeless XI: the look made for a character without one of its own (npclook.rs): NPCs, companions, players
+    /// who never saved one. Their own look wins once it comes.
+    pub auto: Option<Settings>,
     look: looks::ActorLook,
     asked: Option<Instant>,
+}
+
+impl Other {
+    /// The look drawn: their own, else the made one.
+    pub fn shown(&self) -> Option<&Settings> {
+        self.settings.as_ref().or(self.auto.as_ref())
+    }
 }
 
 #[derive(Default, PartialEq, Clone, Copy, Debug)]
@@ -299,6 +309,8 @@ pub struct Mirror {
     pub others: HashMap<u32, Other>,
     /// Ids whose model must be loaded again (their look arrived or changed).
     pub reload: Vec<u32>,
+    /// Timeless XI: characters whose face has no made look (npclook.rs), logged once.
+    no_auto: Vec<u32>,
     /// Our own look asked for (character name, zone) and whether the server had none.
     me: Option<(String, Option<u16>, bool)>,
     /// A look made at Create Character sent up (once per character per session).
@@ -558,10 +570,13 @@ pub fn line(w: &mut World, text: &str) {
             let o = w.tl_mirror.others.entry(id).or_default();
             o.asked = Some(Instant::now());
             if o.ver != ver || o.settings != settings {
+                let before = o.shown().cloned();
                 o.ver = ver;
                 o.settings = settings;
-                o.look.forget();
-                w.tl_mirror.reload.push(id);
+                if o.shown() != before.as_ref() {
+                    o.look.forget();
+                    w.tl_mirror.reload.push(id);
+                }
             }
         }
         Some("M") => {
@@ -659,8 +674,48 @@ pub fn tick(w: &mut World) {
     if w.tl_mirror.saving.as_ref().is_some_and(|s| s.0.elapsed() > Duration::from_secs(10)) {
         answered(w, "timeout");
     }
+    auto_looks(w);
     hang(w);
     place(w);
+}
+
+/// Timeless XI: a made look for every character in view on an HD face without one (npclook.rs).
+fn auto_looks(w: &mut World) {
+    if looks::classic_faces() {
+        return;
+    }
+    let mut fresh = Vec::new();
+    for (&id, base) in &w.look_base {
+        if id == w.my_id || !w.entities.contains_key(&id) || w.tl_mirror.others.get(&id).is_some_and(|o| o.auto.is_some()) {
+            continue;
+        }
+        let name = w.entities.get(&id).map(|e| e.name.clone()).unwrap_or_default();
+        // A spawned character (companion) is seeded by its name: wait for the name.
+        if id & 0xFFF >= 0x700 && name.is_empty() {
+            continue;
+        }
+        match super::npclook::for_character(super::npclook::seed_of(id, &name), base.race, base.face) {
+            Some(s) => {
+                log::info!("npc look: {name} ({id:#x}) race {} face {}: hair {:?}", base.race, base.face, s.hair);
+                fresh.push((id, s));
+            }
+            None => {
+                // Once per character: a placeholder so it isn't tried every frame.
+                if !w.tl_mirror.no_auto.contains(&id) {
+                    log::info!("npc look: {name} ({id:#x}) race {} face {}: no look for this face", base.race, base.face);
+                    w.tl_mirror.no_auto.push(id);
+                }
+            }
+        }
+    }
+    for (id, s) in fresh {
+        let o = w.tl_mirror.others.entry(id).or_default();
+        o.auto = Some(s);
+        if o.settings.is_none() {
+            o.look.forget();
+            w.tl_mirror.reload.push(id);
+        }
+    }
 }
 
 /// The mirror's wall place in this room, from the installed piece in the Mog Safes (None: not hung on this floor).
@@ -951,7 +1006,7 @@ pub fn draw_glass(
 /// Another character's model with their look: the face their look draws on (a B face as its style's A model, the
 /// retail face when they wear it).
 pub fn try_on_other(m: &Mirror, id: u32, look: crate::dat::character::Look) -> crate::dat::character::Look {
-    let Some(s) = m.others.get(&id).and_then(|o| o.settings.as_ref()) else { return look };
+    let Some(s) = m.others.get(&id).and_then(|o| o.shown()) else { return look };
     if s.retail {
         crate::dat::character::Look { face: look.face | crate::dat::character::RETAIL_FACE, ..look }
     } else if s.on && looks::supported(look.race, look.face) {
@@ -972,7 +1027,7 @@ pub fn apply_others(gpu: &crate::render::Gpu, w: &mut World, r: &crate::render::
         .tl_mirror
         .others
         .iter()
-        .filter(|(_, o)| o.settings.as_ref().is_some_and(|s| s.on && !s.retail))
+        .filter(|(_, o)| o.shown().is_some_and(|s| s.on && !s.retail))
         .filter_map(|(id, _)| w.entities.get(id).map(|e| (e.pos.distance_squared(me), *id)))
         .collect();
     ids.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -984,7 +1039,7 @@ pub fn apply_others(gpu: &crate::render::Gpu, w: &mut World, r: &crate::render::
         else {
             continue;
         };
-        let Some(s) = o.settings.clone() else { continue };
+        let Some(s) = o.shown().cloned() else { continue };
         if !o.look.shown() {
             if making >= MAKING {
                 continue;
@@ -993,7 +1048,11 @@ pub fn apply_others(gpu: &crate::render::Gpu, w: &mut World, r: &crate::render::
         }
         let (Some(ch), Some(g)) = (a.character.clone(), a.gpu.as_mut()) else { continue };
         let face = looks::model_face(base.race, base.face);
+        let before = o.look.shown();
         o.look.update(gpu, r, g, &ch, base.race, face, &s);
+        if !before && o.look.shown() {
+            log::info!("look drawn on {id:#x} (race {} face {face}, texture {:?})", base.race, ch.face_texture);
+        }
         o.look.lighten();
     }
 }

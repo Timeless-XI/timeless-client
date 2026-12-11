@@ -46,6 +46,10 @@ pub struct Mods {
 pub const VISIBLE: usize = 7;
 
 /// A row below the installed mods: an archive found, or a catalogue mod.
+/// Timeless XI: whether Lua mods from outside (Install from File, archives found, the Get mods tab) can be installed.
+/// Off for now (owner 2026-12-11: "I don't want people bringing in extra mods currently").
+pub const OUTSIDE_LUA: bool = false;
+
 pub struct Offer {
     /// Its name (with the per cent done while it installs).
     pub label: String,
@@ -167,9 +171,10 @@ impl Mods {
     /// The archives found of Lua mods (`lua`) or DAT packs, then (DAT packs) the catalogue's packs not installed as they
     /// are; the standard Lua mods are listed apart (`standard`).
     pub fn offers(&self, lua: bool) -> Vec<Offer> {
+        // (OUTSIDE_LUA: Lua mods found as archives are offered only while outside mods are allowed.)
         let pct =
             |slug: &str, name: String| self.progress(slug).map_or(name.clone(), |pm| format!("{}%  {name}", pm / 10));
-        let archives = self.packs.iter().enumerate().filter(|p| p.1.lua.is_some() == lua).map(|(at, p)| {
+        let archives = self.packs.iter().enumerate().filter(|p| p.1.lua.is_some() == lua && (!lua || OUTSIDE_LUA)).map(|(at, p)| {
             let name = p.path.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
             let help = match &p.lua {
                 Some(l) => format!("Lua mod {} {} in {name}: Install copies it into the mods folder, on. It starts at the next login.", p.slug, l.version),
@@ -381,6 +386,11 @@ impl Mods {
             return false;
         }
         let Some(p) = self.packs.get(i).cloned() else { return false };
+        // Timeless XI: no Lua mods from outside for now (owner 2026-12-11): ours come from the catalogue only.
+        if p.lua.is_some() && !OUTSIDE_LUA {
+            self.error = Some("Only the Timeless XI mods can be installed for now.".into());
+            return false;
+        }
         let progress = Arc::new(AtomicU32::new(0));
         let (tx, rx) = channel();
         let pr = progress.clone();

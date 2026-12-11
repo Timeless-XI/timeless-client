@@ -17,7 +17,7 @@ pub const TIMELESS_CLIENT: &str = "timelessxi";
 /// TimelessXI: this build's number, raised with each release. The server can turn away builds below its minimum
 /// (TIMELESS_CLIENT_MIN_BUILD), which is how a required update is enforced. The crate's version ends in
 /// "-timeless.<this>" (Cargo.toml), so the release tag and the updater agree with it.
-pub const TIMELESS_BUILD: u32 = 23;
+pub const TIMELESS_BUILD: u32 = 41;
 /// The most of a login reply taken before giving up: xi_connect's replies are a few hundred bytes of JSON.
 const MAX_REPLY: usize = 64 * 1024;
 
@@ -312,7 +312,7 @@ mod reply_tests {
     #[test]
     fn timeless_refusals_ask_for_no_version() {
         let v3 = LOADER_VERSION;
-        let wrong = "TimelessXI is played with the Timeless client.\nDownload it at https://timelessxi.gg";
+        let wrong = "Timeless XI is played with the Timeless client.\nDownload it at https://timelessxi.gg";
         let old = "Your Timeless client is out of date (build 1, this server needs build 2).\nGet the new one at https://timelessxi.gg";
         assert_eq!((asked_version(wrong, v3), asked_version(old, v3)), (None, None));
     }

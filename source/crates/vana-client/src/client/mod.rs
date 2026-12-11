@@ -61,6 +61,7 @@ mod game_ui;
 mod gamepad;
 #[cfg(target_os = "linux")]
 mod gamepad_sdl;
+mod pshid;
 mod hudtop;
 mod input;
 mod iteminfo;
@@ -2650,6 +2651,12 @@ fn name_plates(gu: &mut GameUi, world: &World, sw: f32, sh: f32, view_proj: glam
     };
     // FUN_10096000: outside a running event's cast, +0x130 bit 7 (0x00E @0x2B 0x08, LSB's HideName) leaves no name.
     let bound = |id: &u32| world.event.as_ref().is_some_and(|l| l.st.bound.contains(id));
+    let now = std::time::Instant::now();
+    // Timeless XI: the speech bubbles stand over this frame's plates (modern/bubbles.rs).
+    let bubbles = world.modern && world.chat_bubbles > 0;
+    if bubbles {
+        world.bubbles.begin();
+    }
     for (id, e) in world.entities.iter().filter(|(id, e)| {
         !monstrosity::name(e).is_empty()
             && !e.name.starts_with('_')
@@ -2683,7 +2690,7 @@ fn name_plates(gu: &mut GameUi, world: &World, sw: f32, sh: f32, view_proj: glam
             let p = entity_plate(*id, e);
             let (prefix, icon) = plate::prefix(&p);
             if world.modern {
-                modern::plates::draw(
+                let placed = modern::plates::draw(
                     gu,
                     &prefix,
                     &name,
@@ -2696,10 +2703,40 @@ fn name_plates(gu: &mut GameUi, world: &World, sw: f32, sh: f32, view_proj: glam
                     plate::stars(&p),
                     m,
                 );
+                // Timeless XI: Records of Eminence targets near us (timeless/roemarks.rs): a star and the kills left.
+                if world.roe_marks
+                    && *id >> 24 != 0
+                    && let Some((left, right, mid)) = placed
+                {
+                    let tags = world.tl_roe.tags(world.zone, e.index, now);
+                    modern::plates::roe_marks(gu, &tags, left, right, mid, scale, pulse, m);
+                }
+                if bubbles
+                    && let Some((left, right, mid)) = placed
+                    && world.bubbles.wants(monstrosity::name(e))
+                {
+                    world.bubbles.spot(monstrosity::name(e), (left + right) / 2.0, mid - 12.0 * scale[1]);
+                }
             } else {
                 gu.name_plate(&prefix, &name, x, y, scale, faded(tint), pulse, faded(icon), plate::stars(&p));
             }
         }
+    }
+    // Timeless XI: the Timeless map's waypoint (modern/tlmap.rs) stands in the world, gold, with how far it is.
+    if world.modern
+        && modern::timeless_now()
+        && let Some((zone, x, z)) = world.tlmap.waypoint
+        && zone == world.pos_zone
+        && let Some((sx, sy, scale, depth)) = project(Vec3::new(x, world.pos.y - 2.5, z))
+    {
+        gu.depth(Some(depth));
+        let d = ((x - world.pos.x).powi(2) + (z - world.pos.z).powi(2)).sqrt();
+        let k = scale[1].clamp(0.6, 2.0);
+        let gold = [242.0 / 255.0, 201.0 / 255.0, 76.0 / 255.0, 0.95];
+        gu.rect((sx - 1.5 * k).round(), (sy - 26.0 * k).round(), (3.0 * k).round().max(2.0), (26.0 * k).round(), gold);
+        gu.rect((sx - 1.5 * k).round(), (sy - 26.0 * k).round(), (14.0 * k).round(), (9.0 * k).round(), gold);
+        gu.text(&format!("Waypoint {}", d.round() as i32), sx, sy + 4.0, 1, 0x8080_5020u32.to_le_bytes());
+        gu.depth(None);
     }
     if !hidden.contains(&world.my_id)
         && named(&world.my_id)
@@ -2724,7 +2761,11 @@ fn name_plates(gu: &mut GameUi, world: &World, sw: f32, sh: f32, view_proj: glam
         let p = self_plate(world);
         let (prefix, icon) = plate::prefix(&p);
         if world.modern {
-            modern::plates::draw(gu, &prefix, name, x, y, scale, tint, 1.0, faded(icon), plate::stars(&p), m);
+            let placed =
+                modern::plates::draw(gu, &prefix, name, x, y, scale, tint, 1.0, faded(icon), plate::stars(&p), m);
+            if bubbles && let Some((left, right, mid)) = placed {
+                world.bubbles.spot(&world.name, (left + right) / 2.0, mid - 12.0 * scale[1]);
+            }
         } else {
             gu.name_plate(&prefix, name, x, y, scale, tint, 1.0, faded(icon), plate::stars(&p));
         }
@@ -2999,6 +3040,16 @@ fn world_hud(
     if mods_typing {
         keys.clear();
     }
+    // Timeless XI: the master inventory takes the text (its search) and keys while it is open.
+    let master_typing = !mods_typing && modern::master_events(world, &input.events);
+    if master_typing {
+        keys.clear();
+    }
+    // Timeless XI: the full Timeless map takes the text (its search) and Escape while it is open.
+    let tlmap_typing = !mods_typing && !master_typing && modern::tlmap::events(world, &input.events);
+    if tlmap_typing {
+        keys.clear();
+    }
     // The modern Settings window's search takes the text, Backspace, Escape and Ctrl+R while a topic page shows.
     let settings_typing = !mods_typing && modern::config_find_events(world, &input.events);
     if settings_typing {
@@ -3033,6 +3084,8 @@ fn world_hud(
         || list_typing
         || scan_typing
         || find_typing
+        || master_typing
+        || tlmap_typing
         || settings_typing
         || gm_typing
         || pad_typing
@@ -3847,6 +3900,11 @@ fn world_hud(
                 }
             }
             // Item 12 Map (FUN_1013b3f0 case 0xc).
+            // Timeless XI: the Timeless map in the Timeless interface (the classic map stays on /map).
+            (0, 12) if world.modern && modern::timeless_now() => {
+                modern::tlmap::open_full(world);
+                world.menu = None;
+            }
             (0, 12) => match map::MapWin::open(world, gu.map_regions(), sw, sh) {
                 Some(mut m) => {
                     world.sounds.push(crate::audio::Ui::Select as u32);
@@ -5298,7 +5356,7 @@ fn world_hud(
                 match t.what {
                     "ally name" => {
                         gu.shape_name(&m.name, t.x, t.y, 0x8080_8080);
-                        if world.party_tp && m.index < 0x700 {
+                        if world.party_tp {
                             gu.shape_text(
                                 &m.tp.to_string(),
                                 t.x + 48.0,
@@ -5338,14 +5396,14 @@ fn world_hud(
                     )),
                     None => None,
                 };
-                let Some((name, hp, mp, tp, hpp, zone, row)) = v else { continue };
+                let Some((name, hp, mp, tp, hpp, zone, _row)) = v else { continue };
                 match t.what {
                     "member name" => {
                         gu.shape_name(&name, t.x, t.y, 0x8080_8080);
                         // TP (FUN_101f9940): right-aligned at (+0x30, +10), blue from 1000; with config 0xae bit 0
                         // (ours `party_tp`), except trust rows (FUN_10201eb0: ActIndex 0x700 and up).
-                        let trust = rows.get(row).and_then(|m| m.as_ref()).is_some_and(|m| m.index >= 0x700);
-                        if world.party_tp && !trust {
+                        // Timeless XI: trust rows (companions) show theirs too (owner 2026-12-10).
+                        if world.party_tp {
                             gu.shape_text(
                                 &tp.to_string(),
                                 t.x + 48.0,
@@ -5935,6 +5993,19 @@ fn bar_text(gu: &GameUi, world: &World, items: &[(usize, [f32; 4])]) -> hudtop::
     bars
 }
 
+/// Timeless XI: how long the server may stay quiet after a logout's countdown before the client takes it as done.
+const LOGOUT_QUIET_MS: u64 = 8_000;
+/// The logout countdown (retail's 30 s) and some room.
+const LOGOUT_COUNTDOWN: std::time::Duration = std::time::Duration::from_secs(32);
+
+/// A logout asked for, its countdown over, and nothing from the server for LOGOUT_QUIET_MS: the logout itself (s2c
+/// 0x00B) was lost.
+fn logout_lost(world: &World) -> bool {
+    use std::sync::atomic::Ordering::Relaxed;
+    let quiet = world.net.stats.now_ms().saturating_sub(world.net.stats.last_rx_ms.load(Relaxed));
+    world.logging_out && world.logout_asked.is_some_and(|t| t.elapsed() >= LOGOUT_COUNTDOWN) && quiet >= LOGOUT_QUIET_MS
+}
+
 /// The yes / no prompt's question: group 0xe (log out, shut down, or cancelling either) or the Mog House door's.
 fn confirm_msg(gu: &GameUi, world: &World, kind: Confirm) -> String {
     match (kind, world.logging_out) {
@@ -6418,6 +6489,12 @@ impl Default for NationShow {
     fn default() -> Self {
         Self { fly: None, loading: None, fade: 1.0, hold: 0.0 }
     }
+}
+
+/// Timeless XI: a kept look (look_base) loaded again as the source it came as: an NPC on a player model stays an NPC.
+fn kept_source(world: &World, id: u32, l: Look) -> Source {
+    let npc = id != world.my_id && world.entities.get(&id).is_some_and(|e| !matches!(e.kind, net::EntityKind::Player));
+    if npc { Source::Npc(crate::dat::npc::NpcLook::Equipped(l)) } else { Source::Pc(l) }
 }
 
 /// `s` (an actor's drawn source) as the look before the mods' (render.look): a player look is its look_base.
@@ -7091,7 +7168,7 @@ fn draw_item_info(gu: &mut GameUi, world: &World, sw: f32, sh: f32, log_top: f32
 
 /// Wide Scan (FUN_101fb7d0): c2s 0x0F4 for a new list (0x0F6 while the last one is still open), the help bar's busy
 /// strip on until the list ends.
-fn scan_request(world: &mut World) {
+pub(crate) fn scan_request(world: &mut World) {
     let id = world.scan.start();
     world.scan.origin = (world.pos.x, world.pos.z);
     let _ = world.net.commands.send(NetCommand::Packet { id, body: ((id == 0x0F4) as u32).to_le_bytes().to_vec() });
@@ -8171,6 +8248,8 @@ struct World {
     menu_mem: [usize; 2],
     started: Instant,
     logging_out: bool,
+    /// Timeless XI: when the last /logout or /shutdown asked (logout_lost).
+    logout_asked: Option<Instant>,
     target: Option<u32>,
     /// Ours (modern): the target before the current one, set as target::set changes it (the sub-target prompt's
     /// stand-ins are not counted); `<lt>` and the modern focus panel's Last row.
@@ -8222,6 +8301,37 @@ struct World {
     looks: timeless::looks::Looks,
     /// Timeless XI: the Vanity Mirror and everyone's custom looks (timeless/mirror.rs).
     tl_mirror: timeless::mirror::Mirror,
+    /// Timeless XI: mod updates while playing (timeless/livemods.rs).
+    tl_live_mods: timeless::livemods::LiveMods,
+    /// Timeless XI: Records of Eminence target markers from the server (timeless/roemarks.rs).
+    tl_roe: timeless::roemarks::Marks,
+    /// Config `roe_marks`: the markers drawn.
+    roe_marks: bool,
+    /// Config `chat_fade`, `chat_toasts`, `chat_bubbles` (modern/chat.rs, modern/toasts.rs, modern/bubbles.rs).
+    chat_fade: bool,
+    chat_toasts: bool,
+    chat_bubbles: u8,
+    /// Speech bubbles waiting to be drawn over their speakers (modern/bubbles.rs).
+    bubbles: modern::bubbles::Bubbles,
+    /// The chat pop-ups showing (modern/toasts.rs).
+    chat_toast_list: modern::toasts::Toasts,
+    /// Timeless XI: the master inventory (modern/master.rs) while open; the totals when it last closed (its NEW
+    /// marks) and when each item was first seen (Newest); the bag homes by kind and their save; Artisan's crafting
+    /// storage counts as the Artisan mod last gave them.
+    master: Option<modern::Master>,
+    master_seen: HashMap<u16, u32>,
+    master_first: HashMap<u16, std::time::Instant>,
+    inv_homes: Vec<u8>,
+    inv_homes_save: bool,
+    artisan_counts: HashMap<u16, u32>,
+    artisan_feed: timeless::artisanfeed::Feed,
+    /// Timeless XI: the Timeless map (modern/tlmap.rs) and its settings; its north and layers saved when changed.
+    tlmap: modern::tlmap::State,
+    tlmap_mini: bool,
+    tlmap_size: u8,
+    tlmap_north: bool,
+    tlmap_trail: u8,
+    tlmap_save: bool,
     /// Timeless XI: Director Mode, the filming toolkit (timeless/director.rs, the window in modern/tldirector.rs).
     director: timeless::director::Director,
     /// Config `modern_condense` (with `modern`): an action's battle lines merge (combat::condense).
@@ -9788,6 +9898,14 @@ impl App {
         }
         if let Phase::World(w) = &mut self.phase {
             w.party_tp = self.cfg.party_tp;
+            w.roe_marks = self.cfg.roe_marks;
+            w.chat_fade = self.cfg.chat_fade;
+            w.chat_toasts = self.cfg.chat_toasts;
+            w.chat_bubbles = self.cfg.chat_bubbles;
+            w.tlmap_mini = self.cfg.tlmap_mini;
+            w.tlmap_size = self.cfg.tlmap_size;
+            w.tlmap_north = self.cfg.tlmap_north;
+            w.tlmap_trail = self.cfg.tlmap_trail;
             w.modern = self.cfg.modern_ui;
             w.timeless = self.cfg.modern_ui && self.cfg.timeless_ui;
             w.tl_bars_on = self.cfg.timeless_hotbar;
@@ -10971,6 +11089,7 @@ impl App {
                             menu_mem: [0; 2],
                             started: Instant::now(),
                             logging_out: false,
+                            logout_asked: None,
                             target: None,
                             last_target: None,
                             last_subtarget: None,
@@ -10999,6 +11118,27 @@ impl App {
                             tl_cam: Default::default(),
                             looks: Default::default(),
                             tl_mirror: Default::default(),
+                            tl_live_mods: Default::default(),
+                            tl_roe: Default::default(),
+                            roe_marks: self.cfg.roe_marks,
+                            chat_fade: self.cfg.chat_fade,
+                            chat_toasts: self.cfg.chat_toasts,
+                            chat_bubbles: self.cfg.chat_bubbles,
+                            bubbles: Default::default(),
+                            chat_toast_list: Default::default(),
+                            master: None,
+                            master_seen: Default::default(),
+                            master_first: Default::default(),
+                            inv_homes: self.cfg.inv_homes.get(&login.name).cloned().unwrap_or_default(),
+                            inv_homes_save: false,
+                            artisan_counts: Default::default(),
+                            artisan_feed: Default::default(),
+                            tlmap: modern::tlmap::State { layers: self.cfg.tlmap_layers, ..Default::default() },
+                            tlmap_mini: self.cfg.tlmap_mini,
+                            tlmap_size: self.cfg.tlmap_size,
+                            tlmap_north: self.cfg.tlmap_north,
+                            tlmap_trail: self.cfg.tlmap_trail,
+                            tlmap_save: false,
                             director: Default::default(),
                             condense: self.cfg.modern_condense,
                             condensed: Vec::new(),
@@ -12191,6 +12331,15 @@ impl App {
     fn poll_network(&mut self) {
         let mut took: Option<(u16, u16, preload::Ready, Instant)> = None;
         let Phase::World(world) = &mut self.phase else { return };
+        // Timeless XI (owner 2026-12-10): a /shutdown whose logout never arrived (the server had ended the session and
+        // went quiet, the client sat on a dying link). Past the countdown with the server quiet, it is the logout.
+        if logout_lost(world) {
+            log::info!("logout: no word from the server {}s after the countdown; taking it as the logout", LOGOUT_QUIET_MS / 1000);
+            self.status = "Logged out.".into();
+            self.exit_requested = world.shutdown;
+            self.back_to_login(false);
+            return;
+        }
         world.net.stats.rate_ms.store(self.cfg.send_interval, std::sync::atomic::Ordering::Relaxed);
         world.net.stats.gm_window.store(self.cfg.gm_window, std::sync::atomic::Ordering::Relaxed);
         let mut load = None;
@@ -12956,6 +13105,27 @@ impl App {
                         timeless::mirror::line(world, &text);
                         continue;
                     }
+                    // Timeless XI: the server asks for a mod update check now (timeless/livemods.rs).
+                    if kind == timeless::livemods::KIND && text.starts_with(timeless::livemods::MARK) {
+                        timeless::livemods::line(world, &text);
+                        continue;
+                    }
+                    // Timeless XI: Records of Eminence targets near us (timeless/roemarks.rs), kept out of the log.
+                    if kind == timeless::roemarks::KIND && text.starts_with(timeless::roemarks::MARK) {
+                        timeless::roemarks::line(world, &text);
+                        continue;
+                    }
+                    // Timeless XI: the Timeless map's feed (modern/tlmap.rs), kept out of the log.
+                    if kind == modern::tlmap::KIND && text.contains(modern::tlmap::MARK) {
+                        modern::tlmap::line(world, &text);
+                        continue;
+                    }
+                    // Timeless XI: Artisan's storage list, read for the master inventory (left for the Artisan mod).
+                    if text.contains(timeless::artisanfeed::MARK)
+                        && let Some(counts) = timeless::artisanfeed::line(&mut world.artisan_feed, &text)
+                    {
+                        world.artisan_counts = counts;
+                    }
                     // Timeless XI: the friends list's lines from the server, kept out of the log.
                     if kind == timeless::friends::KIND && text.starts_with(timeless::friends::MARK) {
                         timeless::friends::line(world, &text);
@@ -13572,7 +13742,7 @@ impl App {
                 .look_base
                 .iter()
                 .filter(|(id, _)| **id == world.my_id || world.entities.contains_key(id))
-                .map(|(id, l)| (*id, Source::Pc(*l)))
+                .map(|(id, l)| (*id, kept_source(world, *id, *l)))
                 .collect();
             looks.splice(0..0, again);
         }
@@ -13586,7 +13756,7 @@ impl App {
         // Timeless XI: other characters whose look arrived or changed (timeless/mirror.rs): their model again.
         for id in std::mem::take(&mut world.tl_mirror.reload) {
             if let Some(l) = world.look_base.get(&id) {
-                looks.push((id, Source::Pc(*l)));
+                looks.push((id, kept_source(world, id, *l)));
             }
         }
         // Load a character model whenever an actor's look is new or changed.
@@ -13603,6 +13773,14 @@ impl App {
                     let l = world.lua.model(id).map_or(l, |m| m.applied(l));
                     // Timeless XI: the custom looks' try-on (timeless/looks.rs), our own model only.
                     Source::Pc(if id == world.my_id { timeless::looks::try_on(&world.looks, l) } else { timeless::mirror::try_on_other(&world.tl_mirror, id, l) })
+                }
+                // Timeless XI: an NPC on a player model (companions, townsfolk) is kept as its look too, for its made
+                // look (timeless/npclook.rs; owner 2026-12-10: their HD hair showed near white). Still an NPC model.
+                Source::Npc(crate::dat::npc::NpcLook::Equipped(l)) if (0..=8).contains(&l.race) => {
+                    // Race 0 is drawn with the Hume male tables (dat/character.rs pc_race): it is a Hume male.
+                    let l = if l.race == 0 { Look { race: 1, ..l } } else { l };
+                    world.look_base.insert(id, l);
+                    Source::Npc(crate::dat::npc::NpcLook::Equipped(timeless::mirror::try_on_other(&world.tl_mirror, id, l)))
                 }
                 other => {
                     world.look_base.remove(&id);
@@ -15321,6 +15499,7 @@ impl App {
         timeless::angler::tick(world, dt);
         timeless::mirror::tick(world);
         timeless::friends::tick(world);
+        timeless::livemods::tick(world);
         primer::update(world, dt * 60.0);
         if world.layout.is_some() && !world_window_open(world) {
             layout::update(world, &mut self.input, dt);
@@ -15596,7 +15775,12 @@ impl App {
             } else if self.input.test(0xb9, input::mode::PRESS) {
                 send_chat(world, "/jump".into());
             } else if self.input.test(0xba, input::mode::PRESS) {
-                send_chat(world, "/map".into());
+                // Timeless XI: the map key opens the Timeless map in the Timeless interface.
+                if world.modern && modern::timeless_now() {
+                    modern::tlmap::toggle_full(world);
+                } else {
+                    send_chat(world, "/map".into());
+                }
             }
         }
         // Key function 0x13 (Pause, FUN_101609f0): the log-out prompt, in the field, not engaged, with the UI shown.
@@ -18425,6 +18609,15 @@ impl App {
                     self.cfg.modern_fav_strip = world.fav_strip;
                     save = true;
                 }
+                if std::mem::take(&mut world.tlmap_save) {
+                    self.cfg.tlmap_north = world.tlmap_north;
+                    self.cfg.tlmap_layers = world.tlmap.layers;
+                    save = true;
+                }
+                if std::mem::take(&mut world.inv_homes_save) {
+                    self.cfg.inv_homes.insert(world.name.clone(), world.inv_homes.clone());
+                    save = true;
+                }
                 if std::mem::take(&mut world.recent_save) {
                     self.cfg.modern_recent.insert(world.name.clone(), world.recent_picks.clone());
                     save = true;
@@ -19010,11 +19203,22 @@ impl App {
                     .filter_map(|i| list.get(chars, i))
                     .map(|c| {
                         let l = &c.looks;
+                        // Timeless XI: the look saved on this PC; with it on, a B face is drawn as its style's A model.
+                        // None saved here (made on another PC): the face's own colours, never the untinted hair.
+                        let settings = timeless::looks::saved_for(&c.name)
+                            .or_else(|| timeless::looks::start_for(c.race as u8, c.face));
+                        let drawn = |face: u16| match &settings {
+                            Some(s) if s.on && !s.retail && timeless::looks::supported(c.race as u8, face) => {
+                                timeless::looks::model_face(c.race as u8, face)
+                            }
+                            _ => timeless::looks::face_for(&c.name, face),
+                        };
                         timeless::ring::Member {
+                            settings: settings.clone(),
                             name: c.name.clone(),
                             look: Look {
                                 race: c.race as u8,
-                                face: timeless::looks::face_for(&c.name, c.face),
+                                face: drawn(c.face),
                                 head: l[1],
                                 body: l[2],
                                 hands: l[3],

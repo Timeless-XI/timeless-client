@@ -86,6 +86,7 @@ const PAGES: [(&str, &str, &[Item]); 13] = [
             Retail("conf3win", 12),
             Head("Party & Target"),
             Ours("Party TP"),
+            Ours("Records of Eminence Markers"),
             Retail("conf12wi", 9),
             Retail("conf12wi", 11),
             Head("Other"),
@@ -105,6 +106,15 @@ const PAGES: [(&str, &str, &[Item]); 13] = [
             Retail("conf3win", 1),
             Head("Colors"),
             Open(SUB_COLOURS),
+            Head("Following Chat"),
+            Ours("Chat Idle Fade"),
+            Ours("Chat Pop-ups"),
+            Ours("Speech Bubbles"),
+            Head("Timeless Map"),
+            Ours("Show Minimap"),
+            Ours("Map Size"),
+            Ours("Map Turns"),
+            Ours("Map Trail"),
         ],
     ),
     (
@@ -1197,6 +1207,11 @@ fn mods_act(s: &mut SettingsUi, act: kit::Act, at: At) -> ModOut {
             s.sounds.push(Se::Cursor);
         }
         kit::Act::Press(0, 0) => {
+            // Timeless XI: no Lua mods from a file for now (modsui::OUTSIDE_LUA).
+            if lua && !super::super::modsui::OUTSIDE_LUA {
+                s.sounds.push(Se::Error);
+                return ModOut::Stay;
+            }
             if let Some(m) = s.mods_mut() {
                 m.browse = Some(super::super::modsui::Browse::open(lua));
                 m.error = None;
@@ -1863,7 +1878,9 @@ pub(super) fn mods_page(
     let busy = state.and_then(|m| m.installing());
     let top: &[&str] =
         if lua && s.in_game { &["Install from File...", "Download Standard Mods"] } else { &["Install from File..."] };
-    if let Some(k) = kit::buttons(ui, m, top, on(0), 0, if busy.is_some() { 0b11 } else { 0 }) {
+    // Timeless XI: Install from File greyed out on the Mods page while outside mods are closed.
+    let closed = if lua && !super::super::modsui::OUTSIDE_LUA { 0b01 } else { 0 };
+    if let Some(k) = kit::buttons(ui, m, top, on(0), 0, if busy.is_some() { 0b11 } else { closed }) {
         act.push(ModDo::Press(0, k));
     }
     if let Some((slug, pm)) = &busy {

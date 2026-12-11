@@ -21,6 +21,14 @@ pub struct Settings {
     pub draw_distance: u32,
     pub send_interval: u32,
     pub party_tp: bool,
+    pub roe_marks: bool,
+    pub chat_fade: bool,
+    pub chat_toasts: bool,
+    pub chat_bubbles: u8,
+    pub tlmap_mini: bool,
+    pub tlmap_size: u8,
+    pub tlmap_north: bool,
+    pub tlmap_trail: u8,
     pub lamp_lights: bool,
     pub smooth_lights: bool,
     pub soft_zoning: bool,
@@ -89,6 +97,14 @@ impl Settings {
             draw_distance: c.draw_distance,
             send_interval: c.send_interval,
             party_tp: c.party_tp,
+            roe_marks: c.roe_marks,
+            chat_fade: c.chat_fade,
+            chat_toasts: c.chat_toasts,
+            chat_bubbles: c.chat_bubbles,
+            tlmap_mini: c.tlmap_mini,
+            tlmap_size: c.tlmap_size,
+            tlmap_north: c.tlmap_north,
+            tlmap_trail: c.tlmap_trail,
             lamp_lights: c.lamp_lights,
             smooth_lights: c.smooth_lights,
             soft_zoning: c.soft_zoning,
@@ -153,6 +169,14 @@ impl Settings {
         c.draw_distance = self.draw_distance;
         c.send_interval = self.send_interval;
         c.party_tp = self.party_tp;
+        c.roe_marks = self.roe_marks;
+        c.chat_fade = self.chat_fade;
+        c.chat_toasts = self.chat_toasts;
+        c.chat_bubbles = self.chat_bubbles;
+        c.tlmap_mini = self.tlmap_mini;
+        c.tlmap_size = self.tlmap_size;
+        c.tlmap_north = self.tlmap_north;
+        c.tlmap_trail = self.tlmap_trail;
         c.lamp_lights = self.lamp_lights;
         c.smooth_lights = self.smooth_lights;
         c.soft_zoning = self.soft_zoning;
@@ -227,6 +251,14 @@ enum Val {
     DrawDistance,
     SendRate,
     PartyTp,
+    RoeMarks,
+    ChatFade,
+    ChatToasts,
+    ChatBubbles,
+    MapMini,
+    MapSize,
+    MapNorth,
+    MapTrail,
     LampLights,
     SmoothLights,
     SoftZoning,
@@ -361,6 +393,12 @@ pub enum Edit {
 }
 
 const OFF_ON: &[(u32, &str)] = &[(1, "ON"), (0, "OFF")];
+/// The Timeless map's choices.
+const MAP_SIZES: &[(u32, &str); 3] = &[(0, "SMALL"), (1, "MEDIUM"), (2, "LARGE")];
+const MAP_TURNS: &[(u32, &str); 2] = &[(0, "CAMERA"), (1, "NORTH")];
+const MAP_TRAIL: &[(u32, &str); 2] = &[(0, "OFF"), (5, "ON")];
+/// Speech Bubbles' choices.
+const BUBBLES: &[(u32, &str)] = &[(0, "OFF"), (1, "PARTY"), (2, "PARTY + SAY")];
 /// The Mod Interface Size slider's stops: 100 .. 250 % in 5 % steps.
 const MOD_STEPS: usize = 31;
 // Timeless XI: down to 10%, for high-DPI screens with a big system scale (a 4K screen at 250% wanted about 25%).
@@ -422,7 +460,7 @@ const TABS: [&str; 11] = [
 /// The DAT Packs and Mods pages (client/modsui.rs): their rows come from the mods folder, not a table.
 const PACKS: usize = 9;
 const MODS: usize = 10;
-const EXTRA_TABS: [&str; 5] = ["Maps", "Timers", "Battle", "Misc.", "Trees"];
+const EXTRA_TABS: [&str; 6] = ["Maps", "Timers", "Battle", "Misc.", "Daylight", "Trees"];
 
 /// `in_game`: the volumes are the Gameplay page's there, so the Sound page leaves them out. `modern`: the minimap's and
 /// the Timers' place and size are set by dragging them there, so those rows are left out.
@@ -858,9 +896,51 @@ fn rows(kind: Kind, tab: usize, in_game: bool, modern: bool) -> &'static [SRow] 
     // The modern UI places the minimap and the timers as edge windows.
     const MAPS_MODERN: &[SRow] = &[];
     // A page holds 7 rows: what touches battle has its page.
-    const EXTRA_BATTLE: &[SRow] = &[];
-    // Timeless XI: daylight (client/timeless/daylight.rs).
+    const EXTRA_BATTLE: &[SRow] = &[row(
+        "Records of Eminence Markers",
+        "Marks enemies that count toward your active Records of Eminence: a star and the kills left. Modern and \
+         Timeless interfaces.",
+        RoeMarks,
+        OFF_ON,
+        Now,
+    )];
     const EXTRA_MISC: &[SRow] = &[
+        row(
+            "Chat Idle Fade",
+            "The chat window keeps its size when chat is quiet: older lines fade back and the backdrop thins, and a new \
+             message or the pointer brings it back. OFF: the window folds away line by line.",
+            ChatFade,
+            OFF_ON,
+            Now,
+        ),
+        row(
+            "Chat Pop-ups",
+            "Tells, party invites and lines that name you also show at the top of the screen for a few seconds.",
+            ChatToasts,
+            OFF_ON,
+            Now,
+        ),
+        row(
+            "Speech Bubbles",
+            "What people say floats above them for a few seconds: party chat, or party chat and Say.",
+            ChatBubbles,
+            BUBBLES,
+            Now,
+        ),
+        row("Show Minimap", "The Timeless minimap on the screen: the zone's map round you, the party, monsters and NPCs.", MapMini, OFF_ON, Now),
+        row("Map Size", "How large the minimap is.", MapSize, MAP_SIZES, Now),
+        row(
+            "Map Turns",
+            "CAMERA: the minimap turns as the camera does, ahead always up. NORTH: north always up. Double-clicking \
+             the minimap swaps them too.",
+            MapNorth,
+            MAP_TURNS,
+            Now,
+        ),
+        row("Map Trail", "Your last few steps on the maps, fading once you stop.", MapTrail, MAP_TRAIL, Now),
+    ];
+    // Timeless XI: daylight (client/timeless/daylight.rs).
+    const EXTRA_DAYLIGHT: &[SRow] = &[
         row(
             "Daylight",
             "Original keeps the game's sun. Modern moves the sun and moon smoothly across a tilted sky with the hour: long shadows at dawn and dusk, short at noon, and warm low light at sunrise and sunset (not retail).",
@@ -951,9 +1031,9 @@ fn rows(kind: Kind, tab: usize, in_game: bool, modern: bool) -> &'static [SRow] 
     ];
     match kind {
         Kind::Extras if modern => {
-            [MAPS_MODERN, TIMERS_MODERN, EXTRA_BATTLE, EXTRA_MISC, EXTRA_TREES].get(tab).copied().unwrap_or(&[])
+            [MAPS_MODERN, TIMERS_MODERN, EXTRA_BATTLE, EXTRA_MISC, EXTRA_DAYLIGHT, EXTRA_TREES].get(tab).copied().unwrap_or(&[])
         }
-        Kind::Extras => [MAPS, TIMERS, EXTRA_BATTLE, EXTRA_MISC, EXTRA_TREES].get(tab).copied().unwrap_or(&[]),
+        Kind::Extras => [MAPS, TIMERS, EXTRA_BATTLE, EXTRA_MISC, EXTRA_DAYLIGHT, EXTRA_TREES].get(tab).copied().unwrap_or(&[]),
         Kind::Settings if in_game && tab == 4 => &SOUND[..4],
         Kind::Settings if tab >= PACKS => &[],
         // UI Setup (the last Linux row) is a character's: in game only.
@@ -1230,6 +1310,14 @@ impl SettingsUi {
             Val::DrawDistance => self.s.draw_distance,
             Val::SendRate => self.s.send_interval,
             Val::PartyTp => self.s.party_tp as u32,
+            Val::RoeMarks => self.s.roe_marks as u32,
+            Val::ChatFade => self.s.chat_fade as u32,
+            Val::ChatToasts => self.s.chat_toasts as u32,
+            Val::ChatBubbles => self.s.chat_bubbles as u32,
+            Val::MapMini => self.s.tlmap_mini as u32,
+            Val::MapSize => self.s.tlmap_size as u32,
+            Val::MapNorth => self.s.tlmap_north as u32,
+            Val::MapTrail => self.s.tlmap_trail as u32,
             Val::TimelessHotbar => self.s.timeless_hotbar as u32,
             Val::TimelessKeyLabels => self.s.timeless_key_labels,
             Val::TimelessChime => self.s.timeless_ready_chime as u32,
@@ -1295,6 +1383,14 @@ impl SettingsUi {
             Val::DrawDistance => self.s.draw_distance = x,
             Val::SendRate => self.s.send_interval = x,
             Val::PartyTp => self.s.party_tp = x != 0,
+            Val::RoeMarks => self.s.roe_marks = x != 0,
+            Val::ChatFade => self.s.chat_fade = x != 0,
+            Val::ChatToasts => self.s.chat_toasts = x != 0,
+            Val::ChatBubbles => self.s.chat_bubbles = x.min(2) as u8,
+            Val::MapMini => self.s.tlmap_mini = x != 0,
+            Val::MapSize => self.s.tlmap_size = x.min(2) as u8,
+            Val::MapNorth => self.s.tlmap_north = x != 0,
+            Val::MapTrail => self.s.tlmap_trail = x.min(10) as u8,
             Val::TimelessHotbar => self.s.timeless_hotbar = x != 0,
             Val::TimelessKeyLabels => self.s.timeless_key_labels = x,
             Val::TimelessChime => self.s.timeless_ready_chime = x != 0,
@@ -2725,7 +2821,7 @@ mod tests {
         assert_eq!(Settings::of(&back), ui.s);
     }
 
-    /// Extras: pages as Settings (Maps, Timers, Battle, Misc., Trees), opened on the page name; buttons pick with Left / Right
+    /// Extras: pages as Settings (Maps, Timers, Battle, Misc., Daylight, Trees), opened on the page name; buttons pick with Left / Right
     /// and Enter; Up from the page name wraps to the last row.
     #[test]
     fn extras_buttons() {
@@ -2734,7 +2830,7 @@ mod tests {
         let mut ui = SettingsUi::open_kind(&c, [1280, 800], Kind::Extras);
         assert_eq!((ui.tab, ui.row), (0, 0));
         ui.key(egui::Key::ArrowLeft);
-        assert_eq!(ui.tab, 4);
+        assert_eq!(ui.tab, 5);
         ui.key(egui::Key::ArrowRight);
         // The first row is Minimap Position (the Map Overlay's rows are its mod's); Up from it to the page name, and Up
         // again wraps to the last row, Minimap Size (Small / Medium / Large): Large; then its place, top left.

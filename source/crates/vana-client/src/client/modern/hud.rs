@@ -1703,7 +1703,6 @@ fn party_rows(p: Look, w: &World) -> (Vec<PartyRow>, [Option<Vec<PartyRow>>; 2])
     }
     for (k, m) in (1..6).map_while(|k| slots.slots[k].as_ref().map(|m| (k, m))) {
         let (gh, gm) = gauge(k, m.hpp, m.mpp);
-        let trust = m.index >= 0x700;
         party.push(PartyRow {
             slot: k,
             name: if m.away == 0 { monstrosity::row_name(m) } else { &m.name }.to_string(),
@@ -1713,7 +1712,8 @@ fn party_rows(p: Look, w: &World) -> (Vec<PartyRow>, [Option<Vec<PartyRow>>; 2])
                 hp: m.hp,
                 hp_max: hp_max(m.id, m.hp, m.hpp),
                 mp: m.mp,
-                tp: (w.party_tp && !trust).then_some(m.tp),
+                // Timeless XI: companions' (trust rows') TP too (owner 2026-12-10: "see all party member's TP").
+                tp: w.party_tp.then_some(m.tp),
                 hpf: gh as f32 / 100.0,
                 mpf: Some(gm as f32 / 100.0),
                 hp_colour: hp_colour(m.hpp),
@@ -1749,7 +1749,7 @@ fn party_rows(p: Look, w: &World) -> (Vec<PartyRow>, [Option<Vec<PartyRow>>; 2])
                             hp: m.hp,
                             hp_max: hp_max(m.id, m.hp, m.hpp),
                             mp: m.mp,
-                            tp: (w.party_tp && m.index < 0x700).then_some(m.tp),
+                            tp: w.party_tp.then_some(m.tp),
                             hpf: gh as f32 / 100.0,
                             mpf: None,
                             hp_colour: hp_colour(m.hpp),

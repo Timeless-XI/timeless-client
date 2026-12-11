@@ -601,7 +601,7 @@ fn sample(m: &Modern, ctx: &egui::Context, layout: &mut Layout, opts: &Opts) {
             NO_MODE,
         ),
     ];
-    let shown = chat::Shown { rows: 8.0, full: 8.0, draw_n: 8, pending: 0, slide: 0 };
+    let shown = chat::Shown { rows: 8.0, full: 8.0, draw_n: 8, pending: 0, slide: 0, bg: 1.0 };
     // A selection from the second line's middle into the fourth (chatsel.rs).
     *m.log_sel.borrow_mut() = Some(super::chatsel::LogSel { anchor: (1, 14), head: (3, 22) });
     let mut unread = [0; 11];
@@ -623,6 +623,7 @@ fn sample(m: &Modern, ctx: &egui::Context, layout: &mut Layout, opts: &Opts) {
             waiting: false,
             unread,
             hint: None,
+            alpha: Vec::new(),
         },
         shown,
         true,

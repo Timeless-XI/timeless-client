@@ -223,6 +223,10 @@ struct Mouse {
 }
 
 pub fn draw(p: &mut Panels, w: &mut World) {
+    // Timeless XI: the master inventory shows these bags instead (master.rs).
+    if super::master::over_storage(w) {
+        return;
+    }
     if !w.modern {
         return;
     }

@@ -379,6 +379,7 @@ const RETRY: Duration = Duration::from_secs(5);
 
 /// One poll of the pad that plays, from gilrs or SDL: the buttons held (VIRTUAL's numbers, sorted) and the sticks and
 /// triggers (lx, ly, rx, ry in -1 ..= 1, up positive; lt, rt in 0 ..= 1).
+#[derive(Clone, Debug, Default)]
 pub struct Pad {
     pub buttons: Vec<u8>,
     pub axes: [f32; 6],
@@ -410,6 +411,9 @@ pub struct Gamepad {
     sdl: Option<super::gamepad_sdl::Sdl>,
     #[cfg(target_os = "linux")]
     sdl_tried: bool,
+    /// Windows: PlayStation pads from their HID reports (pshid.rs), which gilrs only gets raw.
+    #[cfg(windows)]
+    ps: Option<super::pshid::PsHid>,
     active: Option<GamepadId>,
     maps: Option<(String, String, PadMap, PadMap)>,
     /// DAT_10455c3e: the left stick's mode (0 move, 1 d-pad, 2 camera), stepped by slot 31.
@@ -615,6 +619,10 @@ impl Gamepad {
 
     /// Starts gilrs, again every RETRY while it fails, and on Linux SDL once when gilrs failed or found no pad.
     fn connect(&mut self) {
+        #[cfg(windows)]
+        if self.ps.is_none() {
+            self.ps = Some(super::pshid::PsHid::start());
+        }
         let now = Instant::now();
         if self.gilrs.is_none() && self.next_try.is_none_or(|t| now >= t) {
             self.next_try = Some(now + RETRY);
@@ -672,8 +680,20 @@ impl Gamepad {
                 }
             }
             if let Some(p) = self.active.and_then(|id| g.connected_gamepad(id)) {
+                // Windows: a PlayStation pad that's talking plays from its HID reports, unless the pad in use is an
+                // Xbox-style one gilrs drives itself.
+                #[cfg(windows)]
+                if p.mapping_source() != gilrs::MappingSource::Driver
+                    && let Some(ps) = self.ps.as_ref().and_then(|s| s.state())
+                {
+                    return Some(ps);
+                }
                 return Some(gilrs_pad(&p));
             }
+        }
+        #[cfg(windows)]
+        if let Some(ps) = self.ps.as_ref().and_then(|s| s.state()) {
+            return Some(ps);
         }
         #[cfg(target_os = "linux")]
         if let Some(p) = self.sdl.as_ref().and_then(|s| s.state()) {
@@ -706,6 +726,10 @@ impl Gamepad {
             .collect();
         v.sort();
         let mut v: Vec<String> = v.into_iter().map(|p| p.1).collect();
+        #[cfg(windows)]
+        if let (true, Some(n)) = (v.is_empty(), self.ps.as_ref().and_then(|s| s.name())) {
+            v.push(n);
+        }
         // SDL sees gilrs's pads too: its list only when gilrs has none.
         #[cfg(target_os = "linux")]
         if let (true, Some(s)) = (v.is_empty(), &self.sdl) {

@@ -10,6 +10,9 @@ mod bluset;
 mod borders;
 mod charlnk;
 mod chat;
+mod chatlook;
+pub mod bubbles;
+pub mod toasts;
 mod chatsel;
 mod combat;
 mod command;
@@ -29,6 +32,8 @@ mod journal;
 mod keyboard;
 mod kit;
 mod lists;
+pub mod master;
+pub mod tlmap;
 mod lobby;
 mod loot;
 mod macros;
@@ -110,6 +115,7 @@ pub use journal::key as journal_key;
 pub use lists::key as magic_key;
 pub use macros::key as macro_key;
 pub use modmgr::{ModMgr, events as mods_events, open as open_mods, takes_keys as mods_takes_keys};
+pub use master::{Master, events as master_events};
 pub use padwin::{events as pad_events, takes_keys as pad_takes_keys};
 pub use status::key as status_key;
 pub use storage::key as storage_key;
@@ -172,6 +178,8 @@ pub struct Modern {
     rects: std::cell::RefCell<HashMap<String, Rect>>,
     arranging: std::cell::Cell<bool>,
     chat_edge: std::cell::Cell<Option<(Rect, bool)>>,
+    /// Timeless XI (Chat Idle Fade): how far the chat window has gone quiet (0..1); the windows docked on it fade too.
+    pub(super) chat_quiet: std::cell::Cell<f32>,
     zoom: f32,
     /// When the Wide Scan tab last asked for a list (retail asks only as the map opens; the tab keeps it fresh).
     scan_at: std::cell::Cell<Option<std::time::Instant>>,
@@ -279,6 +287,7 @@ impl Modern {
             rects: Default::default(),
             arranging: Default::default(),
             chat_edge: Default::default(),
+            chat_quiet: Default::default(),
             zoom: 0.0,
             captions: Default::default(),
             held_only: Default::default(),
@@ -481,7 +490,15 @@ impl Modern {
         command::draw(&mut p, w);
         combat::draw(&mut p, w);
         lists::draw(&mut p, w);
+        // Timeless XI: the master inventory takes over the Items list and the storage view (Timeless interface).
+        master::take_over(w);
+        master::update(w);
         items::draw(&mut p, w);
+        master::draw(&mut p, w);
+        // Timeless XI: the Timeless map (minimap and full map).
+        tlmap::update(&p, w);
+        tlmap::draw_mini(&mut p, w);
+        tlmap::draw_full(&mut p, w);
         equip::draw(&mut p, w);
         config::draw(&mut p, w);
         gmwin::draw(&mut p, w);
@@ -962,6 +979,9 @@ fn default_place(id: &str) -> Place {
         "countdown" => at(0.02, 0.28),
         "objective" => at(0.02, 0.35),
         "timers" => at(0.0, 0.2187),
+        // Timeless XI: the minimap at the top right, under the network meter; the full map left of centre.
+        "tl_minimap" => at(-0.012, 0.06),
+        "tl_fullmap" => at(0.2, 0.08),
         // The Timers' three windows down the same edge (the recasts where the one window was).
         "timers_recasts" => at(0.0, 0.2187),
         // The training regime lower on the same edge.
@@ -1083,7 +1103,7 @@ fn ko(p: &mut Panels, w: &mut World) {
         let title = gu.focus_text("menu    resynus", 1)[1].clone().unwrap_or_else(|| "Revival".into());
         let (yes, no) = (caption("menu    resynus", 1, "Accept"), caption("menu    resynus", 2, "Decline"));
         let mut click = None;
-        p.panel_at(
+        p.panel_from(
             "raise",
             Some(Title { icon: Some("icons/raise"), text: &title, note: None, name: false }),
             W,
@@ -1113,7 +1133,7 @@ fn confirm(p: &mut Panels, w: &mut World) {
     let h = m.rects.borrow().get("confirm").map_or(110.0, |r| r.height());
     let at = pos2(screen.width() * 0.0121, edge - h - 6.0);
     let mut click = None;
-    p.panel_at("confirm", None, 380.0, at, |ui| {
+    p.panel_from("confirm", None, 380.0, at, |ui| {
         click = kit::yes_no(ui, m, &text, [&y_label, &n_label], yes, m.theme.ui)
     });
     if let Some(v) = click {
@@ -1143,7 +1163,8 @@ fn log_list(
     let h = m.rects.borrow().get(id).map_or(160.0, |r| r.height());
     let at = pos2(screen.width() * 0.0121, edge - h - 6.0);
     let mut click = None;
-    p.panel_at(id, None, W, at, |ui| {
+    // Timeless XI: it starts on the chat window and can be dragged anywhere; it keeps the place you give it (owner 2026-12-11).
+    p.panel_from(id, None, W, at, |ui| {
         let font = FontId::proportional(m.theme.ui);
         let job = |t: &str, base: [u8; 4], wrap: f32| chat::line_job(("", Color32::WHITE), t, base, &font, wrap);
         if !question.is_empty() {
@@ -1224,7 +1245,7 @@ fn event_input(p: &mut Panels, w: &World) {
     let h = m.rects.borrow().get("event input").map_or(80.0, |r| r.height());
     let at = pos2(screen.width() * 0.0121, edge - h - 6.0);
     let caret = text[..caret].chars().count();
-    p.panel_at("event input", None, 460.0, at, |ui| {
+    p.panel_from("event input", None, 460.0, at, |ui| {
         ui.horizontal(|ui| {
             ui.label(egui::RichText::new(&title).size(m.theme.ui).color(m.theme.color("gold")));
             kit::field(ui, m, &text, Some(caret), ui.available_width(), FontId::monospace(m.theme.ui), None);
@@ -1286,6 +1307,62 @@ impl Default for Show<'_> {
             start: None,
         }
     }
+}
+
+/// Timeless XI: how small and how large a window can be made from its corners (against its own size). The whole
+/// window scales together, so its contents keep their layout at any size; below 0.85 its text gets hard to read.
+const SIZES: (f32, f32) = (0.85, 1.75);
+
+/// Which corner is held.
+#[derive(Clone, Copy, Debug)]
+struct Corner {
+    left: bool,
+    top: bool,
+}
+
+/// What a panel's grips did this frame: the room's corner (the chat window) or a sizing corner (the drag, or None:
+/// double-clicked back to its own size).
+enum Grip {
+    Room(Vec2),
+    Corner(Corner, Option<Vec2>),
+}
+
+/// The four sizing corners of a window drawn at `r`: a hairline bracket in each while the pointer is over the window,
+/// lit on the one under it; the one dragged (or double-clicked) and how far.
+fn corner_grips(ui: &Ui, m: &Modern, r: Rect, id: &str) -> Option<(Corner, Option<Vec2>)> {
+    const G: f32 = 14.0;
+    let over = ui.rect_contains_pointer(r.expand(6.0));
+    let mut out = None;
+    for (k, (left, top)) in [(false, false), (true, false), (false, true), (true, true)].into_iter().enumerate() {
+        // The top right's narrower: the close X stands near it.
+        let gw = if top && !left { 9.0 } else { G };
+        let x = if left { r.min.x } else { r.max.x - gw };
+        let y = if top { r.min.y } else { r.max.y - G };
+        let g = ui.interact(Rect::from_min_size(pos2(x, y), vec2(gw, G)), Id::unique(("tl corner", id, k)), Sense::click_and_drag());
+        let lit = g.hovered() || g.dragged();
+        if lit {
+            ui.ctx().set_cursor_icon(if left == top {
+                egui::CursorIcon::ResizeNwSe
+            } else {
+                egui::CursorIcon::ResizeNeSw
+            });
+        }
+        if over || lit {
+            let c = if lit { m.theme.color("gold") } else { m.theme.color("bronze").gamma_multiply(0.6) };
+            let stroke = egui::Stroke::new(if lit { 1.5 } else { 1.0 }, c);
+            let (cx, cy) = (if left { r.min.x + 3.0 } else { r.max.x - 3.0 }, if top { r.min.y + 3.0 } else { r.max.y - 3.0 });
+            let (dx, dy) = (if left { 8.0 } else { -8.0 }, if top { 8.0 } else { -8.0 });
+            ui.painter().line_segment([pos2(cx, cy), pos2(cx + dx, cy)], stroke);
+            ui.painter().line_segment([pos2(cx, cy), pos2(cx, cy + dy)], stroke);
+        }
+        let c = Corner { left, top };
+        if g.double_clicked() {
+            out = Some((c, None));
+        } else if g.dragged() && g.drag_delta() != Vec2::ZERO {
+            out = Some((c, Some(g.drag_delta())));
+        }
+    }
+    out
 }
 
 /// Where `r` stands moved onto `screen` (as egui keeps an area on screen; one larger than the screen keeps its top left).
@@ -1496,6 +1573,9 @@ impl<'a> Panels<'a> {
         // not drawn either.
         let placed = self.placed.get(id).copied();
         let vis = self.vis(id) * placed.map_or(1.0, |p| p.alpha) * self.opacity.get(id).copied().unwrap_or(1.0);
+        // Timeless XI: a window docked on the chat window fades with it when chat goes quiet (Chat Idle Fade).
+        let quiet = self.m.chat_quiet.get();
+        let vis = if quiet > 0.0 && id != "chat" && self.rests_on(id, "chat") { vis * (1.0 - 0.75 * quiet) } else { vis };
         if self.hidden.contains(&id) {
             // Where it would stand now at its last size, for a mod's replacement (ui.native.rect, HUD anchors).
             let size = self.m.sizes.borrow().get(id).copied();
@@ -1584,6 +1664,16 @@ impl<'a> Panels<'a> {
         let frame = if frame == "window_normal" && self.focus == Some(id) { "window_focused" } else { frame };
         // Timeless XI: a close X in its top right corner (close_x).
         let close = m.theme.timeless() && o.close.unwrap_or_else(|| closable(id));
+        // Timeless XI: corner sizing for the windows the player places (not one a mod pins, the chat window has its
+        // own room, nor the frameless HUD pieces).
+        // Not the panels placed by an exact height (the party window), which are kept on screen by it.
+        let corners = m.theme.timeless()
+            && at.is_none()
+            && !o.resizable
+            && o.height.is_none()
+            && o.frame != "none"
+            && o.cap == 0.0;
+        let user_s = if place.s > 0.0 { place.s } else { 1.0 };
         let owned = o.close == Some(true);
         // A panel at a fixed point may stand partly off screen (the Timers slid in).
         let shown = egui::Area::new(Id::unique(("modern panel", id)))
@@ -1652,7 +1742,12 @@ impl<'a> Panels<'a> {
                     }
                 }
                 if !o.resizable {
-                    return None;
+                    // Timeless XI: any moved window sizes from its corners (owner 2026-12-10): the whole window
+                    // grows or shrinks together, so nothing in it can overlap, within SIZES.
+                    if !corners {
+                        return None;
+                    }
+                    return corner_grips(ui, m, r, id).map(|(c, d)| Grip::Corner(c, d));
                 }
                 // The glyph sits left of the frame's corner ornament; the whole corner takes the drag.
                 let g = ui.interact(
@@ -1668,14 +1763,14 @@ impl<'a> Panels<'a> {
                 if lit {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeNwSe);
                 }
-                g.dragged().then(|| g.drag_delta())
+                g.dragged().then(|| Grip::Room(g.drag_delta()))
             });
         // The menu's windows draw over the edge windows (they stay where they were put).
         if COLUMN.contains(&id) {
             ctx.move_to_top(shown.response.layer_id);
         }
         // A mod's scale, about the corner it names (the top left by default); the pointer is transformed with it.
-        let scale = placed.map_or(1.0, |p| p.scale);
+        let scale = placed.map_or(1.0, |p| p.scale) * if corners { user_s } else { 1.0 };
         let (fx, fy) = placed.map_or((0.0, 0.0), |p| p.origin);
         let area = shown.response.rect;
         let pivot = area.min + vec2(area.width() * fx, area.height() * fy);
@@ -1695,7 +1790,9 @@ impl<'a> Panels<'a> {
         // A panel placed by its bottom (on another, on the screen's bottom, or risen to fit) is placed by last frame's
         // height, so the frame its contents grow or shrink (the item info moving to a longer or shorter item) it stood
         // that much too low or too high, then jumped. It moves now by the height it was drawn at.
-        if at.is_none() && !exact && m.dragging.borrow().as_deref() != Some(id) && (r.height() - h).abs() > 0.5 {
+        // (Scaled, by the height it shows at.)
+        let rh = r.height() * scale;
+        if at.is_none() && !exact && m.dragging.borrow().as_deref() != Some(id) && (rh - h).abs() > 0.5 {
             let top = |h: f32| {
                 let y = self.resolve(id, &place, h).y;
                 if o.height.is_none() && !BOTTOM.contains(&id) && h > 0.0 {
@@ -1704,11 +1801,11 @@ impl<'a> Panels<'a> {
                     y
                 }
             };
-            let dy = top(r.height()) - top(h);
+            let dy = top(rh) - top(h);
             if dy.abs() > 0.01 {
                 ctx.transform_layer_shapes(
                     shown.response.layer_id,
-                    egui::emath::TSTransform::from_translation(vec2(0.0, dy)),
+                    egui::emath::TSTransform::from_translation(vec2(0.0, dy / scale)),
                 );
                 r = r.translate(vec2(0.0, dy));
             }
@@ -1737,7 +1834,13 @@ impl<'a> Panels<'a> {
             *m.dragging.borrow_mut() = Some(id.to_string());
             m.arranging.set(true);
             place.dock = None;
-            place.x = r.min.x / sw;
+            // Timeless XI: a right-edge window (the minimap) dragged on the right half stays measured from the right
+            // edge, so it still steps left of the main menu while that's open (owner 2026-12-11).
+            place.x = if default_place(id).x < 0.0 && r.center().x > sw / 2.0 {
+                ((r.max.x - sw) / sw).min(-0.0001)
+            } else {
+                r.min.x / sw
+            };
             if bottom {
                 // From its top and the height it is placed by: a drawn rect a pixel taller crept it down every frame.
                 place.b = (r.min.y + if h > 0.0 { h } else { r.height() }) / sh;
@@ -1748,11 +1851,38 @@ impl<'a> Panels<'a> {
         }
         if shown.response.drag_stopped() && m.dragging.borrow().as_deref() == Some(id) {
             *m.dragging.borrow_mut() = None;
-            place.dock = self.dock_for(id, r);
+            place.dock = self.dock_for(id, zoom * r);
             changed = true;
         }
+        // Timeless XI: a corner drawn out or in: the size from how far the pointer went against the window's own,
+        // about the opposite corner where the window stands free; a double-click puts it back.
+        if let Some(Grip::Corner(c, d)) = shown.inner {
+            let old = user_s;
+            let new = match d {
+                None => 1.0,
+                Some(d) => {
+                    let (sx, sy) = (if c.left { -d.x } else { d.x }, if c.top { -d.y } else { d.y });
+                    let k = (sx / r.width().max(1.0) + sy / r.height().max(1.0)) / 2.0;
+                    (old * (1.0 + k)).clamp(SIZES.0, SIZES.1)
+                }
+            };
+            if (new - old).abs() > 0.0005 {
+                place.s = new;
+                if place.dock.is_none() && !bottom && place.x >= 0.0 {
+                    let grow = vec2(r.width(), r.height()) * (new - old);
+                    if c.left {
+                        place.x = (r.min.x - grow.x) / sw;
+                    }
+                    if c.top {
+                        place.y = (r.min.y - grow.y) / sh;
+                    }
+                }
+                m.arranging.set(true);
+                changed = true;
+            }
+        }
         // A resize moves the bottom with the pointer: a bottom-placed panel keeps its top.
-        if let Some(g) = shown.inner {
+        if let Some(Grip::Room(g)) = shown.inner {
             (place.w, place.h) = ((room.x + g.x).max(240.0), (room.y + g.y).max(60.0));
             if bottom && place.dock.is_none() {
                 place.b = (r.min.y + if h > 0.0 { h } else { r.height() } + g.y) / sh;

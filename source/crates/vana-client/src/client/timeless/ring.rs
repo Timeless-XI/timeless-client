@@ -81,6 +81,9 @@ pub struct Member {
     pub name: String,
     pub look: Look,
     pub size: u8,
+    /// Timeless XI: the character's custom look as saved on this PC (owner 2026-12-10: the ring showed the face's
+    /// untinted hair).
+    pub settings: Option<super::looks::Settings>,
 }
 
 /// The account's characters in the Select screen's order.
@@ -91,12 +94,20 @@ pub struct Request {
 
 impl Request {
     pub fn key(&self) -> String {
-        self.members.iter().map(|m| format!("{}:{:?}:{};", m.name, m.look, m.size)).collect()
+        self.members
+            .iter()
+            .map(|m| {
+                let code = m.settings.as_ref().map(super::lookcode::encode).unwrap_or_default();
+                format!("{}:{:?}:{}:{code};", m.name, m.look, m.size)
+            })
+            .collect()
     }
 }
 
 struct Body {
     model: Model,
+    /// The custom look to draw on it (race, face as drawn, settings).
+    look: Option<(u8, u16, super::looks::Settings)>,
     anims: Vec<Animation>,
     size: u8,
     skirtless: bool,
@@ -133,7 +144,9 @@ impl RingData {
             let height = ((rest.max.y - rest.min.y) * model.scale(m.size)).clamp(0.6, 4.0);
             let at = dir_of(angle) * framing().radius;
             let y = ground.settle(at.x, at.z, floor - 1.0).unwrap_or(floor);
+            let look = m.settings.clone().filter(|s| s.on && !s.retail).map(|s| (m.look.race, m.look.face, s));
             bodies.push(Body {
+                look,
                 anims: model.animations.clone(),
                 skirtless: model.pc.as_ref().is_some_and(|pc| pc.skirt == 0),
                 model,
@@ -222,6 +235,8 @@ pub struct RingScene {
     data: RingData,
     zone: Option<ZoneRenderer>,
     actors: Vec<Option<ActorGpu>>,
+    /// Each one's custom look on its model.
+    looks: Vec<super::looks::ActorLook>,
     queues: Vec<Queues<usize>>,
     effects: Option<LobbyFx>,
     ui: Option<UiRenderer>,
@@ -259,6 +274,7 @@ impl RingScene {
         let aura = (0..n).map(|i| if i == focus { 1.0 } else { 0.0 }).collect();
         Self {
             actors: (0..n).map(|_| None).collect(),
+            looks: (0..n).map(|_| super::looks::ActorLook::default()).collect(),
             queues,
             data,
             zone: None,
@@ -496,6 +512,10 @@ impl RingScene {
                 .collect();
             let mesh = crate::render::character::pose_character_layers(&b.model, &pl, over);
             zone.update_actor(gpu, actor, &mesh, placement(b.feet, b.facing, b.model.scale(b.size)));
+            if let Some((race, face, s)) = &b.look {
+                self.looks[i].update(gpu, zone, actor, &b.model, *race, *face, s);
+                self.looks[i].lighten();
+            }
             // Moonlit silver in focus; the others in cool shadow.
             let a = self.aura[i];
             let (dim, lit) = ([0.56, 0.6, 0.7], [1.14, 1.18, 1.26]);

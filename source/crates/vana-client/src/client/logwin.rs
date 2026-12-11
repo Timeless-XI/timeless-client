@@ -330,6 +330,15 @@ pub struct ModernLog {
     pub shown: Option<f32>,
     /// The full log just closed: open at the max lines (its text stays in view rather than folding away).
     pub fill: bool,
+    /// Timeless XI (Chat Idle Fade): when each line came in (egui seconds), the last time anything happened in or to
+    /// the window, and how far it has faded (0 awake, 1 quiet).
+    pub arrived: std::collections::HashMap<usize, f64>,
+    pub active: f64,
+    pub quiet: f32,
+    /// Timeless XI: the full log scrolled up: the log's length then (the lines after it are new).
+    pub full_mark: Option<usize>,
+    /// The log's length the pop-ups and bubbles have looked through (None before the first frame).
+    pub scanned: Option<usize>,
 }
 
 impl LogAnim {

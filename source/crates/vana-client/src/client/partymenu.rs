@@ -468,6 +468,19 @@ fn enter(w: &mut World, name: &'static str, sel: u16) {
     }
 }
 
+/// Timeless XI: the chat pop-up's Accept / Decline (modern/toasts.rs): prtyjoin's answer (c2s 0x074), closing that
+/// window too when it is the one open.
+pub fn answer_invite(w: &mut World, yes: bool) {
+    if w.invite.is_none() {
+        return;
+    }
+    packet(w, 0x074, vec![yes as u8, 0, 0, 0]);
+    w.invite = None;
+    if w.partymenu.as_ref().and_then(|m| m.stack.last()).is_some_and(|t| t.name == JOIN) {
+        close_top(w);
+    }
+}
+
 /// FUN_10038070: alarm n (table 0x1032a8e4; 0 none).
 fn play_alarm(w: &mut World, n: u32) {
     const SE: [u32; 8] = [0, 27, 31, 33, 34, 38, 29, 22];

@@ -633,6 +633,8 @@ fn install_fonts_inner(ctx: &Context, body: Option<(Vec<u8>, Vec<u8>)>, timeless
         None => ("FiraSans-Regular", "FiraSans-SemiBold"),
     };
     let mut fallbacks = defs.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
+    // Arrows, checks and stars (▸ ▾ ✓ ★ ◀) the body faces lack: Inter has some, JetBrains Mono the rest.
+    fallbacks.splice(0..0, ["Inter-SemiBold".to_string(), "JetBrainsMono-Regular".to_string()]);
     let cjk = cjk_font().map(|f| defs.font_data.insert("cjk".into(), f)).is_some();
     if cjk {
         fallbacks.push("cjk".into());
