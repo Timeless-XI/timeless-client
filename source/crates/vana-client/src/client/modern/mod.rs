@@ -1834,7 +1834,13 @@ impl<'a> Panels<'a> {
             *m.dragging.borrow_mut() = Some(id.to_string());
             m.arranging.set(true);
             place.dock = None;
-            place.x = r.min.x / sw;
+            // Timeless XI: a right-edge window (the minimap) dragged on the right half stays measured from the right
+            // edge, so it still steps left of the main menu while that's open (owner 2026-12-11).
+            place.x = if default_place(id).x < 0.0 && r.center().x > sw / 2.0 {
+                ((r.max.x - sw) / sw).min(-0.0001)
+            } else {
+                r.min.x / sw
+            };
             if bottom {
                 // From its top and the height it is placed by: a drawn rect a pixel taller crept it down every frame.
                 place.b = (r.min.y + if h > 0.0 { h } else { r.height() }) / sh;

@@ -242,6 +242,8 @@ pub struct Config {
     /// with the camera), the trail's minutes (0 off), and the full map's layers (bits).
     pub tlmap_mini: bool,
     pub tlmap_size: u8,
+    /// Saved under a new key (owner 2026-12-11: north up by default), so the old turning default doesn't carry over.
+    #[serde(rename = "tlmap_north_up")]
     pub tlmap_north: bool,
     pub tlmap_trail: u8,
     pub tlmap_layers: u32,
@@ -646,7 +648,7 @@ impl Default for Config {
             chat_bubbles: 1,
             tlmap_mini: true,
             tlmap_size: 1,
-            tlmap_north: false,
+            tlmap_north: true,
             tlmap_trail: 5,
             tlmap_layers: 0x67,
             window_opacity: Default::default(),

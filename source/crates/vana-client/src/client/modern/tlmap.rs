@@ -605,9 +605,10 @@ pub(super) fn draw_mini(p: &mut Panels, w: &mut World) {
     let span = w.tlmap.span;
     let mut wheel = 0.0;
     let mut north = None;
+    let w_north = w.tlmap_north;
     p.framed(MINI, None, d + 24.0, "none", |ui| {
-        let (r, resp) = ui.allocate_exact_size(vec2(d + 24.0, d + 46.0), Sense::click_and_drag());
-        let disc = Rect::from_center_size(pos2(r.center().x, r.min.y + 20.0 + d / 2.0), vec2(d, d));
+        let (r, resp) = ui.allocate_exact_size(vec2(d + 24.0, d + 60.0), Sense::click());
+        let disc = Rect::from_center_size(pos2(r.center().x, r.min.y + 16.0 + d / 2.0), vec2(d, d));
         let c = disc.center();
         let rad = d / 2.0;
         let painter = ui.painter();
@@ -676,11 +677,29 @@ pub(super) fn draw_mini(p: &mut Panels, w: &mut World) {
         // Us: the arrow by our facing on the turned map (the facing is a screen angle on a north-up map, as extras::arrow_in).
         let ang = my_facing + turn;
         arrow(painter, c, ang, 8.0, ME);
-        // North on the rim.
-        let n = c + vec2((-PI / 2.0 + turn).cos(), (-PI / 2.0 + turn).sin()) * (rad + 1.0);
-        painter.circle_filled(n, 8.0, Color32::from_rgb(0x12, 0x15, 0x1c));
-        painter.text(n, Align2::CENTER_CENTER, "N", strong(11.0), Color32::from_rgb(0xef, 0xe6, 0xd2));
         painter.circle_stroke(c, rad, Stroke::new(1.5, Color32::from_rgb(0x5a, 0x4a, 0x32)));
+        // North on the rim: a badge with a point outward; a click locks north on top or turns with us.
+        let up = vec2((-PI / 2.0 + turn).cos(), (-PI / 2.0 + turn).sin());
+        let n = c + up * rad;
+        let n_resp = ui.interact(Rect::from_center_size(n, vec2(22.0, 22.0)), egui::Id::new("tl_minimap north"), Sense::click());
+        let lit = n_resp.hovered();
+        let side = vec2(-up.y, up.x);
+        let tip = n + up * 13.0;
+        painter.add(egui::Shape::convex_polygon(
+            vec![tip, n + up * 6.0 + side * 5.0, n + up * 6.0 - side * 5.0],
+            Color32::from_rgb(0xe0, 0x5a, 0x4a),
+            Stroke::new(1.0, Color32::from_black_alpha(180)),
+        ));
+        painter.circle_filled(n, 9.0, Color32::from_rgb(0x12, 0x15, 0x1c));
+        painter.circle_stroke(n, 9.0, Stroke::new(if lit { 2.0 } else { 1.4 }, GOLD));
+        painter.text(n + vec2(0.0, 0.5), Align2::CENTER_CENTER, "N", strong(11.5), if lit { Color32::WHITE } else { GOLD });
+        if n_resp.clicked() {
+            north = Some(());
+        }
+        if lit {
+            let (now, other) = if w_north { ("North stays on top", "Click: turn with the camera") } else { ("Turns with the camera", "Click: north on top") };
+            m.tip(ui, n_resp.rect, now, other);
+        }
         // The zone over it, the clock under it.
         let label = |y: f32, text: &str, colour: Color32| {
             if text.is_empty() {
@@ -697,8 +716,9 @@ pub(super) fn draw_mini(p: &mut Panels, w: &mut World) {
             );
             painter.galley(br.min + vec2(7.0, 2.0), g, colour);
         };
-        label(disc.min.y - 10.0, &zone, Color32::from_rgb(0xef, 0xe6, 0xd2));
-        label(disc.max.y + 12.0, &clock, Color32::from_rgb(0xc7, 0xcd, 0xdb));
+        // Under the disc, clear of north: the zone, then the clock.
+        label(disc.max.y + 12.0, &zone, Color32::from_rgb(0xef, 0xe6, 0xd2));
+        label(disc.max.y + 30.0, &clock, Color32::from_rgb(0xc7, 0xcd, 0xdb));
         let over: Vec<&Dot> = resp
             .hover_pos()
             .map(|hp| {
@@ -711,17 +731,15 @@ pub(super) fn draw_mini(p: &mut Panels, w: &mut World) {
         if resp.hovered() {
             wheel = ui.input(|i| i.smooth_scroll_delta.y);
         }
-        if resp.hovered() && over.is_empty() {
+        if resp.hovered() && over.is_empty() && !lit {
             m.tip(
                 ui,
                 disc,
                 "Minimap",
-                "Wheel: zoom. Double-click: north up or turning. The full map: M or the menu's Map.",
+                "Wheel: zoom. Drag: move it. Click the N: north on top or turning with the camera. The full map: M or the menu's Map.",
             );
         }
-        if resp.double_clicked() {
-            north = Some(());
-        }
+
         // The dots under the pointer, named at once.
         if let Some(hp) = resp.hover_pos() {
             hover_label(ui.ctx(), hp, &label_items(&over));
