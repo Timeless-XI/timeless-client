@@ -71,13 +71,15 @@ pub const L_GATHER: u32 = 4;
 pub const L_HOME: u32 = 8;
 pub const L_GUIDES: u32 = 16;
 pub const L_TRAIL: u32 = 32;
-const LAYERS: [(u32, &str); 6] = [
+pub const L_EXITS: u32 = 64;
+const LAYERS: [(u32, &str); 7] = [
     (L_NMS, "NMs"),
     (L_ROE, "RoE targets"),
     (L_GATHER, "Gathering"),
     (L_HOME, "Home Points"),
     (L_GUIDES, "Survival Guides"),
     (L_TRAIL, "Trail"),
+    (L_EXITS, "Exits"),
 ];
 
 /// The full map while it is open.
@@ -120,7 +122,7 @@ impl Default for State {
             asked: None,
             full: None,
             span: 150.0,
-            layers: L_NMS | L_ROE | L_GATHER | L_TRAIL,
+            layers: L_NMS | L_ROE | L_GATHER | L_TRAIL | L_EXITS,
         }
     }
 }
@@ -707,6 +709,8 @@ pub(super) fn draw_full(p: &mut Panels, w: &mut World) {
     let trail: Vec<(f32, f32)> = w.tlmap.trail.iter().map(|t| (t.1, t.2)).collect();
     let wp = w.tlmap.waypoint.filter(|w0| w0.0 == w.pos_zone);
     let my_facing = facing(w);
+    // The zone's exits: its zone lines (the zone's RID boxes named z...).
+    let exits: Vec<(f32, f32)> = w.zone_lines.iter().map(|r| (r.pos[0], r.pos[2])).collect();
     let party: Vec<(String, u8, u16, bool)> = w
         .party
         .party()
@@ -829,6 +833,19 @@ pub(super) fn draw_full(p: &mut Panels, w: &mut World) {
             if layers & L_TRAIL != 0 {
                 for (x, z) in &trail {
                     painter.circle_filled(at(*x, *z), 1.5, Color32::from_white_alpha(90));
+                }
+            }
+            // The exits: a gold chevron where a zone line is.
+            if layers & L_EXITS != 0 {
+                for (x, z) in &exits {
+                    let q = at(*x, *z);
+                    let col = Color32::from_rgb(0xe2, 0xb9, 0x55);
+                    painter.circle_filled(q, 7.0, Color32::from_rgba_unmultiplied(18, 21, 28, 220));
+                    painter.circle_stroke(q, 7.0, Stroke::new(1.5, col));
+                    painter.text(q, Align2::CENTER_CENTER, "»", FontId::proportional(12.0), col);
+                    if resp.hover_pos().is_some_and(|h| (h - q).length() < 8.0) {
+                        m.tip(ui, Rect::from_center_size(q, vec2(14.0, 14.0)), "Zone exit", "");
+                    }
                 }
             }
             // The dots (RoE targets starred when that layer is on).

@@ -648,7 +648,7 @@ impl Default for Config {
             tlmap_size: 1,
             tlmap_north: false,
             tlmap_trail: 5,
-            tlmap_layers: 0x27,
+            tlmap_layers: 0x67,
             window_opacity: Default::default(),
             gm_window: false,
             notes_seen: env!("CARGO_PKG_VERSION").into(),
