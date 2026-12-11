@@ -75,7 +75,7 @@ pub const L_EXITS: u32 = 64;
 const LAYERS: [(u32, &str); 7] = [
     (L_NMS, "NMs"),
     (L_ROE, "RoE targets"),
-    (L_GATHER, "Gathering"),
+    (L_GATHER, "HELM Points"),
     (L_HOME, "Home Points"),
     (L_GUIDES, "Survival Guides"),
     (L_TRAIL, "Trail"),
@@ -395,6 +395,17 @@ fn map_here(w: &World) -> bool {
     w.myroom.is_none() && w.tlmap.overlay.as_ref().is_none_or(|o| o.zone != w.pos_zone || o.has_map())
 }
 
+/// A waypoint flag standing on `foot`, `h` tall (drawn: the fonts have no flag).
+fn flag(p: &egui::Painter, foot: Pos2, h: f32, col: Color32) {
+    let top = foot - vec2(0.0, h);
+    let dark = Stroke::new(1.0, Color32::from_black_alpha(190));
+    p.line_segment([foot, top], Stroke::new(2.4, Color32::from_black_alpha(160)));
+    p.line_segment([foot, top], Stroke::new(1.4, col));
+    let cloth = vec![top + vec2(0.7, 0.0), top + vec2(h * 0.62, h * 0.2), top + vec2(0.7, h * 0.42)];
+    p.add(egui::Shape::convex_polygon(cloth, col, dark));
+    p.circle_filled(foot, 1.8, col);
+}
+
 /// The dots under the pointer (closest first, a few at most), for the hover label.
 fn under<'a>(ds: &'a [Dot], at: Pos2, to_screen: impl Fn(&Dot) -> Pos2) -> Vec<&'a Dot> {
     const REACH: f32 = 10.0;
@@ -643,7 +654,7 @@ pub(super) fn draw_mini(p: &mut Panels, w: &mut World) {
             let q = v.to_screen(mx, my);
             if inside(q) {
                 if label.starts_with('⚑') {
-                    clip.text(q, Align2::CENTER_BOTTOM, "⚑", FontId::proportional(14.0), colour);
+                    flag(&clip, q, 14.0, colour);
                 }
                 return;
             }
@@ -1107,7 +1118,7 @@ pub(super) fn draw_full(p: &mut Panels, w: &mut World) {
             }
             if let Some((_, x, z)) = wp {
                 let q = at(x, z);
-                painter.text(q, Align2::CENTER_BOTTOM, "⚑", FontId::proportional(20.0), GOLD);
+                flag(&painter, q, 20.0, GOLD);
                 painter.text(q + vec2(9.0, -14.0), Align2::LEFT_CENTER, "Waypoint", FontId::proportional(11.0), GOLD);
             }
             arrow(&painter, at(w.pos.x, w.pos.z), my_facing, 9.0, ME);
@@ -1125,7 +1136,12 @@ pub(super) fn draw_full(p: &mut Panels, w: &mut World) {
                 Color32::from_rgb(0xc7, 0xcd, 0xdb),
             );
             // The search, over the map's top.
-            let sr = Rect::from_min_size(area.min + vec2(8.0, 8.0), vec2(240.0, 26.0));
+            // As wide as what it shows (never past the map).
+            let wide = ui.fonts_mut(|f| {
+                let t = if search.is_empty() { "Search (moogle, an NM, home point)" } else { search.as_str() };
+                f.layout_no_wrap(t.to_string(), FontId::proportional(12.0), Color32::WHITE).size().x
+            });
+            let sr = Rect::from_min_size(area.min + vec2(8.0, 8.0), vec2((wide + 22.0).clamp(200.0, area.width() - 16.0), 26.0));
             painter.rect_filled(sr, 6.0, Color32::from_rgba_unmultiplied(15, 18, 24, 230));
             painter.rect_stroke(
                 sr,
@@ -1141,7 +1157,7 @@ pub(super) fn draw_full(p: &mut Panels, w: &mut World) {
                 egui::StrokeKind::Inside,
             );
             let shown = if search.is_empty() {
-                "Type to search (moogle, an NM, home point)".to_string()
+                "Search (moogle, an NM, home point)".to_string()
             } else {
                 search.clone()
             };
@@ -1258,7 +1274,7 @@ pub(super) fn draw_full(p: &mut Panels, w: &mut World) {
                 head(ui, "Waypoint");
                 if wp.is_some() {
                     ui.label(
-                        egui::RichText::new(format!("⚑ {wp_grid} · {} yalms", wp_dist.round() as i32))
+                        egui::RichText::new(format!("{wp_grid} · {} yalms", wp_dist.round() as i32))
                             .size(13.0)
                             .color(Color32::from_rgb(0xc7, 0xcd, 0xdb)),
                     );
