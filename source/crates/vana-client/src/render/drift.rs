@@ -290,8 +290,28 @@ fn leaf_vs(vi: u32, ii: u32) -> Out {
   o.clip = u.view_proj * vec4<f32>(p, 1.0);
   o.uv = c;
   o.leaf = vec2<f32>(lit, h4);
-  o.colour = vec4<f32>(u.colours[ii % 3u].rgb * (0.75 + 0.5 * h2) * u.extra.z, alpha);
+  // The zone's own leaf greens (colours 0 and 1, from its trees' textures), now and then one yellowing (2) or a
+  // brown one long dead.
+  let pick = hash(seed * 4.7 + 0.3);
+  var col = u.colours[0].rgb;
+  if (pick > 0.95) {
+    col = vec3<f32>(0.55, 0.38, 0.18);
+  } else if (pick > 0.8) {
+    col = u.colours[2].rgb;
+  } else if (pick > 0.55) {
+    col = u.colours[1].rgb;
+  }
+  o.colour = vec4<f32>(col * (0.9 + 0.2 * h2) * u.extra.z, alpha);
   return o;
+}
+
+fn vnoise(p: vec2<f32>) -> f32 {
+  let i = floor(p);
+  let f = p - i;
+  let w = f * f * (3.0 - 2.0 * f);
+  let h = fract(sin(vec4<f32>(dot(i, vec2<f32>(127.1, 311.7)), dot(i + vec2<f32>(1.0, 0.0), vec2<f32>(127.1, 311.7)),
+    dot(i + vec2<f32>(0.0, 1.0), vec2<f32>(127.1, 311.7)), dot(i + vec2<f32>(1.0, 1.0), vec2<f32>(127.1, 311.7)))) * 43758.5453);
+  return mix(mix(h.x, h.y, w.x), mix(h.z, h.w, w.x), w.y);
 }
 
 @vertex fn vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> Out {
@@ -379,21 +399,22 @@ fn leaf_vs(vi: u32, ii: u32) -> Out {
   // Edge softening for the leaf's outline, taken before the kinds branch (derivatives need uniform control flow).
   let aa = max(fwidth(abs(i.uv.x)), 0.01) * 1.5;
   if (i.kind == 0u) {
-    // A leaf: a short stem, then a blade wide near its base and narrowing to a point, a midrib and side veins,
-    // browner and a little curled at its edge, its face lit by how it lies to the sky.
+    // A leaf as FFXI paints them (Ronfaure's ron_k01c): slender and pointed at both ends on a short stem, soft and
+    // a little mottled, the side toward the light lighter, a pale midrib, darkening to its rim; no hard lines.
     let y = i.uv.y;
     let x = abs(i.uv.x);
-    let s = clamp((y + 0.78) / 1.74, 0.0, 1.0);
-    let half_w = 1.25 * pow(s, 0.6) * pow(1.0 - s, 0.95);
-    let blade = (1.0 - smoothstep(half_w - aa, half_w + aa, x)) * step(-0.78, y);
-    let stem = (1.0 - smoothstep(0.035, 0.035 + aa, x)) * step(y, -0.7) * step(-1.0, y);
+    let s = clamp((y + 0.82) / 1.78, 0.0, 1.0);
+    let half_w = 0.44 * pow(sin(3.14159 * pow(s, 0.9)), 0.85);
+    let blade = (1.0 - smoothstep(half_w - aa, half_w + aa, x)) * step(-0.82, y);
+    let stem = (1.0 - smoothstep(0.025, 0.025 + aa, x)) * step(y, -0.76) * step(-1.0, y);
     a = max(blade, stem);
     let edge = clamp(x / max(half_w, 0.001), 0.0, 1.0);
-    let rib = 1.0 - smoothstep(0.0, 0.05 + aa, x);
-    let veins = (1.0 - smoothstep(0.0, 0.09, abs(fract((y - x * 0.9) * 3.2) - 0.5))) * (1.0 - edge) * step(-0.6, y);
-    let brown = mix(rgb, vec3<f32>(0.36, 0.22, 0.10), 0.45 * edge * edge + 0.25 * i.leaf.y * edge);
-    rgb = brown * (1.0 - 0.32 * rib - 0.14 * veins) * (1.0 - 0.18 * edge) * i.leaf.x;
-    rgb = mix(rgb, vec3<f32>(0.30, 0.20, 0.09) * i.leaf.x, stem * (1.0 - blade));
+    let rib = exp(-(x / 0.05) * (x / 0.05)) * step(0.05, s) * (1.0 - s * 0.7);
+    let mottle = 0.86 + 0.28 * vnoise(vec2<f32>(i.uv.x * 5.0, y * 7.0) + i.leaf.y * 37.0);
+    let side = select(0.92, 1.06, i.uv.x < 0.0);
+    let shade = side * (0.8 + 0.2 * s) * (1.0 - 0.45 * smoothstep(0.65, 1.0, edge)) * mottle;
+    rgb = (rgb * shade + vec3<f32>(0.07, 0.09, 0.04) * rib) * i.leaf.x;
+    rgb = mix(rgb, i.colour.rgb * 0.55 * i.leaf.x, stem * (1.0 - blade));
   } else if (i.kind == 3u) {
     a = (1.0 - abs(i.uv.x)) * (1.0 - smoothstep(0.3, 1.0, abs(i.uv.y)));
   } else {

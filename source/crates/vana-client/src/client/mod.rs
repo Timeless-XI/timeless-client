@@ -21315,6 +21315,14 @@ fn world_lighting(cx: &WorldDraw, w: &mut World, r: &mut ZoneRenderer, wf: &Worl
             let wind = timeless::daylight::wind(w.zone.unwrap_or(0), weather, now).length();
             let gust = timeless::leaves::gust(w.zone.unwrap_or(0), weather, wind, minute, lnow);
             *w.leaf_frame = w.leaves.frame(gust);
+            // The zone's own leaf greens, and a yellowing one from them
+            if let Some([mid, light]) = r.leaf_palette {
+                let yellow = [0.53f32, 0.49, 0.2];
+                let turning = [0, 1, 2].map(|k| mid[k] * 0.35 + yellow[k] * 0.65);
+                for l in w.drift.iter_mut().filter(|l| l.kind == crate::render::drift::Kind::Leaves) {
+                    l.colours = [mid, light, turning];
+                }
+            }
         }
         // The shafts' and bloom's light (world_overlays runs the passes)
         w.daylight = Some(timeless::daylight::Frame {

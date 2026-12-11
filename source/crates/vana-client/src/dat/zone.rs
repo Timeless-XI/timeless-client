@@ -1217,9 +1217,23 @@ mod tree_probe {
                 }
             }
             println!("zone {zone}: trees {trees:?} grass {grass:?}");
+            // The falling leaves' greens from those trees: green, mid-bright.
+            let texs: Vec<&str> = s
+                .meshes
+                .iter()
+                .filter(|m| trees.contains(&m.name))
+                .flat_map(|m| m.models.iter().map(|x| x.texture.as_str()))
+                .collect();
+            let pal = crate::render::leaf_palette(s.textures.iter().filter(|t| texs.contains(&t.name.as_str())).map(|t| t.rgba()))
+                .expect("a palette");
+            println!("zone {zone}: leaf greens {pal:?}");
+            for c in pal {
+                assert!(c[1] > c[0] && c[1] > c[2] && (0.2..0.9).contains(&c[1]), "{pal:?}");
+            }
             assert!(["_ron_w01_m", "_ron_w03_m", "_ron_w04_m"].iter().all(|n| trees.contains(&n.to_string())), "{zone}: {trees:?}");
             assert!(trees.iter().all(|n| n.starts_with("_ron_w")), "{zone}: {trees:?}");
             assert!(grass.iter().any(|n| n.starts_with("_ron_k")), "{zone}: {grass:?}");
         }
     }
 }
+

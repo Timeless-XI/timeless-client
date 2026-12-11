@@ -499,8 +499,9 @@ pub struct ZoneRenderer {
     pub water: [[f32; 4]; 8],
     /// Timeless XI (client/timeless/daylight.rs trees_uniform): Uniforms::trees; zero leaves retail's trees.
     pub trees: [f32; 4],
-    /// The zone's trees for the falling leaves (ZoneGeometry::tree_spots).
+    /// The zone's trees for the falling leaves (ZoneGeometry::tree_spots), and their greens.
     pub tree_spots: Vec<[f32; 4]>,
+    pub leaf_palette: Option<[[f32; 3]; 2]>,
     /// Where and when the water round the camera was last looked for (client/timeless/daylight.rs scan).
     pub water_scan: Option<(Vec3, f32)>,
     /// The next set_lamps is a moving light's (logged at debug, not info).
@@ -2243,6 +2244,32 @@ pub fn tree_spot(model: &[[f32; 4]; 4], mesh: &crate::dat::zone::Mmb) -> [f32; 4
     [foot.x, foot.y, foot.z, (a.y - b.y).abs()]
 }
 
+/// Timeless XI (falling leaves): the trees' leaf colours, from their textures' plainly green texels: their mean and the
+/// mean of the lightest quarter, raised as the scenery's lighting raises its texels (x 2 at full light, here x 1.7).
+/// None when the trees have no such texels.
+pub fn leaf_palette<'a>(textures: impl Iterator<Item = &'a [u8]>) -> Option<[[f32; 3]; 2]> {
+    let mut leafy: Vec<[f32; 3]> = Vec::new();
+    for rgba in textures {
+        for px in rgba.chunks_exact(4).step_by(2) {
+            let (r, g, b) = (px[0] as f32, px[1] as f32, px[2] as f32);
+            if px[3] >= 64 && g > r * 1.12 && g > b * 1.08 {
+                leafy.push([r, g, b]);
+            }
+        }
+    }
+    if leafy.len() < 50 {
+        return None;
+    }
+    let lum = |c: &[f32; 3]| 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2];
+    leafy.sort_by(|a, b| lum(a).total_cmp(&lum(b)));
+    let mean = |v: &[[f32; 3]]| {
+        let n = v.len() as f32;
+        [0, 1, 2].map(|k| v.iter().map(|c| c[k]).sum::<f32>() / n)
+    };
+    let lift = |c: [f32; 3]| c.map(|v| (v * 1.7 / 255.0).min(1.0));
+    Some([lift(mean(&leafy)), lift(mean(&leafy[leafy.len() * 3 / 4..]))])
+}
+
 /// Whether a quarter or more of a texture's visible texels are green (leaves, grass, moss), for tree_class: a tree's
 /// texture holds its bark too (Ronfaure's ron_w01c is about a third leaves).
 pub fn green_texture(rgba: &[u8]) -> bool {
@@ -2336,6 +2363,8 @@ pub struct ZoneGeometry {
     /// Timeless XI (falling leaves, client/timeless/leaves.rs): each tree (tree_class 1) as x, its foot's y, z, its
     /// height.
     pub tree_spots: Vec<[f32; 4]>,
+    /// The falling leaves' greens: the zone's trees' own leaf colour and its lighter leaves (leaf_palette).
+    pub leaf_palette: Option<[[f32; 3]; 2]>,
 }
 
 impl ZoneGeometry {
@@ -2476,6 +2505,7 @@ impl ZoneGeometry {
         // Timeless XI (Trees): which textures are green, looked at once each, only for the cut-out meshes.
         let mut greens: HashMap<String, bool> = HashMap::new();
         let mut tree_spots: Vec<[f32; 4]> = Vec::new();
+        let mut tree_textures: Vec<String> = Vec::new();
         let mut green_of = |name: &str| -> bool {
             *greens.entry(name.to_string()).or_insert_with(|| {
                 scene.textures.iter().find(|t| t.name == name).is_some_and(|t| green_texture(t.rgba()))
@@ -2489,6 +2519,13 @@ impl ZoneGeometry {
             let split = start + mats.iter().filter(|m| !m.2).count() as u32;
             let mut reaches = Vec::with_capacity(mats.len());
             let class = tree_class(mesh, &mut green_of);
+            if class == 1 {
+                for m in mesh.models.iter().filter(|m| !m.indices.is_empty()) {
+                    if !tree_textures.contains(&m.texture) {
+                        tree_textures.push(m.texture.clone());
+                    }
+                }
+            }
             for (mut inst, link, _, reach, pi) in mats {
                 inst.area[3] = class;
                 // Leaves fall from trees as placed: one scaled down to a bush drops none.
@@ -2664,6 +2701,9 @@ impl ZoneGeometry {
             sway_curves,
             bumps,
             tree_spots,
+            leaf_palette: leaf_palette(
+                scene.textures.iter().filter(|t| tree_textures.contains(&t.name)).map(|t| t.rgba()),
+            ),
         }
     }
 
@@ -2917,6 +2957,7 @@ impl ZoneRenderer {
             water: [[0.0; 4]; 8],
             trees: [0.0; 4],
             tree_spots: geo.tree_spots.clone(),
+            leaf_palette: geo.leaf_palette,
             water_scan: None,
             lamps_quiet: false,
             scenery_bump: p.scenery_bump,
