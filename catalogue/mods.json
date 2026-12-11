@@ -4104,6 +4104,37 @@
       }
     },
     {
+      "id": "timeless-music",
+      "name": "Timeless Music",
+      "kind": "lua",
+      "version": "1.0.0",
+      "authors": [
+        "TimelessXI"
+      ],
+      "description": "Timeless XI's own music, played where the server asks for it: music960, Through the Rift, the Time Rift battle theme.",
+      "files": [
+        {
+          "path": "init.lua",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-music/init.lua",
+          "sha256": "12c23fb38f4ecf6f34b0b21e9a7dd3ea28a6dc6aca1f0379be37957a57ebda5d",
+          "size": 289
+        },
+        {
+          "path": "mod.toml",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-music/mod.toml",
+          "sha256": "b753458e1d96a984d3f62edda69eb02dc62ab207eec7cfdabdf5d2eecc6a3adc",
+          "size": 201
+        },
+        {
+          "path": "sound/win/music/data/music960.bgw",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-music/sound/win/music/data/music960.bgw",
+          "sha256": "ebac1bedc4b5a37e74a3de92b6bb6cdcca6d12aba62cbc05dff34c568182da50",
+          "size": 9381306
+        }
+      ],
+      "required": true
+    },
+    {
       "id": "timeless-reputation",
       "name": "Timeless Reputation",
       "kind": "lua",

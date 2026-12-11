@@ -1,0 +1,4 @@
+-- Timeless Music: Timeless XI's own tracks. Nothing runs here: the client finds the files under sound/ (a mod's
+-- sound folders come before the game's) when the server asks for their music number.
+--
+--   music960  Through the Rift: the Time Rift battle theme (loops from 1:42 to 3:09).
