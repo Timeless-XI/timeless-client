@@ -28,6 +28,12 @@ pub struct Border {
     pub load: f32,
     /// How near its line a crossing must be for the server to place the character continuously.
     pub radius: f32,
+    /// The way from A into B, in A's coordinates (walking over the line).
+    pub a_out: [f32; 3],
+    /// Yalms past the line before a zone's scenery is cut (the two sides overlap a little: no gap at the seam).
+    pub cut_margin: f32,
+    /// The zone you are in is cut only within this many yalms of the line (its far parts past the line's plane stay).
+    pub cut_radius: f32,
 }
 
 #[derive(Deserialize)]
@@ -81,6 +87,26 @@ impl Border {
         }
     }
 
+    /// The way out of `zone` over this border, in `zone`'s coordinates.
+    pub fn out_of(&self, zone: u16) -> Option<Vec3> {
+        let a = Vec3::from(self.a_out).normalize_or_zero();
+        if zone == self.a {
+            Some(a)
+        } else if zone == self.b {
+            Some(-self.a_to_b().transform_vector3(a))
+        } else {
+            None
+        }
+    }
+
+    /// `zone`'s cut at this border (render::Seam): its scenery past the line is not drawn, within `radius`.
+    pub fn seam(&self, zone: u16, radius: f32) -> Option<crate::render::Seam> {
+        let (n, c) = (self.out_of(zone)?, self.centre(zone)?);
+        let n = Vec3::new(n.x, 0.0, n.z).normalize_or_zero();
+        // Cut where n.p - n.c - margin > 0.
+        Some(crate::render::Seam { normal: n, d: -n.dot(c) - self.cut_margin, centre: c, radius })
+    }
+
     /// The line's tag on `zone`'s side (its first four letters, as the client's regions name it).
     pub fn line(&self, zone: u16) -> Option<&str> {
         if zone == self.a {
@@ -126,10 +152,15 @@ pub fn carry_camera(c: &crate::render::Camera, xf: Mat4) -> crate::render::Camer
 }
 
 /// The client's facing (radians, atan2(x, z) of the forward vector) carried over by `xf`.
-#[allow(dead_code)] // the crossing (next round)
 pub fn carry_yaw(yaw: f32, xf: Mat4) -> f32 {
     let f = xf.transform_vector3(Vec3::new(yaw.sin(), 0.0, yaw.cos()));
     f.x.atan2(f.z)
+}
+
+/// Each frame, before the zone pass: the zone you are in is cut past a seamless border within its draw range.
+pub fn main_seam(zone: Option<u16>, pos: Vec3) -> Option<crate::render::Seam> {
+    let zone = zone?;
+    near(zone, pos, |b| b.draw).and_then(|b| b.seam(zone, b.cut_radius))
 }
 
 /// Each frame, after the zone pass: the zone across a seamless border within its draw range, once loaded (the
@@ -149,11 +180,20 @@ pub fn draw_neighbour(
     let Some(zone) = zone else { return };
     let Some((to, xf)) = near(zone, pos, |b| b.draw).and_then(|b| b.from(zone)) else { return };
     let Some(ready) = preload.as_mut().filter(|p| p.zone == to).and_then(|p| p.ready.as_mut()) else { return };
+    let Some(border) = near(zone, pos, |b| b.draw) else { return };
     let r = &mut ready.gpu.0;
     (r.lighting, r.clip, r.light_boost) = (main.lighting, main.clip, main.light_boost);
+    // The zone across draws only on its own side of the line, all of it.
+    r.seam = border.seam(to, f32::MAX.sqrt());
     (r.clear_color, r.clear_depth) = (false, false);
     r.set_camera_list(gpu, 0, None);
     r.render(gpu, encoder, color, depth, &carry_camera(camera, xf), aspect, &[]);
+}
+
+/// A zone change from `from` to `to` over a seamless border: the transform from `from`'s coordinates to `to`'s.
+pub fn crossing(from: Option<u16>, to: u16) -> Option<Mat4> {
+    let from = from?;
+    borders().iter().find_map(|b| b.from(from).filter(|(t, _)| *t == to).map(|(_, xf)| xf))
 }
 
 /// The line a seamless crossing arrived on: the arrival is on the line itself (the two lines are one doorway), so it
@@ -249,5 +289,20 @@ mod tests {
         // A zone-in that is not over a border latches nothing.
         zoned(Some(244), 245);
         assert_eq!(touching(Some(245), &lines, |r| r.name == back.name).map(|r| r.name.as_str()), Some("z6t0z327"));
+    }
+
+    #[test]
+    fn cuts_face_each_other() {
+        let b = &borders()[0];
+        // Rolanberry cuts towards Jeuno (+z), Lower Jeuno towards Rolanberry; a point past the Rolanberry line is in
+        // Jeuno's half once carried over (not cut there).
+        let (sa, sb) = (b.seam(110, 150.0).unwrap(), b.seam(245, 150.0).unwrap());
+        let cut = |s: &crate::render::Seam, p: Vec3| s.normal.dot(p) + s.d > 0.0;
+        let past = Vec3::from(b.a_centre) + Vec3::new(0.0, 0.0, 10.0);
+        assert!(cut(&sa, past));
+        assert!(!cut(&sb, b.a_to_b().transform_point3(past)));
+        let before = Vec3::from(b.a_centre) - Vec3::new(0.0, 0.0, 10.0);
+        assert!(!cut(&sa, before));
+        assert!(cut(&sb, b.a_to_b().transform_point3(before)));
     }
 }

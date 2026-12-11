@@ -12625,6 +12625,7 @@ impl App {
                     world.effects.reset_equip(char_id);
                     (world.zoning_since, world.zone_touch) = (None, None);
                     // Over a seamless border we arrive on the line back: it waits until we step off (seamless.rs).
+                    let old_zone_for_seam = world.zone;
                     seamless::zoned(world.zone, zone);
                     world.pos = Vec3::from(pos);
                     world.pos_zone = zone;
@@ -12645,7 +12646,15 @@ impl App {
                     // is up (below), or at an event end before that.
                     world.sound_reset = false;
                     let f = forward_from_dir(dir);
-                    camera::face(world, f.x.atan2(f.z));
+                    // Over a seamless border the camera keeps looking where it looked, carried into the new zone
+                    // (client/seamless.rs), not swung behind the arrival facing.
+                    let look = world.cam.look - world.cam.eye;
+                    match seamless::crossing(old_zone_for_seam, zone) {
+                        Some(xf) if look.x.abs() + look.z.abs() > 1e-3 => {
+                            camera::face(world, seamless::carry_yaw(look.x.atan2(look.z), xf))
+                        }
+                        _ => camera::face(world, f.x.atan2(f.z)),
+                    }
                     world.my_id = char_id;
                     world.name = name;
                     seacom::zone_in(world);
@@ -22331,6 +22340,8 @@ fn draw_scene(
     // Timeless XI: the Vanity Mirror's reflection, the room drawn again from the reflected camera in a submission of
     // its own before this frame's (timeless/mirror.rs, render/mirror.rs).
     timeless::mirror::reflect(&gfx.gpu, w, r, camera, aspect, &actors, scene_fmt, [scene_tex.width(), scene_tex.height()], &mut fg.encoder);
+    // Seamless zoning: this zone's scenery past a border is cut (client/seamless.rs).
+    r.seam = seamless::main_seam(w.zone, w.pos);
     perf::timed(
         || "zone render".into(),
         || r.render(&gfx.gpu, &mut fg.encoder, &scene_raw, &scene_depth, camera, aspect, &actors),
