@@ -135,20 +135,18 @@ impl Border {
     pub fn seam(&self, zone: u16, radius: f32, margin: f32) -> Option<crate::render::Seam> {
         let (n, c) = (self.out_of(zone)?, self.centre(zone)?);
         let n = Vec3::new(n.x, 0.0, n.z).normalize_or_zero();
-        // Cut where n.p - n.c - margin > 0.
-        (radius > 0.0).then_some(crate::render::Seam {
-            normal: n,
-            d: -n.dot(c) - margin,
-            centre: c,
-            radius,
-            portal: None,
-        })
+        // Cut where n.p - n.c - margin > 0 (radius 0: nothing by the disc; a portal may still cut).
+        Some(crate::render::Seam { normal: n, d: -n.dot(c) - margin, centre: c, radius: radius.max(0.0), portal: None })
     }
 
-    /// `zone`'s cut as the zone you are in.
+    /// `zone`'s cut as the zone you are in: within its radius, and past its line wherever the door shows the zone
+    /// across (that is drawn there instead).
     pub fn seam_here(&self, zone: u16) -> Option<crate::render::Seam> {
         let c = self.cut(zone)?;
-        self.seam(zone, c.radius, c.margin)
+        let mut s = self.seam(zone, c.radius, c.margin)?;
+        s.portal =
+            self.portal(zone).map(|p| crate::render::Portal { normal: -p.normal, d: -p.d, hide_inside: true, ..p });
+        Some(s)
     }
 
     /// `zone`'s cut as the zone across: past its line it is only seen through the door.
@@ -173,6 +171,7 @@ impl Border {
             half_width: self.door.half_width,
             top: self.door.top + dy,
             bottom: self.door.bottom + dy,
+            hide_inside: false,
         })
     }
 
@@ -323,6 +322,7 @@ pub fn arrive(zone: u16) -> Option<Crossing> {
     match c.as_mut() {
         Some(x) if x.to == zone => {
             x.arrived = true;
+            start_morph();
             Some(*x)
         }
         _ => {
@@ -332,6 +332,50 @@ pub fn arrive(zone: u16) -> Option<Crossing> {
     }
 }
 
+/// How long the light takes to turn from the zone left behind into the new one's, after a crossing with no fade.
+pub const MORPH_SECS: f32 = 4.0;
+
+/// The last light (env) drawn, and a turn under way from the old zone's light (since when).
+struct Light {
+    last: Option<crate::dat::weather::Env>,
+    from: Option<(crate::dat::weather::Env, std::time::Instant)>,
+}
+
+static LIGHT: std::sync::Mutex<Light> = std::sync::Mutex::new(Light { last: None, from: None });
+
+/// Smoothstep: eases in and out, so the turn has no visible start or end.
+fn smooth(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Each frame, the zone's light (its weather's env at this minute): over the 4 s after a seamless crossing, the old
+/// zone's light turning into it (sun and ambient colours, fog colour and distances, sky, the characters' light, and so
+/// the shadows with the sun). Otherwise as it is.
+pub fn morph(env: Option<crate::dat::weather::Env>) -> Option<crate::dat::weather::Env> {
+    let mut l = LIGHT.lock().unwrap();
+    let out = match (env, l.from) {
+        (Some(e), Some((from, since))) => {
+            let t = since.elapsed().as_secs_f32() / MORPH_SECS;
+            if t >= 1.0 {
+                l.from = None;
+                Some(e)
+            } else {
+                Some(crate::dat::weather::Env::lerp(&from, &e, smooth(t)))
+            }
+        }
+        (e, _) => e,
+    };
+    l.last = out;
+    out
+}
+
+/// A crossing's zone-in: the light turns from the one drawn last.
+fn start_morph() {
+    let mut l = LIGHT.lock().unwrap();
+    l.from = l.last.map(|e| (e, std::time::Instant::now()));
+}
+
 /// We stand in the new zone: the crossing is over.
 pub fn end_crossing() {
     if CROSSING.lock().unwrap().take().is_some() {
@@ -339,14 +383,15 @@ pub fn end_crossing() {
     }
 }
 
-/// Where we stand after a crossing: our own spot carried over (we kept walking while the server moved us), its height
-/// the server's (the zones' floors don't match; we settle onto the floor). The server's spot if ours strayed far.
+/// Where we stand after a crossing: our own spot carried over, height and all (we kept walking while the server moved
+/// us; the server's height is only its side's arrival floor, up to 4 yalms off here, which made us drop or pop). The
+/// settle then corrects the small difference between the two zones' floors. The server's spot if ours strayed far.
 pub fn carried_pos(old: Vec3, xf: Mat4, server: Vec3) -> Vec3 {
     let p = xf.transform_point3(old);
     if Vec2::new(p.x - server.x, p.z - server.z).length() > 12.0 {
         return server;
     }
-    Vec3::new(p.x, server.y, p.z)
+    p
 }
 
 /// The line a seamless crossing arrived on: the arrival is on the line itself (the two lines are one doorway), so it
@@ -484,7 +529,7 @@ mod tests {
     }
 
     #[test]
-    fn carried_pos_keeps_our_spot_but_the_servers_height() {
+    fn carried_pos_keeps_our_spot() {
         let b = &borders()[0];
         let xf = b.a_to_b();
         let old = Vec3::from(b.a_centre) + Vec3::new(1.0, 0.0, 2.0);

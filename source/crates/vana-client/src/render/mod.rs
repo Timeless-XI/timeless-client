@@ -328,6 +328,8 @@ pub struct Portal {
     pub half_width: f32,
     pub top: f32,
     pub bottom: f32,
+    /// The zone you are in: hidden where seen through the opening (the zone across is drawn there), not outside it.
+    pub hide_inside: bool,
 }
 
 /// Windowed mode's light boost (FUN_1000be50, the SetLight wrapper FUN_1000bf30's helper; only while config 0034 !=
@@ -4109,7 +4111,7 @@ impl ZoneRenderer {
             looks: [self.soft_skin as u32 as f32, 0.0, 0.0, 0.0],
             seam: self.seam.map_or([0.0; 4], |c| [c.normal.x, 0.0, c.normal.z, c.d]),
             seam_centre: self.seam.map_or([0.0; 4], |c| [c.centre.x, c.centre.z, c.radius, 1.0]),
-            portal: self.seam.and_then(|c| c.portal).map_or([0.0; 4], |p| [p.normal.x, p.normal.z, p.d, 1.0]),
+            portal: self.seam.and_then(|c| c.portal).map_or([0.0; 4], |p| [p.normal.x, p.normal.z, p.d, if p.hide_inside { 2.0 } else { 1.0 }]),
             door: self.seam.and_then(|c| c.portal).map_or([0.0; 4], |p| [p.centre.x, p.centre.z, p.half_width, 0.0]),
             door_y: self.seam.and_then(|c| c.portal).map_or([0.0; 4], |p| [p.top, p.bottom, 0.0, 0.0]),
         };

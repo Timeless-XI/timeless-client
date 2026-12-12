@@ -330,6 +330,18 @@ pub fn face(w: &mut World, yaw: f32) {
     face_at(w, yaw, o);
 }
 
+/// Ours (seamless zoning, client/seamless.rs): the camera carried as it is into a new zone's coordinates over a seamless
+/// border: the same eye, look, distance and angle, no reset behind the player (face() would snap the view).
+pub fn carry(w: &mut World, xf: glam::Mat4) {
+    let at = |p: Vec3| xf.transform_point3(p);
+    w.cam = LockCam { eye: at(w.cam.eye), look: at(w.cam.look) };
+    w.camst.prev = LockCam { eye: at(w.camst.prev.eye), look: at(w.camst.prev.look) };
+    w.camst.chase_from = at(w.camst.chase_from);
+    w.camst.face = w.camst.face.map(|v| xf.transform_vector3(v));
+    w.camst.path = w.camst.path.map(at);
+    w.yaw = super::seamless::carry_yaw(w.yaw, xf);
+}
+
 /// FUN_10021680: the eye at `o` in the player's frame (x forward, y down, z to the side *(inf: its sense)*).
 pub fn face_at(w: &mut World, yaw: f32, o: Vec3) {
     // Without a model yet (a login's zone-in) the look is 1 above the feet, not the old look's height.
