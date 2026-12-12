@@ -482,7 +482,8 @@ pub fn draw(p: &mut Panels, w: &mut World) {
                         && s.step > 0
                         && !s.text.is_empty()
                     {
-                        text = format!("Now (step {} of {}): {}\n\n{}", s.step, s.steps, s.text, text);
+                        let (line, _) = super::tlguide::step_line(p, w, s);
+                        text = format!("Now (step {} of {}): {}\n\n{}", s.step, s.steps, line, text);
                     }
                     desc = Some((journal::indent(&e.name).0.to_string(), text));
                 }

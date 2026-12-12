@@ -41,10 +41,53 @@ pub(super) fn pin(w: &World) -> Option<(f32, f32)> {
     if !w.mguide_on || s.zone != w.pos_zone || s.zone == 0 {
         return None;
     }
-    if let Some(e) = w.entities.get(&s.npc) {
+    if let Some(e) = w.entities.get(&s.npc).filter(|_| s.npc != 0) {
         return Some((e.pos.x, e.pos.z));
     }
-    (s.npc != 0).then_some((s.x, s.z))
+    s.at
+}
+
+/// The map square ("(F-7)") of a step's place, from the zone's map data (any zone).
+pub(super) fn grid(p: &Panels, s: &Step) -> Option<String> {
+    let (x, z) = s.at?;
+    let gu = p.gu?;
+    super::super::map::Region::grid_at(gu.map_regions(), s.zone, x, z)
+}
+
+/// The step's line with its map square after the zone's name where the line names it ("in Kazham (F-7)"), else at
+/// the end; and the square alone (the tracker's place row shows it too).
+pub(super) fn step_line(p: &Panels, w: &World, s: &Step) -> (String, Option<String>) {
+    let text = if s.text.is_empty() { "See the mission's description in the Missions log.".to_string() } else { s.text.clone() };
+    let Some(g) = grid(p, s) else { return (text, None) };
+    let zone = super::tlmap::zone_name(p, w, s.zone);
+    let line = with_square(&text, &zone, &g);
+    (line, Some(g))
+}
+
+/// The square after the zone's name where the line names it, else before the closing period.
+fn with_square(text: &str, zone: &str, g: &str) -> String {
+    match (!zone.is_empty()).then(|| text.find(zone)).flatten() {
+        Some(at) => {
+            let end = at + zone.len();
+            format!("{} {}{}", &text[..end], g, &text[end..])
+        }
+        None => match text.strip_suffix('.') {
+            Some(t) => format!("{t} {g}."),
+            None => format!("{text} {g}"),
+        },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::with_square;
+
+    #[test]
+    fn square_follows_the_zone() {
+        assert_eq!(with_square("Talk to Jakoh Wahcondalo in Kazham.", "Kazham", "(F-7)"), "Talk to Jakoh Wahcondalo in Kazham (F-7).");
+        assert_eq!(with_square("Open the door marked on your map.", "Norg", "(G-8)"), "Open the door marked on your map (G-8).");
+        assert_eq!(with_square("Search the mark", "", "(A-1)"), "Search the mark (A-1)");
+    }
 }
 
 /// The pin's mark: an amber diamond with a dark edge.
@@ -64,6 +107,8 @@ pub(super) fn draw(p: &mut Panels, w: &mut World) {
     let here = step.zone != 0 && step.zone == w.pos_zone;
     let pinned = pin(w).is_some();
     let go = (step.zone != 0 && !here).then(|| super::tlmap::zone_name(p, w, step.zone));
+    let (line, square) = step_line(p, w, &step);
+    let number = if step.number.is_empty() { mguide::storyline(step.log).to_string() } else { step.number.clone() };
     // A step just finished: shown done for a moment.
     let done = w
         .mguide
@@ -82,7 +127,7 @@ pub(super) fn draw(p: &mut Panels, w: &mut World) {
             if many && arrow_button(ui, false, muted) {
                 switch = Some(-1);
             }
-            ui.label(egui::RichText::new(mguide::storyline(step.log)).size(m.theme.small).color(muted));
+            ui.label(egui::RichText::new(&number).size(m.theme.small).color(muted));
             if many && arrow_button(ui, true, muted) {
                 switch = Some(1);
             }
@@ -106,14 +151,14 @@ pub(super) fn draw(p: &mut Panels, w: &mut World) {
             ui.label(egui::RichText::new(&d.text).size(m.theme.small).color(muted).strikethrough());
             ui.add_space(3.0);
         }
-        let line = if step.text.is_empty() { "See the mission's description in the Missions log.".to_string() } else { step.text.clone() };
-        ui.label(egui::RichText::new(line).size(m.theme.ui).color(text));
+        ui.label(egui::RichText::new(&line).size(m.theme.ui).color(text));
         if pinned || go.is_some() {
             ui.add_space(3.0);
             ui.horizontal(|ui| {
                 let (r, _) = ui.allocate_exact_size(vec2(12.0, 14.0), Sense::hover());
                 mark(ui.painter(), r.center(), 5.5);
-                let where_to = if pinned { "Marked on your map".to_string() } else { format!("Go to {}", go.clone().unwrap_or_default()) };
+                let sq = square.as_ref().map_or(String::new(), |g| format!(" {g}"));
+                let where_to = if pinned { format!("Marked on your map{sq}") } else { format!("Go to {}{sq}", go.clone().unwrap_or_default()) };
                 ui.label(egui::RichText::new(where_to).size(m.theme.small).color(PIN));
             });
         }
