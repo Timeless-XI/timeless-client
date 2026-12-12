@@ -42,6 +42,9 @@ pub struct Border {
 #[derive(Clone, Copy, Debug, Deserialize)]
 pub struct Door {
     pub zone: u16,
+    /// Yalms past `zone`'s line (towards the other zone) where the drawn gatehouse ends: the one plane both sides cut
+    /// at and see each other through, so the tunnel ends in the same place whichever zone you are in.
+    pub face: f32,
     pub half_width: f32,
     pub top: f32,
     pub bottom: f32,
@@ -132,9 +135,17 @@ impl Border {
 
     /// `zone`'s cut at this border (render::Seam): its scenery more than `margin` past the line is not drawn, within
     /// `radius` of it.
-    pub fn seam(&self, zone: u16, radius: f32, margin: f32) -> Option<crate::render::Seam> {
+    /// The seam's plane point in `zone`'s coordinates: the door's face (`door.face` past the door zone's line), and
+    /// the way out of `zone` over it.
+    pub fn face(&self, zone: u16) -> Option<(Vec3, Vec3)> {
         let (n, c) = (self.out_of(zone)?, self.centre(zone)?);
         let n = Vec3::new(n.x, 0.0, n.z).normalize_or_zero();
+        let along = if zone == self.door.zone { self.door.face } else { -self.door.face };
+        Some((n, c + n * along))
+    }
+
+    pub fn seam(&self, zone: u16, radius: f32, margin: f32) -> Option<crate::render::Seam> {
+        let (n, c) = self.face(zone)?;
         // Cut where n.p - n.c - margin > 0 (radius 0: nothing by the disc; a portal may still cut).
         Some(crate::render::Seam { normal: n, d: -n.dot(c) - margin, centre: c, radius: radius.max(0.0), portal: None })
     }
@@ -158,8 +169,7 @@ impl Border {
 
     /// The door in `zone`'s coordinates, as render::Portal (its plane is the line's, normal towards the other zone).
     pub fn portal(&self, zone: u16) -> Option<crate::render::Portal> {
-        let (n, c) = (self.out_of(zone)?, self.centre(zone)?);
-        let n = Vec3::new(n.x, 0.0, n.z).normalize_or_zero();
+        let (n, c) = self.face(zone)?;
         // The door's heights are given in its own zone's; the other side's differ by the transform's height.
         let (_, xf) = self.from(self.door.zone)?;
         let dy = if zone == self.door.zone { 0.0 } else { xf.transform_point3(Vec3::ZERO).y };
@@ -587,10 +597,10 @@ mod tests {
         // Jeuno's half once carried over (not cut there).
         let (sa, sb) = (b.seam(110, 150.0, 1.0).unwrap(), b.seam(245, 150.0, 1.0).unwrap());
         let cut = |s: &crate::render::Seam, p: Vec3| s.normal.dot(p) + s.d > 0.0;
-        let past = Vec3::from(b.a_centre) + Vec3::new(0.0, 0.0, 10.0);
+        let past = Vec3::from(b.a_centre) + Vec3::new(0.0, 0.0, 10.0 - b.door.face);
         assert!(cut(&sa, past));
         assert!(!cut(&sb, b.a_to_b().transform_point3(past)));
-        let before = Vec3::from(b.a_centre) - Vec3::new(0.0, 0.0, 10.0);
+        let before = Vec3::from(b.a_centre) - Vec3::new(0.0, 0.0, 10.0 + b.door.face);
         assert!(!cut(&sa, before));
         assert!(cut(&sb, b.a_to_b().transform_point3(before)));
     }
@@ -623,7 +633,7 @@ mod tests {
         let s = b.seam_here(110).unwrap();
         // Inside Rolanberry's cut (the gatehouse's footprint): hidden, so the camera passes it.
         let c = Vec3::from(b.a_centre);
-        assert!(hidden(&s, c + Vec3::new(0.0, 4.0, -2.0), c + Vec3::new(0.0, 2.0, -12.0)));
+        assert!(hidden(&s, c + Vec3::new(0.0, 4.0, -2.0), c + Vec3::new(0.0, 2.0, -20.0)));
         // Far behind, out in the valley: not hidden.
         assert!(!hidden(&s, c + Vec3::new(0.0, 4.0, -60.0), c + Vec3::new(0.0, 2.0, -70.0)));
     }
