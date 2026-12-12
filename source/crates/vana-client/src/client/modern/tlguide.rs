@@ -35,16 +35,28 @@ pub(super) fn mission_name(w: &World, s: &Step) -> String {
         .map_or(String::new(), |e| journal::indent(&e.name).0.trim_start_matches('+').to_string())
 }
 
-/// Where the tracked step's pin stands in our zone (the NPC's live place when we see it).
-pub(super) fn pin(w: &World) -> Option<(f32, f32)> {
+/// The tracked step's pin on our maps: where it stands in our zone (the NPC's live place when we see it), or from
+/// another zone the exit toward the step's zone (`toward`: that zone), any number of zones away on foot.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Pin {
+    pub x: f32,
+    pub z: f32,
+    pub toward: Option<u16>,
+}
+
+pub(super) fn pin(w: &World) -> Option<Pin> {
     let s = tracked(w)?;
-    if !w.mguide_on || s.zone != w.pos_zone || s.zone == 0 {
+    if !w.mguide_on || s.zone == 0 {
         return None;
     }
-    if let Some(e) = w.entities.get(&s.npc).filter(|_| s.npc != 0) {
-        return Some((e.pos.x, e.pos.z));
+    if s.zone != w.pos_zone {
+        let (x, z, _) = super::tlmap::exit_toward(w, s.zone)?;
+        return Some(Pin { x, z, toward: Some(s.zone) });
     }
-    s.at
+    if let Some(e) = w.entities.get(&s.npc).filter(|_| s.npc != 0) {
+        return Some(Pin { x: e.pos.x, z: e.pos.z, toward: None });
+    }
+    s.at.map(|(x, z)| Pin { x, z, toward: None })
 }
 
 /// The map square ("(F-7)") of a step's place, from the zone's map data (any zone).
