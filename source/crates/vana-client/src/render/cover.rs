@@ -18,12 +18,12 @@ use std::sync::Arc;
 /// Cell side (yalms) the ground is binned and scattered by.
 pub const CELL: f32 = 12.0;
 /// How far round the camera the cover grows (yalms); it fades out over the last FADE.
-pub const REACH: f32 = 38.0;
-pub const FADE: f32 = 10.0;
+pub const REACH: f32 = 30.0;
+pub const FADE: f32 = 8.0;
 /// Tufts per square yalm of fully green ground.
-pub const DENSITY: f32 = 3.5;
+pub const DENSITY: f32 = 10.0;
 /// The most tufts drawn at once.
-pub const MAX: usize = 40_000;
+pub const MAX: usize = 60_000;
 /// The trees whose canopies dapple the cover (the nearest, as zone.wgsl's `canopy`).
 pub const CANOPIES: usize = 16;
 
@@ -49,6 +49,9 @@ pub struct Field {
     pub cells: HashMap<(i32, i32), Vec<Tri>>,
     /// Width, height, RGBA.
     pub textures: Vec<(u32, u32, Vec<u8>)>,
+    /// Each texture's mean grass colour (its green texels, 0..1), that every tuft leans toward so the ground's dark
+    /// and brown specks don't grow black or brown tufts.
+    pub means: Vec<[f32; 3]>,
     /// The trees (render tree_spot: x, foot y, z, height), for ferns and mushrooms under them.
     pub trees: Vec<[f32; 4]>,
 }
@@ -87,6 +90,20 @@ pub fn green_ground(rgba: &[u8]) -> bool {
         }
     }
     vis > 0 && green * 3 >= vis
+}
+
+/// A texture's green texels' mean colour (0..1).
+pub fn mean_green(rgba: &[u8]) -> [f32; 3] {
+    let (mut sum, mut n) = ([0f32; 3], 0f32);
+    for px in rgba.chunks_exact(4).step_by(2) {
+        if greenness(&[px[0], px[1], px[2], 255]) > 0.0 {
+            for k in 0..3 {
+                sum[k] += px[k] as f32 / 255.0;
+            }
+            n += 1.0;
+        }
+    }
+    if n == 0.0 { [0.3, 0.4, 0.22] } else { sum.map(|v| v / n) }
 }
 
 fn hash(x: u32) -> f32 {
@@ -134,6 +151,7 @@ impl Field {
                         return None;
                     }
                     field.textures.push((t.width, t.height, t.rgba().to_vec()));
+                    field.means.push(mean_green(t.rgba()));
                     Some(field.textures.len() as u16 - 1)
                 });
                 let Some(slot) = slot else { continue };
@@ -219,24 +237,25 @@ impl Field {
                 }
                 let light = [0, 1, 2].map(|j| t.col[0][j] * c + t.col[1][j] * a + t.col[2][j] * b);
                 // The ground's colour there as the scenery draws it (texel x vertex light x 2), in gamma
-                let colour = [0, 1, 2].map(|j| (px[j] as f32 / 255.0 * light[j] * 2.0).min(1.0));
+                let mean = self.means.get(t.tex as usize).copied().unwrap_or([px[0], px[1], px[2]].map(|v| v as f32 / 255.0));
+                let colour = [0, 1, 2].map(|j| ((px[j] as f32 / 255.0 * 0.6 + mean[j] * 0.4) * light[j] * 2.0).min(1.0));
                 let under = self.under_tree(p.x, p.z);
                 let roll = hash(s ^ 4);
                 let drift = noise(p.x / 9.0, p.z / 9.0);
-                let kind = if under > 0.15 && roll < 0.06 {
+                let kind = if under > 0.15 && roll < 0.02 {
                     FERN
-                } else if under > 0.25 && roll < 0.08 {
+                } else if under > 0.25 && roll < 0.026 {
                     MUSHROOM
-                } else if under <= 0.0 && drift > 0.68 && roll < 0.16 {
+                } else if under <= 0.0 && drift > 0.68 && roll < 0.05 {
                     FLOWER
                 } else {
                     GRASS
                 };
                 let size = match kind {
-                    GRASS => 0.32 + 0.3 * hash(s ^ 5),
-                    FLOWER => 0.32 + 0.14 * hash(s ^ 5),
-                    FERN => 0.5 + 0.35 * hash(s ^ 5),
-                    _ => 0.11 + 0.08 * hash(s ^ 5),
+                    GRASS => 0.14 + 0.12 * hash(s ^ 5),
+                    FLOWER => 0.2 + 0.1 * hash(s ^ 5),
+                    FERN => 0.35 + 0.2 * hash(s ^ 5),
+                    _ => 0.08 + 0.06 * hash(s ^ 5),
                 };
                 out.push(Inst {
                     at: [p.x, p.y, p.z, size],
@@ -435,9 +454,15 @@ fn dapple(p: vec3<f32>) -> f32 {
   if (dist > reach || (kind == 1u && u.wind.z < 0.5)) {
     return o;
   }
-  // Grows in at the edge of its reach
+  // Grows in at the edge of its reach; past 14 yalms every other tuft goes and the rest grow to cover for them,
+  // so the distance doesn't shimmer with blades too fine to see
   let fade = smoothstep(reach - u.player.w, reach, dist);
   var size = at.w * (1.0 - 0.5 * fade);
+  let thin = smoothstep(12.0, 16.0, dist);
+  if (kind == 0u && seed < 0.5 * thin) {
+    return o;
+  }
+  size = size * (1.0 + 0.3 * thin);
   let c = corners[vi];
   // Faces the camera, upright (y down)
   var toward = u.eye.xz - foot.xz;
@@ -447,7 +472,7 @@ fn dapple(p: vec3<f32>) -> f32 {
   let t = normalize(toward);
   let right = vec3<f32>(t.y, 0.0, -t.x);
   let up = vec3<f32>(0.0, -1.0, 0.0);
-  var width = 0.75;
+  var width = 1.1;
   if (kind == 2u) {
     width = 1.0;
   } else if (kind == 3u) {
@@ -495,27 +520,29 @@ fn bayer4(p: vec2<f32>) -> f32 {
   var hit = false;
   var rgb = ground;
   if (kind == 0u) {
-    // A tuft: six or so blades from one root, each tapering to a point and leaning its own way; the ground's own
-    // green at the root, lighter and a touch yellower to the tips, softly
-    let blades = 5u + u32(seed * 3.0);
-    for (var b = 0u; b < 8u; b++) {
+    // A tuft as grass grows: a dozen or so fine blades from a small root, fanning out a little, each tapering to a
+    // point with a slight curve, of different heights; the ground's own colour at the root, so it grows out of the
+    // ground, lighter and a little drier toward the tips, each blade its own shade
+    let blades = 10u + u32(seed * 6.0);
+    for (var b = 0u; b < 16u; b++) {
       if (b >= blades) {
         break;
       }
-      let hb = hash1(seed * 31.0 + f32(b) * 7.7);
-      let base = (hb - 0.5) * 0.9;
-      let tilt = (hash1(seed * 17.0 + f32(b) * 3.1) - 0.5) * 1.1;
-      let tall = 0.55 + 0.45 * hash1(seed * 5.0 + f32(b) * 11.3);
+      let fb = f32(b);
+      let hb = hash1(seed * 31.0 + fb * 7.7);
+      let base = (hb - 0.5) * 0.5;
+      let tilt = (hash1(seed * 17.0 + fb * 3.1) - 0.5) * 1.3 + base * 0.9;
+      let tall = 0.4 + 0.6 * hash1(seed * 5.0 + fb * 11.3);
       if (y > tall) {
         continue;
       }
       let s = y / tall;
-      let centre = base * (1.0 - s * 0.4) + tilt * s * s * 0.5;
-      let w = 0.1 * (1.0 - s) + 0.006;
+      let centre = base + tilt * s * s * 0.55;
+      let w = 0.032 * (1.0 - s * s) + 0.003;
       if (abs(x - centre) < w) {
         hit = true;
-        let tip = ground * vec3<f32>(1.18, 1.22, 1.02) + vec3<f32>(0.04, 0.05, 0.0);
-        rgb = mix(ground * 0.78, tip, s) * (0.92 + 0.16 * hb);
+        let dry = mix(ground * 1.3, vec3<f32>(0.6, 0.62, 0.4) * (0.6 + ground.g), 0.25);
+        rgb = mix(ground * 0.9, dry, s * s) * (0.86 + 0.26 * hb);
         break;
       }
     }
@@ -771,7 +798,7 @@ mod tests {
         cells.insert((0, 0), vec![tri(o, x, xz, 0.25), tri(o, xz, z, 0.25)]);
         let s = Vec3::new(12.0, 0.0, 0.0);
         cells.insert((1, 0), vec![tri(o + s, x + s, xz + s, 0.75), tri(o + s, xz + s, z + s, 0.75)]);
-        Field { cells, textures: vec![(2, 1, tex)], trees }
+        Field { cells, textures: vec![(2, 1, tex)], means: vec![[70.0 / 255.0, 110.0 / 255.0, 50.0 / 255.0]], trees }
     }
 
     /// Green ground grows tufts at about DENSITY a square yalm (fewer as it's only somewhat green), inside its
@@ -781,7 +808,7 @@ mod tests {
     fn grass_grows_on_green_not_on_the_path() {
         let f = field(Vec::new());
         let grass = f.scatter((0, 0));
-        assert!(grass.len() > 60 && grass.len() < 370, "{} tufts on 100 square yalms", grass.len());
+        assert!(grass.len() > 200 && grass.len() < 1050, "{} tufts on 100 square yalms", grass.len());
         for t in &grass {
             assert!((0.5..=10.5).contains(&t.at[0]) && (0.5..=10.5).contains(&t.at[2]));
             // texel 70,110,50 x light 0.5 x 2
@@ -866,25 +893,25 @@ mod tests {
         let ground = [0.33, 0.43, 0.24];
         let mut cover = Cover::default();
         let mut k = 0u32;
-        for zi in 0..60 {
-            for xi in 0..90 {
+        for zi in 0..50 {
+            for xi in 0..60 {
                 k += 1;
-                let (x, z) = (-8.0 + xi as f32 * 0.18 + hash(k) * 0.1, 2.0 + zi as f32 * 0.18 + hash(k ^ 7) * 0.1);
-                let kind = if x > 3.0 && z < 5.0 && hash(k ^ 9) < 0.25 {
+                let (x, z) = (-9.0 + xi as f32 * 0.32 + hash(k) * 0.3, 0.0 + zi as f32 * 0.32 + hash(k ^ 7) * 0.3);
+                let kind = if x > 3.0 && z < 5.0 && hash(k ^ 9) < 0.06 {
                     FLOWER
-                } else if x < -5.0 && hash(k ^ 11) < 0.1 {
+                } else if x < -5.0 && hash(k ^ 11) < 0.04 {
                     FERN
-                } else if x < -5.0 && hash(k ^ 13) < 0.05 {
+                } else if x < -5.0 && hash(k ^ 13) < 0.03 {
                     MUSHROOM
                 } else {
                     GRASS
                 };
-                let size = match kind { GRASS => 0.32 + 0.3 * hash(k ^ 5), FLOWER => 0.3, FERN => 0.6, _ => 0.15 };
+                let size = match kind { GRASS => 0.14 + 0.12 * hash(k ^ 5), FLOWER => 0.24, FERN => 0.45, _ => 0.11 };
                 cover.tufts.push(Inst { at: [x, 0.0, z, size], look: [ground[0], ground[1], ground[2], kind as f32 + hash(k ^ 3) * 0.98] });
             }
         }
         cover.version = 1;
-        let mut cam = crate::render::Camera { eye: Vec3::new(0.0, -1.6, -1.5), target: Vec3::new(0.0, -0.3, 6.0), up: Vec3::NEG_Y, fov_y: 0.8 };
+        let mut cam = crate::render::Camera { eye: Vec3::new(0.0, -3.2, -3.0), target: Vec3::new(0.0, 0.0, 5.0), up: Vec3::NEG_Y, fov_y: 0.8 };
         // A real zone's tufts (written by the ignored dat::zone::cover_probe) and a camera over them
         if let (Ok(b), Ok(c)) = (std::fs::read("/tmp/cover_insts.bin"), std::env::var("COVER_CAMERA")) {
             cover.tufts = bytemuck::cast_slice::<u8, Inst>(&b).to_vec();
@@ -917,7 +944,7 @@ mod tests {
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color { r: 0.09, g: 0.12, b: 0.06, a: 1.0 }),
+                        load: wgpu::LoadOp::Clear(wgpu::Color { r: 0.075, g: 0.115, b: 0.042, a: 1.0 }),
                         store: wgpu::StoreOp::Store,
                     },
                 })],
@@ -937,8 +964,9 @@ mod tests {
         if let Ok(path) = std::env::var("COVER_PREVIEW") {
             std::fs::write(path, &px).unwrap();
         }
-        let changed = px.chunks_exact(4).filter(|p| p[1] > 120).count();
-        assert!(changed > (w * h / 20) as usize, "tufts drawn: {changed} pixels");
+        // Anything drawn changes the plain ground colour
+        let changed = px.chunks_exact(4).filter(|p| (p[1] as i32 - px[1] as i32).abs() > 6 || (p[0] as i32 - px[0] as i32).abs() > 6).count();
+        assert!(changed > (w * h / 30) as usize, "tufts drawn: {changed} pixels");
     }
 
     #[test]
