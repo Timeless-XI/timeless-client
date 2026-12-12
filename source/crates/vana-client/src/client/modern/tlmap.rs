@@ -602,7 +602,7 @@ fn clock_line(w: &World) -> String {
     s
 }
 
-fn zone_name(p: &Panels, w: &World, zone: u16) -> String {
+pub(super) fn zone_name(p: &Panels, w: &World, zone: u16) -> String {
     w.names
         .as_ref()
         .and_then(|n| crate::dat::names::NameSource::place(&**n, zone as u32))
@@ -684,6 +684,8 @@ pub(super) fn draw_mini(p: &mut Panels, w: &mut World) {
     let ds = dots(w, false);
     let trail: Vec<(f32, f32)> = w.tlmap.trail.iter().map(|t| (t.1, t.2)).collect();
     let wp = wp_target(w).map(|t| (t.0, t.1, t.2));
+    // Timeless XI: the mission tracker's pin (modern/tlguide.rs).
+    let mission = super::tlguide::pin(w);
     let party_away: Vec<(String, f32, f32)> = w
         .party
         .party()
@@ -751,6 +753,9 @@ pub(super) fn draw_mini(p: &mut Panels, w: &mut World) {
                 if label.starts_with('⚑') {
                     flag(&clip, q, 14.0, colour);
                 }
+                if label.starts_with('◆') {
+                    super::tlguide::mark(&clip, q, 6.0);
+                }
                 return;
             }
             let dir = (q - c).normalized();
@@ -758,7 +763,7 @@ pub(super) fn draw_mini(p: &mut Panels, w: &mut World) {
             let ang = dir.y.atan2(dir.x);
             arrow(painter, at, ang, 6.0, colour);
             let dist = ((x - w.pos.x).powi(2) + (z - w.pos.z).powi(2)).sqrt();
-            let text = format!("{} {}", label.trim_start_matches('⚑').trim(), dist.round() as i32);
+            let text = format!("{} {}", label.trim_start_matches(['⚑', '◆']).trim(), dist.round() as i32);
             let lp = at - dir * 16.0;
             painter.text(lp, Align2::CENTER_CENTER, text, FontId::proportional(10.0), colour);
         };
@@ -767,6 +772,9 @@ pub(super) fn draw_mini(p: &mut Panels, w: &mut World) {
         }
         if let Some((_, x, z)) = wp {
             rim("⚑ Waypoint".into(), x, z, GOLD);
+        }
+        if let Some((x, z)) = mission {
+            rim("◆ Mission".into(), x, z, super::tlguide::PIN);
         }
         // Us: the arrow by our facing on the turned map (the facing is a screen angle on a north-up map, as extras::arrow_in).
         let ang = my_facing + turn;
@@ -1082,6 +1090,7 @@ pub(super) fn draw_full(p: &mut Panels, w: &mut World) {
     let wp_via = wp_target(w).and_then(|t| t.3);
     let wp = wp_target(w).map(|t| (t.0, t.1, t.2));
     let wp_far = w.tlmap.waypoint.filter(|t| t.0 != w.pos_zone).map(|t| zone_name(p, w, t.0));
+    let mission = super::tlguide::pin(w);
     let wp_set_grid = w.tlmap.wp_grid.clone();
     let my_facing = facing(w);
     // The zone's exits: its zone lines (the zone's RID boxes named z...).
@@ -1280,6 +1289,12 @@ pub(super) fn draw_full(p: &mut Panels, w: &mut World) {
                 && !hit(&dt.name)
             {
                 found_label(&painter, at(dt.x, dt.z), &dt.name, None);
+            }
+            // Timeless XI: the mission tracker's pin.
+            if let Some((x, z)) = mission {
+                let q = at(x, z);
+                super::tlguide::mark(&painter, q, 8.0);
+                painter.text(q + vec2(10.0, 0.0), Align2::LEFT_CENTER, "Mission", FontId::proportional(11.0), super::tlguide::PIN);
             }
             if let Some((_, x, z)) = wp {
                 let q = at(x, z);

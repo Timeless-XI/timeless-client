@@ -404,6 +404,9 @@ pub struct Config {
     pub gamepad_padexsin: String,
     /// Timeless XI: the controller's cross hotbar and its page of settings (owner 2026-12-11).
     pub pad_cross: PadCross,
+    /// Timeless XI: the mission tracker (modern/tlguide.rs) shown, and the storyline it follows by character.
+    pub mission_tracker: bool,
+    pub mission_track: std::collections::BTreeMap<String, u8>,
     /// LAN voice chat (ours, hidden: Ctrl+Alt+Shift+V).
     pub voice: crate::voice::Settings,
     /// Fields a newer client wrote, kept and saved back as they are: an older client drops nothing it doesn't know.
@@ -712,6 +715,8 @@ impl Default for Config {
             gamepad_background: false,
             gamepad_rumble: true,
             pad_cross: PadCross::default(),
+            mission_tracker: true,
+            mission_track: Default::default(),
             gamepad_padsin: String::new(),
             gamepad_padexsin: String::new(),
             voice: Default::default(),

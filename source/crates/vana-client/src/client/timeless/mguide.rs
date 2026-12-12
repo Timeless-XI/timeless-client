@@ -1,0 +1,214 @@
+//! Timeless XI: the mission guide (owner 2026-12-12). The server's mission_guide module knows, from the mission
+//! scripts' own progress, the step each storyline is on (one spoiler-free line: where to go, what to do) and the place
+//! to pin. We ask for it ("mg" in the companions addon packet: c2s 0x0B5, \x7F"CM|mg") after zoning, when an event
+//! (a cutscene, a talk, a trade) ends, when the Missions log opens, and every so often; the answer comes on hidden
+//! SYSTEM_3 lines (`MG1|`, kept out of the log):
+//!   MG1|B                                   the answer starts
+//!   MG1|S|log|mission|step|steps|zone|npc|x|z   a storyline's step (0 of n: none written; 0 of 0: no steps)
+//!   MG1|T|log|text                          the step's line (more T lines continue it)
+//!   MG1|E                                   the answer ends
+//! Drawn by modern/tlguide.rs (the tracker, the map's pin) and modern/journal.rs (the Missions log).
+
+use std::time::{Duration, Instant};
+
+use super::super::World;
+
+pub const MARK: &str = "MG1|";
+/// The line kind the server's SYSTEM_3 lines arrive as (as the map feed's).
+pub const KIND: u8 = 29;
+/// The nation storylines' "between missions" id.
+pub const NONE: u16 = 0xffff;
+
+/// How often we ask while nothing else does, and how soon after an event or zoning.
+const EVERY: Duration = Duration::from_secs(20);
+const SOON: Duration = Duration::from_millis(1500);
+/// How long a finished step shows as done before the next.
+pub const FLASH: f32 = 3.0;
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Step {
+    /// The server's mission log (0..2 the nations, 3 Zilart, 4 Aht Urhgan, 6 Promathia).
+    pub log: u8,
+    pub mission: u16,
+    /// 1-based; 0 when no step is written for where the player is (the mission's own description stands).
+    pub step: u16,
+    pub steps: u16,
+    /// Where to go (0 none) and, in our zone, the NPC and its place.
+    pub zone: u16,
+    pub npc: u32,
+    pub x: f32,
+    pub z: f32,
+    pub text: String,
+}
+
+#[derive(Default)]
+pub struct Guide {
+    /// The last full answer, a step per storyline.
+    pub steps: Vec<Step>,
+    building: Vec<Step>,
+    /// When we last asked; ask again at `due`.
+    asked: Option<Instant>,
+    due: Option<Instant>,
+    /// The zone and the event state we last saw (an event ending or a zone change asks again).
+    zone: u16,
+    in_event: bool,
+    /// The storyline the tracker follows (a server log); None: the nation's.
+    pub tracked: Option<u8>,
+    /// A step just finished: the one it was and when (the tracker shows it done for a moment).
+    pub done: Option<(Step, Instant)>,
+    /// The server answers (an older one never does: the tracker stays away).
+    pub heard: bool,
+}
+
+impl Guide {
+    /// The step for a storyline (server log).
+    pub fn of(&self, log: u8) -> Option<&Step> {
+        self.steps.iter().find(|s| s.log == log)
+    }
+
+    /// Ask soon (the Missions log is open...), unless we asked a moment ago.
+    pub fn soon(&mut self) {
+        if self.asked.is_some_and(|t| t.elapsed() < Duration::from_secs(5)) || self.due.is_some() {
+            return;
+        }
+        let at = Instant::now() + SOON;
+        self.due = Some(self.due.map_or(at, |d| d.min(at)));
+    }
+}
+
+/// The client's journal log (retail's order) for a server log, and back.
+pub fn client_log(server: u8) -> Option<usize> {
+    match server {
+        0..=3 => Some(server as usize),
+        6 => Some(4),
+        4 => Some(6),
+        _ => None,
+    }
+}
+
+pub fn server_log(client: usize) -> Option<u8> {
+    match client {
+        0..=3 => Some(client as u8),
+        4 => Some(6),
+        6 => Some(4),
+        _ => None,
+    }
+}
+
+/// A storyline's name for the tracker.
+pub fn storyline(log: u8) -> &'static str {
+    match log {
+        0 => "San d'Oria",
+        1 => "Bastok",
+        2 => "Windurst",
+        3 => "Rise of the Zilart",
+        4 => "Treasures of Aht Urhgan",
+        6 => "Chains of Promathia",
+        _ => "Missions",
+    }
+}
+
+/// A line from the server (`MG1|...`, the mark anywhere in it).
+pub fn line(w: &mut World, text: &str) {
+    let Some(at) = text.find(MARK) else { return };
+    let body: String = text[at + MARK.len()..].chars().filter(|c| !c.is_control()).collect();
+    let mut chime = false;
+    let g = &mut w.mguide;
+    g.heard = true;
+    let mut f = body.splitn(3, '|');
+    match f.next() {
+        Some("B") => g.building.clear(),
+        Some("S") => {
+            let rest = body.get(2..).unwrap_or("");
+            let n: Vec<&str> = rest.split('|').collect();
+            if n.len() >= 9 {
+                let num = |i: usize| n[i].trim().parse::<i64>().unwrap_or(0);
+                g.building.push(Step {
+                    log: num(0) as u8,
+                    mission: num(1) as u16,
+                    step: num(2) as u16,
+                    steps: num(3) as u16,
+                    zone: num(4) as u16,
+                    npc: num(5) as u32,
+                    x: num(6) as f32,
+                    z: num(7) as f32,
+                    text: String::new(),
+                });
+            }
+        }
+        Some("T") => {
+            let log: u8 = f.next().and_then(|l| l.trim().parse().ok()).unwrap_or(255);
+            let more = f.next().unwrap_or("");
+            if let Some(s) = g.building.iter_mut().rev().find(|s| s.log == log) {
+                s.text.push_str(more);
+            }
+        }
+        Some("E") => {
+            let new = std::mem::take(&mut g.building);
+            // A step finished (the same mission one step on, or the next mission): show it done for a moment.
+            for old in &g.steps {
+                if let Some(n) = new.iter().find(|s| s.log == old.log)
+                    && old.step > 0
+                    && (n.mission != old.mission || n.step != old.step)
+                {
+                    g.done = Some((old.clone(), Instant::now()));
+                    chime = true;
+                }
+            }
+            g.steps = new;
+        }
+        _ => {}
+    }
+    if chime {
+        w.sounds.push(crate::audio::Ui::Select as u32);
+    }
+}
+
+/// Each frame in the field: ask when due (zoning, an event ending, now and then).
+pub fn tick(w: &mut World) {
+    if !w.timeless || !w.in_scene() {
+        return;
+    }
+    let now = Instant::now();
+    let event = super::super::event::active(w);
+    let g = &mut w.mguide;
+    if g.zone != w.pos_zone {
+        g.zone = w.pos_zone;
+        g.due = Some(now + SOON);
+    }
+    if g.in_event && !event {
+        g.due = Some(now + Duration::from_millis(600));
+    }
+    g.in_event = event;
+    let periodic = g.asked.is_none_or(|t| now.duration_since(t) >= EVERY);
+    let due = g.due.is_some_and(|d| now >= d);
+    if (due || periodic) && !event {
+        g.due = None;
+        g.asked = Some(now);
+        ask(w);
+    }
+}
+
+fn ask(w: &mut World) {
+    let mut body = vec![0u8, 0u8];
+    body.extend_from_slice(b"\x7fCM|mg");
+    body.push(0);
+    while body.len() % 4 != 0 {
+        body.push(0);
+    }
+    let _ = w.net.commands.send(super::super::NetCommand::Packet { id: 0x0B5, body });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn logs_map_both_ways() {
+        for s in [0u8, 1, 2, 3, 4, 6] {
+            assert_eq!(server_log(client_log(s).unwrap()), Some(s));
+        }
+        assert_eq!(client_log(6), Some(4));
+        assert_eq!(client_log(4), Some(6));
+    }
+}

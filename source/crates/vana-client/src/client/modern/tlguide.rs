@@ -1,0 +1,144 @@
+//! Timeless XI: the mission tracker (owner 2026-12-12): a small panel with the current step of one storyline
+//! (client/timeless/mguide.rs has the steps from the server). The storyline's name with arrows to switch between the
+//! ones the player is on, the mission's name, "Step 2 of 4", the step's line, and where it leads: marked on the map
+//! when it is in this zone, else the zone to travel to. A finished step shows as done for a moment before the next.
+//! Moved like any panel; off in Config (Mission Tracker).
+
+use super::super::World;
+use super::super::journal;
+use super::super::timeless::mguide::{self, Step};
+use super::{Panels, Show};
+use egui::{Color32, Pos2, Sense, Shape, Stroke, vec2};
+
+/// The map pin's colour: amber, apart from the waypoint's gold.
+pub(super) const PIN: Color32 = Color32::from_rgb(0xff, 0xa8, 0x3a);
+
+/// The step the tracker follows: the chosen storyline's, else the nation's, else the first.
+pub(super) fn tracked(w: &World) -> Option<&Step> {
+    let g = &w.mguide;
+    g.tracked
+        .and_then(|l| g.of(l))
+        .or_else(|| g.of(w.journal.nation))
+        .or_else(|| g.steps.first())
+}
+
+/// The mission's name from the game's own log (the nation's "between missions" has none).
+pub(super) fn mission_name(w: &World, s: &Step) -> String {
+    if s.mission == mguide::NONE {
+        return "Your next mission".into();
+    }
+    let Some(clog) = mguide::client_log(s.log) else { return String::new() };
+    let Some(f) = w.logs.as_ref().and_then(|l| l.missions.get(clog)) else { return String::new() };
+    journal::current(&w.journal, clog, f)
+        .ok()
+        .and_then(|i| f.entries.get(i))
+        .map_or(String::new(), |e| journal::indent(&e.name).0.trim_start_matches('+').to_string())
+}
+
+/// Where the tracked step's pin stands in our zone (the NPC's live place when we see it).
+pub(super) fn pin(w: &World) -> Option<(f32, f32)> {
+    let s = tracked(w)?;
+    if !w.mguide_on || s.zone != w.pos_zone || s.zone == 0 {
+        return None;
+    }
+    if let Some(e) = w.entities.get(&s.npc) {
+        return Some((e.pos.x, e.pos.z));
+    }
+    (s.npc != 0).then_some((s.x, s.z))
+}
+
+/// The pin's mark: an amber diamond with a dark edge.
+pub(super) fn mark(p: &egui::Painter, c: Pos2, r: f32) {
+    let pts = vec![c + vec2(0.0, -r), c + vec2(r * 0.8, 0.0), c + vec2(0.0, r), c + vec2(-r * 0.8, 0.0)];
+    p.add(Shape::convex_polygon(pts, PIN, Stroke::new(1.5, Color32::from_black_alpha(200))));
+    p.circle_filled(c, r * 0.22, Color32::from_black_alpha(190));
+}
+
+pub(super) fn draw(p: &mut Panels, w: &mut World) {
+    if !w.timeless || !w.mguide_on || !w.in_scene() || !w.mguide.heard {
+        return;
+    }
+    let Some(step) = tracked(w).cloned() else { return };
+    let logs: Vec<u8> = w.mguide.steps.iter().map(|s| s.log).collect();
+    let name = mission_name(w, &step);
+    let here = step.zone != 0 && step.zone == w.pos_zone;
+    let pinned = pin(w).is_some();
+    let go = (step.zone != 0 && !here).then(|| super::tlmap::zone_name(p, w, step.zone));
+    // A step just finished: shown done for a moment.
+    let done = w
+        .mguide
+        .done
+        .as_ref()
+        .filter(|(d, at)| d.log == step.log && at.elapsed().as_secs_f32() < mguide::FLASH)
+        .map(|(d, _)| d.clone());
+    let m = p.m;
+    let (gold, text, muted, focus) = (m.theme.color("gold"), m.theme.color("text"), m.theme.color("muted"), m.theme.color("focus"));
+    let mut switch: Option<i32> = None;
+    p.show("tl_mission", Show { size: vec2(270.0, 0.0), frame: "window_normal", ..Default::default() }, |ui, _| {
+        ui.set_width(262.0);
+        // The storyline, with arrows when there is more than one.
+        ui.horizontal(|ui| {
+            let many = logs.len() > 1;
+            if many && arrow_button(ui, false, muted) {
+                switch = Some(-1);
+            }
+            ui.label(egui::RichText::new(mguide::storyline(step.log)).size(m.theme.small).color(muted));
+            if many && arrow_button(ui, true, muted) {
+                switch = Some(1);
+            }
+            if step.steps > 0 && step.step > 0 {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(egui::RichText::new(format!("Step {} of {}", step.step, step.steps)).size(m.theme.small).color(muted));
+                });
+            }
+        });
+        if !name.is_empty() {
+            ui.label(egui::RichText::new(&name).size(m.theme.ui + 1.0).strong().color(gold));
+        }
+        ui.add_space(2.0);
+        if let Some(d) = &done {
+            // The step just done, struck through in the focus colour, the new one below it.
+            let (r, _) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
+            let c = r.center();
+            ui.painter().circle_filled(c, 6.0, focus);
+            ui.painter().line_segment([c + vec2(-3.0, 0.0), c + vec2(-1.0, 2.5)], Stroke::new(1.6, Color32::BLACK));
+            ui.painter().line_segment([c + vec2(-1.0, 2.5), c + vec2(3.5, -2.5)], Stroke::new(1.6, Color32::BLACK));
+            ui.label(egui::RichText::new(&d.text).size(m.theme.small).color(muted).strikethrough());
+            ui.add_space(3.0);
+        }
+        let line = if step.text.is_empty() { "See the mission's description in the Missions log.".to_string() } else { step.text.clone() };
+        ui.label(egui::RichText::new(line).size(m.theme.ui).color(text));
+        if pinned || go.is_some() {
+            ui.add_space(3.0);
+            ui.horizontal(|ui| {
+                let (r, _) = ui.allocate_exact_size(vec2(12.0, 14.0), Sense::hover());
+                mark(ui.painter(), r.center(), 5.5);
+                let where_to = if pinned { "Marked on your map".to_string() } else { format!("Go to {}", go.clone().unwrap_or_default()) };
+                ui.label(egui::RichText::new(where_to).size(m.theme.small).color(PIN));
+            });
+        }
+    });
+    if let Some(d) = switch
+        && !logs.is_empty()
+    {
+        let at = logs.iter().position(|&l| l == step.log).unwrap_or(0) as i32;
+        let n = logs.len() as i32;
+        w.mguide.tracked = Some(logs[((at + d).rem_euclid(n)) as usize]);
+        w.mguide_save = true;
+        w.sounds.push(crate::audio::Ui::Cursor as u32);
+    }
+    if done.is_some() {
+        p.ctx.request_repaint();
+    }
+}
+
+/// A small arrow button (drawn: not every font has the glyph), left or right; clicked.
+fn arrow_button(ui: &mut egui::Ui, right: bool, col: Color32) -> bool {
+    let (r, resp) = ui.allocate_exact_size(vec2(14.0, 16.0), Sense::click());
+    let c = r.center();
+    let s = if right { 1.0 } else { -1.0 };
+    let col = if resp.hovered() { Color32::WHITE } else { col };
+    let pts = vec![c + vec2(4.0 * s, 0.0), c + vec2(-3.0 * s, -5.0), c + vec2(-3.0 * s, 5.0)];
+    ui.painter().add(Shape::convex_polygon(pts, col, Stroke::NONE));
+    resp.clicked()
+}

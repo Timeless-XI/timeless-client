@@ -110,6 +110,8 @@ const PAGES: [(&str, &str, &[Item]); 14] = [
             Ours("Chat Idle Fade"),
             Ours("Chat Pop-ups"),
             Ours("Speech Bubbles"),
+            Head("Missions"),
+            Ours("Mission Tracker"),
             Head("Timeless Map"),
             Ours("Show Minimap"),
             Ours("Map Size"),

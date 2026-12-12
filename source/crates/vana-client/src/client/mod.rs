@@ -8305,6 +8305,10 @@ struct World {
     /// Timeless XI: the controller settings (config pad_cross) and the controller's first time and guide.
     pad_cfg: crate::config::PadCross,
     padx: timeless::padx::PadX,
+    /// Timeless XI: the mission guide's steps (timeless/mguide.rs), the tracker shown, the followed storyline to save.
+    mguide: timeless::mguide::Guide,
+    mguide_on: bool,
+    mguide_save: bool,
     /// Timeless XI: the Timeless Fishing bar game (timeless/fishing.rs), in every interface.
     tl_fish: timeless::fishing::TlFish,
     /// Timeless XI: Timeless Angler, the fishing HUD and school banner (timeless/angler.rs).
@@ -9909,6 +9913,7 @@ impl App {
             w.chat_bubbles = self.cfg.chat_bubbles;
             w.tlmap_mini = self.cfg.tlmap_mini;
             w.pad_cfg = self.cfg.pad_cross;
+            w.mguide_on = self.cfg.mission_tracker;
             w.tlmap_size = self.cfg.tlmap_size;
             w.tlmap_north = self.cfg.tlmap_north;
             w.tlmap_trail = self.cfg.tlmap_trail;
@@ -11120,6 +11125,9 @@ impl App {
                             tl_bar: Default::default(),
                             pad_cfg: self.cfg.pad_cross,
                             padx: Default::default(),
+                            mguide: Default::default(),
+                            mguide_on: self.cfg.mission_tracker,
+                            mguide_save: false,
                             tl_fish: Default::default(),
                             angler: Default::default(),
                             tl_friends: Default::default(),
@@ -13123,6 +13131,11 @@ impl App {
                     // Timeless XI: Records of Eminence targets near us (timeless/roemarks.rs), kept out of the log.
                     if kind == timeless::roemarks::KIND && text.starts_with(timeless::roemarks::MARK) {
                         timeless::roemarks::line(world, &text);
+                        continue;
+                    }
+                    // Timeless XI: the mission guide's steps (timeless/mguide.rs), kept out of the log.
+                    if kind == timeless::mguide::KIND && text.contains(timeless::mguide::MARK) {
+                        timeless::mguide::line(world, &text);
                         continue;
                     }
                     // Timeless XI: the Timeless map's feed (modern/tlmap.rs), kept out of the log.
@@ -18621,6 +18634,17 @@ impl App {
                 if std::mem::take(&mut world.padx.done_save) && !self.cfg.pad_cross.intro_done {
                     self.cfg.pad_cross.intro_done = true;
                     world.pad_cfg.intro_done = true;
+                    save = true;
+                }
+                if world.mguide.tracked.is_none()
+                    && let Some(&log) = self.cfg.mission_track.get(&world.name)
+                {
+                    world.mguide.tracked = Some(log);
+                }
+                if std::mem::take(&mut world.mguide_save)
+                    && let Some(log) = world.mguide.tracked
+                {
+                    self.cfg.mission_track.insert(world.name.clone(), log);
                     save = true;
                 }
                 if std::mem::take(&mut world.tlmap_save) {

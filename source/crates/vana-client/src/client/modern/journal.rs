@@ -475,8 +475,18 @@ pub fn draw(p: &mut Panels, w: &mut World) {
                 if let Some(Row::Current(i) | Row::Done(i)) = l.rows.get(l.cursor)
                     && let Some(e) = f.entries.get(*i)
                 {
-                    desc = Some((journal::indent(&e.name).0.to_string(), e.desc.clone()));
+                    let mut text = e.desc.clone();
+                    // Timeless XI: the current mission's step from the mission guide (timeless/mguide.rs), first.
+                    if matches!(l.rows.get(l.cursor), Some(Row::Current(_)))
+                        && let Some(s) = super::super::timeless::mguide::server_log(l.log).and_then(|g| w.mguide.of(g))
+                        && s.step > 0
+                        && !s.text.is_empty()
+                    {
+                        text = format!("Now (step {} of {}): {}\n\n{}", s.step, s.steps, s.text, text);
+                    }
+                    desc = Some((journal::indent(&e.name).0.to_string(), text));
                 }
+                w.mguide.soon();
             }
         }
         Tab::Quests => {
