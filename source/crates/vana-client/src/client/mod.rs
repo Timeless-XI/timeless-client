@@ -15361,7 +15361,8 @@ impl App {
             && world.zoning_since.is_none_or(|t| t.elapsed().as_secs_f32() > 5.0)
         {
             let (at, drawn) = (world.pos.to_array(), event::own_step(world).unwrap_or(world.pos).to_array());
-            world.zone_touch = seamless::touching(world.zone, &world.zone_lines, |r| r.touches(at, drawn)).cloned();
+            world.zone_touch =
+                seamless::touching(world.zone, &world.zone_lines, world.pos, |r| r.touches(at, drawn)).cloned();
         }
         if !in_event && let Some(line) = world.zone_touch.take() {
             world.zoning_since = Some(Instant::now());
