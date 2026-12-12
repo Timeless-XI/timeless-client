@@ -12655,7 +12655,8 @@ impl App {
                     seamless::zoned(world.zone, zone);
                     // A seamless crossing: we kept walking meanwhile, so we stand where we are, carried over.
                     let old_pos = world.pos;
-                    world.pos = match seamless::arrive(zone) {
+                    let seam_cross = seamless::arrive(zone);
+                    world.pos = match seam_cross {
                         Some(c) => seamless::carried_pos(old_pos, c.xf, Vec3::from(pos)),
                         None => Vec3::from(pos),
                     };
@@ -12680,8 +12681,10 @@ impl App {
                     // Over a seamless border the camera keeps looking where it looked, carried into the new zone
                     // (client/seamless.rs), not swung behind the arrival facing.
                     let look = world.cam.look - world.cam.eye;
-                    match seamless::crossing(old_zone_for_seam, zone) {
-                        Some(xf) if look.x.abs() + look.z.abs() > 1e-3 => {
+                    match (seam_cross, seamless::crossing(old_zone_for_seam, zone)) {
+                        // A crossing with no fade: the camera exactly as it was, carried over.
+                        (Some(c), _) => camera::carry(world, c.xf),
+                        (None, Some(xf)) if look.x.abs() + look.z.abs() > 1e-3 => {
                             camera::face(world, seamless::carry_yaw(look.x.atan2(look.z), xf))
                         }
                         _ => camera::face(world, f.x.atan2(f.z)),
@@ -14733,8 +14736,11 @@ impl App {
             world.unsettled = false;
             // The camera placed at zone-in had the old (or no) ground and the server height: again behind the settled
             // player, now that the zone collision is in (ours; retail places it once, FUN_10021680).
-            let yaw = world.yaw;
-            camera::face(world, yaw);
+            // A crossing with no fade keeps its carried camera (seamless.rs).
+            if seamless::crossing_now().is_none() {
+                let yaw = world.yaw;
+                camera::face(world, yaw);
+            }
             seamless::end_crossing();
         }
         // FUN_1008abe0 (once a zone, DAT_104804c3), at the point the player's model is ready: the ambient to full at
@@ -21192,7 +21198,8 @@ fn world_lighting(cx: &WorldDraw, w: &mut World, r: &mut ZoneRenderer, wf: &Worl
             )
         };
         let static_env = w.static_env;
-        r.lighting = mix(&|t| zw.at(t, minute)).or(static_env).map(|e| step(&mut w.light_ease, &e));
+        // A seamless crossing turns the old zone's light into this one's over 4 s (seamless.rs).
+        r.lighting = seamless::morph(mix(&|t| zw.at(t, minute)).or(static_env)).map(|e| step(&mut w.light_ease, &e));
         // Op 0xc3's yaw turns the sun and moon about x (FUN_10180700: FUN_10026d50 then FUN_100273d0 on both).
         let yaw = w.effects.zone_yaw;
         if let Some(l) = r.lighting.as_mut().filter(|l| yaw != 0 && !l.fixed) {

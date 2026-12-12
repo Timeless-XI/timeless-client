@@ -32,8 +32,8 @@
       "load": 220.0,
       "radius": 45.0,
       "a_cut": {
-        "radius": 0.0,
-        "margin": 1.0,
+        "radius": 7.0,
+        "margin": -6.0,
         "across_margin": 1.0
       },
       "b_cut": {

@@ -67,7 +67,9 @@ fn seam_cut(w: vec3<f32>) -> bool {
             let x = u.eye.xyz + (w - u.eye.xyz) * (se / (se - sp));
             let side = vec2<f32>(-u.portal.y, u.portal.x);
             let lat = dot(side, vec2<f32>(x.x, x.z) - u.door.xy);
-            return abs(lat) > u.door.z || x.y < u.door_y.x || x.y > u.door_y.y;
+            let inside = abs(lat) <= u.door.z && x.y >= u.door_y.x && x.y <= u.door_y.y;
+            // portal.w 1: the zone across, drawn only through the opening; 2: the zone you are in, hidden there.
+            return select(!inside, inside, u.portal.w > 1.5);
         }
     }
     return false;
