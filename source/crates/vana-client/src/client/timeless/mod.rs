@@ -11,6 +11,7 @@ pub mod hdicon;
 pub mod hdname;
 pub mod hotbar;
 pub mod mguide;
+pub mod welcome;
 pub mod padx;
 pub mod icons;
 pub mod manifest;

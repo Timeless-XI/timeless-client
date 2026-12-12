@@ -69,6 +69,7 @@ mod theme;
 /// Timeless XI: the Timeless interface's hotbars and their Actions window.
 mod tlbar;
 mod tlguide;
+mod tlwelcome;
 // Timeless XI: the update gate over the title and the setup wizard (TimelessXI-Setup.exe).
 mod tlgate;
 mod tlsetup;
@@ -509,6 +510,7 @@ impl Modern {
         tlmap::draw_mini(&mut p, w);
         tlmap::draw_full(&mut p, w);
         tlguide::draw(&mut p, w);
+        tlwelcome::draw(&mut p, w);
         equip::draw(&mut p, w);
         config::draw(&mut p, w);
         gmwin::draw(&mut p, w);
@@ -1021,6 +1023,10 @@ fn default_place(id: &str) -> Place {
         "tl_angler" => at(-0.001, 0.45),
         // Timeless XI: the mission tracker on the right edge, under the minimap.
         "tl_mission" => at(-0.012, 0.40),
+        // Timeless XI: the Welcome Back card over the upper middle; the Alpha Tester window under the status bar at the
+        // left (owner 2026-12-12).
+        "tl_welcome" => at(0.30, 0.12),
+        "tl_tester" => at(0.011, 0.115),
         // Timeless XI: the friends list at the right, clear of the minimap and the party.
         "tl_friends" => at(0.66, 0.18),
         "tl_layout" => at(0.40, 0.28),

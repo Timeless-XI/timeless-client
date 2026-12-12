@@ -162,6 +162,12 @@ fn show(w: &mut World, text: &[u8]) {
     let Some(bt) = w.battle.clone() else { return };
     let colour = bt.colour_in(200, &w.game);
     let text = &text[..text.iter().position(|&b| b == 0).unwrap_or(text.len())];
+    // Timeless XI: in the Modern and Timeless interfaces the message is the Welcome Back card's banner (once each time
+    // it changes, timeless/welcome.rs), not chat lines.
+    if w.modern {
+        w.servmes_text = Some((lines(text), fnv(text)));
+        return;
+    }
     w.chat.push_colour(format!("<<< Welcome to {}! >>>", w.world_name), colour);
     for seg in text.split_inclusive(|&b| matches!(b, 7 | b'\r' | b'\n')) {
         let line = crate::dat::font::decode_sjis(
@@ -170,5 +176,33 @@ fn show(w: &mut World, text: &[u8]) {
         if !line.is_empty() {
             w.chat.push_colour(line, colour);
         }
+    }
+}
+
+/// The message's lines (as show prints them), with no empty ones.
+fn lines(text: &[u8]) -> Vec<String> {
+    text.split_inclusive(|&b| matches!(b, 7 | b'\r' | b'\n'))
+        .map(|seg| {
+            crate::dat::font::decode_sjis(
+                seg.strip_suffix(&[7]).or(seg.strip_suffix(b"\r")).or(seg.strip_suffix(b"\n")).unwrap_or(seg),
+            )
+        })
+        .filter(|l| !l.trim().is_empty())
+        .collect()
+}
+
+/// FNV-1a: the same message gives the same number in every build (the card's "seen" mark).
+fn fnv(text: &[u8]) -> u64 {
+    text.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, &b| (h ^ b as u64).wrapping_mul(0x0100_0000_01b3))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_banner_reads_the_message() {
+        let msg = b"Welcome to the alpha!\nThank you for testing.\n\nReport bugs on the Discord.";
+        assert_eq!(super::lines(msg), vec!["Welcome to the alpha!", "Thank you for testing.", "Report bugs on the Discord."]);
+        assert_eq!(super::fnv(msg), super::fnv(msg));
+        assert_ne!(super::fnv(msg), super::fnv(b"Something else"));
     }
 }
