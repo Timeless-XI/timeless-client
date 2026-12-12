@@ -221,15 +221,81 @@ fn wp_target(w: &World) -> Option<(u16, f32, f32, Option<u16>)> {
     if wz == w.pos_zone {
         return Some((wz, x, z, None));
     }
+    exit_toward(w, wz).map(|(ex, ez, _)| (w.pos_zone, ex, ez, Some(wz)))
+}
+
+/// The exit to take toward zone `to` (any number of zones away, on foot): the nearest of our zone's lines into the
+/// first zone of the shortest walk there; with that first zone. None when no zone line leads there (an airship, a
+/// boat or a teleport away).
+pub(super) fn exit_toward(w: &World, to: u16) -> Option<(f32, f32, u16)> {
+    let hop = next_zone(w.pos_zone, to)?;
     w.zone_lines
         .iter()
-        .filter(|r| destination(w.pos_zone, &r.name) == Some(wz))
+        .filter(|r| destination(w.pos_zone, &r.name) == Some(hop))
         .map(|r| (r.pos[0], r.pos[2]))
         .min_by(|a, b| {
             let d = |p: &(f32, f32)| (p.0 - w.pos.x).powi(2) + (p.1 - w.pos.z).powi(2);
             d(a).total_cmp(&d(b))
         })
-        .map(|(ex, ez)| (w.pos_zone, ex, ez, Some(wz)))
+        .map(|(ex, ez)| (ex, ez, hop))
+}
+
+/// The zone lines as (zone, tag, destination) (assets/timeless/zonelines.tsv).
+fn zone_lines() -> &'static [(u16, String, u16)] {
+    static T: std::sync::OnceLock<Vec<(u16, String, u16)>> = std::sync::OnceLock::new();
+    T.get_or_init(|| {
+        include_str!("../../../assets/timeless/zonelines.tsv")
+            .lines()
+            .filter(|l| !l.starts_with('#'))
+            .filter_map(|l| {
+                let mut f = l.split('\t');
+                let z = f.next()?.parse().ok()?;
+                let tag = f.next()?.to_string();
+                Some((z, tag, f.next()?.trim().parse().ok()?))
+            })
+            .collect()
+    })
+}
+
+/// The first zone on the shortest walk from `from` to `to` through zone lines (breadth first); `to` itself when it
+/// is next door. None when `to` can't be walked to, or is `from`.
+pub(super) fn next_zone(from: u16, to: u16) -> Option<u16> {
+    use std::collections::{HashMap, VecDeque};
+    static G: std::sync::OnceLock<HashMap<u16, Vec<u16>>> = std::sync::OnceLock::new();
+    let g = G.get_or_init(|| {
+        let mut g: HashMap<u16, Vec<u16>> = HashMap::new();
+        for (z, _, d) in zone_lines() {
+            let v = g.entry(*z).or_default();
+            if z != d && !v.contains(d) {
+                v.push(*d);
+            }
+        }
+        g
+    });
+    if from == to {
+        return None;
+    }
+    // Each zone reached, with the first zone of the walk that reached it.
+    let mut first: HashMap<u16, u16> = HashMap::new();
+    let mut q = VecDeque::new();
+    for &n in g.get(&from)? {
+        if first.insert(n, n).is_none() {
+            q.push_back(n);
+        }
+    }
+    while let Some(z) = q.pop_front() {
+        let f = first[&z];
+        if z == to {
+            return Some(f);
+        }
+        for &n in g.get(&z).map(|v| v.as_slice()).unwrap_or(&[]) {
+            if n != from && !first.contains_key(&n) {
+                first.insert(n, f);
+                q.push_back(n);
+            }
+        }
+    }
+    None
 }
 
 /// Shares our waypoint in party chat, with its zone's name: "Waypoint Valkurm Dunes (F-8) (12, -40)".
@@ -245,18 +311,7 @@ fn share_wp(p: &Panels, w: &mut World) {
 /// line's 4-letter tag, the zone it leads to.
 fn destination(zone: u16, tag: &str) -> Option<u16> {
     static T: std::sync::OnceLock<std::collections::HashMap<(u16, String), u16>> = std::sync::OnceLock::new();
-    let t = T.get_or_init(|| {
-        include_str!("../../../assets/timeless/zonelines.tsv")
-            .lines()
-            .filter(|l| !l.starts_with('#'))
-            .filter_map(|l| {
-                let mut f = l.split('\t');
-                let z = f.next()?.parse().ok()?;
-                let tag = f.next()?.to_string();
-                Some(((z, tag), f.next()?.trim().parse().ok()?))
-            })
-            .collect()
-    });
+    let t = T.get_or_init(|| zone_lines().iter().map(|(z, tag, d)| ((*z, tag.clone()), *d)).collect());
     t.get(&(zone, tag.chars().take(4).collect())).copied()
 }
 
@@ -684,8 +739,9 @@ pub(super) fn draw_mini(p: &mut Panels, w: &mut World) {
     let ds = dots(w, false);
     let trail: Vec<(f32, f32)> = w.tlmap.trail.iter().map(|t| (t.1, t.2)).collect();
     let wp = wp_target(w).map(|t| (t.0, t.1, t.2));
-    // Timeless XI: the mission tracker's pin (modern/tlguide.rs).
+    // Timeless XI: the mission tracker's pin (modern/tlguide.rs), on the exit toward its zone from elsewhere.
     let mission = super::tlguide::pin(w);
+    let mission_far = mission.as_ref().and_then(|m| m.toward).map(|z| zone_name(p, w, z));
     let party_away: Vec<(String, f32, f32)> = w
         .party
         .party()
@@ -773,8 +829,13 @@ pub(super) fn draw_mini(p: &mut Panels, w: &mut World) {
         if let Some((_, x, z)) = wp {
             rim("⚑ Waypoint".into(), x, z, GOLD);
         }
-        if let Some((x, z)) = mission {
-            rim("◆ Mission".into(), x, z, super::tlguide::PIN);
+        if let Some(pin) = &mission {
+            // In another zone: the exit toward it, named ("Mission ▸ Metalworks").
+            let label = match &mission_far {
+                Some(zn) => format!("◆ Mission ▸ {zn}"),
+                None => "◆ Mission".into(),
+            };
+            rim(label, pin.x, pin.z, super::tlguide::PIN);
         }
         // Us: the arrow by our facing on the turned map (the facing is a screen angle on a north-up map, as extras::arrow_in).
         let ang = my_facing + turn;
@@ -1091,6 +1152,7 @@ pub(super) fn draw_full(p: &mut Panels, w: &mut World) {
     let wp = wp_target(w).map(|t| (t.0, t.1, t.2));
     let wp_far = w.tlmap.waypoint.filter(|t| t.0 != w.pos_zone).map(|t| zone_name(p, w, t.0));
     let mission = super::tlguide::pin(w);
+    let mission_far = mission.as_ref().and_then(|m| m.toward).map(|z| zone_name(p, w, z));
     let wp_set_grid = w.tlmap.wp_grid.clone();
     let my_facing = facing(w);
     // The zone's exits: its zone lines (the zone's RID boxes named z...).
@@ -1291,10 +1353,15 @@ pub(super) fn draw_full(p: &mut Panels, w: &mut World) {
                 found_label(&painter, at(dt.x, dt.z), &dt.name, None);
             }
             // Timeless XI: the mission tracker's pin.
-            if let Some((x, z)) = mission {
-                let q = at(x, z);
+            if let Some(pin) = &mission {
+                let q = at(pin.x, pin.z);
                 super::tlguide::mark(&painter, q, 8.0);
-                painter.text(q + vec2(10.0, 0.0), Align2::LEFT_CENTER, "Mission", FontId::proportional(11.0), super::tlguide::PIN);
+                // In another zone: the pin stands on the exit toward it.
+                let label = match &mission_far {
+                    Some(zn) => format!("Mission ▸ {zn}"),
+                    None => "Mission".to_string(),
+                };
+                painter.text(q + vec2(10.0, 0.0), Align2::LEFT_CENTER, label, FontId::proportional(11.0), super::tlguide::PIN);
             }
             if let Some((_, x, z)) = wp {
                 let q = at(x, z);
@@ -1584,6 +1651,19 @@ fn small_button(ui: &mut Ui, label: &str) -> egui::Response {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn walks_find_the_first_zone_on_the_way() {
+        // Port Bastok to Metalworks goes through Bastok Markets; next door is the zone itself.
+        assert_eq!(next_zone(236, 237), Some(235));
+        assert_eq!(next_zone(235, 237), Some(237));
+        // Beaucedine Glacier to Qu'Bia Arena through Fei'Yin; Ghelsba Outpost's battlefield (Horlais Peak).
+        assert_eq!(next_zone(111, 206), Some(204));
+        assert_eq!(next_zone(100, 139), Some(140));
+        // Already there, or nowhere: no walk.
+        assert_eq!(next_zone(236, 236), None);
+        assert_eq!(next_zone(236, 9999), None);
+    }
+
     #[test]
     fn point_names() {
         assert_eq!(super::point_kind("Home Point #1"), Some('H'));
