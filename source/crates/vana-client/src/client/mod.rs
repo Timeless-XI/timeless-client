@@ -8166,6 +8166,9 @@ struct World {
     call_gate: HashMap<u16, Instant>,
     /// The zone behind a near zone line, loading or loaded ahead.
     preload: Option<preload::Preload>,
+    /// Ours (seamless.rs): the zone just left over a seamless border, drawn across it until its preload is ready (no
+    /// blink behind us while it loads again).
+    seam_back: Option<(u16, ZoneRenderer)>,
     /// The limited-time RoE record last seen in slot 63 this login (DAT_10487eec), and "New Challenge" waiting to play
     /// (DAT_104807ec bit 3).
     roe_timed: u16,
@@ -11040,6 +11043,7 @@ impl App {
                             soft_zoning: false,
                             call_gate: HashMap::new(),
                             preload: None,
+                            seam_back: None,
                             roe_timed: 0,
                             new_challenge: false,
                             vis_list: Vec::new(),
@@ -12069,6 +12073,12 @@ impl App {
                 // Its geometry and textures go up over the next frames; the indicator stays until then.
                 if let Some(gfx) = &self.gfx {
                     world.effects.reg.light_keys = geometry.light_keys.clone();
+                    // A seamless crossing: the zone left stays drawn across the border meanwhile (seamless.rs).
+                    if pre.is_some()
+                        && let Some(c) = seamless::crossing_now()
+                    {
+                        world.seam_back = world.renderer.take().map(|r| (c.from, r));
+                    }
                     world.renderer = Some(match pre {
                         // A seamless border's zone was drawn over another (seamless.rs): it is the main one now.
                         Some((mut r, _)) => {
@@ -22386,12 +22396,13 @@ fn draw_scene(
     timeless::mirror::reflect(&gfx.gpu, w, r, camera, aspect, &actors, scene_fmt, [scene_tex.width(), scene_tex.height()], &mut fg.encoder);
     // Seamless zoning: this zone's scenery past a border is cut (client/seamless.rs).
     r.seam = seamless::main_seam(w.zone, w.pos);
+    seamless::set_cam_seam(r.seam);
     perf::timed(
         || "zone render".into(),
         || r.render(&gfx.gpu, &mut fg.encoder, &scene_raw, &scene_depth, camera, aspect, &actors),
     );
     // Seamless zoning: the zone across a border, drawn in place (client/seamless.rs).
-    let near = (w.zone, w.pos, &mut w.preload);
+    let near = (w.zone, w.pos, &mut w.preload, &mut w.seam_back);
     seamless::draw_neighbour(near, r, &gfx.gpu, &mut fg.encoder, &scene_raw, &scene_depth, camera, aspect);
     fg.mark("scene");
     // The portraits, of actors drawn this frame.

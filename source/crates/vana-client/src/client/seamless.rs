@@ -225,6 +225,38 @@ pub fn carry_yaw(yaw: f32, xf: Mat4) -> f32 {
     f.x.atan2(f.z)
 }
 
+/// The zone you are in's cut this frame (main_seam), for the camera: what isn't drawn doesn't stop it.
+static CAM_SEAM: std::sync::Mutex<Option<crate::render::Seam>> = std::sync::Mutex::new(None);
+
+pub fn set_cam_seam(s: Option<crate::render::Seam>) {
+    *CAM_SEAM.lock().unwrap() = s;
+}
+
+/// Whether the zone you are in's scenery at `p` is hidden by its seam, seen from `eye` (zone.wgsl seam_cut).
+pub fn cam_hidden(p: Vec3, eye: Vec3) -> bool {
+    let Some(s) = *CAM_SEAM.lock().unwrap() else { return false };
+    hidden(&s, p, eye)
+}
+
+/// zone.wgsl `seam_cut` on the CPU.
+pub fn hidden(s: &crate::render::Seam, p: Vec3, eye: Vec3) -> bool {
+    let off = Vec2::new(p.x - s.centre.x, p.z - s.centre.z);
+    if s.normal.x * p.x + s.normal.z * p.z + s.d > 0.0 && off.length_squared() < s.radius * s.radius {
+        return true;
+    }
+    let Some(q) = s.portal else { return false };
+    let sp = q.normal.x * p.x + q.normal.z * p.z + q.d;
+    let se = q.normal.x * eye.x + q.normal.z * eye.z + q.d;
+    if sp < 0.0 && se > 0.0 {
+        let x = eye + (p - eye) * (se / (se - sp));
+        let side = Vec2::new(-q.normal.z, q.normal.x);
+        let lat = side.dot(Vec2::new(x.x - q.centre.x, x.z - q.centre.z));
+        let inside = lat.abs() <= q.half_width && x.y >= q.top && x.y <= q.bottom;
+        return if q.hide_inside { inside } else { !inside };
+    }
+    false
+}
+
 /// Each frame, before the zone pass: the zone you are in is cut past a seamless border within its draw range.
 pub fn main_seam(zone: Option<u16>, pos: Vec3) -> Option<crate::render::Seam> {
     let zone = zone?;
@@ -236,7 +268,12 @@ pub fn main_seam(zone: Option<u16>, pos: Vec3) -> Option<crate::render::Seam> {
 /// the main zone's lighting and clipping for now (its own weather and hour come with the seam work).
 #[allow(clippy::too_many_arguments)]
 pub fn draw_neighbour(
-    (zone, pos, preload): (Option<u16>, Vec3, &mut Option<super::preload::Preload>),
+    (zone, pos, preload, back): (
+        Option<u16>,
+        Vec3,
+        &mut Option<super::preload::Preload>,
+        &mut Option<(u16, crate::render::ZoneRenderer)>,
+    ),
     main: &crate::render::ZoneRenderer,
     gpu: &crate::render::Gpu,
     encoder: &mut wgpu::CommandEncoder,
@@ -247,9 +284,17 @@ pub fn draw_neighbour(
 ) {
     let Some(zone) = zone else { return };
     let Some((to, xf)) = near(zone, pos, |b| b.draw).and_then(|b| b.from(zone)) else { return };
-    let Some(ready) = preload.as_mut().filter(|p| p.zone == to).and_then(|p| p.ready.as_mut()) else { return };
     let Some(border) = near(zone, pos, |b| b.draw) else { return };
-    let r = &mut ready.gpu.0;
+    // The zone across: its preload once ready; until then the zone just left, kept from the crossing.
+    let ready = preload.as_mut().filter(|p| p.zone == to).and_then(|p| p.ready.as_mut());
+    if ready.is_some() || back.as_ref().is_some_and(|(z, _)| *z != to) {
+        *back = None;
+    }
+    let r = match (ready, back.as_mut()) {
+        (Some(ready), _) => &mut ready.gpu.0,
+        (None, Some((_, r))) => r,
+        _ => return,
+    };
     (r.lighting, r.clip, r.light_boost) = (main.lighting, main.clip, main.light_boost);
     // The zone across draws only on its own side of the line, all of it.
     r.seam = border.seam_across(to);
@@ -278,6 +323,7 @@ pub fn through_door(zone: u16, tag: &str, pos: Vec3) -> bool {
 #[derive(Clone, Copy, Debug)]
 pub struct Crossing {
     pub since: std::time::Instant,
+    pub from: u16,
     pub to: u16,
     pub xf: Mat4,
     /// The zone-in came; the crossing ends once we stand in the new zone.
@@ -302,7 +348,8 @@ pub fn begin(zone: Option<u16>, tag: &str, preload: &Option<super::preload::Prel
         "seamless: crossing to zone {to} ({})",
         if ready { "no fade" } else { "not loaded yet: the usual fade" }
     );
-    *CROSSING.lock().unwrap() = ready.then_some(Crossing { since: std::time::Instant::now(), to, xf, arrived: false });
+    *CROSSING.lock().unwrap() =
+        ready.then_some(Crossing { since: std::time::Instant::now(), from: zone, to, xf, arrived: false });
     ready
 }
 
@@ -539,5 +586,16 @@ mod tests {
         assert!((p - xf.transform_point3(old)).length() < 1e-3);
         // Far from the server's spot: the server's.
         assert_eq!(carried_pos(old + Vec3::new(50.0, 0.0, 0.0), xf, server), server);
+    }
+
+    #[test]
+    fn camera_ignores_what_the_seam_hides() {
+        let b = &borders()[0];
+        let s = b.seam_here(110).unwrap();
+        // Inside Rolanberry's cut (the gatehouse's footprint): hidden, so the camera passes it.
+        let c = Vec3::from(b.a_centre);
+        assert!(hidden(&s, c + Vec3::new(0.0, 4.0, -2.0), c + Vec3::new(0.0, 2.0, -12.0)));
+        // Far behind, out in the valley: not hidden.
+        assert!(!hidden(&s, c + Vec3::new(0.0, 4.0, -60.0), c + Vec3::new(0.0, 2.0, -70.0)));
     }
 }

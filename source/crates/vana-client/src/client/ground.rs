@@ -742,6 +742,24 @@ impl Ground {
     /// FUN_10169140: the camera's segment test. A segment of 4 or more goes in 1 + trunc(len / 4) equal pieces, tested
     /// in order; the first piece with a hit gives its point.
     pub fn cam_ray(&self, from: Vec3, to: Vec3) -> Option<Vec3> {
+        // Ours (seamless zoning): scenery hidden at a seamless border (not drawn: the zone across is there) does not
+        // stop the camera, or it bumps in and out on what the player can't see (client/seamless.rs).
+        let dir = (to - from).normalize_or_zero();
+        let mut start = from;
+        for _ in 0..8 {
+            let hit = self.cam_ray_drawn(start, to)?;
+            if !super::seamless::cam_hidden(hit, to) {
+                return Some(hit);
+            }
+            start = hit + dir * 0.05;
+            if (to - start).dot(dir) <= 0.0 {
+                return None;
+            }
+        }
+        None
+    }
+
+    fn cam_ray_drawn(&self, from: Vec3, to: Vec3) -> Option<Vec3> {
         let g = self.grid.as_ref()?;
         let n = 1 + ((to - from).length() * 0.25) as usize;
         (0..n).find_map(|k| {
