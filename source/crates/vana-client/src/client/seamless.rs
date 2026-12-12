@@ -225,6 +225,35 @@ pub fn carry_yaw(yaw: f32, xf: Mat4) -> f32 {
     f.x.atan2(f.z)
 }
 
+/// A crossing whose zone-in came but whose new zone isn't drawn yet (`zone` still the old one): the new zone's
+/// coordinates back to the old one's, to draw the old zone from where we were for that frame or two.
+pub fn before_swap(zone: Option<u16>) -> Option<Mat4> {
+    let c = (*CROSSING.lock().unwrap())?;
+    (c.arrived && zone == Some(c.from)).then(|| c.xf.inverse())
+}
+
+/// Inside the zone you are in's drawn-over footprint at a seamless border (its seam's disc: the zone across's
+/// gatehouse stands there): the zone across's ground, once loaded, and the transform into its coordinates. We walk on
+/// what we see.
+pub fn floor_ground<'a>(
+    zone: Option<u16>,
+    pos: Vec3,
+    preload: &'a Option<super::preload::Preload>,
+) -> Option<(&'a super::ground::Ground, Mat4)> {
+    let zone = zone?;
+    let b = near(zone, pos, |b| b.draw)?;
+    let s = b.seam_here(zone)?;
+    let off = Vec2::new(pos.x - s.centre.x, pos.z - s.centre.z);
+    let inside = s.normal.x * pos.x + s.normal.z * pos.z + s.d > 0.0 && off.length_squared() < s.radius * s.radius;
+    if !inside {
+        return None;
+    }
+    let (to, xf) = b.from(zone)?;
+    let p = preload.as_ref().filter(|p| p.zone == to)?;
+    let g = &p.ready.as_ref()?.data.1;
+    (!g.is_empty()).then_some((g, xf))
+}
+
 /// The zone you are in's cut this frame (main_seam), for the camera: what isn't drawn doesn't stop it.
 static CAM_SEAM: std::sync::Mutex<Option<crate::render::Seam>> = std::sync::Mutex::new(None);
 
