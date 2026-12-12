@@ -397,13 +397,20 @@ pub struct Trees {
     pub soft_edges: bool,
     pub fade: bool,
     pub far: bool,
+    /// Settings' Dappled Sunlight: the sun through the trees on the ground (zone.wgsl `dapple`).
+    pub dapple: bool,
 }
 
-/// zone.wgsl's `trees`: x the parts on (1 sway, 2 light through the leaves, 4 soft edges, 8 fade in, 16 far), y the
+/// zone.wgsl's `trees`: x the parts on (1 sway, 2 light through the leaves, 4 soft edges, 8 fade in, 16 far, 32 dappled sunlight), y the
 /// clock (seconds, wrapped so the sway's sines stay smooth in f32), z the wind's strength (a breeze 1, a gale about
 /// 2; indoors and under cover a still 0.15), w its heading in x / z (`wind`).
 pub fn trees_uniform(t: Trees, zone: u16, weather: u16, outdoor: bool, seconds: f32) -> [f32; 4] {
-    let bits = t.sway as u32 | (t.leaf_light as u32) << 1 | (t.soft_edges as u32) << 2 | (t.fade as u32) << 3 | (t.far as u32) << 4;
+    let bits = t.sway as u32
+        | (t.leaf_light as u32) << 1
+        | (t.soft_edges as u32) << 2
+        | (t.fade as u32) << 3
+        | (t.far as u32) << 4
+        | (t.dapple as u32) << 5;
     if bits == 0 {
         return [0.0; 4];
     }
@@ -413,18 +420,83 @@ pub fn trees_uniform(t: Trees, zone: u16, weather: u16, outdoor: bool, seconds: 
     [bits as f32, seconds.rem_euclid(3600.0), strength, w.z.atan2(w.x)]
 }
 
+/// Settings' Morning Mist and Distance Haze (render/atmos.rs): how much mist (0..1) and haze, and the haze's colour.
+/// Mist outdoors at dawn (rising from 04:30, thickest 05:30 to 07:00, gone by 09:00), after rain (as the ground is
+/// wet) and in fog; haze outdoors, about a third by day and less at night, the retail fog's colour toward a pale sky
+/// blue, warmer when the sun is low. `sun_y`: the sunlight's way's y (down: above the horizon > 0).
+pub fn atmosphere(minute: f32, weather: u16, wet: f32, outdoor: bool, sun_y: f32, fog: Vec3, night: f32) -> (f32, f32, Vec3) {
+    if !outdoor {
+        return (0.0, 0.0, Vec3::ZERO);
+    }
+    let h = minute / 60.0;
+    let rise = ((h - 4.5) / 1.0).clamp(0.0, 1.0);
+    let fall = 1.0 - ((h - 7.0) / 2.0).clamp(0.0, 1.0);
+    let mut mist = 0.85 * rise.min(fall);
+    mist = mist.max(wet.clamp(0.0, 1.0) * 0.6);
+    if weather == 3 {
+        mist = mist.max(1.0);
+    }
+    let haze = 0.32 * (1.0 - 0.5 * night);
+    let sky = Vec3::new(0.66, 0.74, 0.84);
+    let mut colour = fog.lerp(sky, 0.5) * (1.0 - 0.55 * night);
+    if sun_y > 0.0 && sun_y < 0.3 && night < 0.5 {
+        colour = colour.lerp(Vec3::new(0.95, 0.76, 0.56), (1.0 - sun_y / 0.3) * 0.5);
+    }
+    (mist, haze, colour)
+}
+
+/// The trees whose canopies dapple the ground round `centre` (zone.wgsl and render/cover.rs `canopy`): the nearest
+/// sixteen within 40 yalms, as render tree_spot gives them; the rest of the slots empty.
+pub fn canopy(spots: &[[f32; 4]], centre: Vec3) -> [[f32; 4]; 16] {
+    let d2 = |s: &[f32; 4]| (s[0] - centre.x).powi(2) + (s[2] - centre.z).powi(2);
+    let mut near: Vec<&[f32; 4]> = spots.iter().filter(|s| d2(s) < 40.0 * 40.0).collect();
+    near.sort_by(|a, b| d2(a).total_cmp(&d2(b)));
+    let mut out = [[0.0; 4]; 16];
+    for (slot, s) in out.iter_mut().zip(near) {
+        *slot = *s;
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Mist at dawn and after rain, none by day or indoors; haze outdoors, warmer at a low sun.
+    #[test]
+    fn atmosphere_by_hour_and_weather() {
+        let fog = Vec3::new(0.6, 0.65, 0.7);
+        let at = |h: f32, w: u16, wet: f32| atmosphere(h * 60.0, w, wet, true, 0.5, fog, 0.0);
+        assert!(at(6.0, 1, 0.0).0 > 0.8, "dawn");
+        assert_eq!(at(12.0, 1, 0.0).0, 0.0, "noon");
+        assert!(at(12.0, 1, 0.5).0 > 0.25, "after rain");
+        assert_eq!(at(12.0, 3, 0.0).0, 1.0, "fog");
+        assert_eq!(atmosphere(360.0, 1, 0.0, false, 0.5, fog, 0.0), (0.0, 0.0, Vec3::ZERO), "indoors");
+        let (_, haze, noon) = at(12.0, 1, 0.0);
+        assert!(haze > 0.2);
+        let (_, _, dusk) = atmosphere(18.0 * 60.0, 1, 0.0, true, 0.05, fog, 0.0);
+        assert!(dusk.x - dusk.z > noon.x - noon.z, "warmer at a low sun");
+    }
+
+    /// The canopies: the nearest sixteen trees, nearest first, none from far off.
+    #[test]
+    fn canopy_takes_the_nearest_trees() {
+        let spots: Vec<[f32; 4]> = (0..30).map(|i| [i as f32 * 2.0, 0.0, 0.0, 20.0]).collect();
+        let c = canopy(&spots, Vec3::new(10.0, 0.0, 0.0));
+        assert_eq!(c[0][0], 10.0);
+        assert!(c.iter().all(|s| s[3] > 0.0));
+        assert!(c.iter().all(|s| (s[0] - 10.0).abs() <= 20.0));
+        assert_eq!(canopy(&spots, Vec3::new(500.0, 0.0, 0.0)), [[0.0; 4]; 16]);
+    }
 
     /// The tree parts as bits; off is all zero (retail's trees); a gale bends them harder than a breeze; indoors
     /// they barely move.
     #[test]
     fn trees_uniform_bits_and_wind() {
         assert_eq!(trees_uniform(Trees::default(), 100, 1, true, 5.0), [0.0; 4]);
-        let all = Trees { sway: true, leaf_light: true, soft_edges: true, fade: true, far: true };
+        let all = Trees { sway: true, leaf_light: true, soft_edges: true, fade: true, far: true, dapple: true };
         let calm = trees_uniform(all, 100, 1, true, 5.0);
-        assert_eq!(calm[0] as u32, 31);
+        assert_eq!(calm[0] as u32, 63);
         assert!((calm[2] - 1.0).abs() < 1e-4, "{calm:?}");
         let gale = trees_uniform(all, 100, 11, true, 5.0);
         assert!(gale[2] > 1.8, "{gale:?}");

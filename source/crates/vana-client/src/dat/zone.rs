@@ -1237,3 +1237,43 @@ mod tree_probe {
     }
 }
 
+
+#[cfg(test)]
+mod cover_probe {
+    #[test]
+    #[ignore]
+    fn probe() {
+        let cfg = crate::config::Config::load();
+        let dir = cfg.ffxi_dir();
+        let dll = std::fs::read(crate::dat::ffximain(&dir)).unwrap();
+        let index = crate::dat::DatIndex::open_stock(&dir).unwrap();
+        let keys = super::Keys::from_ffximain(&dll).unwrap();
+        let s = super::load_scene(&keys, &index.read(super::file_id(100)).unwrap()).unwrap();
+        for t in &s.textures {
+            if t.name.contains("ron_wf") || t.name.contains("ron_ro") {
+                let mask: Vec<u8> = t.rgba().chunks_exact(4).flat_map(|p| {
+                    let g = crate::render::cover::greenness(&[p[0], p[1], p[2], 255]);
+                    [p[0], p[1], p[2], 255, (g * 255.0) as u8, (g * 255.0) as u8, (g * 255.0) as u8, 255]
+                }).collect();
+                std::fs::write(format!("/tmp/gmask_{}_{}x{}.raw", t.name.split_whitespace().last().unwrap(), t.width, t.height), mask).unwrap();
+            }
+        }
+        let field = crate::render::cover::Field::build(&s, &[]).unwrap();
+        // The densest cell's neighbourhood, for the cover test's preview
+        let best = *field.cells.iter().max_by_key(|(_, v)| v.len()).map(|(k, _)| k).unwrap();
+        let mut c = crate::render::cover::Cover::default();
+        c.set_field(Some(std::sync::Arc::new(crate::render::cover::Field::build(&s, &[]).unwrap())));
+        let centre = glam::Vec3::new((best.0 as f32 + 0.5) * 12.0, 0.0, (best.1 as f32 + 0.5) * 12.0);
+        c.update(centre);
+        let near = c.tufts.iter().min_by(|a, b| {
+            let d = |i: &crate::render::cover::Inst| (i.at[0] - centre.x).powi(2) + (i.at[2] - centre.z).powi(2);
+            d(a).total_cmp(&d(b))
+        }).unwrap();
+        println!("camera {},{},{},{},{},{}  tufts {}", centre.x, near.at[1] - 1.8, centre.z, centre.x + 12.0, near.at[1] - 0.5, centre.z + 12.0, c.tufts.len());
+        std::fs::write("/tmp/cover_insts.bin", bytemuck::cast_slice(&c.tufts)).unwrap();
+        let tris: usize = field.cells.values().map(|v| v.len()).sum();
+        let mut n = 0;
+        for k in field.cells.keys().take(200) { n += field.scatter(*k).len(); }
+        println!("cells {} tris {} textures {} tufts in 200 cells {}", field.cells.len(), tris, field.textures.len(), n);
+    }
+}

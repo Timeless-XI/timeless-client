@@ -8593,6 +8593,13 @@ struct World {
     /// Timeless XI: the falling leaves' trees, shakes and ground (client/timeless/leaves.rs), and this frame's.
     leaves: timeless::leaves::Leaves,
     leaf_frame: Box<crate::render::drift::LeafFrame>,
+    /// Timeless XI (Ground Cover, render/cover.rs): the grass and flowers round the camera, and their pipeline.
+    cover: crate::render::cover::Cover,
+    cover_fx: Option<crate::render::cover::CoverGpu>,
+    /// Timeless XI (Morning Mist, Distance Haze, render/atmos.rs): this frame's air (mist, its floor, haze, haze
+    /// colour), and the pass.
+    air: Option<(f32, f32, f32, Vec3)>,
+    atmos_fx: Option<crate::render::atmos::Atmos>,
     /// Typing a chat line (game keys go to the input line instead).
     typing: bool,
     /// Space opened the chat line: its space may still come as text, now or a frame later (dropped once).
@@ -11305,6 +11312,10 @@ impl App {
                             drift_fx: None,
                             leaves: Default::default(),
                             leaf_frame: Default::default(),
+                            cover: Default::default(),
+                            cover_fx: None,
+                            air: None,
+                            atmos_fx: None,
                             area: AreaSwitch::default(),
                             sub: Default::default(),
                             scene: None,
@@ -21345,15 +21356,50 @@ fn world_lighting(cx: &WorldDraw, w: &mut World, r: &mut ZoneRenderer, wf: &Worl
                 soft_edges: cx.cfg.soft_leaves,
                 fade: cx.cfg.tree_fade,
                 far: cx.cfg.tree_far,
+                dapple: cx.cfg.dapple,
             },
             w.zone.unwrap_or(0),
             ev_weather.unwrap_or(w.weather),
             outdoor && !fixed,
             now,
         );
+        // Timeless XI (Dappled Sunlight): the nearest trees' canopies over the ground
+        r.canopy = if cx.cfg.dapple && outdoor && !fixed {
+            timeless::daylight::canopy(&r.tree_spots, wf.camera.target)
+        } else {
+            [[0.0; 4]; 16]
+        };
+        // Timeless XI (Ground Cover): the grass round the camera, scattered from the zone's green ground
+        if cx.cfg.ground_cover > 0 && outdoor && !fixed {
+            w.cover.set_field(r.cover.clone());
+            w.cover.update(wf.camera.target);
+        } else {
+            w.cover.set_field(None);
+        }
+        // Timeless XI (Morning Mist, Distance Haze): the air, its mist floor the ground under the camera
+        let (mist, haze, haze_color) = timeless::daylight::atmosphere(
+            minute,
+            ev_weather.unwrap_or(w.weather),
+            if w.storm.raining > 0.0 { 0.0 } else { w.storm.wet },
+            outdoor && !fixed,
+            r.lighting.map_or(0.0, |l| l.dir.y),
+            r.lighting.map_or(Vec3::splat(0.6), |l| l.fog),
+            k,
+        );
+        let t = wf.camera.target;
+        let floor = w.ground.as_ref().and_then(|g| g.settle(t.x, t.z, t.y)).unwrap_or(t.y);
+        w.air = Some((
+            if cx.cfg.morning_mist { mist } else { 0.0 },
+            floor,
+            if cx.cfg.haze { haze } else { 0.0 },
+            haze_color,
+        ));
         r.set_area_lights(lights);
     } else {
         r.trees = [0.0; 4];
+        r.canopy = [[0.0; 4]; 16];
+        w.cover.set_field(None);
+        w.air = None;
         w.night.sky = night::Sky::default();
         r.weather = [0.0; 4];
         r.wet = [0.0; 4];
@@ -22532,6 +22578,36 @@ fn draw_effects(
     // Effect generators: CPU emission, the GPU update pass, then the elements over the scene.
     // Its pipelines are made while the zone still goes up (behind the loading indicator), not on the
     // first shown frame.
+    // Timeless XI (Ground Cover, render/cover.rs): the grass and flowers, depth-tested into the finished scenery
+    // before the effects and the see-through things over it.
+    if !w.cover.tufts.is_empty() && r.ready(&gfx.gpu) {
+        if w.cover_fx.as_ref().is_none_or(|c| c.format() != scene_fmt) {
+            w.cover_fx = Some(crate::render::cover::CoverGpu::new(&gfx.gpu, scene_fmt));
+        }
+        let l = r.lighting;
+        // Up-facing ground's light as the scenery's (zone.wgsl lit_zone): ambient (to 128ths) plus the sun on it
+        let ambient = l.map_or(Vec3::splat(0.5), |l| (l.ambient.min(Vec3::ONE) * 128.0).floor() / 255.0);
+        let sun_on = l.map_or(Vec3::ZERO, |l| l.diffuse * l.dir.y.max(0.0));
+        let frame = crate::render::cover::Frame {
+            view_proj: camera.view_proj(aspect),
+            eye: camera.eye,
+            seconds: w.started.elapsed().as_secs_f32(),
+            light: ambient + sun_on,
+            sun: l.map_or(Vec3::Y, |l| l.dir),
+            sun_strength: l.map_or(0.0, |l| if l.fixed { 0.0 } else { l.diffuse.max_element().clamp(0.0, 1.0) }),
+            fog: l.map_or([0.0, 0.0], |l| [l.fog_start, l.fog_end]),
+            fog_on: l.is_some_and(|l| l.fog_end > l.fog_start),
+            fog_color: l.map_or(Vec3::ZERO, |l| l.fog),
+            wind: [r.trees[3], r.trees[2]],
+            player: w.pos,
+            flowers: cx.cfg.ground_cover >= 2,
+            dapple: cx.cfg.dapple,
+            canopy: r.canopy,
+        };
+        if let Some(c) = w.cover_fx.as_mut() {
+            c.draw(&gfx.gpu, &mut fg.encoder, &scene_raw, &scene_depth, &w.cover, &frame);
+        }
+    }
     let eg = cx.effects_gpu.get_or_insert_with(|| crate::render::effects::EffectsGpu::new(&gfx.gpu, scene_fmt));
     if let Some((lamps, placed)) = w.night.upload.take() {
         eg.set_lamps(&gfx.gpu, &lamps, &placed);
@@ -22839,6 +22915,32 @@ fn world_overlays(
             water: r.water.iter().filter(|s| s[3] > 0.0).map(|s| [s[0], s[1], s[2], 14.0]).collect(),
         };
         if let Some(p) = w.water_fx.as_mut() {
+            p.draw(&gfx.gpu, &mut fg.encoder, &scene_tex, &scene_raw, &scene_depth, &frame);
+        }
+    }
+    // Timeless XI (Morning Mist, Distance Haze, render/atmos.rs): the air over the scene, before the light shafts and
+    // bloom
+    if let Some((mist, floor, haze, haze_color)) = w.air.filter(|a| a.0 > 0.0 || a.2 > 0.0) {
+        if w.atmos_fx.as_ref().is_none_or(|p| p.format() != scene_fmt) {
+            w.atmos_fx = Some(crate::render::atmos::Atmos::new(&gfx.gpu, scene_fmt));
+        }
+        let (tw, th) = (scene_tex.width().max(1), scene_tex.height().max(1));
+        let day = r.lighting.map_or(0.0, |l| if l.fixed { 0.0 } else { l.diffuse.max_element().clamp(0.0, 1.0) });
+        let frame = crate::render::atmos::Frame {
+            view_proj: camera.view_proj(tw as f32 / th as f32),
+            eye: camera.eye,
+            seconds: w.started.elapsed().as_secs_f32(),
+            sun: r.lighting.map_or(Vec3::Y, |l| l.dir),
+            sun_strength: day * (1.0 - w.night.sky.amount * 0.8),
+            sun_color: r.lighting.map_or(Vec3::ONE, |l| l.diffuse),
+            night: w.night.sky.amount,
+            mist,
+            mist_floor: floor,
+            mist_thin: 2.5,
+            haze,
+            haze_color,
+        };
+        if let Some(p) = w.atmos_fx.as_mut() {
             p.draw(&gfx.gpu, &mut fg.encoder, &scene_tex, &scene_raw, &scene_depth, &frame);
         }
     }

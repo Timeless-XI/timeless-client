@@ -304,6 +304,14 @@ pub struct Config {
     pub tree_fade: bool,
     /// Timeless XI (Trees: Tree Distance Far): trees drawn a quarter further.
     pub tree_far: bool,
+    /// Timeless XI (Trees: Ground Cover, render/cover.rs): 0 off, 1 grass, 2 grass, flowers, ferns and mushrooms.
+    pub ground_cover: u32,
+    /// Timeless XI (Trees: Dappled Sunlight, zone.wgsl dapple): the sun through the trees on the ground.
+    pub dapple: bool,
+    /// Timeless XI (Air: Morning Mist, render/atmos.rs): low mist at dawn, after rain and in fog.
+    pub morning_mist: bool,
+    /// Timeless XI (Air: Distance Haze, render/atmos.rs): far scenery fades toward the horizon's colour.
+    pub haze: bool,
     /// Character shadows: 0 retail's (blob / silhouette), 1 real (a shadow map from the sun, render/sunshadow.rs,
     /// retail's where there is no sun). Not a retail option.
     pub actor_shadows: u32,
@@ -705,6 +713,10 @@ impl Default for Config {
             soft_leaves: true,
             tree_fade: true,
             tree_far: true,
+            ground_cover: 2,
+            dapple: true,
+            morning_mist: true,
+            haze: true,
             actor_shadows: 0,
             shadow_map: 2048,
             ssao: false,

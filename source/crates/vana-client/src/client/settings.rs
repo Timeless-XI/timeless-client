@@ -51,6 +51,10 @@ pub struct Settings {
     pub soft_leaves: bool,
     pub tree_fade: bool,
     pub tree_far: bool,
+    pub ground_cover: u32,
+    pub dapple: bool,
+    pub morning_mist: bool,
+    pub haze: bool,
     pub actor_shadows: u32,
     pub shadow_map: u32,
     pub ssao: bool,
@@ -127,6 +131,10 @@ impl Settings {
             soft_leaves: c.soft_leaves,
             tree_fade: c.tree_fade,
             tree_far: c.tree_far,
+            ground_cover: c.ground_cover,
+            dapple: c.dapple,
+            morning_mist: c.morning_mist,
+            haze: c.haze,
             actor_shadows: c.actor_shadows,
             shadow_map: c.shadow_map,
             ssao: c.ssao,
@@ -199,6 +207,10 @@ impl Settings {
         c.soft_leaves = self.soft_leaves;
         c.tree_fade = self.tree_fade;
         c.tree_far = self.tree_far;
+        c.ground_cover = self.ground_cover;
+        c.dapple = self.dapple;
+        c.morning_mist = self.morning_mist;
+        c.haze = self.haze;
         c.actor_shadows = self.actor_shadows;
         c.shadow_map = self.shadow_map;
         c.ssao = self.ssao;
@@ -281,6 +293,10 @@ enum Val {
     SoftLeaves,
     TreeFade,
     TreeFar,
+    GroundCover,
+    Dapple,
+    MorningMist,
+    Haze,
     ActorShadows,
     ShadowMap,
     Ssao,
@@ -460,7 +476,7 @@ const TABS: [&str; 11] = [
 /// The DAT Packs and Mods pages (client/modsui.rs): their rows come from the mods folder, not a table.
 const PACKS: usize = 9;
 const MODS: usize = 10;
-const EXTRA_TABS: [&str; 6] = ["Maps", "Timers", "Battle", "Misc.", "Daylight", "Trees"];
+const EXTRA_TABS: [&str; 7] = ["Maps", "Timers", "Battle", "Misc.", "Daylight", "Trees", "Air"];
 
 /// `in_game`: the volumes are the Gameplay page's there, so the Sound page leaves them out. `modern`: the minimap's and
 /// the Timers' place and size are set by dragging them there, so those rows are left out.
@@ -1028,12 +1044,43 @@ fn rows(kind: Kind, tab: usize, in_game: bool, modern: bool) -> &'static [SRow] 
             &[(0, "Normal"), (1, "Far")],
             Now,
         ),
+        row(
+            "Ground Cover",
+            "Grass on the zone's grassy ground, painted in its own colours, swaying and parting as you walk through; with Flowers, wildflowers in the meadows and ferns and mushrooms under the trees (not retail).",
+            GroundCover,
+            &[(0, "Off"), (1, "Grass"), (2, "Flowers")],
+            Now,
+        ),
+        row(
+            "Dappled Sunlight",
+            "The sun comes through the trees onto the ground in moving flecks, so the forest floor is shaded under the canopy (not retail).",
+            Dapple,
+            OFF_ON,
+            Now,
+        ),
+    ];
+    // Timeless XI: the air (render/atmos.rs).
+    const EXTRA_AIR: &[SRow] = &[
+        row(
+            "Morning Mist",
+            "A low mist lies in the hollows at dawn, after rain and in fog, and burns off as the morning goes on (not retail).",
+            MorningMist,
+            OFF_ON,
+            Now,
+        ),
+        row(
+            "Distance Haze",
+            "Far hills and walls fade a little toward the horizon's colour, bluer by day and warmer at sunset, for a sense of distance (not retail).",
+            Haze,
+            OFF_ON,
+            Now,
+        ),
     ];
     match kind {
         Kind::Extras if modern => {
-            [MAPS_MODERN, TIMERS_MODERN, EXTRA_BATTLE, EXTRA_MISC, EXTRA_DAYLIGHT, EXTRA_TREES].get(tab).copied().unwrap_or(&[])
+            [MAPS_MODERN, TIMERS_MODERN, EXTRA_BATTLE, EXTRA_MISC, EXTRA_DAYLIGHT, EXTRA_TREES, EXTRA_AIR].get(tab).copied().unwrap_or(&[])
         }
-        Kind::Extras => [MAPS, TIMERS, EXTRA_BATTLE, EXTRA_MISC, EXTRA_DAYLIGHT, EXTRA_TREES].get(tab).copied().unwrap_or(&[]),
+        Kind::Extras => [MAPS, TIMERS, EXTRA_BATTLE, EXTRA_MISC, EXTRA_DAYLIGHT, EXTRA_TREES, EXTRA_AIR].get(tab).copied().unwrap_or(&[]),
         Kind::Settings if in_game && tab == 4 => &SOUND[..4],
         Kind::Settings if tab >= PACKS => &[],
         // UI Setup (the last Linux row) is a character's: in game only.
@@ -1358,6 +1405,10 @@ impl SettingsUi {
             Val::SoftLeaves => self.s.soft_leaves as u32,
             Val::TreeFade => self.s.tree_fade as u32,
             Val::TreeFar => self.s.tree_far as u32,
+            Val::GroundCover => self.s.ground_cover,
+            Val::Dapple => self.s.dapple as u32,
+            Val::MorningMist => self.s.morning_mist as u32,
+            Val::Haze => self.s.haze as u32,
             Val::ActorShadows => self.s.actor_shadows,
             Val::ShadowMap => self.s.shadow_map,
             Val::Ssao => self.s.ssao as u32,
@@ -1427,6 +1478,10 @@ impl SettingsUi {
             Val::SoftLeaves => self.s.soft_leaves = x != 0,
             Val::TreeFade => self.s.tree_fade = x != 0,
             Val::TreeFar => self.s.tree_far = x != 0,
+            Val::GroundCover => self.s.ground_cover = x.min(2),
+            Val::Dapple => self.s.dapple = x != 0,
+            Val::MorningMist => self.s.morning_mist = x != 0,
+            Val::Haze => self.s.haze = x != 0,
             Val::ActorShadows => self.s.actor_shadows = x,
             Val::ShadowMap => self.s.shadow_map = x,
             Val::Ssao => self.s.ssao = x != 0,
@@ -2821,7 +2876,7 @@ mod tests {
         assert_eq!(Settings::of(&back), ui.s);
     }
 
-    /// Extras: pages as Settings (Maps, Timers, Battle, Misc., Daylight, Trees), opened on the page name; buttons pick with Left / Right
+    /// Extras: pages as Settings (Maps, Timers, Battle, Misc., Daylight, Trees, Air), opened on the page name; buttons pick with Left / Right
     /// and Enter; Up from the page name wraps to the last row.
     #[test]
     fn extras_buttons() {
@@ -2830,7 +2885,7 @@ mod tests {
         let mut ui = SettingsUi::open_kind(&c, [1280, 800], Kind::Extras);
         assert_eq!((ui.tab, ui.row), (0, 0));
         ui.key(egui::Key::ArrowLeft);
-        assert_eq!(ui.tab, 5);
+        assert_eq!(ui.tab, 6);
         ui.key(egui::Key::ArrowRight);
         // The first row is Minimap Position (the Map Overlay's rows are its mod's); Up from it to the page name, and Up
         // again wraps to the last row, Minimap Size (Small / Medium / Large): Large; then its place, top left.

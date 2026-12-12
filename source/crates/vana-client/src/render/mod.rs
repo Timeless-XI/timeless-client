@@ -20,6 +20,8 @@ pub mod mirror;
 pub mod portrait;
 pub mod postfx;
 pub mod waterfx;
+pub mod atmos;
+pub mod cover;
 pub mod drift;
 pub mod scale;
 pub mod screenfx;
@@ -307,6 +309,8 @@ pub struct Uniforms {
     /// Timeless XI (Settings > Extras > Trees, client/timeless/daylight.rs trees_uniform): x the parts on, y seconds,
     /// z the wind's strength, w its heading.
     trees: [f32; 4],
+    /// Timeless XI (Dappled Sunlight): the nearest trees' canopies (x, foot y, z, height).
+    canopy: [[f32; 4]; 16],
 }
 
 /// Windowed mode's light boost (FUN_1000be50, the SetLight wrapper FUN_1000bf30's helper; only while config 0034 !=
@@ -499,9 +503,13 @@ pub struct ZoneRenderer {
     pub water: [[f32; 4]; 8],
     /// Timeless XI (client/timeless/daylight.rs trees_uniform): Uniforms::trees; zero leaves retail's trees.
     pub trees: [f32; 4],
+    /// Timeless XI (Dappled Sunlight): Uniforms::canopy, the nearest trees (client/timeless/daylight.rs canopy).
+    pub canopy: [[f32; 4]; 16],
     /// The zone's trees for the falling leaves (ZoneGeometry::tree_spots), and their greens.
     pub tree_spots: Vec<[f32; 4]>,
     pub leaf_palette: Option<[[f32; 3]; 2]>,
+    /// Timeless XI (Ground Cover): the zone's green ground (ZoneGeometry::cover).
+    pub cover: Option<std::sync::Arc<cover::Field>>,
     /// Where and when the water round the camera was last looked for (client/timeless/daylight.rs scan).
     pub water_scan: Option<(Vec3, f32)>,
     /// The next set_lamps is a moving light's (logged at debug, not info).
@@ -2365,6 +2373,8 @@ pub struct ZoneGeometry {
     pub tree_spots: Vec<[f32; 4]>,
     /// The falling leaves' greens: the zone's trees' own leaf colour and its lighter leaves (leaf_palette).
     pub leaf_palette: Option<[[f32; 3]; 2]>,
+    /// Timeless XI (Ground Cover, render/cover.rs): the zone's green ground for the grass and flowers.
+    pub cover: Option<std::sync::Arc<cover::Field>>,
 }
 
 impl ZoneGeometry {
@@ -2679,6 +2689,7 @@ impl ZoneGeometry {
             all_indices.push(0);
         }
         let sway_curves = if sway_insts.is_empty() { Default::default() } else { scene.sway.clone() };
+        let tree_spots_all = tree_spots.clone();
         Self {
             matrices,
             links,
@@ -2704,6 +2715,7 @@ impl ZoneGeometry {
             leaf_palette: leaf_palette(
                 scene.textures.iter().filter(|t| tree_textures.contains(&t.name)).map(|t| t.rgba()),
             ),
+            cover: if animate { cover::Field::build(scene, &tree_spots_all).map(std::sync::Arc::new) } else { None },
         }
     }
 
@@ -2957,7 +2969,9 @@ impl ZoneRenderer {
             water: [[0.0; 4]; 8],
             trees: [0.0; 4],
             tree_spots: geo.tree_spots.clone(),
+            canopy: [[0.0; 4]; 16],
             leaf_palette: geo.leaf_palette,
+            cover: geo.cover.clone(),
             water_scan: None,
             lamps_quiet: false,
             scenery_bump: p.scenery_bump,
@@ -4207,6 +4221,7 @@ impl ZoneRenderer {
             caustic: self.caustic,
             water: self.water,
             trees: self.trees,
+            canopy: self.canopy,
         };
         let mut clear = self.fog_color;
         if let Some(l) = &self.lighting {

@@ -50,6 +50,9 @@ struct Uniforms {
     // 2 light through the leaves, 4 soft leaf edges, 8 fade in, 16 far), y seconds, z the wind's strength (1 a
     // breeze), w the wind's heading (radians, in x / z).
     trees: vec4<f32>,
+    // Timeless XI (Dappled Sunlight, trees.x bit 32): the nearest trees' canopies (render/mod.rs `canopy`): x, its
+    // foot's y, z, its height (0: none).
+    canopy: array<vec4<f32>, 16>,
 };
 
 // FUN_1000bf30 -> FUN_1000be50 on every SetLight while windowed: a diffuse colour all of whose parts are below 0.8 is
@@ -227,6 +230,47 @@ fn tree_sway(kind: u32, origin: vec3<f32>, world: vec3<f32>, h: f32, r: f32) -> 
     let f = vec3<f32>(sin(t * 4.3 + world.x * 1.7 + world.y), sin(t * 3.1 + world.y * 1.3) * 0.5, sin(t * 5.2 + world.z * 1.9));
     d = d + f * (0.025 + 0.02 * k) * leaf;
     return d;
+}
+
+fn dnoise(p: vec2<f32>) -> f32 {
+    let i = floor(p);
+    let f = p - i;
+    let w = f * f * (3.0 - 2.0 * f);
+    let h = fract(sin(vec4<f32>(dot(i, vec2<f32>(127.1, 311.7)), dot(i + vec2<f32>(1.0, 0.0), vec2<f32>(127.1, 311.7)),
+        dot(i + vec2<f32>(0.0, 1.0), vec2<f32>(127.1, 311.7)), dot(i + vec2<f32>(1.0, 1.0), vec2<f32>(127.1, 311.7)))) * 43758.5453);
+    return mix(mix(h.x, h.y, w.x), mix(h.z, h.w, w.x), w.y);
+}
+
+// Timeless XI (Dappled Sunlight): the sun on the ground at `p` through the trees above it. 1 in the open; under a
+// canopy (where the sun's ray from `p` passes through it) mostly shade, with flecks of sun where the leaves part,
+// moving as the tree sways. The same as render/cover.rs's, so the grass is dappled with the ground.
+fn dapple(p: vec3<f32>, sun: vec3<f32>) -> f32 {
+    if (!tree_on(32u) || sun.y < 0.1) {
+        return 1.0;
+    }
+    var shade = 1.0;
+    for (var i = 0u; i < 16u; i++) {
+        let c = u.canopy[i];
+        if (c.w <= 0.0) {
+            continue;
+        }
+        let top = c.y - c.w * 0.65;
+        let up = p.y - top;
+        if (up <= 0.0) {
+            continue;
+        }
+        let q = p.xz - sun.xz * (up / sun.y);
+        let r = length(q - c.xz) / (1.5 + 0.2 * c.w);
+        if (r >= 1.0) {
+            continue;
+        }
+        let sway = vec2<f32>(sin(u.trees.y * 0.6 + c.x), cos(u.trees.y * 0.5 + c.z)) * 0.15 * u.trees.z;
+        let n = dnoise((q + sway) * 1.3) * 0.6 + dnoise(q * 3.1 + sway * 2.0) * 0.4;
+        let holes = smoothstep(0.56, 0.68, n);
+        let inside = 1.0 - smoothstep(0.75, 1.0, r);
+        shade = min(shade, mix(1.0, mix(0.3, 1.0, holes), inside * 0.9));
+    }
+    return shade;
 }
 
 // How leafy a texel is (green over red and blue), for the light through the leaves and the canopy's shade.
@@ -967,6 +1011,10 @@ fn lit_zone(in: VertexOut, t: vec4<f32>) -> vec4<f32> {
         }
         direct = boost(two[1].rgb) * max(dot(n, -two[0].xyz), 0.0) + boost(two[3].rgb) * max(dot(n, -two[2].xyz), 0.0);
         d = in.depth;
+    }
+    // Timeless XI (Dappled Sunlight): ground under the trees takes the sun through their leaves
+    if (n.y < -0.6 && slot == 0u) {
+        direct = direct * dapple(in.world, sun);
     }
     // Every N.L takes the normal's length (NORMALIZENORMALS off).
     var lit = clamp(in.color.rgb * (ambient_rs(ambient) / 255.0 + in.nscale * (direct + point_lights(in.lights, in.world, n))) + in.point, vec3<f32>(0.0), vec3<f32>(1.0));
