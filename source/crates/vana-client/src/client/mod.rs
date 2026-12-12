@@ -19621,7 +19621,7 @@ impl App {
             let taken = timeless::hotbar::cross(w, pad.raw, menu);
             if taken != 0 {
                 pad.pad &= !taken;
-                pad.events.retain(|e| !matches!(e, egui::Event::Key { .. }));
+                gamepad::drop_taken(&mut pad.events, taken);
             }
         }
         self.input.set_pad(pad.pad);

@@ -487,6 +487,13 @@ pub fn draw(p: &mut Panels, w: &mut World) {
                     }
                     desc = Some((journal::indent(&e.name).0.to_string(), text));
                 }
+                // Timeless XI: moving onto a storyline's current mission makes the tracker follow it (the controller's
+                // way to switch storylines: the d-pad and LB / RB move through the log).
+                let current = matches!(l.rows.get(l.cursor), Some(Row::Current(_)));
+                let g = super::super::timeless::mguide::server_log(l.log).filter(|_| current);
+                if w.mguide.log_cursor((l.log, l.cursor), g) {
+                    w.mguide_save = true;
+                }
                 w.mguide.soon();
             }
         }

@@ -435,6 +435,9 @@ pub struct Hotbar {
     pub pad_pressed: [[Option<Instant>; 8]; PAD_VIEWS],
     pub pad_pick: Option<PadPick>,
     pub pad_note: Option<(String, Instant)>,
+    /// The pad buttons the bar (or its picker, or the first-time tour) took last frame and that are still held: they
+    /// stay its until let go, so the game never reads them as a fresh press (a trigger let go before A would confirm).
+    pub cross_mute: u64,
 }
 
 /// A character's name as it goes in file names.
@@ -1287,6 +1290,21 @@ pub fn tick(w: &mut World) {
 /// held with a cross button opens that slot's picker. A held trigger wins over the game's windows (the Battle menu)
 /// unless the settings say menus win. Returns the pad bits it took (the game doesn't see them: no macro palette).
 pub fn cross(w: &mut World, held: u64, menu: bool) -> u64 {
+    let took = cross_take(w, held, menu);
+    let (taken, mute) = keep_taken(w.tl_bar.cross_mute, took, held);
+    w.tl_bar.cross_mute = mute;
+    taken
+}
+
+/// The buttons taken this frame: what the bar took now, plus what it took before and is still held; and that set (held
+/// ones only) for next frame.
+fn keep_taken(mute: u64, took: u64, held: u64) -> (u64, u64) {
+    let taken = took | (mute & held);
+    (taken, taken & held)
+}
+
+/// What the bar takes this frame (cross), before the buttons it took earlier and still held.
+fn cross_take(w: &mut World, held: u64, menu: bool) -> u64 {
     use super::super::gamepad::{bit, slot};
     let (lt, rt) = (bit(slot::MACRO_CTRL), bit(slot::MACRO_ALT));
     // The face buttons as they sit on the pad (the settings' confirm swap undone: the bar is by position).
@@ -1303,7 +1321,8 @@ pub fn cross(w: &mut World, held: u64, menu: bool) -> u64 {
     }
     if w.tl_bar.pad_pick.is_some() {
         w.tl_bar.cross_set = None;
-        return unswap(pick_input(w, new, held));
+        // A and B as the Confirm Button setting has them (as the tour): the picker gets the game's pad word.
+        return pick_input(w, unswap(new), unswap(held));
     }
     let c = w.pad_cfg;
     // Each trigger's presses: which came first, and a double tap.
@@ -1397,8 +1416,8 @@ pub fn view_of(lt: bool, rt: bool, first: Option<usize>, dbl: Option<usize>, ex:
     }
 }
 
-/// The slot picker's input: up / down move, left / right and LB / RB change tab, A places, Y clears, B goes back.
-/// It takes every button.
+/// The slot picker's input (the pad word as the game reads it, the confirm swap applied): up / down move, left / right
+/// and LB / RB change tab, confirm places, Y clears, cancel goes back. It takes every button.
 fn pick_input(w: &mut World, new: u64, held: u64) -> u64 {
     use super::super::gamepad::{bit, slot};
     use crate::audio::Ui as Se;
@@ -2334,6 +2353,28 @@ mod tests {
         other.set_page(2, 2);
         assert_eq!(other.bars[2][11], None);
         assert_eq!(other.bars[0][0], None);
+    }
+
+    #[test]
+    fn taken_buttons_stay_taken_until_let_go() {
+        use super::super::super::gamepad::{bit, slot};
+        let (lt, a, x) = (bit(slot::MACRO_CTRL), bit(slot::CONFIRM), bit(slot::MENU));
+        // LT + A: the bar takes both.
+        let (t, m) = keep_taken(0, lt | a, lt | a);
+        assert_eq!(t, lt | a);
+        // LT let go first, A still held: the bar takes nothing new, but A stays its (no confirm for the game).
+        let (t, m) = keep_taken(m, 0, a);
+        assert_eq!(t, a);
+        // A let go: nothing is held back any more.
+        let (t, m) = keep_taken(m, 0, 0);
+        assert_eq!((t, m), (0, 0));
+        // A pressed again on its own: the game's.
+        let (t, _) = keep_taken(m, 0, a);
+        assert_eq!(t, 0);
+        // A button pressed after the trigger was let go isn't held back (only the ones the bar took).
+        let (_, m) = keep_taken(0, lt | a, lt | a);
+        let (t, _) = keep_taken(m, 0, a | x);
+        assert_eq!(t, a);
     }
 
     #[test]
