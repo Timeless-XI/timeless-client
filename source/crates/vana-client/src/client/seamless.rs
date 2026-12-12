@@ -136,7 +136,13 @@ impl Border {
         let (n, c) = (self.out_of(zone)?, self.centre(zone)?);
         let n = Vec3::new(n.x, 0.0, n.z).normalize_or_zero();
         // Cut where n.p - n.c - margin > 0.
-        (radius > 0.0).then_some(crate::render::Seam { normal: n, d: -n.dot(c) - margin, centre: c, radius, portal: None })
+        (radius > 0.0).then_some(crate::render::Seam {
+            normal: n,
+            d: -n.dot(c) - margin,
+            centre: c,
+            radius,
+            portal: None,
+        })
     }
 
     /// `zone`'s cut as the zone you are in.
@@ -259,6 +265,14 @@ pub fn crossing(from: Option<u16>, to: u16) -> Option<Mat4> {
     borders().iter().find_map(|b| b.from(from).filter(|(t, _)| *t == to).map(|(_, xf)| xf))
 }
 
+/// Whether `pos` is within a seamless line's door (lines that aren't seamless: always).
+pub fn through_door(zone: u16, tag: &str, pos: Vec3) -> bool {
+    let Some(b) = borders().iter().find(|b| b.line(zone).is_some_and(|l| tag.starts_with(l))) else { return true };
+    let (Some(n), Some(c)) = (b.out_of(zone), b.centre(zone)) else { return true };
+    let side = Vec3::new(-n.z, 0.0, n.x).normalize_or_zero();
+    (pos - c).dot(side).abs() <= b.door.half_width + 0.5
+}
+
 /// The line a seamless crossing arrived on: the arrival is on the line itself (the two lines are one doorway), so it
 /// does not send us back until we have stepped off it once.
 static LATCH: std::sync::Mutex<Option<(u16, String)>> = std::sync::Mutex::new(None);
@@ -278,8 +292,12 @@ pub fn zoned(from: Option<u16>, to: u16) {
 pub fn touching<'a>(
     zone: Option<u16>,
     lines: &'a [crate::dat::zone::Region],
+    pos: Vec3,
     touches: impl Fn(&crate::dat::zone::Region) -> bool,
 ) -> Option<&'a crate::dat::zone::Region> {
+    // A seamless line zones only through its door: Rolanberry's line is 80 yalms long, but the other side is a 13-wide
+    // tunnel (walking round the drawn gatehouse's edges used to zone into Jeuno's walls).
+    let touches = |r: &crate::dat::zone::Region| touches(r) && zone.is_none_or(|z| through_door(z, &r.name, pos));
     let mut latch = LATCH.lock().unwrap();
     let held = latch.clone().filter(|(z, _)| Some(*z) == zone);
     if held.is_none() {
@@ -343,15 +361,26 @@ mod tests {
         let lines = [back.clone(), other.clone()];
         // Arrived in Lower Jeuno from Rolanberry, standing on the line back: not sent back.
         zoned(Some(110), 245);
-        assert!(touching(Some(245), &lines, |r| r.name == back.name).is_none());
+        assert!(touching(Some(245), &lines, Vec3::from(borders()[0].b_centre), |r| r.name == back.name).is_none());
         // Still on it: still latched. Another line works meanwhile.
-        assert_eq!(touching(Some(245), &lines, |_| true).map(|r| r.name.as_str()), Some("z6t2abcd"));
+        assert_eq!(
+            touching(Some(245), &lines, Vec3::from(borders()[0].b_centre), |_| true).map(|r| r.name.as_str()),
+            Some("z6t2abcd")
+        );
         // Stepped off, then back on: it zones.
-        assert!(touching(Some(245), &lines, |_| false).is_none());
-        assert_eq!(touching(Some(245), &lines, |r| r.name == back.name).map(|r| r.name.as_str()), Some("z6t0z327"));
+        assert!(touching(Some(245), &lines, Vec3::from(borders()[0].b_centre), |_| false).is_none());
+        assert_eq!(
+            touching(Some(245), &lines, Vec3::from(borders()[0].b_centre), |r| r.name == back.name)
+                .map(|r| r.name.as_str()),
+            Some("z6t0z327")
+        );
         // A zone-in that is not over a border latches nothing.
         zoned(Some(244), 245);
-        assert_eq!(touching(Some(245), &lines, |r| r.name == back.name).map(|r| r.name.as_str()), Some("z6t0z327"));
+        assert_eq!(
+            touching(Some(245), &lines, Vec3::from(borders()[0].b_centre), |r| r.name == back.name)
+                .map(|r| r.name.as_str()),
+            Some("z6t0z327")
+        );
     }
 
     #[test]
@@ -367,5 +396,14 @@ mod tests {
         let before = Vec3::from(b.a_centre) - Vec3::new(0.0, 0.0, 10.0);
         assert!(!cut(&sa, before));
         assert!(cut(&sb, b.a_to_b().transform_point3(before)));
+    }
+
+    #[test]
+    fn rolanberry_line_zones_only_through_the_door() {
+        let b = &borders()[0];
+        let c = Vec3::from(b.a_centre);
+        assert!(through_door(110, "z326z6t1", c + Vec3::new(5.0, 0.0, 0.0)));
+        assert!(!through_door(110, "z326z6t1", c + Vec3::new(20.0, 0.0, 0.0)));
+        assert!(through_door(110, "z322abcd", c + Vec3::new(20.0, 0.0, 0.0)));
     }
 }
