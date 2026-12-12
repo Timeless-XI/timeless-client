@@ -407,6 +407,9 @@ pub struct Config {
     /// Timeless XI: the mission tracker (modern/tlguide.rs) shown, and the storyline it follows by character.
     pub mission_tracker: bool,
     pub mission_track: std::collections::BTreeMap<String, u8>,
+    /// Timeless XI: the server message each character last saw on the Welcome Back card (its FNV-1a hash), so it
+    /// shows once each time it changes (client/timeless/welcome.rs).
+    pub servmes_seen: std::collections::BTreeMap<String, u64>,
     /// LAN voice chat (ours, hidden: Ctrl+Alt+Shift+V).
     pub voice: crate::voice::Settings,
     /// Fields a newer client wrote, kept and saved back as they are: an older client drops nothing it doesn't know.
@@ -717,6 +720,7 @@ impl Default for Config {
             pad_cross: PadCross::default(),
             mission_tracker: true,
             mission_track: Default::default(),
+            servmes_seen: Default::default(),
             gamepad_padsin: String::new(),
             gamepad_padexsin: String::new(),
             voice: Default::default(),

@@ -722,6 +722,12 @@ enum Cmd {
         /// Ours: the Controller window (the default layout, waiting on Movement Up).
         #[arg(long)]
         controller: bool,
+        /// Ours: the Welcome Back card and the Alpha Tester window (client/modern/tlwelcome.rs); --welcome-dim: the
+        /// tester window dimmed.
+        #[arg(long)]
+        welcome: bool,
+        #[arg(long)]
+        welcome_dim: bool,
         /// Ours: the Mods window (a Look Changer sample on its Commands, a form filled in).
         #[arg(long)]
         mods: bool,
@@ -1526,6 +1532,8 @@ fn main() -> Result<()> {
             settings,
             gm,
             controller,
+            welcome,
+            welcome_dim,
             mods,
             select,
             setup,
@@ -1555,6 +1563,8 @@ fn main() -> Result<()> {
                     settings,
                     gm,
                     controller,
+                    welcome,
+                    welcome_dim,
                     mods,
                     select,
                     setup,

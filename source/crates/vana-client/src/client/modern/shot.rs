@@ -788,6 +788,9 @@ fn sample(m: &Modern, ctx: &egui::Context, layout: &mut Layout, opts: &Opts) {
     if opts.controller {
         super::padwin::sample(&mut p);
     }
+    if opts.welcome {
+        super::tlwelcome::sample(&mut p, opts.welcome_dim);
+    }
     if opts.mods {
         super::modmgr::sample(&mut p);
     }
@@ -843,6 +846,7 @@ fn sample(m: &Modern, ctx: &egui::Context, layout: &mut Layout, opts: &Opts) {
         || opts.settings
         || opts.gm
         || opts.mods
+        || opts.welcome
         || opts.rows.is_some()
         || opts.borders.is_some()
     {
@@ -892,6 +896,9 @@ pub struct Opts {
     pub gm: bool,
     /// Ours: the Controller window (padwin.rs).
     pub controller: bool,
+    /// Ours: the Welcome Back card and the Alpha Tester window (tlwelcome.rs); welcome_dim: the window dimmed.
+    pub welcome: bool,
+    pub welcome_dim: bool,
     /// Ours: the Mods window (modmgr.rs).
     pub mods: bool,
     /// The favourites strip and starred list rows.

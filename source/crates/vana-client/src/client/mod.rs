@@ -8309,6 +8309,10 @@ struct World {
     mguide: timeless::mguide::Guide,
     mguide_on: bool,
     mguide_save: bool,
+    /// Timeless XI: the Welcome Back card and the Alpha Tester window (timeless/welcome.rs); the server message's
+    /// lines and hash, for the card's banner once each time it changes (Modern and Timeless interfaces).
+    welcome: timeless::welcome::Welcome,
+    servmes_text: Option<(Vec<String>, u64)>,
     /// Timeless XI: the Timeless Fishing bar game (timeless/fishing.rs), in every interface.
     tl_fish: timeless::fishing::TlFish,
     /// Timeless XI: Timeless Angler, the fishing HUD and school banner (timeless/angler.rs).
@@ -11128,6 +11132,8 @@ impl App {
                             mguide: Default::default(),
                             mguide_on: self.cfg.mission_tracker,
                             mguide_save: false,
+                            welcome: Default::default(),
+                            servmes_text: None,
                             tl_fish: Default::default(),
                             angler: Default::default(),
                             tl_friends: Default::default(),
@@ -13131,6 +13137,12 @@ impl App {
                     // Timeless XI: Records of Eminence targets near us (timeless/roemarks.rs), kept out of the log.
                     if kind == timeless::roemarks::KIND && text.starts_with(timeless::roemarks::MARK) {
                         timeless::roemarks::line(world, &text);
+                        continue;
+                    }
+                    // Timeless XI: the Welcome Back card and the Alpha Tester window (timeless/welcome.rs), kept out of
+                    // the log.
+                    if kind == timeless::welcome::KIND && timeless::welcome::ours(&text) {
+                        timeless::welcome::line(world, &text);
                         continue;
                     }
                     // Timeless XI: the mission guide's steps (timeless/mguide.rs), kept out of the log.
@@ -18641,6 +18653,14 @@ impl App {
                 {
                     world.mguide.tracked = Some(log);
                 }
+                // Timeless XI: the server message joins the Welcome Back card when this character hasn't seen it yet.
+                if let Some((lines, hash)) = world.servmes_text.take()
+                    && self.cfg.servmes_seen.get(&world.name) != Some(&hash)
+                {
+                    world.welcome.banner(lines, std::time::Instant::now());
+                    self.cfg.servmes_seen.insert(world.name.clone(), hash);
+                    save = true;
+                }
                 if std::mem::take(&mut world.mguide_save)
                     && let Some(log) = world.mguide.tracked
                 {
@@ -19495,6 +19515,7 @@ impl App {
             synth::update(w);
             resttick::update(w);
             servmes::frame(w);
+            timeless::welcome::tick(w);
             ranking::frame(w);
             // A server's certificate pin that could not be saved: told once a run.
             if let Some(n) = crate::net::tls::take_notice() {

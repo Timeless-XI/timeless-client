@@ -1319,6 +1319,12 @@ fn cross_take(w: &mut World, held: u64, menu: bool) -> u64 {
         let n = unswap(new);
         return unswap(super::padx::input(w, n, held));
     }
+    // The Welcome Back card (timeless/welcome.rs): the cancel button closes it, its press the bar's (no cancel for the
+    // game: the target stays). Not while a window or a trigger has the pad.
+    if w.welcome.card.is_some() && !menu && !w.typing && held & (lt | rt) == 0 && unswap(new) & bit(slot::CANCEL) != 0 {
+        w.welcome.dismiss();
+        return bit(slot::CANCEL);
+    }
     if w.tl_bar.pad_pick.is_some() {
         w.tl_bar.cross_set = None;
         // A and B as the Confirm Button setting has them (as the tour): the picker gets the game's pad word.
