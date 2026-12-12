@@ -12401,9 +12401,15 @@ impl App {
                     }
                     self.status = "Zoning...".into();
                     // Its zone-in can come in the same drain, so the hold starts here, not from zoning_since.
-                    zonefade::arm(&mut world.zone_hold, world.last_camera.is_some(), world.fade);
+                    // A seamless crossing (seamless.rs) holds nothing and keeps the HUD: the world stays on screen.
+                    let seam = seamless::crossing_now().is_some();
+                    if !seam {
+                        zonefade::arm(&mut world.zone_hold, world.last_camera.is_some(), world.fade);
+                    }
                     world.zoning_since = Some(Instant::now());
-                    world.downloading = Some(Instant::now());
+                    if !seam {
+                        world.downloading = Some(Instant::now());
+                    }
                 }
                 NetEvent::SelfLook(tbl) => looks.push((world.my_id, look_source(tbl))),
                 NetEvent::ZoneIn {
@@ -12647,7 +12653,12 @@ impl App {
                     // Over a seamless border we arrive on the line back: it waits until we step off (seamless.rs).
                     let old_zone_for_seam = world.zone;
                     seamless::zoned(world.zone, zone);
-                    world.pos = Vec3::from(pos);
+                    // A seamless crossing: we kept walking meanwhile, so we stand where we are, carried over.
+                    let old_pos = world.pos;
+                    world.pos = match seamless::arrive(zone) {
+                        Some(c) => seamless::carried_pos(old_pos, c.xf, Vec3::from(pos)),
+                        None => Vec3::from(pos),
+                    };
                     world.pos_zone = zone;
                     world.unsettled = true;
                     // The drawn facing starts at the new heading (a zone-in into the zone already loaded settles in
@@ -14697,7 +14708,9 @@ impl App {
         // Settings' Weather Modern (client/storm.rs): a weather the zone has no effects for takes its kin's.
         world.effects.weather_kin = self.cfg.modern_weather;
         let held = world.zone_hold.is_some() && !soft;
-        let target = if ready && !world.unsettled && !held { 0.0 } else { 1.0 };
+        // A seamless crossing (seamless.rs) never fades: the old zone stays drawn until the new one takes over.
+        let crossing = seamless::crossing_now().is_some();
+        let target = if (ready && !world.unsettled && !held) || crossing { 0.0 } else { 1.0 };
         world.fading_in = target == 0.0;
         if target > world.fade {
             world.fade = (world.fade + dt / 0.4).min(1.0);
@@ -14706,7 +14719,7 @@ impl App {
         }
         zonefade::step(
             &mut world.zone_hold,
-            world.zoning_since.is_some(),
+            world.zoning_since.is_some() && !crossing,
             world.last_camera.is_some(),
             world.fade,
             soft,
@@ -14722,6 +14735,7 @@ impl App {
             // player, now that the zone collision is in (ours; retail places it once, FUN_10021680).
             let yaw = world.yaw;
             camera::face(world, yaw);
+            seamless::end_crossing();
         }
         // FUN_1008abe0 (once a zone, DAT_104804c3), at the point the player's model is ready: the ambient to full at
         // once, the world and interface effects over 30 ticks. The stream is left alone. A zone-in cutscene already
@@ -15367,6 +15381,8 @@ impl App {
         if !in_event && let Some(line) = world.zone_touch.take() {
             world.zoning_since = Some(Instant::now());
             log::info!("zone line {}", line.name);
+            // Over a seamless border with the zone across loaded: no fade (client/seamless.rs).
+            seamless::begin(world.zone, &line.name, &world.preload);
             let _ = world.net.commands.send(NetCommand::ZoneLine { tag: line.tag(), pos: world.pos.to_array() });
         }
         if let Ok(mut me) = world.net.me.lock() {

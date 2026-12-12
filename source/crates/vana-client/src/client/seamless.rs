@@ -3,7 +3,7 @@
 //! borders and their transforms are in assets/timeless/borders.json (kept in step with the server's
 //! modules/seamless_zoning, which places a character who crosses at the matching spot). docs/seamless-zoning.md.
 
-use glam::{Mat4, Vec3};
+use glam::{Mat4, Vec2, Vec3};
 use serde::Deserialize;
 use std::sync::OnceLock;
 
@@ -273,6 +273,82 @@ pub fn through_door(zone: u16, tag: &str, pos: Vec3) -> bool {
     (pos - c).dot(side).abs() <= b.door.half_width + 0.5
 }
 
+/// A seamless crossing under way: the zone line was asked for with the zone across loaded, so the zone change shows
+/// no fade and no loading screen; the old zone stays drawn until the new one (the preload) takes over. `xf`: the old
+/// zone's coordinates to the new one's.
+#[derive(Clone, Copy, Debug)]
+pub struct Crossing {
+    pub since: std::time::Instant,
+    pub to: u16,
+    pub xf: Mat4,
+    /// The zone-in came; the crossing ends once we stand in the new zone.
+    pub arrived: bool,
+}
+
+static CROSSING: std::sync::Mutex<Option<Crossing>> = std::sync::Mutex::new(None);
+
+/// How long a crossing may wait for its zone-in before the usual fade takes over (a refused line, a slow server).
+const CROSSING_WAIT: f32 = 6.0;
+
+/// A zone line asked for: a seamless crossing if it is a seamless border's and the zone across is loaded.
+pub fn begin(zone: Option<u16>, tag: &str, preload: &Option<super::preload::Preload>) -> bool {
+    let Some(zone) = zone else { return false };
+    let Some((to, xf)) =
+        borders().iter().find(|b| b.line(zone).is_some_and(|l| tag.starts_with(l))).and_then(|b| b.from(zone))
+    else {
+        return false;
+    };
+    let ready = preload.as_ref().is_some_and(|p| p.zone == to && p.ready.is_some());
+    log::info!(
+        "seamless: crossing to zone {to} ({})",
+        if ready { "no fade" } else { "not loaded yet: the usual fade" }
+    );
+    *CROSSING.lock().unwrap() = ready.then_some(Crossing { since: std::time::Instant::now(), to, xf, arrived: false });
+    ready
+}
+
+/// The crossing under way, if any (one that waited too long for its zone-in is dropped).
+pub fn crossing_now() -> Option<Crossing> {
+    let mut c = CROSSING.lock().unwrap();
+    if c.is_some_and(|x| !x.arrived && x.since.elapsed().as_secs_f32() > CROSSING_WAIT) {
+        log::info!("seamless: no zone-in in {CROSSING_WAIT} s; the usual fade");
+        *c = None;
+    }
+    *c
+}
+
+/// The zone-in for the crossing (`zone` the new zone): marks it arrived; None if this zone-in is not the crossing's.
+pub fn arrive(zone: u16) -> Option<Crossing> {
+    let mut c = CROSSING.lock().unwrap();
+    match c.as_mut() {
+        Some(x) if x.to == zone => {
+            x.arrived = true;
+            Some(*x)
+        }
+        _ => {
+            *c = None;
+            None
+        }
+    }
+}
+
+/// We stand in the new zone: the crossing is over.
+pub fn end_crossing() {
+    if CROSSING.lock().unwrap().take().is_some() {
+        log::info!("seamless: crossed");
+    }
+}
+
+/// Where we stand after a crossing: our own spot carried over (we kept walking while the server moved us), its height
+/// the server's (the zones' floors don't match; we settle onto the floor). The server's spot if ours strayed far.
+pub fn carried_pos(old: Vec3, xf: Mat4, server: Vec3) -> Vec3 {
+    let p = xf.transform_point3(old);
+    if Vec2::new(p.x - server.x, p.z - server.z).length() > 12.0 {
+        return server;
+    }
+    Vec3::new(p.x, server.y, p.z)
+}
+
 /// The line a seamless crossing arrived on: the arrival is on the line itself (the two lines are one doorway), so it
 /// does not send us back until we have stepped off it once.
 static LATCH: std::sync::Mutex<Option<(u16, String)>> = std::sync::Mutex::new(None);
@@ -405,5 +481,20 @@ mod tests {
         assert!(through_door(110, "z326z6t1", c + Vec3::new(5.0, 0.0, 0.0)));
         assert!(!through_door(110, "z326z6t1", c + Vec3::new(20.0, 0.0, 0.0)));
         assert!(through_door(110, "z322abcd", c + Vec3::new(20.0, 0.0, 0.0)));
+    }
+
+    #[test]
+    fn carried_pos_keeps_our_spot_but_the_servers_height() {
+        let b = &borders()[0];
+        let xf = b.a_to_b();
+        let old = Vec3::from(b.a_centre) + Vec3::new(1.0, 0.0, 2.0);
+        let server = xf.transform_point3(Vec3::from(b.a_centre)) + Vec3::new(0.0, 5.0, 0.0);
+        let p = carried_pos(old, xf, server);
+        assert!((p.y - server.y).abs() < 1e-4);
+        assert!(
+            (Vec2::new(p.x, p.z) - Vec2::new(xf.transform_point3(old).x, xf.transform_point3(old).z)).length() < 1e-3
+        );
+        // Far from the server's spot: the server's.
+        assert_eq!(carried_pos(old + Vec3::new(50.0, 0.0, 0.0), xf, server), server);
     }
 }
