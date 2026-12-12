@@ -19133,6 +19133,14 @@ impl App {
         p.dead = (cfg.gamepad_deadzone * 100.0).round() as u32;
         p.retail = gp.retail().map(|r| r.source.clone());
         p.pads = gp.pads();
+        // Timeless XI: the live view: the pad as it is now, the confirm swap, and the marks (Controller Options).
+        p.live = gp.live().cloned();
+        p.swap = cfg.pad_cross.swap;
+        p.ps = match cfg.pad_cross.icons {
+            1 => false,
+            2 => true,
+            _ => gp.active_pad().is_some_and(|a| a.1),
+        };
     }
 
     /// The window's upkeep each frame: monitors, mode and size changes, the full-screen re-ask, the present mode.

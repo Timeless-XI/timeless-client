@@ -16,6 +16,9 @@ use egui::{Align2, Color32, FontFamily, FontId, Sense, Ui, pos2, vec2};
 const LIST_W: f32 = 430.0;
 const SIDE_W: f32 = 320.0;
 const ROW_H: f32 = 26.0;
+/// The live view's width (modern/padlive.rs) and the list's height under it.
+const LIVE_W: f32 = 400.0;
+const LIST_H: f32 = 300.0;
 const TABS: [&str; 2] = ["Button Settings", "Button Combination Settings"];
 
 pub fn shown(w: &World) -> bool {
@@ -130,7 +133,8 @@ fn list(ui: &mut Ui, m: &super::Modern, p: &PadCfg, click: &mut Option<Click>) {
         let maps = p.maps();
         let map = &maps[p.tab.min(1)];
         let font = FontId::proportional(m.theme.small);
-        kit::scroll(ui, "controller rows", 440.0, |ui| {
+        let dead = p.dead as f32 / 100.0;
+        kit::scroll(ui, "controller rows", LIST_H, |ui| {
             let mut group = "";
             for (i, (g, r)) in padcfg::rows().enumerate() {
                 if g != group {
@@ -145,6 +149,12 @@ fn list(ui: &mut Ui, m: &super::Modern, p: &PadCfg, click: &mut Option<Click>) {
                     _ => "controls/list_row_normal",
                 };
                 super::rows::face(ui.painter(), m, rect, face, Color32::WHITE);
+                // Timeless XI: the pad does this function right now (the live view): an amber bar and value.
+                let held = p.live.as_ref().is_some_and(|l| padcfg::row_held(r, map, l, dead, p.swap && p.tab == 0));
+                if held {
+                    let bar = egui::Rect::from_min_size(rect.min, vec2(3.0, rect.height()));
+                    ui.painter().rect_filled(bar, 1.0, super::padlive::AMBER_UI);
+                }
                 let ink = if on { m.theme.color("gold") } else { m.theme.color("text") };
                 let label = kit::elide(ui, r.label, &font, LIST_W * 0.55);
                 ui.painter().text(
@@ -167,7 +177,7 @@ fn list(ui: &mut Ui, m: &super::Modern, p: &PadCfg, click: &mut Option<Click>) {
                     Align2::RIGHT_CENTER,
                     value,
                     font.clone(),
-                    m.theme.color(c),
+                    if held { super::padlive::AMBER_UI } else { m.theme.color(c) },
                 );
                 if on && p.follow.take() {
                     ui.scroll_to_rect(rect, None);
@@ -355,10 +365,79 @@ pub(super) fn sample(p: &mut Panels) {
     let mut s = PadCfg { open: true, dead: 33, ..Default::default() };
     s.set = Some(super::super::gamepad::settings(&Default::default(), None));
     s.pads = vec!["Xbox Wireless Controller".into()];
+    // The live view as the approved mock: A pressed, LT at 70%, the left stick pushed up and right.
+    s.live = Some(super::super::gamepad::Pad { buttons: vec![3, 9], axes: [0.46, 0.58, 0.0, 0.0, 0.7, 0.0] });
     s.row = padcfg::rows().position(|r| r.0 == "Movement").unwrap_or(0);
     s.listening = Some(LISTEN);
     s.follow.set(true);
     window(p, &s);
+}
+
+/// Timeless XI: the live view (modern/padlive.rs) with what the pad is doing: the sticks, the triggers, the dead zone,
+/// and what the game reads from it now.
+fn live(ui: &mut Ui, m: &super::Modern, p: &PadCfg) {
+    ui.horizontal_top(|ui| {
+        let view = super::padlive::View { pad: p.live.as_ref(), dead: p.dead as f32 / 100.0, ps: p.ps };
+        super::padlive::draw(ui, &view, LIVE_W);
+        ui.add_space(16.0);
+        ui.vertical(|ui| {
+            ui.set_width(LIST_W + SIDE_W + 16.0 - LIVE_W - 16.0);
+            heading(ui, m, "Live View", true);
+            let Some(pad) = &p.live else {
+                let line = match &p.set {
+                    Some(s) if !s.on => "The gamepad is off (Gamepad Options).",
+                    _ if p.pads.is_empty() => "Connect a controller, then press any button to see it here.",
+                    _ => "Press any button or move a stick to see it here.",
+                };
+                note(ui, m, line, "muted");
+                return;
+            };
+            ui.ctx().request_repaint();
+            let name = p.pads.first().cloned().unwrap_or_else(|| "Your controller".into());
+            note(ui, m, &format!("{name} is connected."), "text");
+            ui.add_space(6.0);
+            let dead = p.dead as f32 / 100.0;
+            let stick = |x: f32, y: f32| {
+                let past = x.hypot(y) > dead;
+                (format!("x {:.0} · y {:.0}", x * 100.0, y * 100.0), if past { "gold" } else { "text" })
+            };
+            let (ps, (l, lc), (r, rc)) = (p.ps, stick(pad.axes[0], pad.axes[1]), stick(pad.axes[2], pad.axes[3]));
+            let (lt, rt) = (super::padlive::trigger(pad, false), super::padlive::trigger(pad, true));
+            let triggers = format!(
+                "{} {:.0}% · {} {:.0}%",
+                if ps { "L2" } else { "LT" },
+                lt * 100.0,
+                if ps { "R2" } else { "RT" },
+                rt * 100.0
+            );
+            let rows = [
+                ("Left stick", l, lc),
+                ("Right stick", r, rc),
+                ("Triggers", triggers, if lt + rt > 0.02 { "gold" } else { "text" }),
+                ("Dead zone", format!("{}%", p.dead), "text"),
+            ];
+            for (label, value, colour) in rows {
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new(label).size(m.theme.small).color(m.theme.color("muted")));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(egui::RichText::new(value).size(m.theme.small).color(m.theme.color(colour)));
+                    });
+                });
+            }
+            heading(ui, m, "The Game Reads", false);
+            let reads = p.reads();
+            if reads.is_empty() {
+                note(ui, m, "Nothing right now.", "muted");
+            } else {
+                for r in reads.iter().take(6) {
+                    ui.label(egui::RichText::new(*r).size(m.theme.small).color(super::padlive::AMBER_UI));
+                }
+            }
+            if p.swap {
+                note(ui, m, "Confirm and Cancel are swapped (Controller Options).", "muted");
+            }
+        });
+    });
 }
 
 fn window(p: &mut Panels, s: &PadCfg) -> Option<Click> {
@@ -369,6 +448,8 @@ fn window(p: &mut Panels, s: &PadCfg) -> Option<Click> {
         Some(Title { icon: Some("icons/config"), text: "Controller", note: None, name: false }),
         LIST_W + SIDE_W + 40.0,
         |ui| {
+            live(ui, m, s);
+            ui.add_space(8.0);
             ui.horizontal_top(|ui| {
                 list(ui, m, s, &mut click);
                 ui.add_space(16.0);

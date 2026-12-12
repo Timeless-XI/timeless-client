@@ -40,6 +40,7 @@ mod macros;
 mod maze;
 mod modmgr;
 mod modwin;
+mod padlive;
 mod padwin;
 mod pupset;
 mod regioninfo;
