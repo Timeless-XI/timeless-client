@@ -535,10 +535,8 @@ mod tests {
         let old = Vec3::from(b.a_centre) + Vec3::new(1.0, 0.0, 2.0);
         let server = xf.transform_point3(Vec3::from(b.a_centre)) + Vec3::new(0.0, 5.0, 0.0);
         let p = carried_pos(old, xf, server);
-        assert!((p.y - server.y).abs() < 1e-4);
-        assert!(
-            (Vec2::new(p.x, p.z) - Vec2::new(xf.transform_point3(old).x, xf.transform_point3(old).z)).length() < 1e-3
-        );
+        // Height and all ours: the server's height is only its side's arrival floor.
+        assert!((p - xf.transform_point3(old)).length() < 1e-3);
         // Far from the server's spot: the server's.
         assert_eq!(carried_pos(old + Vec3::new(50.0, 0.0, 0.0), xf, server), server);
     }
