@@ -15304,6 +15304,13 @@ impl App {
                     .dot((next - from).normalize_or_zero())
                     .max(0.0);
                 world.pos = next + Vec3::new(0.0, hack_climb * along * fwd, 0.0);
+            } else if next != from
+                && let Some((ng, xf)) = seamless::floor_ground(world.zone, from, &world.preload)
+            {
+                // Inside a seamless border's drawn gatehouse (seamless.rs): we walk on the zone across's floor, the
+                // one we see, not this zone's hidden ground under it.
+                let (a, b) = (xf.transform_point3(from), xf.transform_point3(next));
+                world.pos = xf.inverse().transform_point3(ng.walk_player(a, b, ground::STEP_TICKS, None));
             } else if next != from {
                 world.pos = g.map_or(next, |g| g.walk_player(from, next, ground::STEP_TICKS, Some(&ride)));
             } else if falls && let Some(g) = g {
@@ -22312,6 +22319,12 @@ fn draw_scene(
     let (scene_depth, scene_tex, scene_raw) = (fg.scene_depth.clone(), fg.scene_tex.clone(), fg.scene_raw.clone());
     let dt = wf.dt;
     let WorldFrame { camera, hidden, places, portrait_cams, far_out, .. } = wf;
+    // A seamless crossing's zone-in moved us and the camera into the new zone's coordinates; until the new zone takes
+    // over (a frame or two), the old one is still drawn: draw it from where we were (seamless.rs).
+    let back = seamless::before_swap(w.zone);
+    let back_cam = back.map(|m| seamless::carry_camera(camera, m));
+    let camera = back_cam.as_ref().unwrap_or(camera);
+    let draw_pos = back.map_or(w.pos, |m| m.transform_point3(w.pos));
     // FUN_100cbde0: a drawn alpha under 0.0001 is not drawn (the near-camera fade, first person). A character
     // with +0xb2 bit 0 set (FUN_100c63d0's tests and the occlusion, not in `visible`) is not drawn either;
     // ours is never culled by them, nor are actors without a skeleton (props, ships).
@@ -22395,14 +22408,14 @@ fn draw_scene(
     // its own before this frame's (timeless/mirror.rs, render/mirror.rs).
     timeless::mirror::reflect(&gfx.gpu, w, r, camera, aspect, &actors, scene_fmt, [scene_tex.width(), scene_tex.height()], &mut fg.encoder);
     // Seamless zoning: this zone's scenery past a border is cut (client/seamless.rs).
-    r.seam = seamless::main_seam(w.zone, w.pos);
+    r.seam = seamless::main_seam(w.zone, draw_pos);
     seamless::set_cam_seam(r.seam);
     perf::timed(
         || "zone render".into(),
         || r.render(&gfx.gpu, &mut fg.encoder, &scene_raw, &scene_depth, camera, aspect, &actors),
     );
     // Seamless zoning: the zone across a border, drawn in place (client/seamless.rs).
-    let near = (w.zone, w.pos, &mut w.preload, &mut w.seam_back);
+    let near = (w.zone, draw_pos, &mut w.preload, &mut w.seam_back);
     seamless::draw_neighbour(near, r, &gfx.gpu, &mut fg.encoder, &scene_raw, &scene_depth, camera, aspect);
     fg.mark("scene");
     // The portraits, of actors drawn this frame.
