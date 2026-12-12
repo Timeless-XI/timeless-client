@@ -96,7 +96,8 @@ pub fn frame(w: &mut World, used: bool, pressed: bool, pad: Option<(String, bool
     }
 }
 
-/// The notice's and the tour's buttons: A shows the tour / goes on, B closes. Takes every button while it shows.
+/// The notice's and the tour's buttons (the confirm swap applied): confirm shows the tour / goes on, cancel closes.
+/// Takes every button while it shows.
 pub fn input(w: &mut World, new: u64, held: u64) -> u64 {
     use super::super::gamepad::{bit, slot};
     use crate::audio::Ui as Se;

@@ -315,11 +315,13 @@ pub(super) fn picker(p: &mut Panels, w: &mut World) {
         });
         ui.add_space(6.0);
         ui.horizontal_wrapped(|ui| {
-            key(ui, m, &n, "A", "Place");
+            // Confirm and cancel as the Confirm Button setting has them.
+            let (place, back) = if w.pad_cfg.swap { ("B", "A") } else { ("A", "B") };
+            key(ui, m, &n, place, "Place");
             ui.add_space(8.0);
             key(ui, m, &n, "Y", "Clear");
             ui.add_space(8.0);
-            key(ui, m, &n, "B", "Back");
+            key(ui, m, &n, back, "Back");
             ui.add_space(8.0);
             key(ui, m, &n, &format!("{} {}", pad_name(&n, "LB"), pad_name(&n, "RB")), "Tabs");
         });
@@ -348,6 +350,8 @@ pub(super) fn picker(p: &mut Panels, w: &mut World) {
 /// The first-time notice, the tour's cards, and the corner guide.
 pub(super) fn intro(ctx: &egui::Context, m: &super::super::Modern, w: &World) {
     let n = padx::names(w);
+    // Confirm and cancel as the Confirm Button setting has them (padx::input reads them so).
+    let (ok, no) = if w.pad_cfg.swap { ("B", "A") } else { ("A", "B") };
     let screen = ctx.content_rect();
     let card = |id: &str, at: Pos2, anchor: Align2, add: &mut dyn FnMut(&mut egui::Ui)| {
         egui::Area::new(Id::unique(id)).order(Order::Foreground).pivot(anchor).fixed_pos(at).interactable(false).show(ctx, |ui| {
@@ -378,9 +382,9 @@ pub(super) fn intro(ctx: &egui::Context, m: &super::super::Modern, w: &World) {
                 );
                 ui.add_space(10.0);
                 ui.horizontal(|ui| {
-                    key(ui, m, &n, "A", "Show me");
+                    key(ui, m, &n, ok, "Show me");
                     ui.add_space(14.0);
-                    key(ui, m, &n, "B", "Not now");
+                    key(ui, m, &n, no, "Not now");
                 });
             });
         }
@@ -394,9 +398,9 @@ pub(super) fn intro(ctx: &egui::Context, m: &super::super::Modern, w: &World) {
                 ui.label(egui::RichText::new(&line).color(m.theme.color("text")));
                 ui.add_space(10.0);
                 ui.horizontal(|ui| {
-                    key(ui, m, &n, "A", if s >= padx::TOUR_LAST { "Done" } else { "Next" });
+                    key(ui, m, &n, ok, if s >= padx::TOUR_LAST { "Done" } else { "Next" });
                     ui.add_space(14.0);
-                    key(ui, m, &n, "B", "Skip");
+                    key(ui, m, &n, no, "Skip");
                 });
             });
         }

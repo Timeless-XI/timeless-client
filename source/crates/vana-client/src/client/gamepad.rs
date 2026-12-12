@@ -1061,6 +1061,28 @@ pub fn swap_confirm(w: u64) -> u64 {
     (w & !(a | b)) | if w & a != 0 { b } else { 0 } | if w & b != 0 { a } else { 0 }
 }
 
+/// Timeless XI: drops the key presses that stand for the pad buttons `taken` (the cross hotbar's, in the pad word's
+/// slots, as keys_of makes them). Releases always pass, so no window is left thinking a key is still down.
+pub fn drop_taken(events: &mut Vec<egui::Event>, taken: u64) {
+    let mut keys = Vec::new();
+    for (s, k) in [
+        (slot::CONFIRM, egui::Key::Enter),
+        (slot::CANCEL, egui::Key::Escape),
+        (slot::MENU, egui::Key::Minus),
+        (slot::TAB_BACK, egui::Key::Tab),
+        (slot::TAB_NEXT, egui::Key::Tab),
+        (slot::UP, egui::Key::ArrowUp),
+        (slot::DOWN, egui::Key::ArrowDown),
+        (slot::LEFT, egui::Key::ArrowLeft),
+        (slot::RIGHT, egui::Key::ArrowRight),
+    ] {
+        if taken & bit(s) != 0 {
+            keys.push(k);
+        }
+    }
+    events.retain(|e| !matches!(e, egui::Event::Key { key, pressed: true, .. } if keys.contains(key)));
+}
+
 /// Timeless XI: a PlayStation controller by its name (Sony's own is "Wireless Controller").
 pub fn is_ps_name(name: &str) -> bool {
     let n = name.to_ascii_lowercase();
@@ -1071,6 +1093,32 @@ pub fn is_ps_name(name: &str) -> bool {
 #[cfg(test)]
 mod pad_tests {
     use super::*;
+    #[test]
+    fn drop_taken_keeps_releases_and_other_keys() {
+        let ev = |key, pressed| egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: egui::Modifiers::default(),
+        };
+        let mut v = vec![
+            ev(egui::Key::Enter, true),
+            ev(egui::Key::ArrowDown, false),
+            ev(egui::Key::ArrowUp, true),
+            ev(egui::Key::Escape, true),
+        ];
+        drop_taken(&mut v, bit(slot::CONFIRM) | bit(slot::DOWN));
+        let keys: Vec<_> = v
+            .iter()
+            .map(|e| match e {
+                egui::Event::Key { key, pressed, .. } => (*key, *pressed),
+                _ => unreachable!(),
+            })
+            .collect();
+        assert_eq!(keys, vec![(egui::Key::ArrowDown, false), (egui::Key::ArrowUp, true), (egui::Key::Escape, true)]);
+    }
+
     #[test]
     fn confirm_swaps_both_ways() {
         let w = bit(slot::CONFIRM) | bit(slot::UP);

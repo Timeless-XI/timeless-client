@@ -26,6 +26,8 @@ const EVERY: Duration = Duration::from_secs(20);
 const SOON: Duration = Duration::from_millis(1500);
 /// How long a finished step shows as done before the next.
 pub const FLASH: f32 = 3.0;
+/// The Missions log counts as still open when drawn within this (a longer gap is a new visit: no switch on opening).
+const LOG_SEEN: Duration = Duration::from_secs(1);
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Step {
@@ -61,12 +63,30 @@ pub struct Guide {
     pub done: Option<(Step, Instant)>,
     /// The server answers (an older one never does: the tracker stays away).
     pub heard: bool,
+    /// The Missions log's cursor (its log and row) when last drawn, and when.
+    log_seen: Option<((usize, usize), Instant)>,
 }
 
 impl Guide {
     /// The step for a storyline (server log).
     pub fn of(&self, log: u8) -> Option<&Step> {
         self.steps.iter().find(|s| s.log == log)
+    }
+
+    /// The Missions log's cursor this frame (its log and row) and, when it's on a current mission, that storyline (a
+    /// server log). A move the player makes (with the d-pad, LB / RB or the mouse; not the log just opening) onto a
+    /// storyline's current mission makes the tracker follow it: the controller's way to switch. True when it changed.
+    pub fn log_cursor(&mut self, at: (usize, usize), current: Option<u8>) -> bool {
+        let now = Instant::now();
+        let moved = self.log_seen.is_some_and(|(p, t)| p != at && now.duration_since(t) < LOG_SEEN);
+        self.log_seen = Some((at, now));
+        match current {
+            Some(g) if moved && self.tracked != Some(g) && self.of(g).is_some() => {
+                self.tracked = Some(g);
+                true
+            }
+            _ => false,
+        }
     }
 
     /// Ask soon (the Missions log is open...), unless we asked a moment ago.
@@ -230,5 +250,24 @@ mod tests {
         }
         assert_eq!(client_log(6), Some(4));
         assert_eq!(client_log(4), Some(6));
+    }
+
+    #[test]
+    fn the_missions_log_cursor_switches_the_tracker() {
+        let mut g = Guide::default();
+        g.steps = vec![parse_step("S|1|10|3|4|147|0|||Bastok 3-1").unwrap(), parse_step("S|6|5|1|2|0|0|||CoP 2-2").unwrap()];
+        // Opening the log on a current mission doesn't switch.
+        assert!(!g.log_cursor((1, 2), Some(1)));
+        assert_eq!(g.tracked, None);
+        // LB / RB to the CoP log, its current mission under the cursor: the tracker follows it.
+        assert!(g.log_cursor((4, 2), Some(6)));
+        assert_eq!(g.tracked, Some(6));
+        // Staying put, or a row that isn't a current mission, changes nothing.
+        assert!(!g.log_cursor((4, 2), Some(6)));
+        assert!(!g.log_cursor((4, 5), None));
+        assert_eq!(g.tracked, Some(6));
+        // A storyline with no step from the server isn't followed.
+        assert!(!g.log_cursor((3, 2), Some(3)));
+        assert_eq!(g.tracked, Some(6));
     }
 }
