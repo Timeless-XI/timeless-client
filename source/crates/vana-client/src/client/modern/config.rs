@@ -54,7 +54,7 @@ use Item::{Head, Open, Ours, Retail};
 
 /// The topic pages: (group, name, lines). Every retail setting of the old list and every row of ours has one place
 /// (the test `every_setting_has_a_page`).
-const PAGES: [(&str, &str, &[Item]); 13] = [
+const PAGES: [(&str, &str, &[Item]); 14] = [
     (
         "Game",
         "Gameplay",
@@ -247,6 +247,24 @@ const PAGES: [(&str, &str, &[Item]); 13] = [
         ],
     ),
     ("Input", "Controller", &[Head("Controller"), Ours("Gamepad"), Ours("Stick Dead Zone")]),
+    (
+        "Input",
+        "Controller Options",
+        &[
+            Head("Cross Hotbar"),
+            Ours("Cross Hotbar"),
+            Ours("Show Cross Hotbar"),
+            Ours("Expanded Bars"),
+            Ours("Change Sets"),
+            Ours("Cross Hotbar Over Menus"),
+            Head("Buttons"),
+            Ours("Button Icons"),
+            Ours("Confirm Button"),
+            Ours("Camera Up and Down"),
+            Ours("Attack With No Target"),
+            Ours("Button Guide"),
+        ],
+    ),
     (
         "System",
         "Startup & Account",

@@ -10,6 +10,7 @@ pub mod friends;
 pub mod hdicon;
 pub mod hdname;
 pub mod hotbar;
+pub mod padx;
 pub mod icons;
 pub mod manifest;
 pub mod ring;
