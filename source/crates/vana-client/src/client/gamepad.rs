@@ -259,6 +259,8 @@ fn nav(k: KeyCode) -> bool {
 pub struct Frame {
     /// The pad word for the key functions (`Input::set_pad`).
     pub pad: u64,
+    /// Timeless XI: every slot held, before the windows take theirs (the cross hotbar reads it).
+    pub raw: u64,
     /// Movement X / Y, camera X / Y in -1 ..= 1 (the stick bytes' (b - 0x80) / 128), for `Input::set_stick`.
     pub stick: [f32; 4],
     /// egui key events for the windows (with repeats for the arrows).
@@ -548,6 +550,8 @@ impl Gamepad {
         }
         let (held, v) =
             read(map, alt, &Device { buttons: &buttons, axis: &axis }, self.mode, modes, cfg.gamepad_deadzone);
+        // Timeless XI: confirm and cancel traded (the controller settings).
+        let held = if cfg.pad_cross.swap { swap_confirm(held) } else { held };
         if held & !self.prev & bit(slot::STICK_MODE) != 0 {
             self.mode = next_mode(self.mode, modes);
         }
@@ -558,9 +562,13 @@ impl Gamepad {
         let mut f = self.step(held, &keys, dt);
         self.prev = held;
         f.pad = pad_bits;
+        f.raw = held;
         f.used = held != 0 || v.iter().any(|&a| a != 0.0);
         // Outside the field the sticks do nothing (they never drive menus).
         f.stick = if field { [v[2] / 128.0, v[3] / 128.0, v[0] / 128.0, v[1] / 128.0] } else { [0.0; 4] };
+        if cfg.pad_cross.invert {
+            f.stick[3] = -f.stick[3];
+        }
         f
     }
 
@@ -717,6 +725,16 @@ impl Gamepad {
     }
 
     /// The connected pads' names (gilrs's, else SDL's), the one that plays first.
+    /// Timeless XI: the controller in use (its name) and whether it is a PlayStation one (its button icons).
+    pub fn active_pad(&self) -> Option<(String, bool)> {
+        let name = self.pads().into_iter().next()?;
+        #[cfg(windows)]
+        let ps = self.ps.as_ref().and_then(|s| s.name()).is_some() || is_ps_name(&name);
+        #[cfg(not(windows))]
+        let ps = is_ps_name(&name);
+        Some((name, ps))
+    }
+
     pub fn pads(&self) -> Vec<String> {
         let mut v: Vec<(bool, String)> = self
             .gilrs
@@ -1034,5 +1052,30 @@ mod tests {
                 .unwrap()
         };
         assert!(ctrl(egui::Key::ArrowDown) && !ctrl(egui::Key::Enter));
+    }
+}
+
+/// Timeless XI: the confirm (slot 0) and cancel (slot 3) bits traded.
+pub fn swap_confirm(w: u64) -> u64 {
+    let (a, b) = (bit(slot::CONFIRM), bit(slot::CANCEL));
+    (w & !(a | b)) | if w & a != 0 { b } else { 0 } | if w & b != 0 { a } else { 0 }
+}
+
+/// Timeless XI: a PlayStation controller by its name (Sony's own is "Wireless Controller").
+pub fn is_ps_name(name: &str) -> bool {
+    let n = name.to_ascii_lowercase();
+    ["dualsense", "dualshock", "ps3", "ps4", "ps5", "playstation", "sony"].iter().any(|k| n.contains(k))
+        || n == "wireless controller"
+}
+
+#[cfg(test)]
+mod pad_tests {
+    use super::*;
+    #[test]
+    fn confirm_swaps_both_ways() {
+        let w = bit(slot::CONFIRM) | bit(slot::UP);
+        assert_eq!(swap_confirm(w), bit(slot::CANCEL) | bit(slot::UP));
+        assert_eq!(swap_confirm(swap_confirm(w)), w);
+        assert!(is_ps_name("DualSense Wireless Controller") && !is_ps_name("Xbox Wireless Controller"));
     }
 }

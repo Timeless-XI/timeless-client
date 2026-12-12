@@ -402,6 +402,8 @@ pub struct Config {
     pub gamepad_padsin: String,
     /// padexsin000, the map used while slot 34 is held; empty = gamepad::DEFAULT_PADEXSIN.
     pub gamepad_padexsin: String,
+    /// Timeless XI: the controller's cross hotbar and its page of settings (owner 2026-12-11).
+    pub pad_cross: PadCross,
     /// LAN voice chat (ours, hidden: Ctrl+Alt+Shift+V).
     pub voice: crate::voice::Settings,
     /// Fields a newer client wrote, kept and saved back as they are: an older client drops nothing it doesn't know.
@@ -709,6 +711,7 @@ impl Default for Config {
             gamepad_deadzone: 0.33,
             gamepad_background: false,
             gamepad_rumble: true,
+            pad_cross: PadCross::default(),
             gamepad_padsin: String::new(),
             gamepad_padexsin: String::new(),
             voice: Default::default(),
@@ -1087,5 +1090,51 @@ mod tests {
         assert_eq!(chat_history_path("../x").file_name().unwrap(), "_2e2e2f78.json");
         assert!(device_name("Con") && device_name("nul") && device_name("COM1") && device_name("Lpt9"));
         assert!(!device_name("Conan") && !device_name("Comx") && !device_name("Nine"));
+    }
+}
+
+/// Timeless XI: the controller settings page (client/timeless/hotbar.rs cross, modern/padui.rs).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PadCross {
+    /// The cross hotbar: LT / RT held turn the d-pad and face buttons into eight slots each.
+    pub on: bool,
+    /// When the bar shows: 0 always (dimmed until a trigger), 1 only while a trigger is held, 2 in combat.
+    pub show: u8,
+    /// The expanded bars: 0 one trigger then the other, 1 a double-tapped trigger, 2 off.
+    pub ex: u8,
+    /// LB / RB with a trigger held change the set (4 per job).
+    pub sets: bool,
+    /// A held trigger wins over the game's windows (the Battle menu); off, an open window keeps the pad.
+    pub over: bool,
+    /// The button icons: 0 by the controller, 1 Xbox, 2 PlayStation.
+    pub icons: u8,
+    /// Confirm on B / Circle and cancel on A / Cross (the Japanese layout).
+    pub swap: bool,
+    /// The right stick's up and down turned over.
+    pub invert: bool,
+    /// The Attack slot with nothing targeted engages the nearest enemy.
+    pub engage: bool,
+    /// The first-time notice was seen.
+    pub intro_done: bool,
+    /// The corner button guide.
+    pub guide: bool,
+}
+
+impl Default for PadCross {
+    fn default() -> Self {
+        PadCross {
+            on: true,
+            show: 0,
+            ex: 0,
+            sets: true,
+            over: true,
+            icons: 0,
+            swap: false,
+            invert: false,
+            engage: true,
+            intro_done: false,
+            guide: true,
+        }
     }
 }

@@ -114,6 +114,91 @@ pub struct MacroEdit {
     pub note: Option<String>,
 }
 
+/// Timeless XI: the controller's own slots (the cross hotbar, owner 2026-12-11), per main job: 4 sets of 16 (LT's 8
+/// then RT's 8) and 16 expanded slots (LT then RT's 8, then RT then LT's 8), apart from the keyboard bars.
+pub const PAD_SETS: usize = 4;
+pub const PAD_SLOTS: usize = 16;
+/// The cross hotbar's views: 0 LT, 1 RT, 2 LT then RT, 3 RT then LT.
+pub const PAD_VIEWS: usize = 4;
+/// A cross slot as `press` knows it: bar PAD_BAR + view, slot 0..8.
+pub const PAD_BAR: usize = 10;
+/// How long between two presses of a trigger counts as a double tap (the expanded bars' double-tap mode).
+const DOUBLE_TAP: f32 = 0.35;
+/// The View (Back / Select) button's pad slot: held with a cross button, that slot's picker opens.
+pub const PAD_BACK: u8 = 16;
+
+/// A job's controller slots.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct PadJob {
+    #[serde(default)]
+    pub sets: Vec<Vec<Option<Slot>>>,
+    #[serde(default)]
+    pub ex: Vec<Option<Slot>>,
+    /// The set shown now.
+    #[serde(default)]
+    pub set: usize,
+}
+
+impl PadJob {
+    /// Every set and the expanded slots at their full length (a short or missing row from the file is padded).
+    pub fn tidy(mut self) -> Self {
+        self.sets.resize(PAD_SETS, Vec::new());
+        for row in &mut self.sets {
+            row.resize(PAD_SLOTS, None);
+        }
+        self.ex.resize(PAD_SLOTS, None);
+        self.set = self.set.min(PAD_SETS - 1);
+        self
+    }
+
+    /// A job's first controller slots, from its keyboard bars: LT gets the Ctrl bar's first eight, RT the Alt bar's.
+    pub fn from_bars(bars: &Bars) -> Self {
+        let mut j = PadJob::default().tidy();
+        for k in 0..8 {
+            j.sets[0][k] = bars[1][k].clone();
+            j.sets[0][8 + k] = bars[2][k].clone();
+        }
+        j
+    }
+
+    fn index(&self, view: usize, k: usize) -> (bool, usize, usize) {
+        let k = k.min(7);
+        match view {
+            0 => (false, self.set, k),
+            1 => (false, self.set, 8 + k),
+            2 => (true, 0, k),
+            _ => (true, 0, 8 + k),
+        }
+    }
+
+    /// A view's slot k (0..8: d-pad up, right, down, left, then Y, B, A, X).
+    pub fn get(&self, view: usize, k: usize) -> Option<&Slot> {
+        match self.index(view, k) {
+            (false, set, i) => self.sets.get(set)?.get(i)?.as_ref(),
+            (true, _, i) => self.ex.get(i)?.as_ref(),
+        }
+    }
+
+    pub fn put(&mut self, view: usize, k: usize, s: Option<Slot>) {
+        let at = match self.index(view, k) {
+            (false, set, i) => self.sets.get_mut(set).and_then(|r| r.get_mut(i)),
+            (true, _, i) => self.ex.get_mut(i),
+        };
+        if let Some(at) = at {
+            *at = s;
+        }
+    }
+}
+
+/// The controller's slot picker (View + a cross button): the slot, the tab and the row under the cursor.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PadPick {
+    pub view: usize,
+    pub k: usize,
+    pub tab: usize,
+    pub row: usize,
+}
+
 /// Each bar's pages (Shift + 1..3 for bar 1, Shift + the wheel over any bar).
 pub const PAGES: usize = 3;
 /// Rows as kept: every bar's pages (row = bar * PAGES + page).
@@ -227,6 +312,9 @@ struct SaveFile {
     /// Timeless XI: the macros the player wrote (the Macros book).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     macros: Vec<MacroDef>,
+    /// Timeless XI: the controller's slots, per main job (PadJob).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pad: std::collections::BTreeMap<String, PadJob>,
 }
 
 fn yes() -> bool {
@@ -337,6 +425,16 @@ pub struct Hotbar {
     /// Timeless XI: the macros the player wrote, and the one open in the Macros book's editor.
     pub macros: Vec<MacroDef>,
     pub macro_edit: Option<MacroEdit>,
+    /// Timeless XI: the controller's slots per main job; the trigger pressed first (0 LT, 1 RT) and each trigger's
+    /// last press (the double tap), the double-tapped trigger while held; when each cross slot was last pressed (its
+    /// shadow); the slot picker; a short note over the cross bar (the set changed) and when.
+    pub pad: std::collections::BTreeMap<u8, PadJob>,
+    pub cross_first: Option<usize>,
+    pub cross_tap: [Option<Instant>; 2],
+    pub cross_dbl: Option<usize>,
+    pub pad_pressed: [[Option<Instant>; 8]; PAD_VIEWS],
+    pub pad_pick: Option<PadPick>,
+    pub pad_note: Option<(String, Instant)>,
 }
 
 /// A character's name as it goes in file names.
@@ -477,6 +575,7 @@ impl Hotbar {
         self.opacity = f.opacity.clamp(0.3, 1.0);
         self.fade = f.fade;
         self.macros = f.macros;
+        self.pad = f.pad.into_iter().filter_map(|(k, v)| Some((k.parse().ok()?, v.tidy()))).collect();
         let version = f.version;
         if f.version < 2 {
             self.shared_on = [true; BARS];
@@ -505,7 +604,23 @@ impl Hotbar {
             bars: to_rows(&self.shared),
             jobs: self.jobs.iter().map(|(j, b)| (j.to_string(), to_rows(b))).collect(),
             macros: self.macros.clone(),
+            pad: self.pad.iter().map(|(j, p)| (j.to_string(), p.clone())).collect(),
         }
+    }
+
+    /// Timeless XI: this job's controller slots, made from its keyboard bars the first time.
+    pub fn pad_job(&mut self) -> &mut PadJob {
+        let bars = self.bars.clone();
+        self.pad.entry(self.job).or_insert_with(|| PadJob::from_bars(&bars))
+    }
+
+    /// Timeless XI: this job's controller slots made again from its keyboard bars (the set shown kept), saved.
+    pub fn pad_from_keyboard(&mut self) {
+        let set = self.pad.get(&self.job).map_or(0, |j| j.set);
+        let mut j = PadJob::from_bars(&self.bars);
+        j.set = set;
+        self.pad.insert(self.job, j);
+        self.save();
     }
 
     /// Timeless XI: keeps a macro written in the Macros book (replacing the one called `was`, or one of the same name)
@@ -531,6 +646,13 @@ impl Hotbar {
         let rows = self.shared.iter_mut().chain(self.jobs.values_mut().flat_map(|r| r.iter_mut()));
         for row in rows {
             for s in row.iter_mut() {
+                if matches!(s, Some(Slot::Macro { name, .. }) if *name == old) {
+                    *s = Some(new.clone());
+                }
+            }
+        }
+        for j in self.pad.values_mut() {
+            for s in j.sets.iter_mut().flatten().chain(j.ex.iter_mut()) {
                 if matches!(s, Some(Slot::Macro { name, .. }) if *name == old) {
                     *s = Some(new.clone());
                 }
@@ -1003,9 +1125,30 @@ fn escape(w: &mut World) -> bool {
 }
 
 /// Runs a slot (a key or a click) and starts its press shadow.
+/// A slot's contents: a keyboard bar's (bar 0..BARS) or a cross view's (PAD_BAR + view).
+pub fn slot_at(w: &World, bar: usize, k: usize) -> Option<Slot> {
+    if bar >= PAD_BAR {
+        w.tl_bar.pad.get(&w.tl_bar.job).and_then(|j| j.get(bar - PAD_BAR, k)).cloned()
+    } else {
+        w.tl_bar.bars.get(bar).and_then(|b| b.get(k)).cloned().flatten()
+    }
+}
+
+/// When a slot was last pressed (its shadow): a keyboard bar's or a cross view's.
+fn mark_pressed(w: &mut World, bar: usize, k: usize) {
+    let now = Some(Instant::now());
+    if bar >= PAD_BAR {
+        if let Some(v) = w.tl_bar.pad_pressed.get_mut(bar - PAD_BAR).and_then(|r| r.get_mut(k)) {
+            *v = now;
+        }
+    } else if bar < BARS && k < SLOTS {
+        w.tl_bar.pressed[bar][k] = now;
+    }
+}
+
 pub fn press(w: &mut World, bar: usize, slot: usize) {
     sync(w);
-    let Some(s) = w.tl_bar.bars.get(bar).and_then(|b| b.get(slot)).cloned().flatten() else { return };
+    let Some(s) = slot_at(w, bar, slot) else { return };
     // A two-hour takes a second press within a moment (the first arms it).
     if w.tl_bar.confirm_sp && two_hour(w, &s) {
         let armed = w.tl_bar.armed.is_some_and(|(b, k, t)| (b, k) == (bar, slot) && t.elapsed().as_secs_f32() < ARM);
@@ -1027,7 +1170,7 @@ pub fn press(w: &mut World, bar: usize, slot: usize) {
         w.tl_bar.queued_to = to;
         return;
     }
-    w.tl_bar.pressed[bar][slot] = Some(Instant::now());
+    mark_pressed(w, bar, slot);
     if let Slot::Misc { key } = &s
         && misc_toggle(w, key)
     {
@@ -1123,7 +1266,7 @@ pub fn on_action(w: &mut World, category: u8, arg: u32) {
 /// its slot changed).
 pub fn tick(w: &mut World) {
     let Some((b, k, at)) = w.tl_bar.queued else { return };
-    if at.elapsed().as_secs_f32() > QUEUE_MAX || w.tl_bar.bars[b][k].as_ref().is_none_or(|s| !queues(s)) {
+    if at.elapsed().as_secs_f32() > QUEUE_MAX || slot_at(w, b, k).as_ref().is_none_or(|s| !queues(s)) {
         w.tl_bar.queued = None;
         return;
     }
@@ -1132,35 +1275,181 @@ pub fn tick(w: &mut World) {
     }
     w.tl_bar.queued = None;
     let to = w.tl_bar.queued_to.take();
-    let Some(s) = w.tl_bar.bars[b][k].clone() else { return };
-    w.tl_bar.pressed[b][k] = Some(Instant::now());
+    let Some(s) = slot_at(w, b, k) else { return };
+    mark_pressed(w, b, k);
     run_to(w, &s, to);
 }
 
-/// The controller's cross hotbar (client/mod.rs, each frame with the pad word): while LT (macro slot 9) or RT (13) is
-/// held in the field with no window up, the d-pad (up, right, down, left) and the face buttons (the slots for the
-/// active window, cancel, confirm and the menu: Y, B, A, X on the default layout) press slots 1..8 of the Ctrl bar
-/// (LT) or the Alt bar (RT). Returns the pad bits it took (the game doesn't see them: no macro palette, no confirm).
+/// The controller's cross hotbar (client/mod.rs, each frame with the pad word). Timeless XI (owner 2026-12-11): its
+/// own slots per job (PadJob). While LT (macro slot 9) or RT (13) is held in the field, the d-pad (up, right, down,
+/// left) and the face buttons (Y, B, A, X on the default layout) press that trigger's eight slots; with both held
+/// (or a double-tapped trigger, by the settings) the expanded eight. LB / RB with a trigger held change the set; View
+/// held with a cross button opens that slot's picker. A held trigger wins over the game's windows (the Battle menu)
+/// unless the settings say menus win. Returns the pad bits it took (the game doesn't see them: no macro palette).
 pub fn cross(w: &mut World, held: u64, menu: bool) -> u64 {
     use super::super::gamepad::{bit, slot};
-    let trig = bit(slot::MACRO_CTRL) | bit(slot::MACRO_ALT);
-    if !active(w) || !w.tl_bar.cross || menu || w.typing || event::active(w) || held & trig == 0 {
-        w.tl_bar.cross_set = None;
-        w.tl_bar.cross_prev = held;
-        return 0;
-    }
-    let set = if held & bit(slot::MACRO_CTRL) != 0 { 0 } else { 1 };
-    w.tl_bar.cross_set = Some(set);
+    let (lt, rt) = (bit(slot::MACRO_CTRL), bit(slot::MACRO_ALT));
+    // The face buttons as they sit on the pad (the settings' confirm swap undone: the bar is by position).
+    let held = if w.pad_cfg.swap { super::super::gamepad::swap_confirm(held) } else { held };
     let new = held & !w.tl_bar.cross_prev;
     w.tl_bar.cross_prev = held;
-    let mut taken = trig;
+    let swap = w.pad_cfg.swap;
+    let unswap = move |b: u64| if swap { super::super::gamepad::swap_confirm(b) } else { b };
+    // The first-time notice and tour, then the slot picker, have the pad while they show.
+    if w.padx.intro != 0 {
+        w.tl_bar.cross_set = None;
+        let n = unswap(new);
+        return unswap(super::padx::input(w, n, held));
+    }
+    if w.tl_bar.pad_pick.is_some() {
+        w.tl_bar.cross_set = None;
+        return unswap(pick_input(w, new, held));
+    }
+    let c = w.pad_cfg;
+    // Each trigger's presses: which came first, and a double tap.
+    let now = Instant::now();
+    for (i, b) in [(0usize, lt), (1, rt)] {
+        if new & b != 0 {
+            let double = w.tl_bar.cross_tap[i].is_some_and(|t| now.duration_since(t).as_secs_f32() < DOUBLE_TAP);
+            w.tl_bar.cross_tap[i] = Some(now);
+            if double && c.ex == 1 {
+                w.tl_bar.cross_dbl = Some(i);
+            }
+            if w.tl_bar.cross_first.is_none() || held & (lt | rt) == b {
+                w.tl_bar.cross_first = Some(i);
+            }
+        }
+    }
+    if w.tl_bar.cross_dbl.is_some_and(|i| held & [lt, rt][i] == 0) {
+        w.tl_bar.cross_dbl = None;
+    }
+    if held & (lt | rt) == 0 {
+        w.tl_bar.cross_first = None;
+    }
+    let blocked = !active(w)
+        || !c.on
+        || w.tl_bar.job == 0
+        || w.typing
+        || event::active(w)
+        || (menu && !c.over);
+    if blocked || held & (lt | rt) == 0 {
+        w.tl_bar.cross_set = None;
+        return 0;
+    }
+    let view = view_of(held & lt != 0, held & rt != 0, w.tl_bar.cross_first, w.tl_bar.cross_dbl, c.ex);
+    w.tl_bar.cross_set = Some(view);
+    w.tl_bar.pad_job();
+    let back = bit(PAD_BACK);
+    let mut taken = lt | rt | back;
+    if c.sets && view < 2 {
+        taken |= bit(slot::TAB_BACK) | bit(slot::TAB_NEXT);
+        let step = if new & bit(slot::TAB_NEXT) != 0 {
+            1
+        } else if new & bit(slot::TAB_BACK) != 0 {
+            PAD_SETS - 1
+        } else {
+            0
+        };
+        if step != 0 {
+            let j = w.tl_bar.pad_job();
+            j.set = (j.set + step) % PAD_SETS;
+            let note = format!("Set {} of {PAD_SETS}", j.set + 1);
+            w.tl_bar.pad_pressed = Default::default();
+            w.tl_bar.pad_note = Some((note, now));
+            w.tl_bar.save();
+            w.sounds.push(crate::audio::Ui::Cursor as u32);
+        }
+    }
     for (k, s) in CROSS.iter().enumerate() {
         taken |= bit(*s);
         if new & bit(*s) != 0 {
-            press(w, 1 + set, k);
+            if held & back != 0 {
+                if w.tl_bar.locked {
+                    w.tl_bar.pad_note = Some(("The bars are locked".into(), now));
+                    w.sounds.push(crate::audio::Ui::Cancel as u32);
+                } else {
+                    w.tl_bar.pad_pick = Some(PadPick { view, k, tab: 0, row: 0 });
+                    w.sounds.push(crate::audio::Ui::Select as u32);
+                }
+            } else {
+                press(w, PAD_BAR + view, k);
+            }
         }
     }
-    taken & held
+    unswap(taken & held)
+}
+
+/// Which cross view the triggers make: LT alone 0, RT alone 1; both, by the expanded setting (`ex` 0: the one held
+/// first, then the other, gives the expanded view; 1: a double-tapped trigger does; 2: off, the one held first).
+pub fn view_of(lt: bool, rt: bool, first: Option<usize>, dbl: Option<usize>, ex: u8) -> usize {
+    let first = first.unwrap_or(if lt { 0 } else { 1 });
+    match (ex, lt && rt, dbl) {
+        (1, _, Some(i)) => 2 + i,
+        (0, true, _) => 2 + first,
+        (_, true, _) => first,
+        _ => {
+            if lt {
+                0
+            } else {
+                1
+            }
+        }
+    }
+}
+
+/// The slot picker's input: up / down move, left / right and LB / RB change tab, A places, Y clears, B goes back.
+/// It takes every button.
+fn pick_input(w: &mut World, new: u64, held: u64) -> u64 {
+    use super::super::gamepad::{bit, slot};
+    use crate::audio::Ui as Se;
+    let Some(mut p) = w.tl_bar.pad_pick else { return held };
+    let rows = choices(w, p.tab).len();
+    let mut keep = true;
+    let tab_step = |p: &mut PadPick, d: usize| {
+        p.tab = (p.tab + d) % TABS.len();
+        p.row = 0;
+    };
+    if new & bit(slot::UP) != 0 && p.row > 0 {
+        p.row -= 1;
+        w.sounds.push(Se::Cursor as u32);
+    }
+    if new & bit(slot::DOWN) != 0 && p.row + 1 < rows {
+        p.row += 1;
+        w.sounds.push(Se::Cursor as u32);
+    }
+    if new & (bit(slot::LEFT) | bit(slot::TAB_BACK)) != 0 {
+        tab_step(&mut p, TABS.len() - 1);
+        w.sounds.push(Se::Cursor as u32);
+    }
+    if new & (bit(slot::RIGHT) | bit(slot::TAB_NEXT)) != 0 {
+        tab_step(&mut p, 1);
+        w.sounds.push(Se::Cursor as u32);
+    }
+    if new & bit(slot::CONFIRM) != 0 {
+        if let Some(s) = choices(w, p.tab).into_iter().nth(p.row) {
+            pad_put(w, p.view, p.k, Some(s));
+            w.sounds.push(Se::Select as u32);
+        }
+        keep = false;
+    } else if new & bit(2) != 0 {
+        pad_put(w, p.view, p.k, None);
+        w.sounds.push(Se::Cancel as u32);
+        keep = false;
+    } else if new & bit(slot::CANCEL) != 0 {
+        w.sounds.push(Se::Cancel as u32);
+        keep = false;
+    }
+    w.tl_bar.pad_pick = keep.then_some(p);
+    held
+}
+
+/// A cross slot set (or cleared), saved.
+pub fn pad_put(w: &mut World, view: usize, k: usize, s: Option<Slot>) {
+    if w.tl_bar.job == 0 {
+        return;
+    }
+    w.tl_bar.pad_job().put(view, k, s);
+    w.tl_bar.save();
 }
 
 /// The cross hotbar's buttons in slot order: d-pad up, right, down, left; then the active-window, cancel, confirm and
@@ -1214,6 +1503,10 @@ pub fn run_to(w: &mut World, s: &Slot, over: Option<String>) {
             }
         }
         Slot::Attack => {
+            // Timeless XI: nothing targeted, the nearest enemy (the controller settings).
+            if !engaged(w) && w.target.is_none() && w.pad_cfg.engage {
+                super::super::target::nearest_kind(w, 0, true, false);
+            }
             let line = if engaged(w) { "/attackoff" } else { "/attack <t>" };
             textcmd::run(w, line, textcmd::Mode::Internal);
         }
@@ -1485,7 +1778,7 @@ pub fn why(w: &World, s: &Slot) -> Option<Why> {
             }
             reach(w, s, 1, None)
         }
-        Slot::Attack if !engaged(w) && w.target.is_none() => Some(Why::Target),
+        Slot::Attack if !engaged(w) && w.target.is_none() && !w.pad_cfg.engage => Some(Why::Target),
         Slot::Macro { .. } if w.macros.is_none() => Some(Why::Act),
         Slot::Gear { pieces, .. } => {
             if halted(w) {
@@ -2041,5 +2334,38 @@ mod tests {
         other.set_page(2, 2);
         assert_eq!(other.bars[2][11], None);
         assert_eq!(other.bars[0][0], None);
+    }
+
+    #[test]
+    fn cross_views_follow_the_triggers() {
+        // One trigger: its own eight.
+        assert_eq!(view_of(true, false, Some(0), None, 0), 0);
+        assert_eq!(view_of(false, true, Some(1), None, 0), 1);
+        // Both, one then the other: the expanded eight of the one held first.
+        assert_eq!(view_of(true, true, Some(0), None, 0), 2);
+        assert_eq!(view_of(true, true, Some(1), None, 0), 3);
+        // Double-tap mode: both held stays the first's; a double tap opens its expanded eight.
+        assert_eq!(view_of(true, true, Some(0), None, 1), 0);
+        assert_eq!(view_of(false, true, Some(1), Some(1), 1), 3);
+        // Off: never expanded.
+        assert_eq!(view_of(true, true, Some(1), None, 2), 1);
+    }
+
+    #[test]
+    fn pad_slots_start_from_the_keyboard_bars() {
+        let mut bars: Bars = Default::default();
+        bars[1][0] = Some(Slot::Attack);
+        bars[2][7] = Some(Slot::Command { line: "/heal".into() });
+        let mut j = PadJob::from_bars(&bars);
+        assert_eq!(j.get(0, 0), Some(&Slot::Attack));
+        assert_eq!(j.get(1, 7), Some(&Slot::Command { line: "/heal".into() }));
+        assert_eq!(j.get(2, 0), None);
+        j.set = 1;
+        assert_eq!(j.get(0, 0), None);
+        j.put(3, 2, Some(Slot::Attack));
+        assert_eq!(j.ex[10], Some(Slot::Attack));
+        // A short row from the file is padded.
+        let t = PadJob { sets: vec![vec![None; 3]], ex: vec![], set: 9 }.tidy();
+        assert_eq!((t.sets.len(), t.sets[0].len(), t.ex.len(), t.set), (PAD_SETS, PAD_SLOTS, PAD_SLOTS, PAD_SETS - 1));
     }
 }

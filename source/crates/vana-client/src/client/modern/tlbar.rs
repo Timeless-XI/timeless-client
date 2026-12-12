@@ -10,6 +10,8 @@ use super::{Panels, Show, Title};
 use egui::{Align2, Color32, CornerRadius, FontId, Id, LayerId, Order, Pos2, Rect, Sense, Shape, Stroke, Vec2, pos2, vec2};
 use std::time::Instant;
 
+mod padui;
+
 /// A slot's side, the gap between slots, the bar-name column.
 const S: f32 = 44.0;
 const GAP: f32 = 4.0;
@@ -754,9 +756,17 @@ pub fn draw(p: &mut Panels, w: &mut World) {
         gp.galley(pill.center() - galley.size() / 2.0, galley, Color32::WHITE);
     }
     puffs(&ctx, m, &w.tl_bar.puffs);
-    if let Some(set) = w.tl_bar.cross_set {
-        cross(&ctx, m, &views, set, sz);
+    // Timeless XI: the controller's cross bar over the keyboard bars, its picker, notice and guide.
+    if padui::bar_shown(w) {
+        let pad_views = padui::views(p, w);
+        let top = {
+            let rects = m.rects.borrow();
+            BAR_IDS.iter().filter_map(|id| rects.get(*id)).map(|r| r.min.y).reduce(f32::min)
+        };
+        padui::bar(&ctx, m, w, &pad_views, top);
     }
+    padui::picker(p, w);
+    padui::intro(&ctx, m, w);
     menu(p, w, opened);
     layout(p, w);
     picker(p, w);
@@ -1185,38 +1195,6 @@ fn target_short(tag: &str) -> String {
         }
         _ => "*".into(),
     }
-}
-
-/// The controller's cross hotbar while LT or RT is held: slots 1..8 of the Ctrl bar (LT) or the Alt bar (RT) as two
-/// diamonds, the d-pad's on the left and the face buttons' on the right, low in the middle of the screen.
-fn cross(ctx: &egui::Context, m: &super::Modern, views: &[View], set: usize, sz: f32) {
-    let bar = 1 + set;
-    let screen = ctx.content_rect();
-    let step = sz * 1.08;
-    let center = pos2(screen.center().x, screen.max.y - screen.height() * 0.30);
-    let gap = step * 2.4;
-    egui::Area::new(Id::unique("tl cross hotbar")).order(Order::Foreground).fixed_pos(screen.min).interactable(false).show(
-        ctx,
-        |ui| {
-            let painter = ui.painter().clone();
-            let back = Rect::from_center_size(center, vec2(gap * 2.0 + step * 3.2, step * 3.6));
-            let mut bg = m.theme.color("surface");
-            bg = Color32::from_rgba_unmultiplied(bg.r(), bg.g(), bg.b(), 200);
-            painter.rect(back, CornerRadius::same(14), bg, Stroke::new(1.0, m.theme.color("bronze")), egui::StrokeKind::Outside);
-            let title = if set == 0 { "LT  -  Ctrl bar" } else { "RT  -  Alt bar" };
-            outlined(&painter, pos2(back.center().x, back.min.y + 4.0), Align2::CENTER_TOP, title, 12.0, m.theme.color("gold"));
-            const SPOTS: [(f32, f32); 4] = [(0.0, -1.0), (1.0, 0.0), (0.0, 1.0), (-1.0, 0.0)];
-            const NAMES: [&str; 8] = ["Up", "Right", "Down", "Left", "Y", "B", "A", "X"];
-            for k in 0..8 {
-                let side = if k < 4 { -gap / 2.0 - step * 0.2 } else { gap / 2.0 + step * 0.2 };
-                let (dx, dy) = SPOTS[k % 4];
-                let c = center + vec2(side + dx * step, dy * step + step * 0.15);
-                let r = Rect::from_center_size(c, vec2(sz, sz));
-                let v = &views[bar * SLOTS + k];
-                slot(ui, m, &painter, r, v, NAMES[k], false, false, true);
-            }
-        },
-    );
 }
 
 /// Cleared slots' puffs: a ring and a few motes spreading and fading where the slot was let go.
@@ -1660,7 +1638,9 @@ fn layout(p: &mut Panels, w: &mut World) {
     let mut opacity = (w.tl_bar.opacity * 100.0).round() as i32;
     let mut fade = w.tl_bar.fade;
     let mut confirm_sp = w.tl_bar.confirm_sp;
-    let mut cross_on = w.tl_bar.cross;
+    let cross_on = w.tl_bar.cross;
+    let mut copy_pad = false;
+    let pad_job = w.tl_bar.job;
     let mut mouseover = w.tl_bar.mouseover;
     let mut close = false;
     let mut import = w.tl_bar.import_text.clone();
@@ -1747,7 +1727,16 @@ fn layout(p: &mut Panels, w: &mut World) {
         });
         ui.checkbox(&mut fade, "Fade the bars while not fighting");
         ui.checkbox(&mut confirm_sp, "Two-hours need a double press");
-        ui.checkbox(&mut cross_on, "Controller cross hotbar (hold LT: Ctrl bar, RT: Alt bar)");
+        // Timeless XI: the controller's own slots (its options are in Config, Input, Controller Options).
+        ui.horizontal(|ui| {
+            if ui
+                .add_enabled(!locked && pad_job != 0, egui::Button::new("Copy Ctrl and Alt Bars to Controller"))
+                .on_hover_text("This job's controller set fills from the Ctrl bar (LT) and the Alt bar (RT). Its other sets stay.")
+                .clicked()
+            {
+                copy_pad = true;
+            }
+        });
         ui.checkbox(&mut mouseover, "Mouse-over casting on the party list");
         if (0..BARS).any(|b| matches!(hotbar::key_set(&looks, b), 4 | 5)) {
             ui.label(
@@ -1846,6 +1835,10 @@ fn layout(p: &mut Panels, w: &mut World) {
         if pages[b] != h.page[b] {
             h.set_page(b, pages[b]);
         }
+    }
+    if copy_pad {
+        h.pad_from_keyboard();
+        h.pad_note = Some(("Copied from your keyboard bars".into(), Instant::now()));
     }
     if changed {
         h.looks = looks;

@@ -8302,6 +8302,9 @@ struct World {
     tl_labels: u32,
     tl_chime: bool,
     tl_bar: timeless::hotbar::Hotbar,
+    /// Timeless XI: the controller settings (config pad_cross) and the controller's first time and guide.
+    pad_cfg: crate::config::PadCross,
+    padx: timeless::padx::PadX,
     /// Timeless XI: the Timeless Fishing bar game (timeless/fishing.rs), in every interface.
     tl_fish: timeless::fishing::TlFish,
     /// Timeless XI: Timeless Angler, the fishing HUD and school banner (timeless/angler.rs).
@@ -9905,6 +9908,7 @@ impl App {
             w.chat_toasts = self.cfg.chat_toasts;
             w.chat_bubbles = self.cfg.chat_bubbles;
             w.tlmap_mini = self.cfg.tlmap_mini;
+            w.pad_cfg = self.cfg.pad_cross;
             w.tlmap_size = self.cfg.tlmap_size;
             w.tlmap_north = self.cfg.tlmap_north;
             w.tlmap_trail = self.cfg.tlmap_trail;
@@ -11114,6 +11118,8 @@ impl App {
                             tl_labels: self.cfg.timeless_key_labels,
                             tl_chime: self.cfg.timeless_ready_chime,
                             tl_bar: Default::default(),
+                            pad_cfg: self.cfg.pad_cross,
+                            padx: Default::default(),
                             tl_fish: Default::default(),
                             angler: Default::default(),
                             tl_friends: Default::default(),
@@ -18612,6 +18618,11 @@ impl App {
                     self.cfg.modern_fav_strip = world.fav_strip;
                     save = true;
                 }
+                if std::mem::take(&mut world.padx.done_save) && !self.cfg.pad_cross.intro_done {
+                    self.cfg.pad_cross.intro_done = true;
+                    world.pad_cfg.intro_done = true;
+                    save = true;
+                }
                 if std::mem::take(&mut world.tlmap_save) {
                     self.cfg.tlmap_north = world.tlmap_north;
                     self.cfg.tlmap_layers = world.tlmap.layers;
@@ -19581,7 +19592,9 @@ impl App {
         // Timeless XI: LT / RT held in the field are the cross hotbar's (its d-pad and face buttons press slots, and
         // the game sees none of them: no macro palette, no confirm).
         if let Phase::World(w) = &mut self.phase {
-            let taken = timeless::hotbar::cross(w, pad.pad, menu);
+            let who = pad.pressed.then(|| self.gamepad.active_pad()).flatten();
+            timeless::padx::frame(w, pad.used, pad.pressed, who);
+            let taken = timeless::hotbar::cross(w, pad.raw, menu);
             if taken != 0 {
                 pad.pad &= !taken;
                 pad.events.retain(|e| !matches!(e, egui::Event::Key { .. }));

@@ -29,6 +29,7 @@ pub struct Settings {
     pub tlmap_size: u8,
     pub tlmap_north: bool,
     pub tlmap_trail: u8,
+    pub pad_cross: crate::config::PadCross,
     pub lamp_lights: bool,
     pub smooth_lights: bool,
     pub soft_zoning: bool,
@@ -92,6 +93,7 @@ impl Settings {
             tlmap_size: c.tlmap_size,
             tlmap_north: c.tlmap_north,
             tlmap_trail: c.tlmap_trail,
+            pad_cross: c.pad_cross,
             lamp_lights: c.lamp_lights,
             smooth_lights: c.smooth_lights,
             soft_zoning: c.soft_zoning,
@@ -151,6 +153,8 @@ impl Settings {
         c.tlmap_size = self.tlmap_size;
         c.tlmap_north = self.tlmap_north;
         c.tlmap_trail = self.tlmap_trail;
+        // The first-time notice's mark is the client's, not the page's.
+        c.pad_cross = crate::config::PadCross { intro_done: c.pad_cross.intro_done, ..self.pad_cross };
         c.lamp_lights = self.lamp_lights;
         c.smooth_lights = self.smooth_lights;
         c.soft_zoning = self.soft_zoning;
@@ -220,6 +224,17 @@ enum Val {
     MapSize,
     MapNorth,
     MapTrail,
+    /// Timeless XI: the controller options (config PadCross).
+    PadOn,
+    PadShow,
+    PadEx,
+    PadSets,
+    PadOver,
+    PadIcons,
+    PadSwap,
+    PadInvert,
+    PadEngage,
+    PadGuide,
     LampLights,
     SmoothLights,
     SoftZoning,
@@ -345,6 +360,14 @@ const OFF_ON: &[(u32, &str)] = &[(1, "ON"), (0, "OFF")];
 const MAP_SIZES: &[(u32, &str); 3] = &[(0, "SMALL"), (1, "MEDIUM"), (2, "LARGE")];
 const MAP_TURNS: &[(u32, &str); 2] = &[(0, "CAMERA"), (1, "NORTH")];
 const MAP_TRAIL: &[(u32, &str); 2] = &[(0, "OFF"), (5, "ON")];
+/// The controller options' choices.
+const PAD_SHOW: &[(u32, &str)] = &[(0, "ALWAYS"), (1, "WHILE HELD"), (2, "IN COMBAT")];
+const PAD_EX: &[(u32, &str)] = &[(0, "ONE THEN THE OTHER"), (1, "DOUBLE-TAP"), (2, "OFF")];
+const PAD_OVER: &[(u32, &str)] = &[(1, "TRIGGER WINS"), (0, "MENU WINS")];
+const PAD_ICONS: &[(u32, &str)] = &[(0, "AUTO"), (1, "XBOX"), (2, "PLAYSTATION")];
+const PAD_CONFIRM: &[(u32, &str)] = &[(0, "A / CROSS"), (1, "B / CIRCLE")];
+const PAD_CAMERA: &[(u32, &str)] = &[(0, "NORMAL"), (1, "INVERTED")];
+const PAD_ENGAGE: &[(u32, &str)] = &[(1, "NEAREST ENEMY"), (0, "NOTHING")];
 /// Speech Bubbles' choices.
 const BUBBLES: &[(u32, &str)] = &[(0, "OFF"), (1, "PARTY"), (2, "PARTY + SAY")];
 /// The Mod Interface Size slider's stops: 100 .. 250 % in 5 % steps.
@@ -412,6 +435,59 @@ const EXTRA_TABS: [&str; 4] = ["Maps", "Timers", "Battle", "Misc."];
 
 /// `in_game`: the volumes are the Gameplay page's there, so the Sound page leaves them out. `modern`: the minimap's and
 /// the Timers' place and size are set by dragging them there, so those rows are left out.
+/// Timeless XI: the controller options (the modern Settings window's Input, Controller Options page only: the
+/// classic pages are full).
+fn pad_rows() -> &'static [SRow] {
+    use Val::*;
+    use When::*;
+    const PAD: &[SRow] = &[
+        row(
+            "Cross Hotbar",
+            "Hold LT or RT to use eight actions each with the d-pad and the face buttons. Each job keeps its own.",
+            PadOn,
+            OFF_ON,
+            Now,
+        ),
+        row(
+            "Show Cross Hotbar",
+            "ALWAYS: dimmed at the bottom once you use a controller, lit while a trigger is held. WHILE HELD: only \
+             while a trigger is held. IN COMBAT: while you fight, and while a trigger is held.",
+            PadShow,
+            PAD_SHOW,
+            Now,
+        ),
+        row(
+            "Expanded Bars",
+            "Eight more actions. ONE THEN THE OTHER: hold LT then RT, or RT then LT. DOUBLE-TAP: tap a trigger twice \
+             and hold it.",
+            PadEx,
+            PAD_EX,
+            Now,
+        ),
+        row("Change Sets", "With a trigger held, LB and RB change the set: four sets for each job.", PadSets, OFF_ON, Now),
+        row(
+            "Cross Hotbar Over Menus",
+            "TRIGGER WINS: a held trigger uses your actions even with the Battle menu or another window open. MENU \
+             WINS: an open window keeps the controller.",
+            PadOver,
+            PAD_OVER,
+            Now,
+        ),
+        row("Button Icons", "AUTO: the icons of the controller you are using.", PadIcons, PAD_ICONS, Now),
+        row("Confirm Button", "Which button confirms in menus; the other one cancels.", PadSwap, PAD_CONFIRM, Now),
+        row("Camera Up and Down", "INVERTED: push the right stick up to look down.", PadInvert, PAD_CAMERA, Now),
+        row(
+            "Attack With No Target",
+            "What the Attack action does with nothing targeted: engage the nearest enemy, or nothing.",
+            PadEngage,
+            PAD_ENGAGE,
+            Now,
+        ),
+        row("Button Guide", "The main buttons in the corner while you use a controller; it fades when you rest.", PadGuide, OFF_ON, Now),
+    ];
+    PAD
+}
+
 fn rows(kind: Kind, tab: usize, in_game: bool, modern: bool) -> &'static [SRow] {
     use Val::*;
     use When::*;
@@ -1168,6 +1244,16 @@ impl SettingsUi {
             Val::MapSize => self.s.tlmap_size as u32,
             Val::MapNorth => self.s.tlmap_north as u32,
             Val::MapTrail => self.s.tlmap_trail as u32,
+            Val::PadOn => self.s.pad_cross.on as u32,
+            Val::PadShow => self.s.pad_cross.show as u32,
+            Val::PadEx => self.s.pad_cross.ex as u32,
+            Val::PadSets => self.s.pad_cross.sets as u32,
+            Val::PadOver => self.s.pad_cross.over as u32,
+            Val::PadIcons => self.s.pad_cross.icons as u32,
+            Val::PadSwap => self.s.pad_cross.swap as u32,
+            Val::PadInvert => self.s.pad_cross.invert as u32,
+            Val::PadEngage => self.s.pad_cross.engage as u32,
+            Val::PadGuide => self.s.pad_cross.guide as u32,
             Val::TimelessHotbar => self.s.timeless_hotbar as u32,
             Val::TimelessKeyLabels => self.s.timeless_key_labels,
             Val::TimelessChime => self.s.timeless_ready_chime as u32,
@@ -1228,6 +1314,16 @@ impl SettingsUi {
             Val::MapSize => self.s.tlmap_size = x.min(2) as u8,
             Val::MapNorth => self.s.tlmap_north = x != 0,
             Val::MapTrail => self.s.tlmap_trail = x.min(10) as u8,
+            Val::PadOn => self.s.pad_cross.on = x != 0,
+            Val::PadShow => self.s.pad_cross.show = x.min(2) as u8,
+            Val::PadEx => self.s.pad_cross.ex = x.min(2) as u8,
+            Val::PadSets => self.s.pad_cross.sets = x != 0,
+            Val::PadOver => self.s.pad_cross.over = x != 0,
+            Val::PadIcons => self.s.pad_cross.icons = x.min(2) as u8,
+            Val::PadSwap => self.s.pad_cross.swap = x != 0,
+            Val::PadInvert => self.s.pad_cross.invert = x != 0,
+            Val::PadEngage => self.s.pad_cross.engage = x != 0,
+            Val::PadGuide => self.s.pad_cross.guide = x != 0,
             Val::TimelessHotbar => self.s.timeless_hotbar = x != 0,
             Val::TimelessKeyLabels => self.s.timeless_key_labels = x,
             Val::TimelessChime => self.s.timeless_ready_chime = x != 0,
@@ -1798,6 +1894,7 @@ impl SettingsUi {
         let pages = (0..PACKS).map(|t| (Kind::Settings, t)).chain((0..EXTRA_TABS.len()).map(|t| (Kind::Extras, t)));
         let ours = pages
             .flat_map(|(k, t)| rows(k, t, self.in_game, self.s.modern_ui).iter())
+            .chain(pad_rows().iter())
             .find(|r| r.label == label)
             .map(Row::from);
         // Else a bundled mod's, in its extra's place.
@@ -1889,7 +1986,7 @@ impl SettingsUi {
     #[cfg(test)]
     pub fn all_labels(in_game: bool, modern: bool) -> Vec<&'static str> {
         let pages = (0..PACKS).map(|t| (Kind::Settings, t)).chain((0..EXTRA_TABS.len()).map(|t| (Kind::Extras, t)));
-        pages.flat_map(|(k, t)| rows(k, t, in_game, modern).iter()).map(|r| r.label).collect()
+        pages.flat_map(|(k, t)| rows(k, t, in_game, modern).iter()).chain(pad_rows().iter()).map(|r| r.label).collect()
     }
 }
 
