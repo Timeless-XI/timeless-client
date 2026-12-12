@@ -30,6 +30,7 @@ pub struct Settings {
     pub tlmap_north: bool,
     pub tlmap_trail: u8,
     pub pad_cross: crate::config::PadCross,
+    pub mission_tracker: bool,
     pub lamp_lights: bool,
     pub smooth_lights: bool,
     pub soft_zoning: bool,
@@ -94,6 +95,7 @@ impl Settings {
             tlmap_north: c.tlmap_north,
             tlmap_trail: c.tlmap_trail,
             pad_cross: c.pad_cross,
+            mission_tracker: c.mission_tracker,
             lamp_lights: c.lamp_lights,
             smooth_lights: c.smooth_lights,
             soft_zoning: c.soft_zoning,
@@ -155,6 +157,7 @@ impl Settings {
         c.tlmap_trail = self.tlmap_trail;
         // The first-time notice's mark is the client's, not the page's.
         c.pad_cross = crate::config::PadCross { intro_done: c.pad_cross.intro_done, ..self.pad_cross };
+        c.mission_tracker = self.mission_tracker;
         c.lamp_lights = self.lamp_lights;
         c.smooth_lights = self.smooth_lights;
         c.soft_zoning = self.soft_zoning;
@@ -235,6 +238,8 @@ enum Val {
     PadInvert,
     PadEngage,
     PadGuide,
+    /// Timeless XI: the mission tracker.
+    MissionTracker,
     LampLights,
     SmoothLights,
     SoftZoning,
@@ -435,8 +440,8 @@ const EXTRA_TABS: [&str; 4] = ["Maps", "Timers", "Battle", "Misc."];
 
 /// `in_game`: the volumes are the Gameplay page's there, so the Sound page leaves them out. `modern`: the minimap's and
 /// the Timers' place and size are set by dragging them there, so those rows are left out.
-/// Timeless XI: the controller options (the modern Settings window's Input, Controller Options page only: the
-/// classic pages are full).
+/// Timeless XI: rows only the modern Settings window shows (the controller options on Input, Controller Options; the
+/// Mission Tracker on Chat & Log): the classic pages are full.
 fn pad_rows() -> &'static [SRow] {
     use Val::*;
     use When::*;
@@ -484,6 +489,13 @@ fn pad_rows() -> &'static [SRow] {
             Now,
         ),
         row("Button Guide", "The main buttons in the corner while you use a controller; it fades when you rest.", PadGuide, OFF_ON, Now),
+        row(
+            "Mission Tracker",
+            "A small window with the step you are on in your missions: where to go and what to do, marked on the Timeless map when it is near. The arrows switch storylines.",
+            MissionTracker,
+            OFF_ON,
+            Now,
+        ),
     ];
     PAD
 }
@@ -1254,6 +1266,7 @@ impl SettingsUi {
             Val::PadInvert => self.s.pad_cross.invert as u32,
             Val::PadEngage => self.s.pad_cross.engage as u32,
             Val::PadGuide => self.s.pad_cross.guide as u32,
+            Val::MissionTracker => self.s.mission_tracker as u32,
             Val::TimelessHotbar => self.s.timeless_hotbar as u32,
             Val::TimelessKeyLabels => self.s.timeless_key_labels,
             Val::TimelessChime => self.s.timeless_ready_chime as u32,
@@ -1324,6 +1337,7 @@ impl SettingsUi {
             Val::PadInvert => self.s.pad_cross.invert = x != 0,
             Val::PadEngage => self.s.pad_cross.engage = x != 0,
             Val::PadGuide => self.s.pad_cross.guide = x != 0,
+            Val::MissionTracker => self.s.mission_tracker = x != 0,
             Val::TimelessHotbar => self.s.timeless_hotbar = x != 0,
             Val::TimelessKeyLabels => self.s.timeless_key_labels = x,
             Val::TimelessChime => self.s.timeless_ready_chime = x != 0,

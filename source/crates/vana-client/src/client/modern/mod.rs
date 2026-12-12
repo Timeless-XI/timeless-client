@@ -67,6 +67,7 @@ mod tabs;
 mod theme;
 /// Timeless XI: the Timeless interface's hotbars and their Actions window.
 mod tlbar;
+mod tlguide;
 // Timeless XI: the update gate over the title and the setup wizard (TimelessXI-Setup.exe).
 mod tlgate;
 mod tlsetup;
@@ -502,9 +503,11 @@ impl Modern {
         items::draw(&mut p, w);
         master::draw(&mut p, w);
         // Timeless XI: the Timeless map (minimap and full map).
+        super::timeless::mguide::tick(w);
         tlmap::update(&p, w);
         tlmap::draw_mini(&mut p, w);
         tlmap::draw_full(&mut p, w);
+        tlguide::draw(&mut p, w);
         equip::draw(&mut p, w);
         config::draw(&mut p, w);
         gmwin::draw(&mut p, w);
@@ -1015,6 +1018,8 @@ fn default_place(id: &str) -> Place {
         "tl_picker" => at(0.38, 0.30),
         // Timeless XI: the minimized Angler HUD's tab on the right edge, halfway down.
         "tl_angler" => at(-0.001, 0.45),
+        // Timeless XI: the mission tracker on the right edge, under the minimap.
+        "tl_mission" => at(-0.012, 0.40),
         // Timeless XI: the friends list at the right, clear of the minimap and the party.
         "tl_friends" => at(0.66, 0.18),
         "tl_layout" => at(0.40, 0.28),
