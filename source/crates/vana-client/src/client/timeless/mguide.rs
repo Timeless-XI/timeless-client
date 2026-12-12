@@ -4,7 +4,9 @@
 //! (a cutscene, a talk, a trade) ends, when the Missions log opens, and every so often; the answer comes on hidden
 //! SYSTEM_3 lines (`MG1|`, kept out of the log):
 //!   MG1|B                                   the answer starts
-//!   MG1|S|log|mission|step|steps|zone|npc|x|z   a storyline's step (0 of n: none written; 0 of 0: no steps)
+//!   MG1|S|log|mission|step|steps|zone|npc|x|z|number   a storyline's step (0 of n: none written; 0 of 0: no
+//!       steps); x / z where its NPC stands in that zone (empty: unknown), npc its id when it is in ours; number the
+//!       mission's number as players say it ("Bastok 1-3", "CoP 4-3").
 //!   MG1|T|log|text                          the step's line (more T lines continue it)
 //!   MG1|E                                   the answer ends
 //! Drawn by modern/tlguide.rs (the tracker, the map's pin) and modern/journal.rs (the Missions log).
@@ -33,11 +35,12 @@ pub struct Step {
     /// 1-based; 0 when no step is written for where the player is (the mission's own description stands).
     pub step: u16,
     pub steps: u16,
-    /// Where to go (0 none) and, in our zone, the NPC and its place.
+    /// Where to go (0 none); the NPC's id when it is in our zone; where it stands in that zone, when known.
     pub zone: u16,
     pub npc: u32,
-    pub x: f32,
-    pub z: f32,
+    pub at: Option<(f32, f32)>,
+    /// "Bastok 1-3", "CoP 4-3", "ToAU 12" (the storyline's short name for one with no number).
+    pub number: String,
     pub text: String,
 }
 
@@ -119,21 +122,8 @@ pub fn line(w: &mut World, text: &str) {
     match f.next() {
         Some("B") => g.building.clear(),
         Some("S") => {
-            let rest = body.get(2..).unwrap_or("");
-            let n: Vec<&str> = rest.split('|').collect();
-            if n.len() >= 9 {
-                let num = |i: usize| n[i].trim().parse::<i64>().unwrap_or(0);
-                g.building.push(Step {
-                    log: num(0) as u8,
-                    mission: num(1) as u16,
-                    step: num(2) as u16,
-                    steps: num(3) as u16,
-                    zone: num(4) as u16,
-                    npc: num(5) as u32,
-                    x: num(6) as f32,
-                    z: num(7) as f32,
-                    text: String::new(),
-                });
+            if let Some(step) = parse_step(&body) {
+                g.building.push(step);
             }
         }
         Some("T") => {
@@ -162,6 +152,27 @@ pub fn line(w: &mut World, text: &str) {
     if chime {
         w.sounds.push(crate::audio::Ui::Select as u32);
     }
+}
+
+/// A step line's fields ("S|log|mission|step|steps|zone|npc|x|z|number").
+fn parse_step(body: &str) -> Option<Step> {
+    let n: Vec<&str> = body.get(2..)?.split('|').collect();
+    if n.len() < 8 {
+        return None;
+    }
+    let num = |i: usize| n[i].trim().parse::<i64>().unwrap_or(0);
+    let float = |i: usize| n.get(i).and_then(|v| v.trim().parse::<f32>().ok());
+    Some(Step {
+        log: num(0) as u8,
+        mission: num(1) as u16,
+        step: num(2) as u16,
+        steps: num(3) as u16,
+        zone: num(4) as u16,
+        npc: num(5) as u32,
+        at: float(6).zip(float(7)),
+        number: n.get(8).map_or(String::new(), |v| v.trim().to_string()),
+        text: String::new(),
+    })
 }
 
 /// Each frame in the field: ask when due (zoning, an event ending, now and then).
@@ -202,6 +213,15 @@ fn ask(w: &mut World) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn step_lines_read() {
+        let s = parse_step("S|1|10|3|4|147|0|||Bastok 3-1").unwrap();
+        assert_eq!((s.log, s.mission, s.step, s.steps, s.zone, s.at, s.number.as_str()), (1, 10, 3, 4, 147, None, "Bastok 3-1"));
+        let s = parse_step("S|1|65535|1|1|236|0|132|-3|Bastok").unwrap();
+        assert_eq!(s.at, Some((132.0, -3.0)));
+        assert!(parse_step("S|1|2").is_none());
+    }
 
     #[test]
     fn logs_map_both_ways() {
