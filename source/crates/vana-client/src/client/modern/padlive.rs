@@ -14,6 +14,13 @@ const LT: &[u8] = include_bytes!("../../../assets/timeless/pad/pad_lt.png");
 const RT: &[u8] = include_bytes!("../../../assets/timeless/pad/pad_rt.png");
 const LB: &[u8] = include_bytes!("../../../assets/timeless/pad/pad_lb.png");
 const RB: &[u8] = include_bytes!("../../../assets/timeless/pad/pad_rb.png");
+/// Timeless View's look: pewter trim, the hourglass's gold sand for what's lit (theme "tp").
+const BASE_TL: &[u8] = include_bytes!("../../../assets/timeless/pad/pad_base_tl.png");
+const HOT_TL: &[u8] = include_bytes!("../../../assets/timeless/pad/pad_hot_tl.png");
+const LT_TL: &[u8] = include_bytes!("../../../assets/timeless/pad/pad_lt_tl.png");
+const RT_TL: &[u8] = include_bytes!("../../../assets/timeless/pad/pad_rt_tl.png");
+const LB_TL: &[u8] = include_bytes!("../../../assets/timeless/pad/pad_lb_tl.png");
+const RB_TL: &[u8] = include_bytes!("../../../assets/timeless/pad/pad_rb_tl.png");
 
 /// Where each layer sits in the drawing's units (780 x 560; the sprites are 1.5 px a unit).
 const BASE_RECT: [f32; 4] = [56.67, 28.0, 722.67, 560.0];
@@ -43,11 +50,14 @@ mod b {
     pub const VIEW: u8 = 15;
 }
 
-/// The amber of the first mock: the glow, rings and fills.
-const AMBER: Color32 = Color32::from_rgb(0xff, 0xa8, 0x3a);
-/// The same amber for the window's text and row marks.
-pub const AMBER_UI: Color32 = AMBER;
-const AMBER_PALE: Color32 = Color32::from_rgb(0xff, 0xe2, 0xb0);
+/// What's lit: the first mock's amber (Modern), or the hourglass's gold sand (Timeless View, theme "tp"); and its pale
+/// rim. Also the window's lit text and row marks.
+pub fn accent(timeless: bool) -> Color32 {
+    if timeless { Color32::from_rgb(0xf0, 0xc4, 0x6e) } else { Color32::from_rgb(0xff, 0xa8, 0x3a) }
+}
+fn accent_pale(timeless: bool) -> Color32 {
+    if timeless { Color32::from_rgb(0xfb, 0xec, 0xcb) } else { Color32::from_rgb(0xff, 0xe2, 0xb0) }
+}
 const DARK_INK: Color32 = Color32::from_rgb(0x3a, 0x21, 0x08);
 const LABEL: Color32 = Color32::from_rgb(0x9a, 0xa3, 0xb5);
 const DEAD_RING: Color32 = Color32::from_rgb(0x8f, 0xb2, 0xe6);
@@ -80,6 +90,8 @@ pub struct View<'a> {
     pub pad: Option<&'a Pad>,
     pub dead: f32,
     pub ps: bool,
+    /// Timeless View: its art and colors.
+    pub timeless: bool,
 }
 
 /// The view's height for a width.
@@ -103,6 +115,13 @@ pub fn trigger(pad: &Pad, right: bool) -> f32 {
 pub fn draw(ui: &mut Ui, v: &View, width: f32) {
     let (rect, _) = ui.allocate_exact_size(vec2(width, height(width)), Sense::hover());
     let p = ui.painter_at(rect.expand(4.0));
+    let tl = v.timeless;
+    let (amber, amber_pale) = (accent(tl), accent_pale(tl));
+    // The look's layers (texture key, bytes).
+    let pick = |key: &'static str, modern: &'static [u8], timeless: &'static [u8]| {
+        if tl { (if key == "base" { "base tl" } else { key }, timeless) } else { (key, modern) }
+    };
+    let (base_key, base_png) = pick("base", BASE, BASE_TL);
     let ctx = ui.ctx().clone();
     let k = width / (BASE_RECT[2] - BASE_RECT[0]);
     let at = |x: f32, y: f32| pos2(rect.min.x + (x - BASE_RECT[0]) * k, rect.min.y + (y - BASE_RECT[1]) * k);
@@ -115,18 +134,19 @@ pub fn draw(ui: &mut Ui, v: &View, width: f32) {
     };
     let glow = |c: Pos2, size: f32, alpha: f32| {
         let r = Rect::from_center_size(c, vec2(size, size) * k);
-        image("glow", GLOW, r, full, AMBER.gamma_multiply(alpha));
+        image("glow", GLOW, r, full, amber.gamma_multiply(alpha));
     };
     let down = |n: u8| v.pad.is_some_and(|pad| pad.buttons.contains(&n));
     let font = |size: f32| FontId::proportional((size * k).max(9.0));
 
-    image("base", BASE, rect, full, Color32::WHITE);
+    image(base_key, base_png, rect, full, Color32::WHITE);
 
     // Triggers: the fill rises from the bottom with the pull, its percentage on it.
     let names = if v.ps { ["L2", "R2", "L1", "R1"] } else { ["LT", "RT", "LB", "RB"] };
-    for (i, (key, bytes, r, label_at)) in
-        [("lt", LT, LT_RECT, (243.0, 66.0)), ("rt", RT, RT_RECT, (537.0, 66.0))].into_iter().enumerate()
+    for (i, (key, bytes, tl_bytes, r, label_at)) in
+        [("lt", LT, LT_TL, LT_RECT, (243.0, 66.0)), ("rt", RT, RT_TL, RT_RECT, (537.0, 66.0))].into_iter().enumerate()
     {
+        let (key, bytes) = if tl { (if i == 0 { "lt tl" } else { "rt tl" }, tl_bytes) } else { (key, bytes) };
         let f = v.pad.map_or(0.0, |pad| trigger(pad, i == 1));
         let r = r4(r);
         if f > 0.02 {
@@ -136,17 +156,18 @@ pub fn draw(ui: &mut Ui, v: &View, width: f32) {
             glow(at(label_at.0, label_at.1 + 8.0), 120.0, 0.25 * f);
         }
         let (text, ink) = match f {
-            f if f > 0.02 => (format!("{} {:.0}%", names[i], f * 100.0), if f > 0.55 { DARK_INK } else { AMBER_PALE }),
+            f if f > 0.02 => (format!("{} {:.0}%", names[i], f * 100.0), if f > 0.55 { DARK_INK } else { amber_pale }),
             _ => (names[i].to_string(), LABEL),
         };
         p.text(at(label_at.0, label_at.1), Align2::CENTER_CENTER, text, font(14.0), ink);
     }
 
     // Bumpers: lit whole while held.
-    for (key, bytes, r, button, name, label_at) in [
-        ("lb", LB, LB_RECT, b::LB, names[2], (247.0, 99.0)),
-        ("rb", RB, RB_RECT, b::RB, names[3], (533.0, 99.0)),
+    for (key, bytes, tl_bytes, r, button, name, label_at) in [
+        ("lb", LB, LB_TL, LB_RECT, b::LB, names[2], (247.0, 99.0)),
+        ("rb", RB, RB_TL, RB_RECT, b::RB, names[3], (533.0, 99.0)),
     ] {
+        let (key, bytes) = if tl { (if key == "lb" { "lb tl" } else { "rb tl" }, tl_bytes) } else { (key, bytes) };
         let lit = down(button);
         if lit {
             glow(at(label_at.0, label_at.1), 110.0, 0.35);
@@ -161,8 +182,8 @@ pub fn draw(ui: &mut Ui, v: &View, width: f32) {
             let c = at(x, 224.0);
             glow(c, 70.0, 0.6);
             let r = Rect::from_center_size(c, vec2(28.0, 16.0) * k);
-            p.rect_filled(r, 8.0 * k, AMBER.gamma_multiply(0.35));
-            p.rect_stroke(r, 8.0 * k, Stroke::new(1.5, AMBER_PALE), egui::StrokeKind::Middle);
+            p.rect_filled(r, 8.0 * k, amber.gamma_multiply(0.35));
+            p.rect_stroke(r, 8.0 * k, Stroke::new(1.5, amber_pale), egui::StrokeKind::Middle);
         }
     }
 
@@ -176,12 +197,12 @@ pub fn draw(ui: &mut Ui, v: &View, width: f32) {
         glow(at(cx, cy), 60.0, 0.55);
         let (hw, hh) = if dx == 0.0 { (14.0, 16.5) } else { (16.5, 14.0) };
         let r = Rect::from_min_max(at(cx - hw, cy - hh), at(cx + hw, cy + hh));
-        p.rect_filled(r, 3.0 * k, AMBER.gamma_multiply(0.55));
-        p.rect_stroke(r, 3.0 * k, Stroke::new(1.2, AMBER_PALE), egui::StrokeKind::Middle);
+        p.rect_filled(r, 3.0 * k, amber.gamma_multiply(0.55));
+        p.rect_stroke(r, 3.0 * k, Stroke::new(1.2, amber_pale), egui::StrokeKind::Middle);
         let tip = at(pad_c.0 + dx * 38.0, pad_c.1 + dy * 38.0);
         let base = at(pad_c.0 + dx * 29.0, pad_c.1 + dy * 29.0);
         let side = vec2(-dy, dx) * 6.0 * k;
-        p.add(Shape::convex_polygon(vec![tip, base + side, base - side], AMBER_PALE, Stroke::NONE));
+        p.add(Shape::convex_polygon(vec![tip, base + side, base - side], amber_pale, Stroke::NONE));
     }
 
     // Face buttons: the pressed one hot, glowing, its mark dark on it.
@@ -192,7 +213,9 @@ pub fn draw(ui: &mut Ui, v: &View, width: f32) {
         let lit = down(button);
         if lit {
             glow(c, 70.0, 0.75);
-            image("hot", HOT, Rect::from_center_size(c, vec2(60.0, 60.0) * k), full, Color32::WHITE);
+            let (key, bytes) = pick("hot", HOT, HOT_TL);
+            let key = if tl { "hot tl" } else { key };
+            image(key, bytes, Rect::from_center_size(c, vec2(60.0, 60.0) * k), full, Color32::WHITE);
         }
         mark(&p, c, 20.0 * k, which, v.ps, lit);
     }
@@ -210,17 +233,17 @@ pub fn draw(ui: &mut Ui, v: &View, width: f32) {
         let off = vec2(x * n, -y * n) * TRAVEL * k;
         let cap = mid + off;
         if pushed {
-            p.line_segment([mid, cap], Stroke::new(3.0 * k.max(0.6), AMBER.gamma_multiply(0.85)));
+            p.line_segment([mid, cap], Stroke::new(3.0 * k.max(0.6), amber.gamma_multiply(0.85)));
         }
         if pushed || clicked {
             glow(cap, 90.0, 0.3);
         }
         image("cap", CAP, Rect::from_center_size(cap, vec2(120.0, 120.0) * k), full, Color32::WHITE);
         if clicked {
-            p.circle_filled(cap, 26.0 * k, AMBER.gamma_multiply(0.35));
+            p.circle_filled(cap, 26.0 * k, amber.gamma_multiply(0.35));
         }
         if pushed || clicked {
-            p.circle_stroke(cap, 35.0 * k, Stroke::new(2.5 * k.max(0.6), AMBER));
+            p.circle_stroke(cap, 35.0 * k, Stroke::new(2.5 * k.max(0.6), amber));
         }
     }
 }
@@ -281,8 +304,12 @@ mod tests {
 
     #[test]
     fn the_art_decodes_and_fits() {
-        for bytes in [BASE, CAP, HOT, GLOW, LT, RT, LB, RB] {
+        for bytes in [BASE, CAP, HOT, GLOW, LT, RT, LB, RB, BASE_TL, HOT_TL, LT_TL, RT_TL, LB_TL, RB_TL] {
             assert!(decode(bytes).is_some());
+        }
+        // Timeless View's layers are the same size as Modern's (they share the rects).
+        for (a, b) in [(BASE, BASE_TL), (HOT, HOT_TL), (LT, LT_TL), (RT, RT_TL), (LB, LB_TL), (RB, RB_TL)] {
+            assert_eq!(decode(a).unwrap().size, decode(b).unwrap().size);
         }
         // The base is drawn at its rect's aspect (the sprites are 1.5 px a unit).
         let base = decode(BASE).unwrap();

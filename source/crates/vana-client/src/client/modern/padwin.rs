@@ -151,9 +151,11 @@ fn list(ui: &mut Ui, m: &super::Modern, p: &PadCfg, click: &mut Option<Click>) {
                 super::rows::face(ui.painter(), m, rect, face, Color32::WHITE);
                 // Timeless XI: the pad does this function right now (the live view): an amber bar and value.
                 let held = p.live.as_ref().is_some_and(|l| padcfg::row_held(r, map, l, dead, p.swap && p.tab == 0));
+                // At the right edge: the left one is the selected row's (Timeless View's hourglass).
+                let lit = super::padlive::accent(m.theme.timeless());
                 if held {
-                    let bar = egui::Rect::from_min_size(rect.min, vec2(3.0, rect.height()));
-                    ui.painter().rect_filled(bar, 1.0, super::padlive::AMBER_UI);
+                    let bar = egui::Rect::from_min_max(pos2(rect.max.x - 3.0, rect.min.y + 4.0), pos2(rect.max.x, rect.max.y - 4.0));
+                    ui.painter().rect_filled(bar, 1.0, lit);
                 }
                 let ink = if on { m.theme.color("gold") } else { m.theme.color("text") };
                 let label = kit::elide(ui, r.label, &font, LIST_W * 0.55);
@@ -173,11 +175,11 @@ fn list(ui: &mut Ui, m: &super::Modern, p: &PadCfg, click: &mut Option<Click>) {
                     _ => (padcfg::name(map[r.pos]), "text"),
                 };
                 ui.painter().text(
-                    pos2(rect.max.x - 10.0, rect.center().y),
+                    pos2(rect.max.x - 12.0, rect.center().y),
                     Align2::RIGHT_CENTER,
                     value,
                     font.clone(),
-                    if held { super::padlive::AMBER_UI } else { m.theme.color(c) },
+                    if held { lit } else { m.theme.color(c) },
                 );
                 if on && p.follow.take() {
                     ui.scroll_to_rect(rect, None);
@@ -377,7 +379,8 @@ pub(super) fn sample(p: &mut Panels) {
 /// and what the game reads from it now.
 fn live(ui: &mut Ui, m: &super::Modern, p: &PadCfg) {
     ui.horizontal_top(|ui| {
-        let view = super::padlive::View { pad: p.live.as_ref(), dead: p.dead as f32 / 100.0, ps: p.ps };
+        let timeless = m.theme.timeless();
+        let view = super::padlive::View { pad: p.live.as_ref(), dead: p.dead as f32 / 100.0, ps: p.ps, timeless };
         super::padlive::draw(ui, &view, LIVE_W);
         ui.add_space(16.0);
         ui.vertical(|ui| {
@@ -430,7 +433,7 @@ fn live(ui: &mut Ui, m: &super::Modern, p: &PadCfg) {
                 note(ui, m, "Nothing right now.", "muted");
             } else {
                 for r in reads.iter().take(6) {
-                    ui.label(egui::RichText::new(*r).size(m.theme.small).color(super::padlive::AMBER_UI));
+                    ui.label(egui::RichText::new(*r).size(m.theme.small).color(super::padlive::accent(timeless)));
                 }
             }
             if p.swap {
