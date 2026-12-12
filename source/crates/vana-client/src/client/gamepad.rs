@@ -442,6 +442,9 @@ pub struct Gamepad {
     ff: Option<(GamepadId, gilrs::ff::Effect)>,
     ff_level: u16,
     ff_refused: Option<GamepadId>,
+    /// Timeless XI: the pad that plays as last read (the Controller window's live view); None with no pad, the pad
+    /// off, or the game in the background.
+    live: Option<Pad>,
 }
 
 /// FUN_10007ae0, the XInput branch, once a retail frame from the pad poll (FUN_10005a40): the frame's rumble sum
@@ -497,6 +500,7 @@ impl Gamepad {
         }
         let set = settings(cfg, self.retail.as_ref());
         if !set.on && !capture {
+            self.live = None;
             mods(&[], [0.0; 6], false);
             return self.release_all();
         }
@@ -509,10 +513,12 @@ impl Gamepad {
         let pad = match self.read_pad() {
             Some(p) if focused || set.background => p,
             _ => {
+                self.live = None;
                 mods(&[], [0.0; 6], false);
                 return self.release_all();
             }
         };
+        self.live = Some(pad.clone());
         let Pad { mut buttons, axes } = pad;
         if capture {
             // Buttons already down when it starts (the A that asked) are not presses.
@@ -717,6 +723,11 @@ impl Gamepad {
             let _ = tx.send(crate::padreg::find(&game_dir));
         });
         self.retail_rx = Some(rx);
+    }
+
+    /// Timeless XI: the pad as last read (buttons and sticks, before any mapping), for the live view.
+    pub fn live(&self) -> Option<&Pad> {
+        self.live.as_ref()
     }
 
     /// Retail's registry values, once read.

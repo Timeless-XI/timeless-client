@@ -114,6 +114,79 @@ pub fn row_count() -> usize {
 }
 
 /// padsin's button numbers (XInput's virtual ones, table 0x10329810) by name.
+/// The padsin positions of Select / Confirm and Cancel (the Confirm Button setting trades them after the map).
+const CONFIRM_POS: usize = 7;
+const CANCEL_POS: usize = 5;
+/// Button Combination's position: held, the second map's buttons play.
+const COMBO_POS: usize = 29;
+
+/// Timeless XI (the live view): whether the pad as it is now does this row's function on `map`. A button row: its
+/// button is down. A direction: its button is down, or its stick axis is pushed that way past the dead zone (`dead`,
+/// 0 ..= 1). `swap`: the Confirm Button setting, which trades Confirm and Cancel after the map.
+pub fn row_held(r: &Row, map: &[i32], live: &gamepad::Pad, dead: f32, swap: bool) -> bool {
+    let pos = match r.pos {
+        CONFIRM_POS if swap => CANCEL_POS,
+        CANCEL_POS if swap => CONFIRM_POS,
+        p => p,
+    };
+    let Some(&v) = map.get(pos) else { return false };
+    match v {
+        0..=15 => live.buttons.contains(&(v as u8)),
+        _ if v.abs() >= 32 => {
+            let a = match v.abs() - 31 {
+                1 => live.axes[0],
+                2 => live.axes[1],
+                4 => live.axes[2],
+                5 => live.axes[3],
+                _ => 0.0,
+            } * v.signum() as f32;
+            matches!(r.kind, Kind::Dir(sign, _) if a * sign as f32 > dead.max(0.05))
+        }
+        _ => false,
+    }
+}
+
+impl PadCfg {
+    /// Timeless XI (the live view): what the game reads from the pad now, by function: the main map's, or the
+    /// Button Combination map's while that button is held.
+    pub fn reads(&self) -> Vec<&'static str> {
+        let Some(live) = &self.live else { return Vec::new() };
+        let maps = self.maps();
+        let dead = self.dead as f32 / 100.0;
+        let combo = rows().any(|(_, r)| r.pos == COMBO_POS && row_held(r, &maps[0], live, dead, false));
+        let map = &maps[combo as usize];
+        let mut v: Vec<&'static str> = rows()
+            .filter(|(_, r)| r.pos != COMBO_POS && row_held(r, map, live, dead, self.swap))
+            .map(|(g, r)| if matches!(r.kind, Kind::Dir(..)) { dir_name(g, r.label) } else { r.label })
+            .collect();
+        if combo {
+            v.insert(0, "Button Combination");
+        }
+        v
+    }
+}
+
+/// A direction row's name for the live view ("Movement Up", "Camera Left", "Menus Down").
+fn dir_name(group: &str, label: &str) -> &'static str {
+    const NAMES: [[&str; 4]; 3] = [
+        ["Movement Up", "Movement Down", "Movement Left", "Movement Right"],
+        ["Camera Up", "Camera Down", "Camera Left", "Camera Right"],
+        ["Menus Up", "Menus Down", "Menus Left", "Menus Right"],
+    ];
+    let g = match group {
+        "Movement" => 0,
+        "Camera" => 1,
+        _ => 2,
+    };
+    let d = match label {
+        "Up" => 0,
+        "Down" => 1,
+        "Left" => 2,
+        _ => 3,
+    };
+    NAMES[g][d]
+}
+
 pub const BUTTONS: [&str; 16] = [
     "B",
     "X",
@@ -265,6 +338,11 @@ pub struct PadCfg {
     pub follow: std::cell::Cell<bool>,
     /// Bring the window in front on the next frame (it was just opened, over the Settings window it is opened from).
     pub raise: bool,
+    /// Timeless XI: the controller as it is now, for the live view (buttons, sticks, triggers); None with no pad.
+    pub live: Option<gamepad::Pad>,
+    /// Controller Options: confirm and cancel traded; PlayStation names and marks.
+    pub swap: bool,
+    pub ps: bool,
 }
 
 /// How long the window waits for a button.
@@ -363,6 +441,30 @@ mod tests {
     use super::*;
 
     /// Every position but the stick-only ones has a row, once; the default map reads as the tool's XInput layout.
+    #[test]
+    fn live_rows_follow_the_pad() {
+        let mut p = PadCfg { dead: 33, ..Default::default() };
+        let pad = |buttons: Vec<u8>, axes: [f32; 6]| Some(gamepad::Pad { buttons, axes });
+        // A (virtual 3) on the XInput setup: Select / Confirm.
+        p.live = pad(vec![3], [0.0; 6]);
+        assert_eq!(p.reads(), vec!["Select / Confirm"]);
+        // Confirm Button swapped: the same A is Cancel.
+        p.swap = true;
+        assert_eq!(p.reads(), vec!["Cancel"]);
+        p.swap = false;
+        // The left stick pushed up past the dead zone is Movement Up; inside it, nothing.
+        p.live = pad(vec![], [0.0, 0.8, 0.0, 0.0, 0.0, 0.0]);
+        assert_eq!(p.reads(), vec!["Movement Up"]);
+        p.live = pad(vec![], [0.0, 0.2, 0.0, 0.0, 0.0, 0.0]);
+        assert!(p.reads().is_empty());
+        // The right stick left is Camera Left; the d-pad down is Menus Down.
+        p.live = pad(vec![7], [0.0, 0.0, -0.9, 0.0, 0.0, 0.0]);
+        assert_eq!(p.reads(), vec!["Camera Left", "Menus Down"]);
+        // No pad: nothing.
+        p.live = None;
+        assert!(p.reads().is_empty());
+    }
+
     #[test]
     fn rows_cover_padsin() {
         let mut seen = [0; 32];
