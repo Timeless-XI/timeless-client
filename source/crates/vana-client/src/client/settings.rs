@@ -375,6 +375,15 @@ const PAD_CAMERA: &[(u32, &str)] = &[(0, "NORMAL"), (1, "INVERTED")];
 const PAD_ENGAGE: &[(u32, &str)] = &[(1, "NEAREST ENEMY"), (0, "NOTHING")];
 /// Speech Bubbles' choices.
 const BUBBLES: &[(u32, &str)] = &[(0, "OFF"), (1, "PARTY"), (2, "PARTY + SAY")];
+/// Timeless XI: an Interface Size slider's text at stop `i` (shown while it is dragged, before it is set).
+pub fn size_stop_text(label: &str, i: usize) -> Option<String> {
+    match label {
+        "Interface Size" => MODERN_SCALES.get(i).map(|s| s.1.to_string()),
+        "Mod Interface Size" => (i < MOD_STEPS).then(|| format!("{}%", 100 + 5 * i)),
+        _ => None,
+    }
+}
+
 /// The Mod Interface Size slider's stops: 100 .. 250 % in 5 % steps.
 const MOD_STEPS: usize = 31;
 // Timeless XI: down to 10%, for high-DPI screens with a big system scale (a 4K screen at 250% wanted about 25%).
