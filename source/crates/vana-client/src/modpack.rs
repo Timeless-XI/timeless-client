@@ -589,7 +589,23 @@ pub fn unpack(pack: &Pack, work: &Path, step: &mut dyn FnMut(u64, u64)) -> Resul
 
 /// A fresh `<slug>.partial` under `root` to unpack into.
 pub fn work_dir(root: &Path, slug: &str) -> Result<PathBuf> {
-    let work = root.join(format!("{slug}.partial"));
+    // Timeless XI: a folder of its own per install. Two installs of one mod at once (the start's late downloads and the
+    // in-game update check) used to share `<slug>.partial`: the second emptied it under the first, which then placed a
+    // mod missing files (Zylynor 2026-12-12: Timeless Menu, Reputation, Shop, Threat and Town Life without init.lua).
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let pid = std::process::id();
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    // Leftovers of this mod from an earlier run (a game closed mid-install), never another install of this one.
+    let ours = format!("{slug}.partial-{pid}-");
+    if let Ok(dir) = std::fs::read_dir(root) {
+        for d in dir.flatten() {
+            let name = d.file_name().to_string_lossy().into_owned();
+            if (name == format!("{slug}.partial") || name.starts_with(&format!("{slug}.partial-"))) && !name.starts_with(&ours) {
+                let _ = std::fs::remove_dir_all(d.path());
+            }
+        }
+    }
+    let work = root.join(format!("{ours}{n}"));
     let _ = std::fs::remove_dir_all(&work);
     std::fs::create_dir_all(&work)?;
     Ok(work)

@@ -583,7 +583,12 @@ fn required_mods(ids_now: &std::sync::mpsc::Sender<Vec<String>>) -> Result<Vec<S
     let _ = ids_now.send(ids.clone());
     for e in list.iter().filter(|e| e.required) {
         let have = catalogue::installed(&root, &e.id);
-        if catalogue::offer(e, have.as_deref()).is_some() {
+        // Also installed again: a copy missing files (an earlier install cut short, or two at once; see work_dir).
+        let broken = have.is_some() && !catalogue::complete(e, &root);
+        if broken {
+            log::warn!("timeless: required mod {} is missing files; installing it again", e.id);
+        }
+        if broken || catalogue::offer(e, have.as_deref()).is_some() {
             match catalogue::install(e, &root, &AtomicU32::new(0)) {
                 Ok(_) => log::info!("timeless: required mod {} {} installed", e.id, e.version),
                 Err(err) => log::warn!("timeless: required mod {}: {err:#}", e.id),
