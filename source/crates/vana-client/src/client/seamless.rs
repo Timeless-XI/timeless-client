@@ -158,8 +158,13 @@ impl Border {
     pub fn seam_here(&self, zone: u16) -> Option<crate::render::Seam> {
         let c = self.cut(zone)?;
         let mut s = self.seam(zone, c.radius, c.margin)?;
-        s.portal =
-            self.portal(zone).map(|p| crate::render::Portal { normal: -p.normal, d: -p.d, hide_inside: true, ..p });
+        // The door hides this zone past the face plus its margin, as the disc does (one seam from either side).
+        s.portal = self.portal(zone).map(|p| crate::render::Portal {
+            normal: -p.normal,
+            d: -p.d + c.margin,
+            hide_inside: true,
+            ..p
+        });
         Some(s)
     }
 
@@ -255,7 +260,9 @@ pub fn floor_ground<'a>(
     back: &'a Option<(u16, super::ground::Ground)>,
 ) -> Option<(&'a super::ground::Ground, Mat4)> {
     let zone = zone?;
-    if !in_footprint(Some(zone), pos) {
+    // Inside the drawn gatehouse; and all the way from the line to the zone-in while crossing (we walk on past the
+    // cut's disc in the half second before the zone-in, onto this zone's hidden hillside: the dip into Jeuno).
+    if !in_footprint(Some(zone), pos) && crossing_now().is_none_or(|c| c.arrived) {
         return None;
     }
     let (to, xf) = near(zone, pos, |b| b.draw)?.from(zone)?;

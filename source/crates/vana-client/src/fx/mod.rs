@@ -1166,6 +1166,8 @@ pub struct Effects {
     pub zone_yaw: i16,
     /// load_zone_keeping_weather's switch under way.
     keep_weather: bool,
+    /// Ours: a seamless crossing's fade-in of the new zone's own effects, 0 to 1 over SEAM_SECS (seam_dim).
+    seam_in: Option<f32>,
     /// Scheduler op 0xb4: (actor, the plate's lift in y, ticks) for client/mod.rs.
     pub plate_lifts: Vec<(u32, f32, f32)>,
     /// Op 0xab: actor1's entity +0x130 bit 4 (its motion bases reset at each model creation).
@@ -1228,12 +1230,17 @@ struct WeatherSet {
     /// The library (zone) whose `weat` folder it came from: a seamless crossing (client/seamless.rs) keeps the old
     /// zone's set fading out under the new zone's same-named one.
     lib: usize,
+    /// Ours: it cross-fades with another zone's set (a seamless crossing): every element fades, not only op 0x50's.
+    seam: bool,
     tag: [u8; 4],
     duration: f32,
     remaining: f32,
 }
 
 /// Elements and batched particles the GPU buffers hold.
+/// Ours: a seamless crossing's cross-fade time (client/seamless.rs MORPH_SECS).
+pub const SEAM_SECS: f32 = 4.0;
+
 pub const MAX_ELEMS: usize = 8192;
 /// The counter part of an effect voice handle; the bits above it are the engine's base (set_voice_base).
 pub const VOICE_MASK: u32 = 0x00ff_ffff;
@@ -1358,6 +1365,7 @@ impl Effects {
             zone_clock: None,
             zone_yaw: 0,
             keep_weather: false,
+            seam_in: None,
             plate_lifts: Vec::new(),
             base_resets: Vec::new(),
             death_picks: Vec::new(),
@@ -1432,6 +1440,7 @@ impl Effects {
         self.keep_weather = true;
         let l = self.load_zone(lib);
         self.keep_weather = false;
+        self.seam_in = Some(0.0);
         l
     }
 
@@ -1485,6 +1494,7 @@ impl Effects {
         self.leaked.clear();
         if !keep {
             self.weathers.clear();
+            self.seam_in = None;
         }
         self.wading.clear();
         self.foot_folder.clear();
@@ -1718,7 +1728,8 @@ impl Effects {
                 x.weather = if seconds > 0.0 { 0.0 } else { 1.0 };
             }
         }
-        self.weathers.push(WeatherSet { serial, lib: l, tag: tag4, duration: seconds, remaining: seconds });
+        let seam = seconds > 0.0 && self.weathers.iter().any(|w| w.lib != l);
+        self.weathers.push(WeatherSet { serial, lib: l, seam, tag: tag4, duration: seconds, remaining: seconds });
         // Its schedulers switch at once: every task of a `weat` scheduler ends, then the folder's self-starting ones.
         let tree = &self.reg.libs[l].tree;
         let under = |mut i: usize, f: usize| loop {
@@ -1853,6 +1864,12 @@ impl Effects {
     /// The newest weather counts down; its weight is (duration - remaining) / duration, the older ones get the
     /// rest, and they go when it is done.
     fn weather_step(&mut self, seconds: f32) {
+        if let Some(p) = self.seam_in.as_mut() {
+            *p += seconds / SEAM_SECS;
+            if *p >= 1.0 {
+                self.seam_in = None;
+            }
+        }
         let Some(new) = self.weathers.last_mut() else { return };
         new.remaining = (new.remaining - seconds).max(0.0);
         let wgt = if new.duration > 0.0 { (new.duration - new.remaining) / new.duration } else { 1.0 };
@@ -1974,7 +1991,7 @@ impl Effects {
         }
     }
 
-    fn put_slot(&mut self, i: u32, m: Option<Mat4>, a: Vec3, b: Vec3, weather: f32, size_scaled: bool) {
+    fn put_slot(&mut self, i: u32, m: Option<Mat4>, a: Vec3, b: Vec3, weather: f32, size_scaled: bool, dim: f32) {
         let s = &mut self.slots[i as usize];
         let arr = m.unwrap_or(Mat4::IDENTITY).to_cols_array();
         for k in 0..16 {
@@ -1987,6 +2004,18 @@ impl Effects {
         s[slot::WEATHER] = weather.to_bits();
         s[slot::SIZE_SCALED] = size_scaled as u32;
         s[slot::HAS_MATRIX] = m.is_some() as u32;
+        s[slot::SEAM_DIM] = dim.clamp(0.0, 1.0).to_bits();
+    }
+
+    /// Ours: how far instance `i`'s elements are faded during a seamless crossing (client/seamless.rs): the weather
+    /// sets cross-fade by their weights (the old zone's out, the new zone's in), and the new zone's own effects (its
+    /// lamps, their lights and flames) fade in over the same time instead of coming on at once.
+    fn seam_dim(&self, owner: Owner, weight: f32) -> f32 {
+        match owner {
+            Owner::Weather(_) if self.weathers.iter().any(|w| w.seam) => 1.0 - weight,
+            Owner::Zone | Owner::SubArea => self.seam_in.map_or(0.0, |p| 1.0 - p),
+            _ => 0.0,
+        }
     }
 
     /// FUN_10052930(0): the instance and its elements go now.
@@ -2158,7 +2187,8 @@ impl Effects {
             let in_elem = inst.driven.is_some();
             let (m, a, b, wgt, ss, ms) =
                 (inst.matrix, inst.scale_a, inst.scale_b, inst.weather, inst.size_scaled, inst.mslot);
-            self.put_slot(ms, m, a, b, wgt, ss);
+            let dim = self.seam_dim(inst.owner, wgt);
+            self.put_slot(ms, m, a, b, wgt, ss, dim);
             if driven {
                 self.in_elem = in_elem;
                 self.update_instance(i, f, actors);
@@ -2576,7 +2606,7 @@ impl Effects {
             let ms = self.alloc_slot();
             let ss = self.insts[inst].as_ref().is_some_and(|x| x.size_scaled);
             let (a, b) = cpu.snap_scale;
-            self.put_slot(ms, Some(m), a, b, 1.0, ss);
+            self.put_slot(ms, Some(m), a, b, 1.0, ss, 0.0);
             cpu.mslot = ms;
             cpu.frame = ms;
             elem.0[w::PARENT] = ms;

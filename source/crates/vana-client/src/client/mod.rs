@@ -12067,8 +12067,11 @@ impl App {
                 );
                 world.sub.asked = asked;
                 world.zone_weather = weather;
-                (world.light_ease, world.light_acc) = (Default::default(), 0.0);
-                world.area_ease.clear();
+                // A seamless crossing keeps the eased light going (it turns into the new zone's: seamless.rs morph).
+                if seamless::crossing_now().is_none() {
+                    (world.light_ease, world.light_acc) = (Default::default(), 0.0);
+                    world.area_ease.clear();
+                }
                 if let Some(g) = global_fx {
                     world.effects.set_global(g);
                 }
