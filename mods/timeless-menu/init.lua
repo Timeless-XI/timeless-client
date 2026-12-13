@@ -41,11 +41,22 @@ local function place_button()
   end
   local s = hud.screen()
   local size = math.floor(SIZE * (s.ui_scale or 1))
+  -- Not moved yet: just under Timeless View's minimap, wherever it is (HUD elements draw under the panels, and the
+  -- old spot, 18% down the right edge, sat under the minimap on a 1920x1080 screen). Older clients don't know the
+  -- minimap's name: then a spot below where it stands.
+  local known, r = false, nil
+  if p.x == nil and p.y == nil then known, r = pcall(ui.native.rect, "tl_minimap") end
+  local mini = known and r and r.shown
   local x = tonumber(p.x) or (s.width - size - 24)
-  local y = tonumber(p.y) or math.floor(s.height * 0.18)
+  local y = tonumber(p.y) or math.floor(s.height * 0.30)
   x = math.max(0, math.min(s.width - size, x))
   y = math.max(0, math.min(s.height - size, y))
-  hud.image(BUTTON, { x = x, y = y, w = size, h = size, path = "img/hourglass.png", layer = 5,
+  local spot = { x = x, y = y }
+  if mini then
+    spot = { anchor = "tl_minimap", corner = "bottom_right", x = -size, y = math.floor(28 * (s.ui_scale or 1)) }
+  end
+  hud.image(BUTTON, { x = spot.x, y = spot.y, anchor = spot.anchor, corner = spot.corner, w = size, h = size,
+    path = "img/hourglass.png", layer = 5,
     tip = { title = "Timeless Menu", text = "Click: every Timeless XI mod and the server's commands (/tm).\nDrag to move it; right-click to hide it." } })
   hud.on(BUTTON, function(_, e)
     if e.kind == "click" and e.button == "left" then
@@ -62,6 +73,13 @@ local function place_button()
       end)
     elseif e.kind == "drag_start" then
       drag = { x = x, y = y }
+      -- Under the minimap: from where it stands now, on the window from here on.
+      local ok, r = false, nil
+      if spot.anchor then ok, r = pcall(ui.native.rect, "tl_minimap") end
+      if ok and r then
+        drag = { x = math.floor(r.x + r.w - size), y = math.floor(r.y + r.h + spot.y) }
+        hud.set(BUTTON, { anchor = false, x = drag.x, y = drag.y })
+      end
     elseif e.kind == "drag" and drag then
       hud.set(BUTTON, { x = math.max(0, math.min(s.width - size, drag.x + e.dx)),
         y = math.max(0, math.min(s.height - size, drag.y + e.dy)) })
