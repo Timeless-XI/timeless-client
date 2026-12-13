@@ -192,6 +192,21 @@ H.run(0.3)
 sent = H.take_sent()
 ok(find_sent(sent, "^wd") == "wd 641 5", "withdraw 5: " .. table.concat(sent, ";"))
 ok(not ui.is_open("artisan_amount"), "popup closes")
+-- Typing 1 then clicking Withdraw: the click ends the typing ("change") and presses the button; one withdrawal of 1
+H.click("artisan", "main", "wd641")
+H.handlers.artisan_amount("artisan_amount", { kind = "change", id = "n", text = "1" })
+H.handlers.artisan_amount("artisan_amount", { kind = "press", id = "go", index = 1 })
+H.run(0.5)
+sent = H.take_sent()
+local wds = 0
+for _, s in ipairs(sent) do if s:match("^wd") then wds = wds + 1 end end
+ok(wds == 1 and find_sent(sent, "^wd") == "wd 641 1", "1 + Withdraw takes 1, once: " .. table.concat(sent, ";"))
+-- Typing 3 then clicking Cancel takes nothing
+H.click("artisan", "main", "wd641")
+H.handlers.artisan_amount("artisan_amount", { kind = "change", id = "n", text = "3" })
+H.handlers.artisan_amount("artisan_amount", { kind = "press", id = "go", index = 3 })
+H.run(0.5)
+ok(find_sent(H.take_sent(), "^wd") == nil, "typed + Cancel takes nothing")
 -- auto-deposit everything; the withdrawn 5 land and stay
 C.set_auto_mode(1)
 server("D|act=wd,i=641,q=5,why=")

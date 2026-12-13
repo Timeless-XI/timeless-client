@@ -81,6 +81,8 @@ end
 
 timer = {}
 function timer.every(s, f) H.timers[#H.timers + 1] = f end
+H.later = {}
+function timer.after(s, f) H.later[#H.later + 1] = { at = (H.clock or 0) + s, f = f } end
 
 settings = {}
 function settings.get(k) return H.settings[k] end
@@ -227,6 +229,10 @@ function H.run(seconds)
   for _ = 1, steps do
     H.clock = H.clock + 0.1
     for _, f in ipairs(H.timers) do f() end
+    for i = #H.later, 1, -1 do
+      local t = H.later[i]
+      if H.clock + 1e-9 >= t.at then table.remove(H.later, i) t.f() end
+    end
   end
 end
 

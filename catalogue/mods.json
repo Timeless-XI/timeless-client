@@ -3123,7 +3123,7 @@
       "id": "timeless-artisan",
       "name": "Timeless Artisan",
       "kind": "lua",
-      "version": "2.0.1",
+      "version": "2.0.2",
       "authors": [
         "Timeless XI"
       ],
@@ -3144,8 +3144,8 @@
         {
           "path": "lib/amount.lua",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-artisan/lib/amount.lua",
-          "sha256": "12fc063a760869f0b1019934a90f0893572003bf35742c751ed1b58e572e9614",
-          "size": 1544
+          "sha256": "550cdbe3fc27894c669e0b96330d2b81a0e97b15cc7484bf424c05a880076f3e",
+          "size": 2276
         },
         {
           "path": "lib/canvas.lua",
@@ -3198,7 +3198,7 @@
         {
           "path": "mod.toml",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-artisan/mod.toml",
-          "sha256": "3f092be4702582c3c039300797e51ec101fb52671d5a92500862cf50b0179c02",
+          "sha256": "ce1540d38f245bf9df52d1be86196884a431ed23398aa86d5ef4afc52a0cac7a",
           "size": 2846
         }
       ],
