@@ -272,6 +272,21 @@ H.click(manager.WIN, "settings", "chat_Status")
 H.run(0.6)
 check(H.take_sent()[1] == ">status", "status in chat")
 
+-- No support job yet (the server's "subs=0"): no sub job menus, the reason in their place
+local function has_region(win, canvas, key)
+  local e = require("lib.canvas")._entry(win, canvas)
+  for _, r in ipairs(e.regions) do if r.key == key then return true end end
+  return false
+end
+local cm = require("lib.link").cm
+check(has_region(manager.WIN, "settings", "sub6"), "sub job menus while open")
+cm.modes.subs = false
+manager.render_all()
+check(not has_region(manager.WIN, "settings", "sub6"), "no sub job menus until the player has a support job")
+cm.modes.subs = nil
+manager.render_all()
+check(has_region(manager.WIN, "settings", "sub6"), "an older server (no subs): the menus as before")
+
 -- /cm kept opens on that tab; the window closed: answers go to chat as plain lines
 H.commands.cmgr()
 check(not ui.is_open(manager.WIN), "/cmgr closes it")
