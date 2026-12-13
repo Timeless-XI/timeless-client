@@ -260,9 +260,11 @@ pub fn floor_ground<'a>(
     back: &'a Option<(u16, super::ground::Ground)>,
 ) -> Option<(&'a super::ground::Ground, Mat4)> {
     let zone = zone?;
-    // Inside the drawn gatehouse; and all the way from the line to the zone-in while crossing (we walk on past the
-    // cut's disc in the half second before the zone-in, onto this zone's hidden hillside: the dip into Jeuno).
-    if !in_footprint(Some(zone), pos) && crossing_now().is_none_or(|c| c.arrived) {
+    // Inside the drawn gatehouse; and, between the line and the zone-in, anywhere past the face toward the zone
+    // across (we walk on past the cut's disc in that half second, onto this zone's hidden hillside: the dip into
+    // Jeuno). Short of the face it is this zone's own floor (going out of Jeuno the line is well short of it).
+    let crossing = crossing_now().is_some_and(|c| !c.arrived) && past_face(zone, pos);
+    if !in_footprint(Some(zone), pos) && !crossing {
         return None;
     }
     let (to, xf) = near(zone, pos, |b| b.draw)?.from(zone)?;
@@ -285,6 +287,13 @@ pub fn onto_floor(g: &super::ground::Ground, p: Vec3) -> Vec3 {
         Some(y) if y < p.y && p.y - y <= 1.0 => Vec3::new(p.x, y, p.z),
         _ => p,
     }
+}
+
+/// Whether `pos` is past the seam's face toward the zone across (any distance along it).
+fn past_face(zone: u16, pos: Vec3) -> bool {
+    near(zone, pos, |b| b.draw)
+        .and_then(|b| b.seam_here(zone))
+        .is_some_and(|s| s.normal.x * pos.x + s.normal.z * pos.z + s.d > 0.0)
 }
 
 /// Whether `pos` stands inside the zone you are in's drawn-over footprint at a seamless border (its seam's disc,
@@ -381,7 +390,9 @@ pub fn draw_neighbour(
         (None, Some((_, r))) => r,
         _ => return false,
     };
-    (r.lighting, r.clip, r.light_boost) = (main.lighting, main.clip, main.light_boost);
+    (r.lighting, r.light_boost) = (main.lighting, main.light_boost);
+    // Its own draw distance (as it is drawn when you stand in it), so none of its scenery comes or goes as you cross.
+    r.clip = clip_of(to).unwrap_or(main.clip);
     // Drawn as the zone you are in is (no change in look when it becomes it).
     (r.bump_mode, r.smooth_lights, r.mod_clear, r.mod_ambient) =
         (main.bump_mode, main.smooth_lights, main.mod_clear, main.mod_ambient);
@@ -479,6 +490,28 @@ pub fn recent(zone: u16, secs: f32) -> Option<Crossing> {
     LAST.lock().unwrap().filter(|(c, at)| c.to == zone && at.elapsed().as_secs_f32() < secs).map(|(c, _)| c)
 }
 
+/// Each zone's draw distance (ZoneRenderer.clip) as last drawn while it was the zone you are in, or reckoned from its
+/// weather data (`clip_from`): the zone across is drawn with its own.
+static CLIPS: std::sync::Mutex<Vec<(u16, [f32; 2])>> = std::sync::Mutex::new(Vec::new());
+
+pub fn note_clip(zone: u16, clip: [f32; 2]) {
+    let mut c = CLIPS.lock().unwrap();
+    match c.iter_mut().find(|e| e.0 == zone) {
+        Some(e) => e.1 = clip,
+        None => c.push((zone, clip)),
+    }
+}
+
+pub fn clip_of(zone: u16) -> Option<[f32; 2]> {
+    CLIPS.lock().unwrap().iter().find(|e| e.0 == zone).map(|e| e.1)
+}
+
+/// The zone across a border near `pos`, if any (within its draw range).
+pub fn across(zone: Option<u16>, pos: Vec3) -> Option<u16> {
+    let zone = zone?;
+    near(zone, pos, |b| b.draw)?.from(zone).map(|(to, _)| to)
+}
+
 /// Whether to log the light this frame: from a crossing's start until 6 s after its zone-in, ten times a second.
 pub fn trace_due(zone: Option<u16>) -> bool {
     static NEXT: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
@@ -524,7 +557,8 @@ pub fn morph(env: Option<crate::dat::weather::Env>) -> Option<crate::dat::weathe
                 l.from = None;
                 Some(e)
             } else {
-                Some(crate::dat::weather::Env::lerp(&from, &e, smooth(t)))
+                // Not the draw distance: each zone is drawn at its own all along (the zone across with its own).
+                Some(crate::dat::weather::Env { draw_dist: e.draw_dist, ..crate::dat::weather::Env::lerp(&from, &e, smooth(t)) })
             }
         }
         (e, _) => e,

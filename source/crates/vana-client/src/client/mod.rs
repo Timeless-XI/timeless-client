@@ -21449,6 +21449,23 @@ fn world_lighting(cx: &WorldDraw, w: &mut World, r: &mut ZoneRenderer, wf: &Worl
         // helper strips), as far as at the largest step (3x).
         r.clip = if scale > 0.0 { [d * scale, k * scale * scale] } else { [0.0, k * 9.0] };
         r.retail_reach = d;
+        // Seamless zoning: this zone's draw distance, and the zone across's from its own weather data until it has
+        // been drawn as the zone you are in (seamless.rs: the zone across is drawn at its own).
+        if let Some(z) = w.zone {
+            seamless::note_clip(z, r.clip);
+        }
+        if let Some(to) = seamless::across(w.zone, w.pos)
+            && let Some(env) = w
+                .preload
+                .as_ref()
+                .filter(|p| p.zone == to)
+                .and_then(|p| p.ready.as_ref())
+                .and_then(|r| r.data.2.as_ref())
+                .and_then(|zw| zw.at(crate::dat::weather::weather_tag(w.weather), minute))
+        {
+            let (d, k) = crate::dat::weather::clipping(env.draw_dist, x, to);
+            seamless::note_clip(to, if scale > 0.0 { [d * scale, k * scale * scale] } else { [0.0, k * 9.0] });
+        }
         if steps > 0 {
             log::debug!(target: "light", "{minute:.3}: bg dir {:.3} colour {:.4}", w.light_ease.bg.dir, w.light_ease.bg.color);
         }
