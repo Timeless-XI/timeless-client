@@ -12552,11 +12552,15 @@ impl App {
                     // block, the auction parcel store with it: the slots start empty in each zone and come back
                     // through the Sales Status LotChecks.
                     world.ah_slots = Default::default();
+                    // Ours: a seamless crossing (seamless.rs) keeps the plate's marks (the 0x00A leaves the linkshell's
+                    // pearl out until 0x037 brings it back: it blinked off and on over the crossing).
+                    let marks = if seamless::crossing_now().is_some() { world.my_plate.marks } else { plate.marks };
                     world.my_plate = net::SelfPlate {
                         hitbox: world.my_plate.hitbox,
                         monstrosity: world.my_plate.monstrosity,
                         mon_prefix: world.my_plate.mon_prefix,
                         zone_pool: world.my_plate.zone_pool,
+                        marks,
                         ..plate
                     };
                     // The PlayOnline side (xi_profile): signed on and loaded once per session.
