@@ -1486,10 +1486,24 @@ impl Effects {
         // The actors are rebuilt and the tasks cleared too, so their instances go with them (trusts gone with the zone
         // left theirs at the identity: the new zone's origin). Over a seamless crossing the weather stays to fade out.
         let keep = self.keep_weather;
+        // Over a seamless crossing the old zone's own sky (its sun and moon, and its camera-relative generators:
+        // clouds, haze) goes with the old weather too, so it fades out under the new zone's instead of vanishing.
+        let old_set = if keep { self.weathers.last().map(|w| w.serial) } else { None };
         for i in 0..self.insts.len() {
-            if self.insts[i].as_ref().is_some_and(|x| !(keep && matches!(x.owner, Owner::Weather(_)))) {
-                self.kill(i);
+            let Some(x) = self.insts[i].as_ref() else { continue };
+            if keep && matches!(x.owner, Owner::Weather(_)) {
+                continue;
             }
+            let sky = matches!(x.owner, Owner::Zone | Owner::SubArea)
+                && (matches!(x.mode, 0xe | 0xf)
+                    || self.reg.libs.get(x.src.0).and_then(|l| l.generator(x.src.1)).is_some_and(roofed));
+            if let (Some(s), true) = (old_set, sky) {
+                if let Some(x) = self.insts[i].as_mut() {
+                    (x.owner, x.weather) = (Owner::Weather(s), 1.0);
+                }
+                continue;
+            }
+            self.kill(i);
         }
         self.leaked.clear();
         if !keep {
