@@ -4038,7 +4038,7 @@
       "id": "timeless-menu",
       "name": "Timeless Menu",
       "kind": "lua",
-      "version": "1.1.4",
+      "version": "1.1.5",
       "authors": [
         "Timeless XI"
       ],
@@ -4053,8 +4053,8 @@
         {
           "path": "init.lua",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-menu/init.lua",
-          "sha256": "56b6893451de65db611aea45fad2f44e1d96c22a7d72efaafa7f2b12f067ca83",
-          "size": 4561
+          "sha256": "2a19abbb9142d2de03bd7b31e4cee49159eefd492faebd15cce3c9957a11ecd9",
+          "size": 5604
         },
         {
           "path": "lib/canvas.lua",
@@ -4077,7 +4077,7 @@
         {
           "path": "mod.toml",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-menu/mod.toml",
-          "sha256": "24b208af60c681094a2f657788978ee4a15de743356e72708abeea48488bf986",
+          "sha256": "fdd1f440f7d99e3ba21343e272e87ecb20fc8d067885750908e2c31c1d403881",
           "size": 831
         }
       ],
