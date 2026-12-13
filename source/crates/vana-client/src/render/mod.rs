@@ -2731,7 +2731,8 @@ impl ZoneRenderer {
         let lights = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("point lights"),
             size: (LIGHTS * 32) as u64,
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            // COPY_SRC: a seamless crossing hands a zone's lamplight on to its next renderer (client/seamless.rs).
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC,
             mapped_at_creation: false,
         });
         let areas = device.create_buffer(&wgpu::BufferDescriptor {

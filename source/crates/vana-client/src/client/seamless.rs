@@ -382,6 +382,12 @@ pub fn draw_neighbour(
         .filter(|p| p.zone == to)
         .and_then(|p| p.ready.as_mut())
         .filter(|r| !have_back || r.gpu.0.ready(gpu));
+    // Handing over from the zone just left to its preload: its lamps' lights as they were last lit go along (the
+    // zone across's effects don't run: its walls kept the lamplight they had, instead of going dark at once).
+    if let (Some(r), Some((_, b))) = (ready.as_ref(), back.as_ref().filter(|_| have_back)) {
+        let n = b.lights.size().min(r.gpu.0.lights.size());
+        encoder.copy_buffer_to_buffer(&b.lights, 0, &r.gpu.0.lights, 0, n);
+    }
     if ready.is_some() || back.as_ref().is_some_and(|(z, _)| *z != to) {
         *back = None;
     }
