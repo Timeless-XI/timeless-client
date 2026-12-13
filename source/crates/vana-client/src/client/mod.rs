@@ -12082,8 +12082,15 @@ impl App {
                     if let Some(index) = world.index.clone() {
                         world.effects.set_index(index);
                     }
-                    world.effects.load_zone(z);
-                    world.effects.set_weather(crate::dat::weather::weather_tag(world.weather), 0.0);
+                    // A seamless crossing: the old zone's sky and clouds cross-fade into the new zone's over the light
+                    // morph's time, instead of being swapped at once (seamless.rs).
+                    if seamless::crossing_now().is_some() {
+                        world.effects.load_zone_keeping_weather(z);
+                        world.effects.set_weather(crate::dat::weather::weather_tag(world.weather), seamless::MORPH_SECS);
+                    } else {
+                        world.effects.load_zone(z);
+                        world.effects.set_weather(crate::dat::weather::weather_tag(world.weather), 0.0);
+                    }
                 }
                 world.lamps = Default::default();
                 world.zone_lines = scene
@@ -12572,8 +12579,13 @@ impl App {
                     {
                         partyreq::load(world, &dir);
                     }
+                    // Ours: a seamless crossing (seamless.rs) is no game-state change for the player: what was open or
+                    // hidden stays as it was.
+                    let seam_ui = seamless::crossing_now().is_some();
                     // Any game-state change shows the UI again.
-                    world.ui_hidden = false;
+                    if !seam_ui {
+                        world.ui_hidden = false;
+                    }
                     (world.mogdoor, world.leaving_room) = (None, false);
                     (world.moogle, world.mog_pending, world.job_req) = (None, false, None);
                     world.post = post::Session::default();
@@ -12599,11 +12611,13 @@ impl App {
                     world.screen = Default::default();
                     world.self_lock = None;
                     world.rebuild_models = false;
-                    world.map_open = None;
+                    if !seam_ui {
+                        world.map_open = None;
+                        (world.layout, world.layout_view) = (None, 0);
+                    }
                     world.control_lock = None;
                     auction::close(world);
                     world.remodel = None;
-                    (world.layout, world.layout_view) = (None, 0);
                     // FUN_10011a00 state 5 (each zone-in): first person (DAT_10487f80) and autorun (DAT_10487f81) off,
                     // set directly: no "Follow canceled." line.
                     // Ours: a seamless crossing (seamless.rs) keeps running; the run's way is carried into the new zone.
@@ -12618,7 +12632,10 @@ impl App {
                     (world.fishing, world.fish_pending, world.fish_gauge, world.primer) = (None, false, None, None);
                     // FUN_1015ef60 (game mode 0x70 / 0xe0, leaving the field): FUN_10127ea0.
                     event::cancel_queues(world);
-                    world.hud_top.enter();
+                    // FUN_1015e3f0's bars come up at a zone-in; not over a seamless crossing.
+                    if !seam_ui {
+                        world.hud_top.enter();
+                    }
                     // FUN_10095650 at the world start: the Unity chat setting (config 0xb2) and the job master display
                     // (config 0x99 bit 8 clear) go to the server again.
                     let _ = world
@@ -12703,11 +12720,36 @@ impl App {
                         Some(c) => seamless::carried_pos(old_pos, c.xf, Vec3::from(pos)),
                         None => Vec3::from(pos),
                     };
+                    // The drawn step history and facing carried with us (no jump back to a fresh history, no turn).
+                    if let Some(c) = seam_cross
+                        && world.pos == c.xf.transform_point3(old_pos)
+                    {
+                        let t = |p: Vec3| c.xf.transform_point3(p);
+                        world.step_hist = world.step_hist.map(t);
+                        (world.step_to, world.draw_pos) = (t(world.step_to), t(world.draw_pos));
+                    }
                     world.pos_zone = zone;
                     world.unsettled = true;
                     // The drawn facing starts at the new heading (a zone-in into the zone already loaded settles in
                     // the same frame, before the easing would snap it); the old float facing is the last zone's.
-                    (world.my_draw_yaw, world.my_face) = (None, None);
+                    match seam_cross {
+                        // The eased drawn facing (forward (cos t, 0, -sin t)) turned by the crossing.
+                        Some(c) => {
+                            world.my_draw_yaw = world.my_draw_yaw.map(|t| {
+                                let f = c.xf.transform_vector3(Vec3::new(t.cos(), 0.0, -t.sin()));
+                                (-f.z).atan2(f.x)
+                            });
+                            // Our heading byte and float facing too: they were the old zone's (a 30-degree turn at the
+                            // settle, then back as we stepped on).
+                            if let Ok(mut me) = world.net.me.lock() {
+                                let f0 = world.my_face.filter(|f| f.0 == me.dir).map_or_else(|| forward_from_dir(me.dir), |f| f.1);
+                                let f = c.xf.transform_vector3(f0);
+                                me.dir = dir_from_forward(f);
+                                world.my_face = Some((me.dir, f));
+                            }
+                        }
+                        None => (world.my_draw_yaw, world.my_face) = (None, None),
+                    }
                     swkbd::zone_out(world);
                     log::info!("zone-in: zone {zone} at {:?} dir {dir}", pos);
                     // MsgShift's check of this zone's dialogue file (a read and a hash) off the UI thread, before the
@@ -15374,7 +15416,8 @@ impl App {
                 // Inside a seamless border's drawn gatehouse (seamless.rs): we walk on the zone across's floor, the
                 // one we see, not this zone's hidden ground under it.
                 let (a, b) = (xf.transform_point3(from), xf.transform_point3(next));
-                world.pos = xf.inverse().transform_point3(ng.walk_player(a, b, ground::STEP_TICKS, None));
+                let p = seamless::onto_floor(ng, ng.walk_player(a, b, ground::STEP_TICKS, None));
+                world.pos = xf.inverse().transform_point3(p);
             } else if next != from {
                 world.pos = g.map_or(next, |g| g.walk_player(from, next, ground::STEP_TICKS, Some(&ride)));
             } else if falls
@@ -15382,7 +15425,8 @@ impl App {
             {
                 // Standing in the gatehouse: its floor, not the hidden one under it.
                 let a = xf.transform_point3(from);
-                world.pos = xf.inverse().transform_point3(ng.walk_player(a, a, ground::STEP_TICKS, None));
+                let p = seamless::onto_floor(ng, ng.walk_player(a, a, ground::STEP_TICKS, None));
+                world.pos = xf.inverse().transform_point3(p);
             } else if falls && let Some(g) = g {
                 // A fall goes on without input.
                 world.pos = g.walk_player(from, from, ground::STEP_TICKS, Some(&ride));

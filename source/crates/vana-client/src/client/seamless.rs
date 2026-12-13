@@ -269,6 +269,17 @@ pub fn floor_ground<'a>(
     (!g.is_empty()).then_some((g, xf))
 }
 
+/// Up onto the gatehouse's floor when we stand just under it: we come in off the other zone's ground at the face,
+/// up to a yalm lower (Rolanberry's grass is half a yalm under Jeuno's paving there), and walking alone keeps us
+/// under it to the crossing, where the settle popped us up.
+pub fn onto_floor(g: &super::ground::Ground, p: Vec3) -> Vec3 {
+    match g.settle(p.x, p.z, p.y) {
+        // Y is down: a smaller y is higher.
+        Some(y) if y < p.y && p.y - y <= 1.0 => Vec3::new(p.x, y, p.z),
+        _ => p,
+    }
+}
+
 /// Whether `pos` stands inside the zone you are in's drawn-over footprint at a seamless border (its seam's disc,
 /// past the face: the zone across's gatehouse stands there).
 pub fn in_footprint(zone: Option<u16>, pos: Vec3) -> bool {
