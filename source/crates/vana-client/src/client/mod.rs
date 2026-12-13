@@ -22638,6 +22638,31 @@ fn draw_scene(
     // Seamless zoning: this zone's scenery past a border is cut (client/seamless.rs).
     r.seam = seamless::main_seam(w.zone, draw_pos);
     seamless::set_cam_seam(r.seam);
+    // Seamless zoning: what the light is, ten times a second around a crossing, to find what still jumps.
+    if seamless::trace_due(w.zone) {
+        let f = |v: Vec3| format!("{:.3},{:.3},{:.3}", v.x, v.y, v.z);
+        match r.lighting.as_ref() {
+            Some(l) => log::info!(
+                "seamless trace: zone {:?} dir {} dif {} amb {} adif {} aamb {} fog {} {:.1}-{:.1} clear {} sky0 {} area {} dd {:.1} boost {:?} effects {}",
+                w.zone,
+                f(l.dir),
+                f(l.diffuse),
+                f(l.ambient),
+                f(l.actor_diffuse),
+                f(l.actor_ambient),
+                f(l.fog),
+                l.fog_start,
+                l.fog_end,
+                f(l.clear),
+                l.sky.map_or("-".into(), |s| f(s.0[0])),
+                f(l.area),
+                l.draw_dist,
+                r.light_boost,
+                w.effects.live_count(),
+            ),
+            None => log::info!("seamless trace: zone {:?} no lighting", w.zone),
+        }
+    }
     // Seamless zoning: the zone across a border, drawn in place first (client/seamless.rs), so this zone's ambient
     // occlusion and real shadows, drawn over the depth of both, fall on it too: nothing changes when it becomes the
     // zone you are in.
