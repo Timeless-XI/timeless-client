@@ -22591,13 +22591,16 @@ fn draw_scene(
     // Seamless zoning: this zone's scenery past a border is cut (client/seamless.rs).
     r.seam = seamless::main_seam(w.zone, draw_pos);
     seamless::set_cam_seam(r.seam);
+    // Seamless zoning: the zone across a border, drawn in place first (client/seamless.rs), so this zone's ambient
+    // occlusion and real shadows, drawn over the depth of both, fall on it too: nothing changes when it becomes the
+    // zone you are in.
+    let near = (w.zone, draw_pos, &mut w.preload, &mut w.seam_back);
+    let across = seamless::draw_neighbour(near, r, &gfx.gpu, &mut fg.encoder, &scene_raw, &scene_depth, camera, aspect);
+    (r.clear_color, r.clear_depth) = (!across, !across);
     perf::timed(
         || "zone render".into(),
         || r.render(&gfx.gpu, &mut fg.encoder, &scene_raw, &scene_depth, camera, aspect, &actors),
     );
-    // Seamless zoning: the zone across a border, drawn in place (client/seamless.rs).
-    let near = (w.zone, draw_pos, &mut w.preload, &mut w.seam_back);
-    seamless::draw_neighbour(near, r, &gfx.gpu, &mut fg.encoder, &scene_raw, &scene_depth, camera, aspect);
     fg.mark("scene");
     // The portraits, of actors drawn this frame.
     let want: Vec<(lua::hud::Wanted, crate::render::Camera, &crate::render::ActorGpu)> =

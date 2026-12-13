@@ -56,8 +56,13 @@ fn seam_cut(w: vec3<f32>) -> bool {
         return false;
     }
     let off = vec2<f32>(w.x, w.z) - u.seam_centre.xy;
-    if (dot(u.seam.xz, vec2<f32>(w.x, w.z)) + u.seam.w > 0.0 && dot(off, off) < u.seam_centre.z * u.seam_centre.z) {
-        return true;
+    let r2 = u.seam_centre.z * u.seam_centre.z;
+    if (dot(u.seam.xz, vec2<f32>(w.x, w.z)) + u.seam.w > 0.0) {
+        // Within the disc; or anywhere past it with the eye inside the footprint (in the gatehouse, past the face).
+        let eo = u.eye.xz - u.seam_centre.xy;
+        if (dot(off, off) < r2 || (dot(u.seam.xz, u.eye.xz) + u.seam.w > 0.0 && dot(eo, eo) < r2)) {
+            return true;
+        }
     }
     if (u.portal.w > 0.5) {
         // The eye on the near side of the line, this point past it: seen only through the opening.
