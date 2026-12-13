@@ -2798,6 +2798,7 @@ pub struct Overlay {
 
 /// What the modern layer draws a map from: the image's name, size and pixels, the map's region, and whether our
 /// marker goes on it.
+#[derive(Clone)]
 pub struct MapImage {
     pub name: String,
     pub size: [usize; 2],
