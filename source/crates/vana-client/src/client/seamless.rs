@@ -46,6 +46,9 @@ pub struct Door {
     /// at and see each other through, so the tunnel ends in the same place whichever zone you are in.
     pub face: f32,
     pub half_width: f32,
+    /// The opening's half width for drawing (the gatehouse's mouth, wider than the walkable door); half_width if unset.
+    #[serde(default)]
+    pub open_half_width: Option<f32>,
     pub top: f32,
     pub bottom: f32,
 }
@@ -178,7 +181,7 @@ impl Border {
             normal: n,
             d: -n.dot(c),
             centre: c,
-            half_width: self.door.half_width,
+            half_width: self.door.open_half_width.unwrap_or(self.door.half_width),
             top: self.door.top + dy,
             bottom: self.door.bottom + dy,
             hide_inside: false,
@@ -291,7 +294,11 @@ pub fn cam_hidden(p: Vec3, eye: Vec3) -> bool {
 /// zone.wgsl `seam_cut` on the CPU.
 pub fn hidden(s: &crate::render::Seam, p: Vec3, eye: Vec3) -> bool {
     let off = Vec2::new(p.x - s.centre.x, p.z - s.centre.z);
-    if s.normal.x * p.x + s.normal.z * p.z + s.d > 0.0 && off.length_squared() < s.radius * s.radius {
+    let past = |q: Vec3| s.normal.x * q.x + s.normal.z * q.z + s.d > 0.0;
+    let within = |q: Vec3| Vec2::new(q.x - s.centre.x, q.z - s.centre.z).length_squared() < s.radius * s.radius;
+    // The eye itself inside the cut footprint (in the gatehouse, past the face): all of this zone past it goes, not
+    // just the disc (else this zone's far scenery shows through the gatehouse's far mouth).
+    if past(p) && (off.length_squared() < s.radius * s.radius || past(eye) && within(eye)) {
         return true;
     }
     let Some(q) = s.portal else { return false };
@@ -331,10 +338,10 @@ pub fn draw_neighbour(
     depth: &wgpu::TextureView,
     camera: &crate::render::Camera,
     aspect: f32,
-) {
-    let Some(zone) = zone else { return };
-    let Some((to, xf)) = near(zone, pos, |b| b.draw).and_then(|b| b.from(zone)) else { return };
-    let Some(border) = near(zone, pos, |b| b.draw) else { return };
+) -> bool {
+    let Some(zone) = zone else { return false };
+    let Some((to, xf)) = near(zone, pos, |b| b.draw).and_then(|b| b.from(zone)) else { return false };
+    let Some(border) = near(zone, pos, |b| b.draw) else { return false };
     // The zone across: its preload once ready; until then the zone just left, kept from the crossing.
     // The zone just left stays until the preload of it is wholly on the GPU: a half-streamed zone shows holes and
     // untextured (black) walls for a moment.
@@ -350,14 +357,19 @@ pub fn draw_neighbour(
     let r = match (ready, back.as_mut()) {
         (Some(ready), _) => &mut ready.gpu.0,
         (None, Some((_, r))) => r,
-        _ => return,
+        _ => return false,
     };
     (r.lighting, r.clip, r.light_boost) = (main.lighting, main.clip, main.light_boost);
+    // Drawn as the zone you are in is (no change in look when it becomes it).
+    (r.bump_mode, r.smooth_lights, r.mod_clear, r.mod_ambient) =
+        (main.bump_mode, main.smooth_lights, main.mod_clear, main.mod_ambient);
     // The zone across draws only on its own side of the line, all of it.
     r.seam = border.seam_across(to);
-    (r.clear_color, r.clear_depth) = (false, false);
+    // It draws first: it clears and draws the sky; the zone you are in then draws over it.
+    (r.clear_color, r.clear_depth) = (true, true);
     r.set_camera_list(gpu, 0, None);
     r.render(gpu, encoder, color, depth, &carry_camera(camera, xf), aspect, &[]);
+    true
 }
 
 /// A zone change from `from` to `to` over a seamless border: the transform from `from`'s coordinates to `to`'s.
