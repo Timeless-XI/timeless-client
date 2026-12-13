@@ -65,6 +65,8 @@ pub(super) const PANELS: &[Panel] = &[
     panel("timers", true, false, "the Timers window (an edge window)"),
     panel("minimap", true, false, "the minimap (an edge window)"),
     panel("regime", true, false, "the training regime window (an edge window)"),
+    // Timeless XI: the Timeless View minimap, for anchoring beside it (TimelessMenu's button sat under it).
+    panel("tl_minimap", false, false, "the Timeless View minimap (round, top right)"),
 ];
 
 fn find_panel(name: &str) -> mlua::Result<&'static Panel> {
