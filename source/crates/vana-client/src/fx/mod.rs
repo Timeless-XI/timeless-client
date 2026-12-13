@@ -1164,6 +1164,8 @@ pub struct Effects {
     /// time while online) and its sun / moon yaw in degrees (+0x1cc, FUN_10180700); reset with each zone.
     pub zone_clock: Option<u32>,
     pub zone_yaw: i16,
+    /// load_zone_keeping_weather's switch under way.
+    keep_weather: bool,
     /// Scheduler op 0xb4: (actor, the plate's lift in y, ticks) for client/mod.rs.
     pub plate_lifts: Vec<(u32, f32, f32)>,
     /// Op 0xab: actor1's entity +0x130 bit 4 (its motion bases reset at each model creation).
@@ -1223,6 +1225,9 @@ pub struct Effects {
 /// One weather's generators (FUN_10183780): its tag, crossfade length and what is left of it (seconds).
 struct WeatherSet {
     serial: u32,
+    /// The library (zone) whose `weat` folder it came from: a seamless crossing (client/seamless.rs) keeps the old
+    /// zone's set fading out under the new zone's same-named one.
+    lib: usize,
     tag: [u8; 4],
     duration: f32,
     remaining: f32,
@@ -1352,6 +1357,7 @@ impl Effects {
             model_drops: Vec::new(),
             zone_clock: None,
             zone_yaw: 0,
+            keep_weather: false,
             plate_lifts: Vec::new(),
             base_resets: Vec::new(),
             death_picks: Vec::new(),
@@ -1420,6 +1426,15 @@ impl Effects {
         l
     }
 
+    /// Ours: a new zone over a seamless crossing (client/seamless.rs): as load_zone, but the old zone's weather (its
+    /// sky and clouds) stays to cross-fade into the new zone's (set_weather with seconds after this).
+    pub fn load_zone_keeping_weather(&mut self, lib: Library) -> usize {
+        self.keep_weather = true;
+        let l = self.load_zone(lib);
+        self.keep_weather = false;
+        l
+    }
+
     /// An event area (op 0x34) or the zone again (op 0x35) by its registered library: only the old scene's effects go.
     pub fn load_area(&mut self, lib: Library) -> usize {
         let l = self.reg.lib_of(lib.file_id).unwrap_or_else(|| self.reg.add(lib));
@@ -1460,14 +1475,17 @@ impl Effects {
         // Actors are rebuilt at zone-in: no cast carries over (inf).
         self.casting.clear();
         // The actors are rebuilt and the tasks cleared too, so their instances go with them (trusts gone with the zone
-        // left theirs at the identity: the new zone's origin).
+        // left theirs at the identity: the new zone's origin). Over a seamless crossing the weather stays to fade out.
+        let keep = self.keep_weather;
         for i in 0..self.insts.len() {
-            if self.insts[i].is_some() {
+            if self.insts[i].as_ref().is_some_and(|x| !(keep && matches!(x.owner, Owner::Weather(_)))) {
                 self.kill(i);
             }
         }
         self.leaked.clear();
-        self.weathers.clear();
+        if !keep {
+            self.weathers.clear();
+        }
         self.wading.clear();
         self.foot_folder.clear();
         self.tasks.clear();
@@ -1656,7 +1674,7 @@ impl Effects {
     pub fn set_weather(&mut self, tag: &str, seconds: f32) {
         let Some(l) = self.zone_lib else { return };
         let tag4 = crate::dat::generator::fourcc(tag);
-        if self.weathers.last().is_some_and(|w| w.tag == tag4) {
+        if self.weathers.last().is_some_and(|w| w.tag == tag4 && w.lib == l) {
             return;
         }
         if seconds <= 0.0 {
@@ -1700,7 +1718,7 @@ impl Effects {
                 x.weather = if seconds > 0.0 { 0.0 } else { 1.0 };
             }
         }
-        self.weathers.push(WeatherSet { serial, tag: tag4, duration: seconds, remaining: seconds });
+        self.weathers.push(WeatherSet { serial, lib: l, tag: tag4, duration: seconds, remaining: seconds });
         // Its schedulers switch at once: every task of a `weat` scheduler ends, then the folder's self-starting ones.
         let tree = &self.reg.libs[l].tree;
         let under = |mut i: usize, f: usize| loop {
