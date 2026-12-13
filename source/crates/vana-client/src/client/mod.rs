@@ -21373,6 +21373,11 @@ fn world_lighting(cx: &WorldDraw, w: &mut World, r: &mut ZoneRenderer, wf: &Worl
         if cx.cfg.ground_cover > 0 && outdoor && !fixed {
             w.cover.set_field(r.cover.clone());
             w.cover.update(wf.camera.target);
+            // The leaves' gusts, so a gust through the trees sweeps across the grass too
+            let weather = ev_weather.unwrap_or(w.weather);
+            let wind = timeless::daylight::wind(w.zone.unwrap_or(0), weather, now).length();
+            w.cover.gust =
+                timeless::leaves::gust(w.zone.unwrap_or(0), weather, wind, minute, timeless::leaves::Leaves::clock(now));
         } else {
             w.cover.set_field(None);
         }
@@ -22588,6 +22593,19 @@ fn draw_effects(
         // Up-facing ground's light as the scenery's (zone.wgsl lit_zone): ambient (to 128ths) plus the sun on it
         let ambient = l.map_or(Vec3::splat(0.5), |l| (l.ambient.min(Vec3::ONE) * 128.0).floor() / 255.0);
         let sun_on = l.map_or(Vec3::ZERO, |l| l.diffuse * l.dir.y.max(0.0));
+        // Whoever is near bends the grass: us (wider on a chocobo), the townsfolk and the mobs, as wide as they are
+        let centre = camera.target;
+        let mut movers: Vec<(u32, Vec3, f32)> = places
+            .iter()
+            .filter(|(_, p)| p.pos.distance(centre) < crate::render::cover::REACH)
+            .map(|(id, p)| {
+                let tall = w.actors.get(id).map_or(1.8, |a| a.top.abs());
+                let rad = if matches!(p.status, 5 | 85) { 1.7 } else { (tall * 0.35).clamp(0.8, 3.0) };
+                (*id, p.pos, rad)
+            })
+            .collect();
+        movers.sort_by(|a, b| a.1.distance(centre).total_cmp(&b.1.distance(centre)));
+        let push = w.cover.pushers(w.started.elapsed().as_secs_f32(), &movers);
         let frame = crate::render::cover::Frame {
             view_proj: camera.view_proj(aspect),
             eye: camera.eye,
@@ -22600,6 +22618,8 @@ fn draw_effects(
             fog_color: l.map_or(Vec3::ZERO, |l| l.fog),
             wind: [r.trees[3], r.trees[2]],
             player: w.pos,
+            push,
+            gust: w.cover.gust,
             flowers: cx.cfg.ground_cover >= 2,
             dapple: cx.cfg.dapple,
             canopy: r.canopy,

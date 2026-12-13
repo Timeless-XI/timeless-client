@@ -1259,6 +1259,13 @@ mod cover_probe {
             }
         }
         let field = crate::render::cover::Field::build(&s, &[]).unwrap();
+        // The zone's paint and plants, for the preview
+        if let Some(a) = field.atlas.as_ref() {
+            let mut b = a.rgba.clone();
+            b.extend_from_slice(bytemuck::cast_slice(&a.sprites));
+            std::fs::write("/tmp/cover_atlas.bin", b).unwrap();
+            println!("sprites {}", a.sprites.len());
+        }
         // The densest cell's neighbourhood, for the cover test's preview
         let best = *field.cells.iter().max_by_key(|(_, v)| v.len()).map(|(k, _)| k).unwrap();
         let mut c = crate::render::cover::Cover::default();

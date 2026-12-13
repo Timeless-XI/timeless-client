@@ -6,8 +6,18 @@
 //! cell is scattered with tufts where the ground's own texel is green, so the dirt roads and paths painted into the
 //! same texture stay bare; each tuft takes that texel's colour and the triangle's baked vertex light, so it grows out
 //! of the ground in its colours and is as shaded as the ground under it. Flowers grow in drifts in the open, ferns
-//! mushrooms under the trees. They sway in the trees' wind, part round the player, are dappled under the trees
-//! like the ground, and grow in and fade out at the edge of their reach.
+//! mushrooms under the trees. They sway in the trees' wind, are dappled under the trees like the ground, and grow in
+//! and fade out at the edge of their reach.
+//!
+//! Each tuft takes the ground's colour round its foot (a few texels averaged, as the eye sees the ground there), so
+//! it melts into the ground rather than standing on it. The grass bends away from whoever walks through (us, our
+//! chocobo, the townsfolk and the mobs round the camera) and springs back behind them over a second and a half.
+//! Wind rolls across the field in slow waves, and when a gust comes through (the same gusts that shake leaves off
+//! the trees, render/drift.rs) it sweeps across as a bright wave of bent grass.
+//!
+//! Painted, as the zone is: the blades' colour is brushed with the zone's own grass ground texture, and among them
+//! grow the small plants Square Enix painted for the zone (the seedlings and leafy sprigs cut out of its low
+//! plants' textures). Both are read from the player's own install at zone load and kept in memory only.
 
 use super::Gpu;
 use bytemuck::{Pod, Zeroable};
@@ -37,6 +47,141 @@ pub const MUSHROOM: u32 = 3;
 pub const WILD: u32 = 4;
 pub const SHORT: u32 = 5;
 pub const DRY: u32 = 6;
+/// One of the zone's own painted plants (Field::atlas's sprites).
+pub const SPRIG: u32 = 7;
+/// The most plant sprites kept, and the most bending places (people and the footprints behind them) at once.
+pub const SPRITES: usize = 24;
+pub const PUSH: usize = 24;
+/// Seconds trodden grass takes to spring back.
+pub const SPRING: f32 = 1.6;
+/// The atlas: the paint swatch on the left half, the plant sprites on the right.
+pub const ATLAS_W: u32 = 512;
+pub const ATLAS_H: u32 = 256;
+
+/// The zone's own painted plants and grass for the cover, built at zone load from the player's install (in memory
+/// only, never saved or shipped): its grass ground texture (to brush the blades with) and the small plants cut out
+/// of its low plants' textures.
+#[derive(Clone, Debug, Default)]
+pub struct Atlas {
+    /// ATLAS_W x ATLAS_H RGBA.
+    pub rgba: Vec<u8>,
+    /// Each sprite's rectangle (u0, v0, u1, v1).
+    pub sprites: Vec<[f32; 4]>,
+    /// The paint swatch's mean green (0..1).
+    pub paint_mean: [f32; 3],
+}
+
+/// The plant sprites in a cut-out plant texture (as pixel rectangles x0, y0, x1, y1): its separate opaque shapes
+/// that are plainly green and a small upright plant's size and shape (a seedling on its stem: no bark, no
+/// branches, no wide leafy sprays or flat crosses of leaves, which stand up as large smears among the grass).
+pub fn plant_sprites(w: u32, h: u32, rgba: &[u8]) -> Vec<[u32; 4]> {
+    let (w, h) = (w as usize, h as usize);
+    if rgba.len() < w * h * 4 {
+        return Vec::new();
+    }
+    let solid = |k: usize| rgba[k * 4 + 3] >= 128;
+    let mut seen = vec![false; w * h];
+    let mut out = Vec::new();
+    for start in 0..w * h {
+        if seen[start] || !solid(start) {
+            continue;
+        }
+        seen[start] = true;
+        let (mut stack, mut n, mut green) = (vec![start], 0u32, 0u32);
+        let (mut x0, mut y0, mut x1, mut y1) = (w, h, 0, 0);
+        while let Some(k) = stack.pop() {
+            let (x, y) = (k % w, k / w);
+            n += 1;
+            let px = &rgba[k * 4..k * 4 + 3];
+            if px[1] as i32 * 2 > px[0] as i32 + px[2] as i32 + 8 {
+                green += 1;
+            }
+            (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x + 1), y1.max(y + 1));
+            for dy in -1i32..=1 {
+                for dx in -1i32..=1 {
+                    let (nx, ny) = (x as i32 + dx, y as i32 + dy);
+                    if nx < 0 || ny < 0 || nx >= w as i32 || ny >= h as i32 {
+                        continue;
+                    }
+                    let q = ny as usize * w + nx as usize;
+                    if !seen[q] && solid(q) {
+                        seen[q] = true;
+                        stack.push(q);
+                    }
+                }
+            }
+        }
+        let (bw, bh) = (x1 - x0, y1 - y0);
+        if n >= 80
+            && green * 100 >= n * 85
+            && (10..=100).contains(&bw)
+            && (14..=100).contains(&bh)
+            && bh as f32 >= bw as f32 * 1.4
+        {
+            out.push([x0 as u32, y0 as u32, x1 as u32, y1 as u32]);
+        }
+    }
+    out
+}
+
+impl Atlas {
+    /// The paint swatch (`paint`: width, height, RGBA, scaled to fill the left half) and the sprites (each its
+    /// texture's width and RGBA and its rectangle), packed in rows with a clear border, tallest first, as many as fit.
+    pub fn build(paint: (u32, u32, &[u8]), plants: &[(u32, &[u8], [u32; 4])]) -> Atlas {
+        let mut rgba = vec![0u8; (ATLAS_W * ATLAS_H * 4) as usize];
+        let (pw, ph, prgba) = paint;
+        let half = ATLAS_W / 2;
+        if pw > 0 && ph > 0 && prgba.len() >= (pw * ph * 4) as usize {
+            for y in 0..ATLAS_H {
+                for x in 0..half {
+                    let (sx, sy) = (x * pw / half, y * ph / ATLAS_H);
+                    let (s, d) = (((sy * pw + sx) * 4) as usize, ((y * ATLAS_W + x) * 4) as usize);
+                    // Only the grass is paint: the rock and dirt painted into the same texture are left alpha 0
+                    // (the shader brushes with its green texels only)
+                    rgba[d..d + 3].copy_from_slice(&prgba[s..s + 3]);
+                    rgba[d + 3] = if greenness(&[prgba[s], prgba[s + 1], prgba[s + 2], 255]) > 0.0 { 255 } else { 0 };
+                }
+            }
+        }
+        let paint_mean = if pw > 0 && prgba.len() >= (pw * ph * 4) as usize {
+            mean_green(&prgba[..(pw * ph * 4) as usize])
+        } else {
+            [0.3, 0.4, 0.22]
+        };
+        let mut order: Vec<usize> = (0..plants.len()).collect();
+        order.sort_by_key(|&i| std::cmp::Reverse(plants[i].2[3] - plants[i].2[1]));
+        let (mut cx, mut cy, mut row) = (half + 2, 2u32, 0u32);
+        let mut sprites = Vec::new();
+        for i in order {
+            let (tw, trgba, [x0, y0, x1, y1]) = plants[i];
+            let (bw, bh) = (x1 - x0, y1 - y0);
+            if cx + bw + 2 > ATLAS_W {
+                (cx, cy, row) = (half + 2, cy + row + 3, 0);
+            }
+            if cy + bh + 2 > ATLAS_H || sprites.len() >= SPRITES {
+                continue;
+            }
+            for y in 0..bh {
+                for x in 0..bw {
+                    let s = (((y0 + y) * tw + x0 + x) * 4) as usize;
+                    let d = (((cy + y) * ATLAS_W + cx + x) * 4) as usize;
+                    if let Some(px) = trgba.get(s..s + 4) {
+                        rgba[d..d + 4].copy_from_slice(px);
+                    }
+                }
+            }
+            sprites.push([
+                cx as f32 / ATLAS_W as f32,
+                cy as f32 / ATLAS_H as f32,
+                (cx + bw) as f32 / ATLAS_W as f32,
+                (cy + bh) as f32 / ATLAS_H as f32,
+            ]);
+            cx += bw + 3;
+            row = row.max(bh);
+        }
+        Atlas { rgba, sprites, paint_mean }
+    }
+}
 
 /// One triangle of green ground: its corners (world, y down), their texture coordinates and baked light (vertex
 /// colour, 0..1), and which of the field's textures paints it.
@@ -59,6 +204,8 @@ pub struct Field {
     pub means: Vec<[f32; 3]>,
     /// The trees (render tree_spot: x, foot y, z, height), for ferns and mushrooms under them.
     pub trees: Vec<[f32; 4]>,
+    /// The zone's own paint and plants (None in a zone with no plant sprites and before it's built).
+    pub atlas: Option<Arc<Atlas>>,
 }
 
 /// One tuft on the GPU: x, y (its foot, y down), z, size; its colour (gamma 0..1, baked light in) and its look: the
@@ -192,7 +339,49 @@ impl Field {
                 }
             }
         }
-        (!field.cells.is_empty()).then_some(field)
+        if field.cells.is_empty() {
+            return None;
+        }
+        // The paint: the green ground texture with the most ground
+        let mut uses = vec![0usize; field.textures.len()];
+        for t in field.cells.values().flatten() {
+            uses[t.tex as usize] += 1;
+        }
+        let most = (0..uses.len()).max_by_key(|&i| uses[i]).unwrap_or(0);
+        // The plants: sprites cut out of the low plants' green cut-out textures
+        let mut seen = std::collections::HashSet::new();
+        let mut cut: Vec<(u32, &[u8], [u32; 4])> = Vec::new();
+        for m in scene.meshes.iter().filter(|m| m.name.starts_with('_') && m.max[1] - m.min[1] < 3.0) {
+            for model in m.models.iter().filter(|md| !md.indices.is_empty()) {
+                if !seen.insert(model.texture.as_str()) {
+                    continue;
+                }
+                let Some(t) = scene.textures.iter().find(|t| t.name == model.texture) else { continue };
+                if !crate::render::green_texture(t.rgba()) {
+                    continue;
+                }
+                for r in plant_sprites(t.width, t.height, t.rgba()) {
+                    cut.push((t.width, t.rgba(), r));
+                }
+            }
+        }
+        let atlas = field.textures.get(most).map(|(w, h, rgba)| Arc::new(Atlas::build((*w, *h, rgba), &cut)));
+        field.atlas = atlas;
+        Some(field)
+    }
+
+    /// The ground's colour round a spot as the eye takes it in: its texel and four near it (1.5 texels off).
+    fn ground_colour(&self, tex: u16, uv: [f32; 2]) -> [f32; 3] {
+        let Some((w, h, _)) = self.textures.get(tex as usize) else { return [0.3, 0.4, 0.22] };
+        let (du, dv) = (1.5 / *w as f32, 1.5 / *h as f32);
+        let mut sum = [0f32; 3];
+        for (a, b) in [(0.0, 0.0), (du, 0.0), (-du, 0.0), (0.0, dv), (0.0, -dv)] {
+            let px = self.texel(tex, [uv[0] + a, uv[1] + b]);
+            for k in 0..3 {
+                sum[k] += px[k] as f32 / 255.0 / 5.0;
+            }
+        }
+        sum
     }
 
     fn texel(&self, tex: u16, uv: [f32; 2]) -> [u8; 4] {
@@ -241,19 +430,24 @@ impl Field {
                     continue;
                 }
                 let light = [0, 1, 2].map(|j| t.col[0][j] * c + t.col[1][j] * a + t.col[2][j] * b);
-                // The ground's colour there as the scenery draws it (texel x vertex light x 2), in gamma
+                // The ground's colour round it as the scenery draws it (texel x vertex light x 2), in gamma, a little
+                // toward the texture's green so a dark speck doesn't grow a black tuft
                 let mean = self.means.get(t.tex as usize).copied().unwrap_or([px[0], px[1], px[2]].map(|v| v as f32 / 255.0));
-                let colour = [0, 1, 2].map(|j| ((px[j] as f32 / 255.0 * 0.6 + mean[j] * 0.4) * light[j] * 2.0).min(1.0));
+                let round = self.ground_colour(t.tex, uv);
+                let mut colour = [0, 1, 2].map(|j| ((round[j] * 0.85 + mean[j] * 0.15) * light[j] * 2.0).min(1.0));
                 let under = self.under_tree(p.x, p.z);
                 let roll = hash(s ^ 4);
                 let drift = noise(p.x / 9.0, p.z / 9.0);
                 // The grass varies by patch: tall wild grass here, a short turf there (and in the trees' shade),
                 // now and then a tuft gone dry
                 let patch = noise(p.x / 5.0 + 31.7, p.z / 5.0 - 12.3);
+                let sprigs = self.atlas.as_ref().is_some_and(|a| !a.sprites.is_empty());
                 let kind = if under > 0.25 && roll < 0.026 {
                     MUSHROOM
                 } else if under <= 0.0 && drift > 0.68 && roll < 0.05 {
                     FLOWER
+                } else if sprigs && hash(s ^ 10) < if under > 0.2 { 0.06 } else { 0.018 } {
+                    SPRIG
                 } else if under <= 0.0 && patch > 0.7 && hash(s ^ 8) < 0.5 {
                     WILD
                 } else if patch < 0.22 || (under > 0.3 && hash(s ^ 8) < 0.5) {
@@ -268,8 +462,13 @@ impl Field {
                     WILD => 0.28 + 0.14 * hash(s ^ 5),
                     SHORT => 0.07 + 0.05 * hash(s ^ 5),
                     FLOWER => 0.2 + 0.1 * hash(s ^ 5),
+                    SPRIG => 0.18 + 0.12 * hash(s ^ 5),
                     _ => 0.08 + 0.06 * hash(s ^ 5),
                 };
+                // A painted plant takes the ground's light alone: its colours are its own
+                if kind == SPRIG {
+                    colour = light.map(|l| (l * 2.0).min(2.0));
+                }
                 out.push(Inst {
                     at: [p.x, p.y, p.z, size],
                     look: [colour[0], colour[1], colour[2], kind as f32 + hash(s ^ 6) * 0.98],
@@ -290,6 +489,13 @@ pub struct Cover {
     pub tufts: Vec<Inst>,
     /// Bumped when `tufts` changes (the GPU copy follows).
     pub version: u64,
+    /// The zone's paint and plants (the field's).
+    pub atlas: Option<Arc<Atlas>>,
+    /// The gusts' settings (client/timeless/leaves.rs `gust`), so the grass bends with the leaves' gusts.
+    pub gust: [f32; 3],
+    /// Footprints behind the movers (place, bend radius, when) and where each mover last left one.
+    prints: Vec<(Vec3, f32, f32)>,
+    last: HashMap<u32, Vec3>,
 }
 
 impl Cover {
@@ -301,8 +507,41 @@ impl Cover {
             _ => false,
         };
         if !same {
-            *self = Cover { field, version: self.version + 1, ..Default::default() };
+            let atlas = field.as_ref().and_then(|f| f.atlas.clone());
+            *self = Cover { field, atlas, version: self.version + 1, ..Default::default() };
         }
+    }
+
+    /// The places the grass bends away from this frame, for the shader (x, y, z; w the radius in tenths plus the
+    /// strength x 0.99): each mover (id, place, radius; the nearest first) where it stands, then the footprints it
+    /// left behind it, the newest first, weaker as the grass springs back over SPRING seconds.
+    pub fn pushers(&mut self, now: f32, movers: &[(u32, Vec3, f32)]) -> [[f32; 4]; PUSH] {
+        for &(id, at, rad) in movers {
+            if self.last.get(&id).is_none_or(|l| l.distance(at) > 0.3) {
+                self.prints.push((at, rad, now));
+                self.last.insert(id, at);
+            }
+        }
+        self.last.retain(|id, _| movers.iter().any(|m| m.0 == *id));
+        self.prints.retain(|p| now - p.2 < SPRING && now >= p.2);
+        let enc = |at: Vec3, rad: f32, strength: f32| [at.x, at.y, at.z, (rad * 10.0).round().max(1.0) + strength.clamp(0.0, 1.0) * 0.99];
+        let mut out = [[0.0; 4]; PUSH];
+        let mut n = 0;
+        for &(_, at, rad) in movers.iter().take(PUSH / 3) {
+            out[n] = enc(at, rad, 1.0);
+            n += 1;
+        }
+        for &(at, rad, t) in self.prints.iter().rev() {
+            if n >= PUSH {
+                break;
+            }
+            let back = 1.0 - (now - t) / SPRING;
+            if back > 0.02 {
+                out[n] = enc(at, rad, back * back);
+                n += 1;
+            }
+        }
+        out
     }
 
     /// The cells within REACH of `centre`; scatters new ones, forgets far ones, and rebuilds the tufts on a change.
@@ -361,6 +600,10 @@ pub struct Frame {
     /// The trees' wind: heading (radians in x / z) and strength (zone.wgsl's `trees` z, w).
     pub wind: [f32; 2],
     pub player: Vec3,
+    /// Where the grass bends away (Cover::pushers).
+    pub push: [[f32; 4]; PUSH],
+    /// The gusts' settings (Cover::gust).
+    pub gust: [f32; 3],
     pub flowers: bool,
     pub dapple: bool,
     /// The nearest trees' canopies (x, foot y, z, height; height 0 none).
@@ -385,6 +628,14 @@ struct Uniforms {
     /// The player, w the fade's width.
     player: [f32; 4],
     canopy: [[f32; 4]; CANOPIES],
+    /// The gusts (chance, strength, seed) and w the leaves' clock (render/drift.rs `params.x`).
+    gust: [f32; 4],
+    /// x the sprites, y the paint on, z / w the atlas's size.
+    info: [f32; 4],
+    /// The paint's mean green.
+    paint: [f32; 4],
+    push: [[f32; 4]; PUSH],
+    sprites: [[f32; 4]; SPRITES],
 }
 
 pub const WGSL: &str = r#"
@@ -398,8 +649,15 @@ struct U {
   wind: vec4<f32>,
   player: vec4<f32>,
   canopy: array<vec4<f32>, 16>,
+  gust: vec4<f32>,
+  info: vec4<f32>,
+  paint: vec4<f32>,
+  push: array<vec4<f32>, 24>,
+  sprites: array<vec4<f32>, 24>,
 };
 @group(0) @binding(0) var<uniform> u: U;
+@group(0) @binding(1) var atlas: texture_2d<f32>;
+@group(0) @binding(2) var samp: sampler;
 
 struct Out {
   @builtin(position) clip: vec4<f32>,
@@ -408,6 +666,7 @@ struct Out {
   @location(2) @interpolate(flat) look: vec2<f32>,
   @location(3) world: vec3<f32>,
   @location(4) fade: f32,
+  @location(5) sheen: f32,
 };
 
 fn hash1(x: f32) -> f32 {
@@ -421,6 +680,35 @@ fn vnoise(p: vec2<f32>) -> f32 {
   let h = fract(sin(vec4<f32>(dot(i, vec2<f32>(127.1, 311.7)), dot(i + vec2<f32>(1.0, 0.0), vec2<f32>(127.1, 311.7)),
     dot(i + vec2<f32>(0.0, 1.0), vec2<f32>(127.1, 311.7)), dot(i + vec2<f32>(1.0, 1.0), vec2<f32>(127.1, 311.7)))) * 43758.5453);
   return mix(mix(h.x, h.y, w.x), mix(h.z, h.w, w.x), w.y);
+}
+
+// The leaves' gusts (render/drift.rs gust_at): how hard one blows at the leaves' clock `t`, 0 between them.
+fn ghash(x: f32) -> f32 {
+  return fract(sin(x * 78.233 + u.gust.z) * 43758.5453);
+}
+
+fn gust_at(t: f32) -> f32 {
+  let w = 40.0;
+  var g = 0.0;
+  let j0 = floor(t / w);
+  for (var d = 0; d < 2; d++) {
+    let j = j0 - f32(d);
+    if (ghash(j * 1.7) < u.gust.x) {
+      let start = j * w + ghash(j * 2.9 + 3.0) * w * 0.5;
+      let dur = 8.0 + ghash(j * 4.3 + 7.0) * 12.0;
+      let x = (t - start) / dur;
+      if (x > 0.0 && x < 1.0) {
+        g = max(g, sin(x * 3.14159) * (0.6 + 0.4 * ghash(j * 5.1 + 1.0)) * u.gust.y);
+      }
+    }
+  }
+  return g;
+}
+
+// A painted plant's rectangle in the atlas
+fn sprite(seed: f32) -> vec4<f32> {
+  let n = max(u32(u.info.x), 1u);
+  return u.sprites[min(u32(seed * f32(n)), n - 1u)];
 }
 
 // Sun through the trees above `p` (the same as zone.wgsl's `dapple`): 1 in the open; under a canopy mostly shade,
@@ -464,7 +752,7 @@ fn dapple(p: vec3<f32>) -> f32 {
   let dist = distance(foot, u.eye.xyz);
   let reach = u.fog.w;
   o.clip = vec4<f32>(2.0, 2.0, 2.0, 1.0);
-  if (dist > reach || (kind == 1u && u.wind.z < 0.5)) {
+  if (dist > reach || (kind == 1u && u.wind.z < 0.5) || (kind == 7u && u.info.x < 0.5)) {
     return o;
   }
   // Grows in at the edge of its reach; past 14 yalms every other tuft goes and the rest grow to cover for them,
@@ -492,20 +780,44 @@ fn dapple(p: vec3<f32>) -> f32 {
     width = 0.7;
   } else if (kind == 5u) {
     width = 1.3;
+  } else if (kind == 7u) {
+    // As wide as the painted plant is for its height
+    let r = sprite(seed);
+    width = (r.z - r.x) * u.info.z / max((r.w - r.y) * u.info.w, 0.001);
   }
   var p = foot + right * c.x * size * width + up * c.y * size;
-  // The tips sway in the wind and bend away from the player walking through
+  // The tips flutter in the wind
   let bend = c.y * c.y;
   let wdir = vec3<f32>(cos(u.wind.x), 0.0, sin(u.wind.x));
-  let gust = sin(u.eye.w * (1.6 + seed) + foot.x * 0.7 + foot.z * 0.5) * 0.6 + 0.4;
-  var lean = wdir * (0.05 + 0.08 * u.wind.y) * gust;
-  let away = foot.xz - u.player.xz;
-  let near = length(away);
-  if (near < 1.3 && abs(foot.y - u.player.y) < 2.5) {
-    let push = (1.3 - near) / 1.3;
-    lean = lean + vec3<f32>(away.x, 0.0, away.y) / max(near, 0.05) * push * 0.55;
-    p.y = p.y + push * 0.35 * c.y * size;
+  let flutter = sin(u.eye.w * (1.6 + seed) + foot.x * 0.7 + foot.z * 0.5) * 0.6 + 0.4;
+  var lean = wdir * (0.05 + 0.08 * u.wind.y) * flutter;
+  // Wind across the field: the breeze's slow swells, and a gust (the leaves' own) sweeping through downwind as a
+  // rolling wave of bent grass that catches the light
+  let tw = u.gust.w;
+  let ph = dot(foot.xz, wdir.xz);
+  let wave = 0.5 + 0.5 * sin(ph * 0.55 - tw * 2.4);
+  let swell = 0.5 + 0.5 * sin(ph * 0.21 - tw * 1.05 + vnoise(foot.xz * 0.06) * 5.0);
+  let g = gust_at(tw - ph / 6.0);
+  lean = lean + wdir * (g * (0.15 + 0.25 * wave) + u.wind.y * 0.05 * swell);
+  o.sheen = g * wave * 0.2 + u.wind.y * 0.035 * swell;
+  // Bent aside by whoever walks through, and springing back behind them
+  var flat = 0.0;
+  for (var k = 0u; k < 24u; k++) {
+    let q = u.push[k];
+    if (q.w <= 0.0) {
+      break;
+    }
+    let rad = floor(q.w) / 10.0;
+    let strength = fract(q.w) / 0.99;
+    let away = foot.xz - q.xz;
+    let near = length(away);
+    if (near < rad && abs(foot.y - q.y) < 2.5) {
+      let push = (1.0 - near / rad) * strength;
+      lean = lean + vec3<f32>(away.x, 0.0, away.y) / max(near, 0.05) * push * 0.55;
+      flat = max(flat, push);
+    }
   }
+  p.y = p.y + flat * 0.35 * c.y * size;
   if (kind != 3u) {
     p = p + lean * bend * size * 2.0;
   }
@@ -534,7 +846,7 @@ fn bayer4(p: vec2<f32>) -> f32 {
   let ground = i.colour;
   var hit = false;
   var rgb = ground;
-  if (kind == 0u || kind >= 4u) {
+  if (kind == 0u || (kind >= 4u && kind <= 6u)) {
     // Grass: fine blades from a small root, fanning out, each tapering to a point and curving its own way, some
     // bent over; each folded down its middle (one half a shade darker), darker at the root where the light doesn't
     // reach, lighter toward the tip, each blade and each tuft a slightly different green. Wild grass is a few tall
@@ -595,12 +907,26 @@ fn bayer4(p: vec2<f32>) -> f32 {
       if (abs(d) < w) {
         hit = true;
         let fold = select(1.04, 0.9, d * sign(tilt + 0.001) > 0.0);
-        let root = mix(0.62, 1.0, smoothstep(0.0, 0.35, s));
+        // A little shade at the root only: at its foot the blade is the ground's own colour
+        let root = mix(0.82, 1.0, smoothstep(0.0, 0.35, s));
+        // Brushed with the zone's grass texture, as the painters coloured the ground
+        var brush = vec3<f32>(1.0);
+        if (u.info.y > 0.5) {
+          let pu = clamp(fract(hb * 7.3 + x * 0.35 + seed * 3.1) * 0.5, 0.004, 0.496);
+          let pv = fract(s * 0.45 + hb * 0.61 + seed);
+          let paint = textureSampleLevel(atlas, samp, vec2<f32>(pu, pv), 0.0);
+          // Its green texels only (rock and dirt are clear), mostly their lightness, a touch of their hue
+          if (paint.a > 0.5) {
+            let ratio = paint.rgb / max(u.paint.rgb, vec3<f32>(0.02));
+            let lum = dot(ratio, vec3<f32>(0.3, 0.55, 0.15));
+            brush = clamp(mix(vec3<f32>(lum), ratio, 0.35), vec3<f32>(0.8), vec3<f32>(1.22));
+          }
+        }
         var c = mix(ground * 0.95, tipc, s * s) * tint;
         if (stalk) {
           c = mix(ground * 0.9, vec3<f32>(0.62, 0.6, 0.4) * (0.6 + ground.g), s);
         }
-        rgb = c * fold * root * (0.88 + 0.24 * hb);
+        rgb = c * fold * root * brush * (0.9 + 0.2 * hb);
         break;
       }
     }
@@ -621,6 +947,14 @@ fn bayer4(p: vec2<f32>) -> f32 {
       hit = true;
       rgb = ground * 0.85;
     }
+  } else if (kind == 7u) {
+    // One of the zone's own painted plants, cut out as the scenery cuts it, in the ground's light
+    let r = sprite(seed);
+    let tx = textureSampleLevel(atlas, samp, vec2<f32>(mix(r.x, r.z, x * 0.5 + 0.5), mix(r.w, r.y, y)), 0.0);
+    if (tx.a >= 0.5) {
+      hit = true;
+      rgb = tx.rgb * ground;
+    }
   } else {
     // A mushroom: a pale stem under a domed cap, muted brown
     let cap = vec2<f32>(x / 0.95, (y - 0.55) / 0.45);
@@ -636,8 +970,11 @@ fn bayer4(p: vec2<f32>) -> f32 {
   if (!hit || i.fade > bayer4(i.clip.xy)) {
     discard;
   }
-  // Lit as the ground is, dappled under the trees, then fogged as the scenery is
+  // Lit as the ground is, dappled under the trees, bent grass catching the light, then fogged as the scenery is
   rgb = rgb * u.light.rgb * dapple(i.world);
+  if (kind == 0u || (kind >= 4u && kind <= 6u)) {
+    rgb = rgb * (1.0 + i.sheen);
+  }
   if (u.fog.z > 0.5) {
     let d = distance(i.world, u.eye.xyz);
     let f = clamp((d - u.fog.x) / max(u.fog.y - u.fog.x, 0.001), 0.0, 1.0);
@@ -656,9 +993,13 @@ pub struct CoverGpu {
     format: wgpu::TextureFormat,
     pipeline: wgpu::RenderPipeline,
     uniform: wgpu::Buffer,
+    layout: wgpu::BindGroupLayout,
+    sampler: wgpu::Sampler,
     group: wgpu::BindGroup,
     instances: Option<(wgpu::Buffer, usize)>,
     version: u64,
+    /// The atlas the bind group holds (its address; 0 the blank one).
+    atlas_key: usize,
 }
 
 impl CoverGpu {
@@ -666,16 +1007,34 @@ impl CoverGpu {
         let d = &gpu.device;
         let layout = d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("cover"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
                 },
-                count: None,
-            }],
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
         });
         let pl = d.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("cover"),
@@ -724,12 +1083,61 @@ impl CoverGpu {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let group = d.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("cover"),
-            layout: &layout,
-            entries: &[wgpu::BindGroupEntry { binding: 0, resource: uniform.as_entire_binding() }],
+        let sampler = d.create_sampler(&wgpu::SamplerDescriptor {
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            ..Default::default()
         });
-        Self { format, pipeline, uniform, group, instances: None, version: u64::MAX }
+        let group = Self::bind(gpu, &layout, &uniform, &sampler, None);
+        Self { format, pipeline, uniform, layout, sampler, group, instances: None, version: u64::MAX, atlas_key: 0 }
+    }
+
+    /// The bind group with `atlas` on the GPU (a blank 1 x 1 without one).
+    fn bind(
+        gpu: &Gpu,
+        layout: &wgpu::BindGroupLayout,
+        uniform: &wgpu::Buffer,
+        sampler: &wgpu::Sampler,
+        atlas: Option<&Atlas>,
+    ) -> wgpu::BindGroup {
+        let (w, h, blank) = match atlas {
+            Some(_) => (ATLAS_W, ATLAS_H, Vec::new()),
+            None => (1, 1, vec![255u8; 4]),
+        };
+        let data = atlas.map_or(&blank[..], |a| &a.rgba[..]);
+        let tex = gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("cover atlas"),
+            size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        gpu.queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &tex,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            data,
+            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w * 4), rows_per_image: Some(h) },
+            wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+        );
+        let view = tex.create_view(&Default::default());
+        gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("cover"),
+            layout,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: uniform.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&view) },
+                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(sampler) },
+            ],
+        })
     }
 
     pub fn format(&self) -> wgpu::TextureFormat {
@@ -767,7 +1175,19 @@ impl CoverGpu {
             }
             self.version = cover.version;
         }
+        let key = cover.atlas.as_ref().map_or(0, |a| Arc::as_ptr(a) as usize);
+        if key != self.atlas_key {
+            self.group = Self::bind(gpu, &self.layout, &self.uniform, &self.sampler, cover.atlas.as_deref());
+            self.atlas_key = key;
+        }
         let Some((buf, n)) = self.instances.as_ref() else { return };
+        let mut sprites = [[0.0; 4]; SPRITES];
+        let (mut count, mut paint) = (0usize, [0.0f32; 4]);
+        if let Some(a) = cover.atlas.as_ref() {
+            count = a.sprites.len().min(SPRITES);
+            sprites[..count].copy_from_slice(&a.sprites[..count]);
+            paint = [a.paint_mean[0], a.paint_mean[1], a.paint_mean[2], 0.0];
+        }
         let u = Uniforms {
             view_proj: f.view_proj.to_cols_array_2d(),
             eye: [f.eye.x, f.eye.y, f.eye.z, f.seconds.rem_euclid(3600.0)],
@@ -778,6 +1198,11 @@ impl CoverGpu {
             wind: [f.wind[0], f.wind[1], f.flowers as u32 as f32, f.dapple as u32 as f32],
             player: [f.player.x, f.player.y, f.player.z, FADE],
             canopy: f.canopy,
+            gust: [f.gust[0], f.gust[1], f.gust[2], f.seconds.rem_euclid(36000.0)],
+            info: [count as f32, cover.atlas.is_some() as u32 as f32, ATLAS_W as f32, ATLAS_H as f32],
+            paint,
+            push: f.push,
+            sprites,
         };
         super::Put::put(&gpu.queue, &self.uniform, 0, bytemuck::bytes_of(&u));
         let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -818,13 +1243,13 @@ mod tests {
 
     #[test]
     fn uniforms_layout() {
-        assert_eq!(std::mem::size_of::<Uniforms>(), 64 + 16 * 7 + 16 * CANOPIES);
+        assert_eq!(std::mem::size_of::<Uniforms>(), 64 + 16 * 7 + 16 * CANOPIES + 16 * 3 + 16 * PUSH + 16 * SPRITES);
         assert_eq!(std::mem::size_of::<Inst>(), 32);
     }
 
-    /// A 2 x 1 texture: green on the left half (grass), brown on the right (a path painted into the same texture).
+    /// An 8 x 1 texture: green on the left half (grass), brown on the right (a path painted into the same texture).
     fn field(trees: Vec<[f32; 4]>) -> Field {
-        let tex = vec![70, 110, 50, 255, 110, 90, 60, 255];
+        let tex: Vec<u8> = (0..8).flat_map(|x| if x < 4 { [70, 110, 50, 255] } else { [110, 90, 60, 255] }).collect();
         let tri = |a: Vec3, b: Vec3, c: Vec3, u: f32| Tri {
             p: [a, b, c],
             uv: [[u, 0.5]; 3],
@@ -837,7 +1262,7 @@ mod tests {
         cells.insert((0, 0), vec![tri(o, x, xz, 0.25), tri(o, xz, z, 0.25)]);
         let s = Vec3::new(12.0, 0.0, 0.0);
         cells.insert((1, 0), vec![tri(o + s, x + s, xz + s, 0.75), tri(o + s, xz + s, z + s, 0.75)]);
-        Field { cells, textures: vec![(2, 1, tex)], means: vec![[70.0 / 255.0, 110.0 / 255.0, 50.0 / 255.0]], trees }
+        Field { cells, textures: vec![(8, 1, tex)], means: vec![[70.0 / 255.0, 110.0 / 255.0, 50.0 / 255.0]], trees, atlas: None }
     }
 
     /// Green ground grows tufts at about DENSITY a square yalm (fewer as it's only somewhat green), inside its
@@ -964,6 +1389,33 @@ mod tests {
             }
         }
         cover.version = 1;
+        // A plant sprite and a paint swatch to draw them with (a real zone's from the probe when there is one)
+        let mut plant = vec![0u8; 16 * 32 * 4];
+        for y in 0..32usize {
+            for x in 0..16usize {
+                if (x as i32 - 8).abs() <= 1 + y as i32 / 4 {
+                    plant[(y * 16 + x) * 4..(y * 16 + x) * 4 + 4].copy_from_slice(&[60, 100, 40, 255]);
+                }
+            }
+        }
+        let swatch: Vec<u8> = (0..64).flat_map(|k| [70 + (k % 7) as u8 * 6, 110, 50, 255]).collect();
+        cover.atlas = Some(Arc::new(Atlas::build((8, 8, &swatch), &[(16, &plant, [0, 0, 16, 32])])));
+        if let Ok(b) = std::fs::read("/tmp/cover_atlas.bin") {
+            let n = (ATLAS_W * ATLAS_H * 4) as usize;
+            let sprites = b[n..].chunks_exact(16).map(|c| bytemuck::pod_read_unaligned::<[f32; 4]>(c)).collect();
+            cover.atlas = Some(Arc::new(Atlas { rgba: b[..n].to_vec(), sprites, paint_mean: [0.27, 0.36, 0.2] }));
+        }
+        for t in cover.tufts.iter_mut().filter(|t| hash(t.at[0].to_bits() ^ t.at[2].to_bits()) < 0.03) {
+            t.look[3] = SPRIG as f32 + t.look[3].fract();
+            t.at[3] = 0.28;
+            t.look[0..3].copy_from_slice(&[1.0, 1.0, 1.0]);
+        }
+        // Someone just walked through the middle, and a gust is blowing
+        let mut trail = Cover::default();
+        for k in 0..12 {
+            trail.pushers(k as f32 * 0.1, &[(1, Vec3::new(-6.0 + k as f32 * 0.5, 0.0, 3.0), 1.0)]);
+        }
+        let push = trail.pushers(1.2, &[(1, Vec3::new(0.0, 0.0, 3.0), 1.0)]);
         let mut cam = crate::render::Camera { eye: Vec3::new(0.0, -3.2, -3.0), target: Vec3::new(0.0, 0.0, 5.0), up: Vec3::NEG_Y, fov_y: 0.8 };
         // A real zone's tufts (written by the ignored dat::zone::cover_probe) and a camera over them
         if let (Ok(b), Ok(c)) = (std::fs::read("/tmp/cover_insts.bin"), std::env::var("COVER_CAMERA")) {
@@ -984,6 +1436,8 @@ mod tests {
             fog_color: Vec3::ZERO,
             wind: [0.4, 1.0],
             player: Vec3::new(100.0, 0.0, 100.0),
+            push,
+            gust: [0.95, 1.0, 0.0],
             flowers: true,
             dapple: false,
             canopy: [[0.0; 4]; CANOPIES],
@@ -1020,6 +1474,77 @@ mod tests {
         // Anything drawn changes the plain ground colour
         let changed = px.chunks_exact(4).filter(|p| (p[1] as i32 - px[1] as i32).abs() > 6 || (p[0] as i32 - px[0] as i32).abs() > 6).count();
         assert!(changed > (w * h / 30) as usize, "tufts drawn: {changed} pixels");
+    }
+
+    /// A plant texture: two small green seedlings, a wide leafy spray, a big branch and a strip of bark: only the
+    /// seedlings are kept.
+    #[test]
+    fn plant_sprites_are_the_small_plants() {
+        let (w, h) = (256u32, 128u32);
+        let mut t = vec![0u8; (w * h * 4) as usize];
+        let mut put = |x0: u32, y0: u32, x1: u32, y1: u32, c: [u8; 4]| {
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    t[((y * w + x) * 4) as usize..((y * w + x) * 4 + 4) as usize].copy_from_slice(&c);
+                }
+            }
+        };
+        let green = [60, 110, 40, 255];
+        put(10, 60, 22, 120, green);
+        put(40, 60, 60, 110, green);
+        put(30, 0, 72, 20, green);
+        put(80, 0, 200, 120, green);
+        put(210, 0, 256, 128, [90, 80, 70, 255]);
+        let s = plant_sprites(w, h, &t);
+        assert_eq!(s, vec![[10, 60, 22, 120], [40, 60, 60, 110]], "the seedlings, not the spray, branch or bark");
+        let a = Atlas::build((4, 4, &[70u8, 110, 50, 255].repeat(16)), &s.iter().map(|r| (w, &t[..], *r)).collect::<Vec<_>>());
+        assert_eq!(a.sprites.len(), 2);
+        assert_eq!(a.rgba.len(), (ATLAS_W * ATLAS_H * 4) as usize);
+        assert!(a.sprites.iter().all(|r| r[0] >= 0.5 && r[2] <= 1.0 && r[3] <= 1.0), "on the right half");
+        assert!((a.paint_mean[1] - 110.0 / 255.0).abs() < 1e-3);
+        // A sprite's texels are copied over, and its border stays clear
+        let r = a.sprites[0];
+        let (x, y) = ((r[0] * ATLAS_W as f32) as usize + 3, (r[1] * ATLAS_H as f32) as usize + 3);
+        assert_eq!(&a.rgba[(y * ATLAS_W as usize + x) * 4..][..4], &green);
+        let (x, y) = ((r[0] * ATLAS_W as f32) as usize - 1, (r[1] * ATLAS_H as f32) as usize);
+        assert_eq!(a.rgba[(y * ATLAS_W as usize + x) * 4 + 3], 0);
+    }
+
+    /// With the zone's plants, a few of them grow among the grass (more under the trees); without, none.
+    #[test]
+    fn painted_plants_grow_with_an_atlas() {
+        let sprigs = |f: &Field| f.scatter((0, 0)).iter().filter(|t| t.look[3].floor() as u32 == SPRIG).count();
+        assert_eq!(sprigs(&field(Vec::new())), 0);
+        let mut f = field(Vec::new());
+        f.atlas = Some(Arc::new(Atlas { sprites: vec![[0.5, 0.0, 0.6, 0.2]], ..Default::default() }));
+        let open = sprigs(&f);
+        let n = f.scatter((0, 0)).len();
+        assert!(open > 0 && open * 20 < n, "{open} of {n}");
+        f.trees = vec![[5.5, 0.0, 5.5, 30.0]];
+        assert!(sprigs(&f) > open, "more under a tree");
+        assert!(f.scatter((0, 0)).iter().all(|t| t.at[3] <= 0.43));
+    }
+
+    /// The grass bends away from each mover where it stands and from the footprints behind it, which spring back
+    /// over SPRING seconds; a mover gone leaves only its fading footprints.
+    #[test]
+    fn trodden_grass_springs_back() {
+        let mut c = Cover::default();
+        let dec = |q: [f32; 4]| (q[3].floor() / 10.0, q[3].fract() / 0.99);
+        for k in 0..10 {
+            c.pushers(k as f32 * 0.1, &[(7, Vec3::new(k as f32 * 0.5, 0.0, 0.0), 1.7)]);
+        }
+        let p = c.pushers(1.0, &[(7, Vec3::new(5.0, 0.0, 0.0), 1.7)]);
+        let (rad, strength) = dec(p[0]);
+        assert_eq!(p[0][0], 5.0);
+        assert!((rad - 1.7).abs() < 1e-4 && strength > 0.99);
+        // The footprints behind: weaker the older
+        let behind: Vec<f32> = p[1..].iter().filter(|q| q[3] > 0.0).map(|q| dec(*q).1).collect();
+        assert!(behind.len() >= 8, "{behind:?}");
+        assert!(behind.windows(2).all(|w| w[0] >= w[1]), "{behind:?}");
+        // Gone: after SPRING seconds the grass is straight again
+        let later = c.pushers(1.0 + SPRING + 0.1, &[]);
+        assert!(later.iter().all(|q| q[3] == 0.0));
     }
 
     #[test]
