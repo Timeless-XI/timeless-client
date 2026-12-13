@@ -6,7 +6,7 @@
 //! cell is scattered with tufts where the ground's own texel is green, so the dirt roads and paths painted into the
 //! same texture stay bare; each tuft takes that texel's colour and the triangle's baked vertex light, so it grows out
 //! of the ground in its colours and is as shaded as the ground under it. Flowers grow in drifts in the open, ferns
-//! and mushrooms under the trees. They sway in the trees' wind, part round the player, are dappled under the trees
+//! mushrooms under the trees. They sway in the trees' wind, part round the player, are dappled under the trees
 //! like the ground, and grow in and fade out at the edge of their reach.
 
 use super::Gpu;
@@ -30,8 +30,13 @@ pub const CANOPIES: usize = 16;
 /// The cover's kinds (Inst::look's whole part).
 pub const GRASS: u32 = 0;
 pub const FLOWER: u32 = 1;
+/// No longer grown (too large among the grass); kept so the numbers of the others stay put.
 pub const FERN: u32 = 2;
 pub const MUSHROOM: u32 = 3;
+/// Grass of other sorts, in patches: tall wild grass going to seed, a short close turf, and a tuft gone dry.
+pub const WILD: u32 = 4;
+pub const SHORT: u32 = 5;
+pub const DRY: u32 = 6;
 
 /// One triangle of green ground: its corners (world, y down), their texture coordinates and baked light (vertex
 /// colour, 0..1), and which of the field's textures paints it.
@@ -242,19 +247,27 @@ impl Field {
                 let under = self.under_tree(p.x, p.z);
                 let roll = hash(s ^ 4);
                 let drift = noise(p.x / 9.0, p.z / 9.0);
-                let kind = if under > 0.15 && roll < 0.02 {
-                    FERN
-                } else if under > 0.25 && roll < 0.026 {
+                // The grass varies by patch: tall wild grass here, a short turf there (and in the trees' shade),
+                // now and then a tuft gone dry
+                let patch = noise(p.x / 5.0 + 31.7, p.z / 5.0 - 12.3);
+                let kind = if under > 0.25 && roll < 0.026 {
                     MUSHROOM
                 } else if under <= 0.0 && drift > 0.68 && roll < 0.05 {
                     FLOWER
+                } else if under <= 0.0 && patch > 0.7 && hash(s ^ 8) < 0.5 {
+                    WILD
+                } else if patch < 0.22 || (under > 0.3 && hash(s ^ 8) < 0.5) {
+                    SHORT
+                } else if hash(s ^ 9) < 0.08 {
+                    DRY
                 } else {
                     GRASS
                 };
                 let size = match kind {
-                    GRASS => 0.14 + 0.12 * hash(s ^ 5),
+                    GRASS | DRY => 0.13 + 0.11 * hash(s ^ 5),
+                    WILD => 0.28 + 0.14 * hash(s ^ 5),
+                    SHORT => 0.07 + 0.05 * hash(s ^ 5),
                     FLOWER => 0.2 + 0.1 * hash(s ^ 5),
-                    FERN => 0.35 + 0.2 * hash(s ^ 5),
                     _ => 0.08 + 0.06 * hash(s ^ 5),
                 };
                 out.push(Inst {
@@ -473,10 +486,12 @@ fn dapple(p: vec3<f32>) -> f32 {
   let right = vec3<f32>(t.y, 0.0, -t.x);
   let up = vec3<f32>(0.0, -1.0, 0.0);
   var width = 1.1;
-  if (kind == 2u) {
-    width = 1.0;
-  } else if (kind == 3u) {
+  if (kind == 3u) {
     width = 0.8;
+  } else if (kind == 4u) {
+    width = 0.7;
+  } else if (kind == 5u) {
+    width = 1.3;
   }
   var p = foot + right * c.x * size * width + up * c.y * size;
   // The tips sway in the wind and bend away from the player walking through
@@ -519,30 +534,73 @@ fn bayer4(p: vec2<f32>) -> f32 {
   let ground = i.colour;
   var hit = false;
   var rgb = ground;
-  if (kind == 0u) {
-    // A tuft as grass grows: a dozen or so fine blades from a small root, fanning out a little, each tapering to a
-    // point with a slight curve, of different heights; the ground's own colour at the root, so it grows out of the
-    // ground, lighter and a little drier toward the tips, each blade its own shade
-    let blades = 10u + u32(seed * 6.0);
-    for (var b = 0u; b < 16u; b++) {
+  if (kind == 0u || kind >= 4u) {
+    // Grass: fine blades from a small root, fanning out, each tapering to a point and curving its own way, some
+    // bent over; each folded down its middle (one half a shade darker), darker at the root where the light doesn't
+    // reach, lighter toward the tip, each blade and each tuft a slightly different green. Wild grass is a few tall
+    // stalks going to seed over a little leaf; turf is short and close; a dry tuft is straw-coloured.
+    var blades = 10u + u32(seed * 6.0);
+    var thick = 0.024;
+    if (kind == 4u) {
+      blades = 6u + u32(seed * 3.0);
+      thick = 0.018;
+    } else if (kind == 5u) {
+      blades = 13u + u32(seed * 5.0);
+      thick = 0.03;
+    }
+    let warm = hash1(seed * 3.7);
+    var tint = mix(vec3<f32>(0.93, 1.0, 1.06), vec3<f32>(1.08, 1.03, 0.86), warm);
+    var tipc = mix(ground * 1.32, vec3<f32>(0.58, 0.62, 0.38) * (0.6 + ground.g), 0.25);
+    if (kind == 6u) {
+      tint = vec3<f32>(1.0);
+      tipc = vec3<f32>(0.66, 0.6, 0.38) * (0.55 + ground.g);
+    }
+    for (var b = 0u; b < 18u; b++) {
       if (b >= blades) {
         break;
       }
       let fb = f32(b);
       let hb = hash1(seed * 31.0 + fb * 7.7);
-      let base = (hb - 0.5) * 0.5;
-      let tilt = (hash1(seed * 17.0 + fb * 3.1) - 0.5) * 1.3 + base * 0.9;
-      let tall = 0.4 + 0.6 * hash1(seed * 5.0 + fb * 11.3);
+      let base = (hb - 0.5) * 0.45;
+      let curl = hash1(seed * 17.0 + fb * 3.1) - 0.5;
+      // A few bend right over
+      let flop = select(1.0, 2.2, hash1(seed * 23.0 + fb * 5.3) > 0.82);
+      let tilt = curl * 1.1 * flop + base * 0.9;
+      var tall = 0.4 + 0.6 * hash1(seed * 5.0 + fb * 11.3);
+      // Wild grass: the first few are tall seed stalks
+      let stalk = kind == 4u && b < 3u;
+      if (kind == 4u && !stalk) {
+        tall = tall * 0.4;
+      }
       if (y > tall) {
         continue;
       }
       let s = y / tall;
-      let centre = base + tilt * s * s * 0.55;
-      let w = 0.032 * (1.0 - s * s) + 0.003;
-      if (abs(x - centre) < w) {
+      let centre = base + tilt * s * s * 0.5;
+      var w = thick * pow(1.0 - s, 0.8) + 0.003;
+      if (stalk) {
+        w = 0.009;
+        // Its seed head: a slim spike of seeds along the top third
+        if (s > 0.68) {
+          let head = 0.038 * sin((s - 0.68) / 0.32 * 3.14159) * (0.7 + 0.3 * abs(sin(s * 60.0)));
+          if (abs(x - centre) < head + 0.006) {
+            hit = true;
+            rgb = vec3<f32>(0.7, 0.64, 0.44) * (0.5 + ground.g) * (0.85 + 0.25 * hb);
+            break;
+          }
+          continue;
+        }
+      }
+      let d = x - centre;
+      if (abs(d) < w) {
         hit = true;
-        let dry = mix(ground * 1.3, vec3<f32>(0.6, 0.62, 0.4) * (0.6 + ground.g), 0.25);
-        rgb = mix(ground * 0.9, dry, s * s) * (0.86 + 0.26 * hb);
+        let fold = select(1.04, 0.9, d * sign(tilt + 0.001) > 0.0);
+        let root = mix(0.62, 1.0, smoothstep(0.0, 0.35, s));
+        var c = mix(ground * 0.95, tipc, s * s) * tint;
+        if (stalk) {
+          c = mix(ground * 0.9, vec3<f32>(0.62, 0.6, 0.4) * (0.6 + ground.g), s);
+        }
+        rgb = c * fold * root * (0.88 + 0.24 * hb);
         break;
       }
     }
@@ -562,25 +620,6 @@ fn bayer4(p: vec2<f32>) -> f32 {
     } else if (stem) {
       hit = true;
       rgb = ground * 0.85;
-    }
-  } else if (kind == 2u) {
-    // A fern: three or four fronds arching out from the root, each a stalk with leaflets that shrink toward its tip
-    let fronds = 3u + u32(seed * 2.0);
-    for (var f = 0u; f < 5u; f++) {
-      if (f >= fronds) {
-        break;
-      }
-      let side = (f32(f) / f32(fronds - 1u) - 0.5) * 2.0;
-      let reach = 0.7 + 0.3 * hash1(seed * 13.0 + f32(f));
-      // Along the frond: an arc rising and leaning out to its side
-      let s = clamp(y / reach, 0.0, 1.0);
-      let cx = side * 0.7 * sin(s * 1.4) + (hash1(seed + f32(f)) - 0.5) * 0.1;
-      let leaflet = 0.16 * (1.0 - s) * (0.55 + 0.45 * abs(sin(s * 22.0 + seed * 9.0)));
-      if (y < reach && abs(x - cx) < leaflet + 0.015) {
-        hit = true;
-        rgb = ground * mix(vec3<f32>(0.75, 0.9, 0.72), vec3<f32>(1.05, 1.15, 0.95), s) * (0.9 + 0.2 * hash1(seed * 3.0 + f32(f)));
-        break;
-      }
     }
   } else {
     // A mushroom: a pale stem under a domed cap, muted brown
@@ -818,15 +857,19 @@ mod tests {
         assert_eq!(f.scatter((0, 0)), grass, "the same every time");
     }
 
-    /// Ferns and mushrooms grow under trees; flowers only in the open, in drifts.
+    /// Grass of several sorts, mushrooms under trees, flowers only in the open; nothing large (no ferns).
     #[test]
-    fn ferns_under_trees_flowers_in_the_open() {
+    fn kinds_by_place() {
         let kinds = |f: &Field| f.scatter((0, 0)).iter().map(|t| t.look[3].floor() as u32).collect::<Vec<_>>();
         let open = kinds(&field(Vec::new()));
-        assert!(open.iter().all(|k| *k == GRASS || *k == FLOWER));
+        assert!(open.iter().all(|k| [GRASS, FLOWER, WILD, SHORT, DRY].contains(k)), "{open:?}");
+        let sorts = [GRASS, WILD, SHORT, DRY].iter().filter(|k| open.contains(k)).count();
+        assert!(sorts >= 3, "variety: {sorts} sorts of grass");
         let shaded = kinds(&field(vec![[5.5, 0.0, 5.5, 30.0]]));
-        assert!(shaded.iter().all(|k| *k != FLOWER), "no flowers under a tree");
-        assert!(shaded.iter().any(|k| *k == FERN || *k == MUSHROOM), "{shaded:?}");
+        assert!(shaded.iter().all(|k| *k != FLOWER && *k != WILD && *k != FERN), "under a tree");
+        assert!(shaded.contains(&MUSHROOM) && shaded.contains(&SHORT), "{shaded:?}");
+        let f = field(Vec::new());
+        assert!(f.scatter((0, 0)).iter().all(|t| t.at[3] <= 0.43), "nothing taller than wild grass");
     }
 
     /// The camera's cells: scattered once, rebuilt only when the cells change, forgotten when the zone changes.
@@ -899,14 +942,24 @@ mod tests {
                 let (x, z) = (-9.0 + xi as f32 * 0.32 + hash(k) * 0.3, 0.0 + zi as f32 * 0.32 + hash(k ^ 7) * 0.3);
                 let kind = if x > 3.0 && z < 5.0 && hash(k ^ 9) < 0.06 {
                     FLOWER
-                } else if x < -5.0 && hash(k ^ 11) < 0.04 {
-                    FERN
                 } else if x < -5.0 && hash(k ^ 13) < 0.03 {
                     MUSHROOM
+                } else if x > -2.0 && x < 2.0 && hash(k ^ 11) < 0.5 {
+                    WILD
+                } else if z > 9.0 {
+                    SHORT
+                } else if hash(k ^ 12) < 0.08 {
+                    DRY
                 } else {
                     GRASS
                 };
-                let size = match kind { GRASS => 0.14 + 0.12 * hash(k ^ 5), FLOWER => 0.24, FERN => 0.45, _ => 0.11 };
+                let size = match kind {
+                    GRASS | DRY => 0.13 + 0.11 * hash(k ^ 5),
+                    WILD => 0.28 + 0.14 * hash(k ^ 5),
+                    SHORT => 0.07 + 0.05 * hash(k ^ 5),
+                    FLOWER => 0.24,
+                    _ => 0.11,
+                };
                 cover.tufts.push(Inst { at: [x, 0.0, z, size], look: [ground[0], ground[1], ground[2], kind as f32 + hash(k ^ 3) * 0.98] });
             }
         }
