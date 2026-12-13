@@ -534,7 +534,13 @@ impl Items {
             return self.vanity_mirror();
         }
         let (kind, r) = self.record(id)?;
-        let it = parse(&r, kind, self.lang, r.len() == 0x1400);
+        let mut it = parse(&r, kind, self.lang, r.len() == 0x1400);
+        // Timeless XI: the server's jobs and level for a piece its era rules or job tweaks change (the DATs hold
+        // modern retail's), so the client offers only what the server lets you wear (2026-12-12: Crossbow Bolts).
+        if let Some(&(jobs, level)) = server_rules().get(&id) {
+            it.jobs = jobs;
+            it.level = level;
+        }
         (it.id == id).then_some(it)
     }
 
@@ -670,8 +676,40 @@ impl Items {
     }
 }
 
+
+/// Timeless XI: the server's own jobs and level per item (assets/timeless/item_rules.tsv, made by timeless-server
+/// tools/timeless/item_rules/make_item_rules.py). The server's job bits start at WAR = bit 0; the DAT's at bit 1.
+pub fn server_rules() -> &'static std::collections::HashMap<u32, (u32, u16)> {
+    static RULES: std::sync::OnceLock<std::collections::HashMap<u32, (u32, u16)>> = std::sync::OnceLock::new();
+    RULES.get_or_init(|| parse_rules(include_str!("../../assets/timeless/item_rules.tsv")))
+}
+
+fn parse_rules(text: &str) -> std::collections::HashMap<u32, (u32, u16)> {
+    text.lines()
+        .filter(|l| !l.starts_with('#'))
+        .filter_map(|l| {
+            let mut f = l.split('\t').map(|x| x.trim().parse::<u32>());
+            let (Some(Ok(id)), Some(Ok(jobs)), Some(Ok(level))) = (f.next(), f.next(), f.next()) else { return None };
+            Some((id, (jobs << 1, level as u16)))
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
+    /// The server's rules: its job bits moved up one to the DAT's (Crossbow Bolt: WAR THF DRK RNG, level 1).
+    #[test]
+    fn server_rules_read() {
+        let r = super::parse_rules("# x\n17336\t1185\t1\nbad\n");
+        assert_eq!(r.get(&17336), Some(&(1185 << 1, 1)));
+        assert_eq!(r.len(), 1);
+        let bolt = super::server_rules().get(&17336).copied().expect("Crossbow Bolt in item_rules.tsv");
+        for job in [1, 6, 8, 11] {
+            assert!(bolt.0 & (1 << job) != 0, "job {job}");
+        }
+        assert!(bolt.0 & (1 << 5) == 0, "RDM");
+    }
+
     use super::*;
 
     /// FUN_1015b5c0: a new id takes the next slot round robin, from slot 1; a held id takes none; names stop at 30

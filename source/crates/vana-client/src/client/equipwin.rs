@@ -710,6 +710,9 @@ pub(super) struct Pending {
     slot: usize,
     id: u16,
     before: Vec<u8>,
+    /// How many of the item the inventory held before: a stackable piece (ammo) joins a stack there instead of
+    /// taking a new slot (2026-12-12: bolts moved from a bag never went on).
+    had: u32,
     at: Instant,
 }
 
@@ -842,11 +845,13 @@ pub(super) fn equip_candidate(w: &mut World, slot: usize, x: &Candidate) -> bool
     let ok = match x.reach {
         Reach::Direct => try_equip(w, slot, x.c, x.slot.index, x.slot.id),
         Reach::Move => {
-            let before = w.inv.slots_of(INVENTORY).iter().filter(|s| s.id == x.slot.id).map(|s| s.index).collect();
+            let inv = w.inv.slots_of(INVENTORY);
+            let before = inv.iter().filter(|s| s.id == x.slot.id).map(|s| s.index).collect();
+            let had = inv.iter().filter(|s| s.id == x.slot.id).map(|s| s.count).sum();
             super::items::send_move(w, x.c, INVENTORY, x.slot.index, 1);
             log::info!("equip: {:?} from container {} to the inventory first", (x.slot.index, x.slot.id), x.c);
             if let Some(e) = win_mut(w) {
-                e.pending = Some(Pending { slot, id: x.slot.id, before, at: Instant::now() });
+                e.pending = Some(Pending { slot, id: x.slot.id, before, had, at: Instant::now() });
             }
             true
         }
@@ -870,8 +875,13 @@ pub(super) fn unequip(w: &mut World, slot: usize) {
 pub fn tick(w: &mut World) {
     let Some(p) = win(w).and_then(|e| e.pending.as_ref()) else { return };
     let (slot, id) = (p.slot, p.id);
-    let landed =
-        w.inv.slots_of(INVENTORY).into_iter().find(|s| s.id == id && !p.before.contains(&s.index)).map(|s| s.index);
+    let inv = w.inv.slots_of(INVENTORY);
+    let now: u32 = inv.iter().filter(|s| s.id == id).map(|s| s.count).sum();
+    let landed = inv
+        .iter()
+        .find(|s| s.id == id && !p.before.contains(&s.index))
+        .or_else(|| inv.iter().find(|s| s.id == id).filter(|_| now > p.had))
+        .map(|s| s.index);
     if landed.is_none() && p.at.elapsed().as_secs_f32() < 5.0 {
         return;
     }
