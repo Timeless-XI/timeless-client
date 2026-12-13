@@ -249,19 +249,30 @@ pub fn floor_ground<'a>(
     zone: Option<u16>,
     pos: Vec3,
     preload: &'a Option<super::preload::Preload>,
+    back: &'a Option<(u16, super::ground::Ground)>,
 ) -> Option<(&'a super::ground::Ground, Mat4)> {
     let zone = zone?;
-    let b = near(zone, pos, |b| b.draw)?;
-    let s = b.seam_here(zone)?;
-    let off = Vec2::new(pos.x - s.centre.x, pos.z - s.centre.z);
-    let inside = s.normal.x * pos.x + s.normal.z * pos.z + s.d > 0.0 && off.length_squared() < s.radius * s.radius;
-    if !inside {
+    if !in_footprint(Some(zone), pos) {
         return None;
     }
-    let (to, xf) = b.from(zone)?;
-    let p = preload.as_ref().filter(|p| p.zone == to)?;
-    let g = &p.ready.as_ref()?.data.1;
+    let (to, xf) = near(zone, pos, |b| b.draw)?.from(zone)?;
+    // Its preload once ready; until then the ground of the zone just left (kept from the crossing).
+    let g = preload
+        .as_ref()
+        .filter(|p| p.zone == to)
+        .and_then(|p| p.ready.as_ref())
+        .map(|r| &r.data.1)
+        .or_else(|| back.as_ref().filter(|(z, _)| *z == to).map(|(_, g)| g))?;
     (!g.is_empty()).then_some((g, xf))
+}
+
+/// Whether `pos` stands inside the zone you are in's drawn-over footprint at a seamless border (its seam's disc,
+/// past the face: the zone across's gatehouse stands there).
+pub fn in_footprint(zone: Option<u16>, pos: Vec3) -> bool {
+    let Some(zone) = zone else { return false };
+    let Some(s) = near(zone, pos, |b| b.draw).and_then(|b| b.seam_here(zone)) else { return false };
+    let off = Vec2::new(pos.x - s.centre.x, pos.z - s.centre.z);
+    s.normal.x * pos.x + s.normal.z * pos.z + s.d > 0.0 && off.length_squared() < s.radius * s.radius
 }
 
 /// The zone you are in's cut this frame (main_seam), for the camera: what isn't drawn doesn't stop it.
@@ -325,7 +336,14 @@ pub fn draw_neighbour(
     let Some((to, xf)) = near(zone, pos, |b| b.draw).and_then(|b| b.from(zone)) else { return };
     let Some(border) = near(zone, pos, |b| b.draw) else { return };
     // The zone across: its preload once ready; until then the zone just left, kept from the crossing.
-    let ready = preload.as_mut().filter(|p| p.zone == to).and_then(|p| p.ready.as_mut());
+    // The zone just left stays until the preload of it is wholly on the GPU: a half-streamed zone shows holes and
+    // untextured (black) walls for a moment.
+    let have_back = back.as_ref().is_some_and(|(z, _)| *z == to);
+    let ready = preload
+        .as_mut()
+        .filter(|p| p.zone == to)
+        .and_then(|p| p.ready.as_mut())
+        .filter(|r| !have_back || r.gpu.0.ready(gpu));
     if ready.is_some() || back.as_ref().is_some_and(|(z, _)| *z != to) {
         *back = None;
     }

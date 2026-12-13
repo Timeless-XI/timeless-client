@@ -8169,6 +8169,9 @@ struct World {
     /// Ours (seamless.rs): the zone just left over a seamless border, drawn across it until its preload is ready (no
     /// blink behind us while it loads again).
     seam_back: Option<(u16, ZoneRenderer)>,
+    /// Ours (seamless.rs): the zone just left's ground, walked on inside its drawn gatehouse until its preload is
+    /// ready again (no drop onto this zone's hidden floor under it).
+    seam_ground: Option<(u16, ground::Ground)>,
     /// The limited-time RoE record last seen in slot 63 this login (DAT_10487eec), and "New Challenge" waiting to play
     /// (DAT_104807ec bit 3).
     roe_timed: u16,
@@ -11057,6 +11060,7 @@ impl App {
                             call_gate: HashMap::new(),
                             preload: None,
                             seam_back: None,
+                            seam_ground: None,
                             roe_timed: 0,
                             new_challenge: false,
                             vis_list: Vec::new(),
@@ -12098,6 +12102,9 @@ impl App {
                         && let Some(c) = seamless::crossing_now()
                     {
                         world.seam_back = world.renderer.take().map(|r| (c.from, r));
+                        world.seam_ground = world.ground.take().map(|g| (c.from, g));
+                    } else {
+                        world.seam_ground = None;
                     }
                     world.renderer = Some(match pre {
                         // A seamless border's zone was drawn over another (seamless.rs): it is the main one now.
@@ -12599,8 +12606,14 @@ impl App {
                     (world.layout, world.layout_view) = (None, 0);
                     // FUN_10011a00 state 5 (each zone-in): first person (DAT_10487f80) and autorun (DAT_10487f81) off,
                     // set directly: no "Follow canceled." line.
-                    (world.autorun, world.autorun_dir, world.follow, world.camst.first) =
-                        (false, Vec3::ZERO, None, false);
+                    // Ours: a seamless crossing (seamless.rs) keeps running; the run's way is carried into the new zone.
+                    if let Some(c) = seamless::crossing_now() {
+                        world.autorun_dir = c.xf.transform_vector3(world.autorun_dir);
+                        (world.follow, world.camst.first) = (None, false);
+                    } else {
+                        (world.autorun, world.autorun_dir, world.follow, world.camst.first) =
+                            (false, Vec3::ZERO, None, false);
+                    }
                     world.run_to = None;
                     (world.fishing, world.fish_pending, world.fish_gauge, world.primer) = (None, false, None, None);
                     // FUN_1015ef60 (game mode 0x70 / 0xe0, leaving the field): FUN_10127ea0.
@@ -13944,7 +13957,16 @@ impl App {
             self.zone_loaded(zone_id, map_no, Ok(r.data), Some(r.gpu));
         }
         let want = match &mut self.phase {
-            Phase::World(w) => preload::step(w, self.cfg.zone_preload),
+            Phase::World(w) => {
+                // The zone just left's ground goes once its preload is back (seamless.rs floor_ground).
+                if let Some((z, _)) = &w.seam_ground
+                    && (w.preload.as_ref().is_some_and(|p| p.zone == *z && p.ready.is_some())
+                        || seamless::crossing_now().is_none() && !seamless::in_footprint(w.zone, w.pos))
+                {
+                    w.seam_ground = None;
+                }
+                preload::step(w, self.cfg.zone_preload)
+            }
             _ => None,
         };
         if let Some((zone_id, map_no)) = want {
@@ -14770,7 +14792,18 @@ impl App {
             world.fading_in,
         );
         if world.unsettled && world.in_scene() {
-            if let Some(y) = world.ground.as_ref().and_then(|g| g.settle(world.pos.x, world.pos.z, world.pos.y)) {
+            // Inside a seamless border's drawn gatehouse we stand on the zone across's floor (the one we see), else on
+            // nothing new: the carried height is already right there (seamless.rs).
+            let across = seamless::in_footprint(world.zone, world.pos);
+            let settled = match seamless::floor_ground(world.zone, world.pos, &world.preload, &world.seam_ground) {
+                Some((ng, xf)) => {
+                    let a = xf.transform_point3(world.pos);
+                    ng.settle(a.x, a.z, a.y).map(|y| xf.inverse().transform_point3(Vec3::new(a.x, y, a.z)).y)
+                }
+                None if across && seamless::crossing_now().is_some() => None,
+                None => world.ground.as_ref().and_then(|g| g.settle(world.pos.x, world.pos.z, world.pos.y)),
+            };
+            if let Some(y) = settled {
                 log::info!("settled from y {:.2} to {:.2}", world.pos.y, y);
                 world.pos.y = y;
             }
@@ -15336,7 +15369,7 @@ impl App {
                     .max(0.0);
                 world.pos = next + Vec3::new(0.0, hack_climb * along * fwd, 0.0);
             } else if next != from
-                && let Some((ng, xf)) = seamless::floor_ground(world.zone, from, &world.preload)
+                && let Some((ng, xf)) = seamless::floor_ground(world.zone, from, &world.preload, &world.seam_ground)
             {
                 // Inside a seamless border's drawn gatehouse (seamless.rs): we walk on the zone across's floor, the
                 // one we see, not this zone's hidden ground under it.
@@ -15344,6 +15377,12 @@ impl App {
                 world.pos = xf.inverse().transform_point3(ng.walk_player(a, b, ground::STEP_TICKS, None));
             } else if next != from {
                 world.pos = g.map_or(next, |g| g.walk_player(from, next, ground::STEP_TICKS, Some(&ride)));
+            } else if falls
+                && let Some((ng, xf)) = seamless::floor_ground(world.zone, from, &world.preload, &world.seam_ground)
+            {
+                // Standing in the gatehouse: its floor, not the hidden one under it.
+                let a = xf.transform_point3(from);
+                world.pos = xf.inverse().transform_point3(ng.walk_player(a, a, ground::STEP_TICKS, None));
             } else if falls && let Some(g) = g {
                 // A fall goes on without input.
                 world.pos = g.walk_player(from, from, ground::STEP_TICKS, Some(&ride));
