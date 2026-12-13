@@ -2884,3 +2884,18 @@ mod lamp_copy_tests {
             .expect("valid");
     }
 }
+
+#[cfg(test)]
+mod wgsl_valid {
+    #[test]
+    fn effects_wgsl_validates() {
+        let consts = crate::fx::elem::wgsl_consts();
+        let (a, b) = include_str!("effects.wgsl").split_once("// ---- Drawing ----").unwrap();
+        for src in [format!("{consts}{a}"), format!("{consts}{b}")] {
+            let m = wgpu::naga::front::wgsl::parse_str(&src).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&src)));
+            wgpu::naga::valid::Validator::new(Default::default(), wgpu::naga::valid::Capabilities::all())
+                .validate(&m)
+                .expect("valid");
+        }
+    }
+}

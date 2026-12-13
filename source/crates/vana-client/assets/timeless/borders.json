@@ -1,5 +1,5 @@
 {
-  "_comment": "Seamless zoning borders (docs/seamless-zoning.md). A -> B: b = rotY(yaw) * a + offset (game units, Y down; x' = x cos - z sin, z' = x sin + z cos). Keep in step with timeless-server modules/seamless_zoning/cpp/seamless_zoning.cpp BORDERS. a_out: the way from A into B in A's coordinates. a_cut / b_cut: each zone's scenery past its line is cut: as the zone you are in, within radius of the line (0 = never), margin yalms past it; as the zone across, all of it past across_margin. door: the opening the zone across is seen through (in `zone`'s coordinates around its line centre: half width, top and bottom y); past its line the zone across is only drawn where seen through it. door.face: yalms past the door zone's line where the drawn gatehouse ends; every cut and the door are measured from that one plane (both sides agree where the tunnel ends). door.open_half_width: the drawn opening (the gatehouse mouth), wider than the walkable half_width. All margins 0: both zones end exactly at the face, so the seam looks the same from either side.",
+  "_comment": "Seamless zoning borders (docs/seamless-zoning.md). A -> B: b = rotY(yaw) * a + offset (game units, Y down; x' = x cos - z sin, z' = x sin + z cos). Keep in step with timeless-server modules/seamless_zoning/cpp/seamless_zoning.cpp BORDERS. a_out: the way from A into B in A's coordinates. a_cut / b_cut: each zone's scenery past its line is cut: as the zone you are in, within radius of the line (0 = never), margin yalms past it; as the zone across, all of it past across_margin. door: the opening the zone across is seen through (in `zone`'s coordinates around its line centre: half width, top and bottom y); past its line the zone across is only drawn where seen through it. door.face: yalms past the door zone's line where the drawn gatehouse ends; every cut and the door are measured from that one plane (both sides agree where the tunnel ends). door.open_half_width: the drawn opening (the gatehouse mouth), wider than the walkable half_width. Margins: Lower Jeuno's paving runs 1 yalm past the face over Rolanberry's lower grass from either side (b margins 1, the door's hide plane moved by the margin too); Rolanberry stops at the face (a margins 0). Equal both ways, and no gap of sky under the paving's edge.",
   "borders": [
     {
       "name": "Rolanberry Fields <-> Lower Jeuno",
@@ -38,8 +38,8 @@
       },
       "b_cut": {
         "radius": 30.0,
-        "margin": 0.0,
-        "across_margin": 0.0
+        "margin": 1.0,
+        "across_margin": 1.0
       },
       "door": {
         "zone": 245,
