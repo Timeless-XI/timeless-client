@@ -196,6 +196,9 @@ pub mod slot {
     /// Generator +0x37 low nibble != 0: the local matrix takes the size scale (FUN_10043f00).
     pub const SIZE_SCALED: usize = 25;
     pub const HAS_MATRIX: usize = 26;
+    /// Ours: how far the generator's elements are faded out (0 none, 1 gone): a seamless crossing's cross-fade of
+    /// the old zone's weather and the new zone's effects (fx/mod.rs `seam_dim`).
+    pub const SEAM_DIM: usize = 27;
 }
 
 /// One element's words.
@@ -352,6 +355,7 @@ pub fn wgsl_consts() -> String {
         ("S_WEATHER", slot::WEATHER),
         ("S_SIZE_SCALED", slot::SIZE_SCALED),
         ("S_HAS_MATRIX", slot::HAS_MATRIX),
+        ("S_SEAM_DIM", slot::SEAM_DIM),
     ] {
         c(n, v);
     }

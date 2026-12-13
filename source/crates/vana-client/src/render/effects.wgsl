@@ -808,7 +808,10 @@ fn update(@builtin(global_invocation_id) gid: vec3<u32>) {
             pbias = tt * tt * tt * 0.03 * bias;
         }
     }
-    let fade = ef(b, E_FADE);
+    // Ours: a seamless crossing's cross-fade (the generator's slot, fx/mod.rs seam_dim).
+    var fade = ef(b, E_FADE);
+    let fparent = el[b + E_PARENT];
+    if (fparent != NONE) { fade = fade * (1.0 - slot_f(fparent, S_SEAM_DIM)); }
     let drawn = fade >= 0.01 && !degenerate;
     let kind = el[b + E_KIND];
     // FUN_10055450 from the common draw: pos = +0x54 raw, range = +0x1a8 x +0x19c, I = max(0, +0x1a0) x +0x1a4 x
