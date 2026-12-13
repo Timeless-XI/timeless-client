@@ -6934,6 +6934,31 @@ fn npc_names(index: &DatIndex, zone: u16) -> HashMap<u32, String> {
         })
         // FUN_1008a930 takes the first record with the id.
         .rev()
+        .collect::<HashMap<u32, String>>()
+        .into_iter()
+        // Timeless XI: the server's name where its era data names the id differently (assets/timeless/npc_names.tsv,
+        // timeless-server tools/timeless/npc_names; 2026-12-13: Survival Guides shown as "Unity Master").
+        .map(|(id, name)| match server_npc_names().get(&id) {
+            Some(n) => (id, n.clone()),
+            None => (id, name),
+        })
+        .collect()
+}
+
+/// Timeless XI: the server's NPC names that differ from the game files' (id -> name).
+pub(crate) fn server_npc_names() -> &'static HashMap<u32, String> {
+    static NAMES: std::sync::OnceLock<HashMap<u32, String>> = std::sync::OnceLock::new();
+    NAMES.get_or_init(|| parse_npc_names(include_str!("../../assets/timeless/npc_names.tsv")))
+}
+
+fn parse_npc_names(text: &str) -> HashMap<u32, String> {
+    text.lines()
+        .filter(|l| !l.starts_with('#'))
+        .filter_map(|l| {
+            let (id, name) = l.split_once('\t')?;
+            Some((id.trim().parse().ok()?, name.trim().to_string()))
+        })
+        .filter(|(_, n): &(u32, String)| !n.is_empty())
         .collect()
 }
 
@@ -23630,6 +23655,15 @@ pub(crate) fn egui_pass(ctx: &egui::Context, raw: egui::RawInput, ui: impl FnMut
 
 #[cfg(test)]
 mod tests {
+    /// The server's NPC names read from npc_names.tsv (Northern San d'Oria's Survival Guide, not "Unity Master").
+    #[test]
+    fn server_npc_names_read() {
+        let m = super::parse_npc_names("# x\n17723825\tSurvival Guide\nbad\n1\t\n");
+        assert_eq!(m.get(&17723825).map(String::as_str), Some("Survival Guide"));
+        assert_eq!(m.len(), 1);
+        assert_eq!(super::server_npc_names().get(&17723825).map(String::as_str), Some("Survival Guide"));
+    }
+
     /// Speed 0 (Bind) is 0, not a default; riding doubles, capped at 30.
     #[test]
     fn run_speed_has_no_default() {
