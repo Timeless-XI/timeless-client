@@ -183,6 +183,8 @@ pub struct Modern {
     chat_edge: std::cell::Cell<Option<(Rect, bool)>>,
     /// Timeless XI (Chat Idle Fade): how far the chat window has gone quiet (0..1); the windows docked on it fade too.
     pub(super) chat_quiet: std::cell::Cell<f32>,
+    /// Timeless XI: the pointer is over a window docked on chat, which wakes chat (and so it) as chat's own would.
+    pub(super) chat_poke: std::cell::Cell<bool>,
     zoom: f32,
     /// When the Wide Scan tab last asked for a list (retail asks only as the map opens; the tab keeps it fresh).
     scan_at: std::cell::Cell<Option<std::time::Instant>>,
@@ -295,6 +297,7 @@ impl Modern {
             arranging: Default::default(),
             chat_edge: Default::default(),
             chat_quiet: Default::default(),
+            chat_poke: Default::default(),
             zoom: 0.0,
             captions: Default::default(),
             held_only: Default::default(),
@@ -1593,7 +1596,15 @@ impl<'a> Panels<'a> {
         let vis = self.vis(id) * placed.map_or(1.0, |p| p.alpha) * self.opacity.get(id).copied().unwrap_or(1.0);
         // Timeless XI: a window docked on the chat window fades with it when chat goes quiet (Chat Idle Fade).
         let quiet = self.m.chat_quiet.get();
-        let vis = if quiet > 0.0 && id != "chat" && self.rests_on(id, "chat") { vis * (1.0 - 0.75 * quiet) } else { vis };
+        let on_chat = id != "chat" && self.rests_on(id, "chat");
+        let vis = if quiet > 0.0 && on_chat { vis * (1.0 - 0.75 * quiet) } else { vis };
+        // The pointer over a window docked on chat wakes them all, as the pointer over chat does (Zylynor 2026-12-12:
+        // only chat woke them).
+        if on_chat
+            && self.ctx.pointer_hover_pos().is_some_and(|q| self.m.rects.borrow().get(id).is_some_and(|r| r.contains(q)))
+        {
+            self.m.chat_poke.set(true);
+        }
         if self.hidden.contains(&id) {
             // Where it would stand now at its last size, for a mod's replacement (ui.native.rect, HUD anchors).
             let size = self.m.sizes.borrow().get(id).copied();
