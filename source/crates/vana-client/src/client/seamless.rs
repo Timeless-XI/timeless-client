@@ -291,9 +291,13 @@ pub fn onto_floor(g: &super::ground::Ground, p: Vec3) -> Vec3 {
 /// past the face: the zone across's gatehouse stands there).
 pub fn in_footprint(zone: Option<u16>, pos: Vec3) -> bool {
     let Some(zone) = zone else { return false };
-    let Some(s) = near(zone, pos, |b| b.draw).and_then(|b| b.seam_here(zone)) else { return false };
+    let Some(b) = near(zone, pos, |b| b.draw) else { return false };
+    let Some(s) = b.seam_here(zone) else { return false };
+    // Out to where the zone across's floor is drawn: from our cut (the face plus our margin) back by its across
+    // margin (Jeuno's paving runs a yalm past the face over Rolanberry's grass: we walk on it there, not under it).
+    let across = b.from(zone).and_then(|(to, _)| b.cut(to)).map_or(0.0, |c| c.across_margin);
     let off = Vec2::new(pos.x - s.centre.x, pos.z - s.centre.z);
-    s.normal.x * pos.x + s.normal.z * pos.z + s.d > 0.0 && off.length_squared() < s.radius * s.radius
+    s.normal.x * pos.x + s.normal.z * pos.z + s.d + across > 0.0 && off.length_squared() < s.radius * s.radius
 }
 
 /// The zone you are in's cut this frame (main_seam), for the camera: what isn't drawn doesn't stop it.
