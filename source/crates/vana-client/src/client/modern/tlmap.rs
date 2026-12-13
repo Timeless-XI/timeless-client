@@ -740,9 +740,7 @@ pub(super) fn draw_mini(p: &mut Panels, w: &mut World) {
     let m = p.m;
     let img = w.tlmap.overlay.as_mut().and_then(|o| o.modern_image()).filter(|i| i.marker);
     let tex = img.as_ref().map(|i| super::extras::map_texture(m, p.ctx, i));
-    let s = scale_of(img.as_ref());
     let d = [170.0, 210.0, 250.0][w.tlmap_size.min(2) as usize];
-    let me = map_px(s, w.pos.x, w.pos.z);
     let turn = if w.tlmap_north { 0.0 } else { -camera_heading(w) };
     // A seamless crossing (client/seamless.rs): the old zone's map fades out over MINI_FADE as the new one fades in,
     // turned and placed so its ground lies where the new map's does.
@@ -754,6 +752,12 @@ pub(super) fn draw_mini(p: &mut Panels, w: &mut World) {
         };
         w.tlmap.mini_last = (w.pos_zone, None);
     }
+    // Until the new zone's map is in, the overlay still hands back the old one: not drawn as the new zone's (it turned
+    // with the new zone's bearings before the fade).
+    let img = img.filter(|i| w.tlmap.mini_fade.as_ref().is_none_or(|f| f.0.name != i.name));
+    let tex = if img.is_some() { tex } else { None };
+    let s = scale_of(img.as_ref());
+    let me = map_px(s, w.pos.x, w.pos.z);
     if let Some(i) = img.as_ref() {
         w.tlmap.mini_last.1 = Some((i.clone(), s));
     }
