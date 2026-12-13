@@ -1032,7 +1032,9 @@ fn default_place(id: &str) -> Place {
         // Timeless XI: the Welcome Back card over the upper middle; the Alpha Tester window under the status bar at the
         // left (owner 2026-12-12).
         "tl_welcome" => at(0.30, 0.12),
-        "tl_tester" => at(0.011, 0.115),
+        // Below the left edge's cast bar, refused chip, timers, countdown, objective and voice (0.16..0.42), above the
+        // chat stack (owner 2026-12-13: the cast bar showed through it at 0.115).
+        "tl_tester" => at(0.011, 0.46),
         // Timeless XI: the friends list at the right, clear of the minimap and the party.
         "tl_friends" => at(0.66, 0.18),
         "tl_layout" => at(0.40, 0.28),

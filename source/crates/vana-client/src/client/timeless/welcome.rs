@@ -142,7 +142,7 @@ pub fn duration(seconds: u32) -> String {
 pub struct Tester {
     /// The server has the window on (alpha_tools sent its line).
     pub on: bool,
-    /// Hide For Now: gone until this character logs in again (the world is made anew at each login).
+    /// Hide: gone until this character logs in again (the world is made anew at each login).
     pub hidden: bool,
     /// Folded to its pill.
     pub folded: bool,
