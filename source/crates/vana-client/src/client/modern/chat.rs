@@ -632,7 +632,39 @@ fn input(ui: &mut Ui, m: &Modern, v: &InputView, t: f32, size: f32, r: Rect) {
     tp.rect_stroke(tab, round, egui::Stroke::new(1.0, m.theme.color("bronze")), egui::StrokeKind::Inside);
     tp.text(tab.center(), egui::Align2::CENTER_CENTER, v.channel, tf, m.theme.color("gold"));
     let p = ui.painter().with_clip_rect(r.shrink(4.0));
-    let mut x = r.min.x + 12.0;
+    // Timeless XI: a line longer than the box scrolls so the caret stays in view (owner 2026-12-13: the text ran past
+    // the end and the line stood still). Where the caret is and how wide the line is, unscrolled.
+    let (mut caret_rel, mut total, mut counted) = (0.0f32, 0.0f32, 0usize);
+    for (text, phrase) in &v.pieces {
+        let n = if *phrase { 4 } else { text.chars().count() };
+        let wpiece = ui.fonts_mut(|f| f.layout_no_wrap(text.clone(), font.clone(), Color32::WHITE).size().x);
+        if v.caret >= counted && v.caret <= counted + n {
+            let before: String = if *phrase {
+                if v.caret > counted { text.clone() } else { String::new() }
+            } else {
+                text.chars().take(v.caret - counted).collect()
+            };
+            caret_rel = total + ui.fonts_mut(|f| f.layout_no_wrap(before, font.clone(), Color32::WHITE).size().x);
+        }
+        total += wpiece;
+        counted += n;
+    }
+    if v.caret >= counted {
+        caret_rel = total;
+    }
+    let room = (r.width() - 24.0).max(20.0);
+    let key = Id::new("modern chat line scroll");
+    let mut off = ui.data(|d| d.get_temp::<f32>(key)).unwrap_or(0.0);
+    if caret_rel - off > room {
+        off = caret_rel - room;
+    }
+    if caret_rel < off {
+        // Back toward the start: a quarter of the box of what came before stays in sight
+        off = (caret_rel - room * 0.25).max(0.0);
+    }
+    off = off.min((total - room).max(0.0)).max(0.0);
+    ui.data_mut(|d| d.insert_temp(key, off));
+    let mut x = r.min.x + 12.0 - off;
     // The mouse: a press puts the caret, a drag selects, a right click opens the menu (chatsel.rs).
     let stops = chatsel::line_stops(ui, &v.pieces, &font, x);
     let resp = ui.interact(r, Id::unique("modern chat line"), Sense::click_and_drag());
