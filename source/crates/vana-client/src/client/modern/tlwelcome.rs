@@ -264,15 +264,6 @@ fn tester_panel(p: &mut Panels, t: &welcome::Tester, now: Instant) -> TesterOut 
                 if resp.on_hover_text("Fold").clicked() {
                     fold = true;
                 }
-                // A small boxed button (owner 2026-12-13: "Hide", looking like a button).
-                let hide_btn = egui::Button::new(RichText::new("Hide").size(small).color(text))
-                    .fill(Color32::from_white_alpha(10))
-                    .stroke(egui::Stroke::new(1.0, muted.gamma_multiply(0.7)))
-                    .corner_radius(3.0)
-                    .min_size(vec2(40.0, 18.0));
-                if ui.add(hide_btn).on_hover_text("Hidden until you log in again (!tester shows it)").clicked() {
-                    hide = true;
-                }
             });
         });
         if super::timeless_now() {
@@ -300,7 +291,19 @@ fn tester_panel(p: &mut Panels, t: &welcome::Tester, now: Instant) -> TesterOut 
             }
         }
         ui.add_space(4.0);
-        ui.label(RichText::new("Click a command to use it. Found a bug? Post it in #report-a-bug too.").size(small).color(muted));
+        ui.label(RichText::new("Click a command to use it. Found a bug? Post it in #report-a-bug.").size(small).color(muted));
+        // Hide: a small boxed button at the bottom right (owner 2026-12-13; it was "Hide For Now" in the title row).
+        ui.add_space(4.0);
+        ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
+            let hide_btn = egui::Button::new(RichText::new("Hide").size(small).color(text))
+                .fill(Color32::from_white_alpha(10))
+                .stroke(egui::Stroke::new(1.0, muted.gamma_multiply(0.7)))
+                .corner_radius(3.0)
+                .min_size(vec2(40.0, 18.0));
+            if ui.add(hide_btn).on_hover_text("Hidden until you log in again (!tester shows it)").clicked() {
+                hide = true;
+            }
+        });
     });
     TesterOut { rect, run, fold, hide }
 }
