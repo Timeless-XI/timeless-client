@@ -461,6 +461,7 @@ pub fn arrive(zone: u16) -> Option<Crossing> {
         Some(x) if x.to == zone => {
             x.arrived = true;
             start_morph();
+            *LAST.lock().unwrap() = Some((*x, std::time::Instant::now()));
             Some(*x)
         }
         _ => {
@@ -468,6 +469,30 @@ pub fn arrive(zone: u16) -> Option<Crossing> {
             None
         }
     }
+}
+
+/// The last seamless crossing and when it arrived (the minimap's cross-fade reads it).
+static LAST: std::sync::Mutex<Option<(Crossing, std::time::Instant)>> = std::sync::Mutex::new(None);
+
+/// The seamless crossing into `zone` that arrived within `secs`, if any.
+pub fn recent(zone: u16, secs: f32) -> Option<Crossing> {
+    LAST.lock().unwrap().filter(|(c, at)| c.to == zone && at.elapsed().as_secs_f32() < secs).map(|(c, _)| c)
+}
+
+/// Whether to log the light this frame: from a crossing's start until 6 s after its zone-in, ten times a second.
+pub fn trace_due(zone: Option<u16>) -> bool {
+    static NEXT: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+    let on = crossing_now().is_some() || zone.is_some_and(|z| recent(z, 6.0).is_some());
+    if !on {
+        return false;
+    }
+    let mut n = NEXT.lock().unwrap();
+    let now = std::time::Instant::now();
+    if n.is_some_and(|t| now < t) {
+        return false;
+    }
+    *n = Some(now + std::time::Duration::from_millis(100));
+    true
 }
 
 /// How long the light takes to turn from the zone left behind into the new one's, after a crossing with no fade.
