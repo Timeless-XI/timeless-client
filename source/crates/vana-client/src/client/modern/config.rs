@@ -2243,16 +2243,21 @@ pub fn lobby(p: &mut Panels, c: &mut ConfigUi, v: &mut Values, s: Option<&mut Se
     let screen = p.ctx.content_rect();
     let size = m.rects.borrow().get("lobby config").map_or(vec2(640.0, 360.0), |r| r.size());
     let at = (screen.center() - size / 2.0).round();
-    p.panel_at(
+    // Timeless XI: a close X, as in game (Zylynor 2026-12-12: only Escape closed it).
+    p.show(
         "lobby config",
-        Some(if m.theme.timeless() {
-            Title { icon: Some("icons/settings"), text: "Settings", note: None, name: false }
-        } else {
-            Title { icon: Some("icons/config"), text: "Config", note: None, name: false }
-        }),
-        640.0,
-        at,
-        |ui| {
+        super::Show {
+            title: Some(if m.theme.timeless() {
+                Title { icon: Some("icons/settings"), text: "Settings", note: None, name: false }
+            } else {
+                Title { icon: Some("icons/config"), text: "Config", note: None, name: false }
+            }),
+            size: vec2(640.0, 0.0),
+            at: Some(at),
+            close: Some(true),
+            ..Default::default()
+        },
+        |ui, _| {
             ui.horizontal_top(|ui| {
                 entry_list(ui, m, &LOBBY, entry, open, &mut click);
                 ui.add_space(16.0);
@@ -2309,6 +2314,10 @@ pub fn lobby(p: &mut Panels, c: &mut ConfigUi, v: &mut Values, s: Option<&mut Se
             }
         },
     );
+    if m.take_closed("lobby config") {
+        out.closed = true;
+        out.sounds.push(Se::Close);
+    }
     if let Some(s) = s.filter(|_| !sact.is_empty() || !mact.is_empty()) {
         s.sounds.clear();
         settings_do(s, sact);
