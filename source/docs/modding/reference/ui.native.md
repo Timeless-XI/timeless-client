@@ -137,6 +137,7 @@ the modern UI.
 | `"loot"` | no | yes | The treasure pool. |
 | `"check"` | no | yes | A player's /check. |
 | `"timers"`, `"minimap"`, `"regime"` | yes | no | The edge windows: Timers, the minimap, the training regime window. |
+| `"tl_minimap"` | no | no | Timeless View's round minimap (top right); for `anchor` and `ui.native.rect`. |
 
 **Replacing a panel.** Hide it, then draw your HUD elements with `anchor` set to its name: they stand where the
 panel was (its last rect). **Adding to a panel.** HUD elements draw under the panels, so an element anchored to a
