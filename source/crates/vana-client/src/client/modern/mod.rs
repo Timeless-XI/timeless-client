@@ -1033,8 +1033,8 @@ fn default_place(id: &str) -> Place {
         // left (owner 2026-12-12).
         "tl_welcome" => at(0.30, 0.12),
         // Below the left edge's cast bar, refused chip, timers, countdown, objective and voice (0.16..0.42), above the
-        // chat stack (owner 2026-12-13: the cast bar showed through it at 0.115).
-        "tl_tester" => at(0.011, 0.46),
+        // chat stack (owner 2026-12-13: the cast bar showed through it at 0.115; 0.415 keeps its Hide row clear of the area box).
+        "tl_tester" => at(0.011, 0.415),
         // Timeless XI: the friends list at the right, clear of the minimap and the party.
         "tl_friends" => at(0.66, 0.18),
         "tl_layout" => at(0.40, 0.28),
