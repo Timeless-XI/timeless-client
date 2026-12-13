@@ -185,6 +185,8 @@ pub struct Modern {
     pub(super) chat_quiet: std::cell::Cell<f32>,
     /// Timeless XI: the pointer is over a window docked on chat, which wakes chat (and so it) as chat's own would.
     pub(super) chat_poke: std::cell::Cell<bool>,
+    /// Timeless XI: an Interface Size slider being dragged (its row, its stop), set when let go.
+    pub(super) size_drag: std::cell::Cell<Option<(usize, usize)>>,
     zoom: f32,
     /// When the Wide Scan tab last asked for a list (retail asks only as the map opens; the tab keeps it fresh).
     scan_at: std::cell::Cell<Option<std::time::Instant>>,
@@ -298,6 +300,7 @@ impl Modern {
             chat_edge: Default::default(),
             chat_quiet: Default::default(),
             chat_poke: Default::default(),
+            size_drag: Default::default(),
             zoom: 0.0,
             captions: Default::default(),
             held_only: Default::default(),

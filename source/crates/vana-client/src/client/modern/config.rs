@@ -1754,8 +1754,21 @@ fn settings_page(
                 .1
             }
             settings::VCtl::Slider { n, at, shown } => {
-                let (i, rect) = kit::slider_setting(ui, m, &r.label, focus, follow, *n, *at, shown);
-                if let Some(i) = i {
+                // Timeless XI: the Interface Size sliders resize the window they sit in, so the slider ran away under
+                // the pointer (Zylynor 2026-12-12). While dragged they only move their knob; the size is set on release.
+                let sizes = r.label == "Interface Size" || r.label == "Mod Interface Size";
+                let held = m.size_drag.get().filter(|d| sizes && d.0 == row);
+                let at = held.map_or(*at, |d| d.1);
+                let text = held.and_then(|d| settings::size_stop_text(&r.label, d.1));
+                let shown = text.as_deref().unwrap_or(shown);
+                let (i, rect) = kit::slider_setting(ui, m, &r.label, focus, follow, *n, at, shown);
+                let down = ui.ctx().input(|x| x.pointer.primary_down());
+                if sizes && down && (i.is_some() || held.is_some()) {
+                    m.size_drag.set(Some((row, i.unwrap_or(at))));
+                } else if let Some(d) = held {
+                    m.size_drag.set(None);
+                    act.push(Do::Slide(row, d.1));
+                } else if let Some(i) = i {
                     act.push(Do::Slide(row, i));
                 }
                 rect
