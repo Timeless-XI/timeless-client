@@ -3,7 +3,7 @@
 //! of their own, the server message as a banner when it is new. Got it, its X, Escape or the controller's cancel
 //! button closes it; !welcome brings it back. The tester window: the alpha commands, a click runs one (!bug fills the
 //! chat line), !bug list's open count and !unstuck's cooldown beside them; full brightness for 15 s after login, then
-//! dimmed like the chat window until the pointer is over it; folds to a pill; Hide For Now takes it away until this
+//! dimmed like the chat window until the pointer is over it; folds to a pill; Hide takes it away until this
 //! character logs in again (!tester brings it back). Both in the Modern and Timeless interfaces (Classic prints the
 //! card's lines to chat). The data: client/timeless/welcome.rs.
 
@@ -264,7 +264,13 @@ fn tester_panel(p: &mut Panels, t: &welcome::Tester, now: Instant) -> TesterOut 
                 if resp.on_hover_text("Fold").clicked() {
                     fold = true;
                 }
-                if ui.add(egui::Button::new(RichText::new("Hide For Now").size(small).color(muted)).frame(false)).on_hover_text("Until you log in again").clicked() {
+                // A small boxed button (owner 2026-12-13: "Hide", looking like a button).
+                let hide_btn = egui::Button::new(RichText::new("Hide").size(small).color(text))
+                    .fill(Color32::from_white_alpha(10))
+                    .stroke(egui::Stroke::new(1.0, muted.gamma_multiply(0.7)))
+                    .corner_radius(3.0)
+                    .min_size(vec2(40.0, 18.0));
+                if ui.add(hide_btn).on_hover_text("Hidden until you log in again (!tester shows it)").clicked() {
                     hide = true;
                 }
             });
