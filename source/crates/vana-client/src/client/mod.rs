@@ -12177,14 +12177,12 @@ impl App {
                     if pre.is_some()
                         && let Some(c) = seamless::crossing_now()
                     {
-                        perf::timed(|| "zone swap: drop old seam renderer".into(), || {
-                            world.seam_back = world.renderer.take().map(|r| (c.from, r));
-                        });
-                        perf::timed(|| "zone swap: drop old seam ground".into(), || {
-                            world.seam_ground = world.ground.take().map(|g| (c.from, g));
-                        });
+                        let old = std::mem::replace(&mut world.seam_back, world.renderer.take().map(|r| (c.from, r)));
+                        seamless::drop_later(old);
+                        let old = std::mem::replace(&mut world.seam_ground, world.ground.take().map(|g| (c.from, g)));
+                        seamless::drop_later(old);
                     } else {
-                        world.seam_ground = None;
+                        seamless::drop_later(world.seam_ground.take());
                     }
                     world.renderer = Some(match pre {
                         // A seamless border's zone was drawn over another (seamless.rs): it is the main one now.
@@ -14094,7 +14092,7 @@ impl App {
                     && (w.preload.as_ref().is_some_and(|p| p.zone == *z && p.ready.is_some())
                         || seamless::crossing_now().is_none() && !seamless::in_footprint(w.zone, w.pos))
                 {
-                    w.seam_ground = None;
+                    seamless::drop_later(w.seam_ground.take());
                 }
                 preload::step(w, self.cfg.zone_preload)
             }
@@ -14103,7 +14101,7 @@ impl App {
         if let Some((zone_id, map_no)) = want {
             let need_global = matches!(&self.phase, Phase::World(w) if !w.effects.has_global());
             let bump = self.cfg.tool("0017") != 0 && map_no != 182;
-            if let Ok((index, keys)) = self.game_data() {
+            if let Ok((index, keys)) = perf::timed(|| "preload start: game data".into(), || self.game_data()) {
                 self.spawn(move || {
                     Task::ZonePreloaded(
                         zone_id,

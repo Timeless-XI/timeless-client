@@ -448,7 +448,7 @@ pub fn draw_neighbour(
         encoder.copy_buffer_to_buffer(&b.lights, 0, &r.gpu.0.lights, 0, n);
     }
     if ready.is_some() || back.as_ref().is_some_and(|(z, _)| *z != to) {
-        *back = None;
+        drop_later(back.take());
     }
     let r = match (ready, back.as_mut()) {
         (Some(ready), _) => &mut ready.gpu.0,
@@ -857,4 +857,10 @@ mod tests {
         // Far behind, out in the valley: not hidden.
         assert!(!hidden(&s, c + Vec3::new(0.0, 4.0, -60.0), c + Vec3::new(0.0, 2.0, -70.0)));
     }
+}
+
+/// A zone's renderer or ground let go of on a thread of its own: freeing a whole zone's buffers and meshes took a
+/// frame of 10-30 ms on the render thread (the hitch just after a crossing).
+pub fn drop_later<T: Send + 'static>(t: T) {
+    let _ = std::thread::Builder::new().name("seam-drop".into()).spawn(move || drop(t));
 }
