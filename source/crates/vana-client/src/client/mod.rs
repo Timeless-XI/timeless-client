@@ -14168,6 +14168,7 @@ impl App {
     }
 
     fn update_movement(&mut self, dt: f32) {
+        let mut mlaps = perf::Laps::new("movement");
         let Phase::World(world) = &mut self.phase else { return };
         // c2s 0x015's facetarget: the current target's ActIndex.
         let target = world
@@ -14894,6 +14895,7 @@ impl App {
                 );
             }
         }
+        mlaps.lap("to zoning");
         // A refused zone line never brings a zone-in; give up waiting.
         if world.zoning_since.is_some_and(|t| t.elapsed().as_secs_f32() > 8.0) {
             world.zoning_since = None;
@@ -14936,6 +14938,7 @@ impl App {
             soft,
             world.fading_in,
         );
+        mlaps.lap("zoning+fade");
         if world.unsettled && world.in_scene() {
             // Inside a seamless border's drawn gatehouse we stand on the zone across's floor (the one we see), else on
             // nothing new: the carried height is already right there (seamless.rs).
@@ -14985,6 +14988,7 @@ impl App {
             world.audio_cmds.push((1, 1.0, 30.0));
             world.audio_cmds.push((2, 1.0, 30.0));
         }
+        mlaps.lap("settle");
         let forward = Vec3::new(world.yaw.sin(), 0.0, world.yaw.cos());
         let right = forward.cross(Vec3::NEG_Y);
         let ticks = dt * 60.0;
@@ -15059,6 +15063,7 @@ impl App {
         // else the camera stick, moves the cursor every frame; we and the camera take neither meanwhile. Ours: the
         // controller's sticks only (the arrows move it through 0xb0..0xb3, once). A new pick ends the cursor
         // (FUN_10159660 clears +0x22), so going back to an earlier pick starts afresh.
+        mlaps.lap("input");
         target::drop_stale_ground_cursor(world);
         if !world.prompt.as_ref().is_some_and(|s| s.ground) {
             world.ground_cursor = None;
@@ -15415,6 +15420,7 @@ impl App {
         if rooted != step {
             (step, world.move_tier) = (rooted, 0.0);
         }
+        mlaps.lap("steer");
         // A zone line walked through with the key held: no steps on the new zone until the zone-in has settled (they
         // ran on its unsettled height and walked us under the floor).
         let stepping = step != Vec3::ZERO && !world.unsettled;
@@ -15460,6 +15466,7 @@ impl App {
         // Timeless XI: the server's HackMove (LSB GM !wallhack): no walls, no floors, no gravity; running while the
         // camera looks well up or down climbs or sinks with it.
         let hack = world.my_plate.hack;
+        mlaps.lap("pre-step");
         let falls = !in_event && !world.unsettled && world.in_scene() && !hack;
         let hack_climb = {
             let d = world.cam.look - world.cam.eye;
@@ -15549,6 +15556,7 @@ impl App {
             }
             world.step_hist = [world.step_hist[1], world.step_hist[2], world.step_hist[3], world.pos];
         }
+        mlaps.lap("steps");
         // Scheduler op 0x7a on us (FUN_100c63d0): at actor2's point, no collision or ease, facing actor2 + pi; that
         // place goes out in 0x015.
         let pin = world.effects.pinned.get(&world.my_id).copied();
@@ -15596,9 +15604,11 @@ impl App {
         }
         // The zone across a seamless border: its drawn walls stop the camera too (seamless.rs).
         // (camera::step changes neither the preload nor seam_ground, which the pointer it keeps reads.)
+        mlaps.lap("after steps");
         seamless::set_cam_across(world.zone, world.pos, &world.preload, &world.seam_ground);
         camera::step(world, dt, &cam_in);
         seamless::clear_cam_across();
+        mlaps.lap("camera");
         // Every frame from a crossing's start until 1.5 s after its zone-in: the camera, in Lower Jeuno's
         // coordinates both sides of the border (so a jump shows as one), with the state it keeps between frames.
         if let Some(z) = world.zone
@@ -15642,6 +15652,7 @@ impl App {
                 world.camst.first
             );
         }
+        mlaps.lap("camera trace+shake");
         // FUN_1008b100, every frame: a zone line between our position and where we are drawn (an event's pose: Jeuno's
         // Mog House lifts carry us down into theirs) asks the server to move us, once no event runs (LSB refuses it in
         // one). Wait for its answer before asking again.
