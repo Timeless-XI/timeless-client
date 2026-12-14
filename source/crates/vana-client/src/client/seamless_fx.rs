@@ -18,6 +18,15 @@ pub struct Across {
     pending: Option<(u16, Library)>,
     /// This frame's carried camera, once stepped (for the draw).
     cam: Option<crate::render::Camera>,
+    /// Its lamps (Settings' Lamp Lights) and night (Settings' Night Lighting), from its own effects at this hour.
+    lamps: super::lamps::Lamps,
+    night: super::night::State,
+}
+
+/// Settings that shape the zone across's night as they do the zone you are in's.
+pub struct NightCfg {
+    pub night_lighting: bool,
+    pub lamp_lights: bool,
 }
 
 impl Across {
@@ -69,8 +78,10 @@ impl Across {
         camera: &crate::render::Camera,
         f: &crate::fx::Frame,
         scene_fmt: wgpu::TextureFormat,
+        cfg: &NightCfg,
     ) {
         self.cam = None;
+        super::seamless::set_across_night(None);
         let Some(zone) = zone else { return };
         let Some(border) = near(zone, pos, |b| b.draw) else { return };
         let Some((to, xf)) = border.from(zone) else { return };
@@ -81,6 +92,7 @@ impl Across {
         {
             fx.load_zone(lib);
             fx.reg.light_keys = ready.data.3.light_keys.clone();
+            (self.lamps, self.night) = Default::default();
             self.zone = Some(to);
             log::info!("seamless: zone {to}'s effects run across the border");
         }
@@ -140,6 +152,39 @@ impl Across {
                 .map(|l| (l.dir, crate::render::boosted(l.diffuse, b), crate::render::boosted(l.ambient, b))),
         );
         eg.set_depth(None);
+        // Its lamps and night, as the zone you are in's are made (client/mod.rs night_frame), for its renderer.
+        let new_lamps = self.lamps.update(fx, Some(&ready.data.1), cfg.lamp_lights).is_some();
+        let (outdoor, fixed) = r.lighting.map_or((false, false), |l| (l.sky.is_some(), l.fixed));
+        self.night.sky = super::night::Sky {
+            amount: super::night::amount(f.dayfrac * 1440.0),
+            outdoor,
+            fixed,
+            lit: r.lighting.is_some(),
+        };
+        let scenery = self.night.frame(&super::night::Frame {
+            on: cfg.night_lighting,
+            own_light: false,
+            dt: f.seconds,
+            lamps: &self.lamps.list,
+            glows: &self.lamps.glows,
+            first: fx.reg.light_keys.len() as u32,
+            new_lamps,
+            mod_lights: &[],
+            zones: &[],
+            me: None,
+            fires: &[],
+        });
+        if let Some((all, quiet)) = scenery.as_ref() {
+            r.set_lamps(gpu, all, *quiet);
+        }
+        r.night = self.night.uniform(cfg.night_lighting);
+        for (k, v) in self.night.scale.iter().enumerate().take(crate::render::LIGHTS) {
+            r.slot_scale[k] = *v;
+        }
+        if let Some((lamps, placed)) = self.night.upload.take() {
+            eg.set_lamps(gpu, &lamps, &placed);
+        }
+        super::seamless::set_across_night(Some(to));
         eg.update(gpu, encoder, fx, &af);
         self.cam = Some(c);
     }

@@ -21740,8 +21740,11 @@ fn night_frame(cx: &WorldDraw, gfx: &Gfx, w: &mut World, r: &mut ZoneRenderer, w
         r.set_lamps(&gfx.gpu, all, *quiet);
     }
     r.night = w.night.uniform(on);
-    for (k, v) in w.night.scale.iter().enumerate().take(crate::render::LIGHTS) {
-        r.slot_scale[k] = *v;
+    // Just after a seamless crossing, before this zone's lamps are scanned, its levels as set from across stay.
+    if !(fresh && w.night.scale.iter().all(|s| *s == 0.0) && r.slot_scale.iter().any(|s| *s != 0.0)) {
+        for (k, v) in w.night.scale.iter().enumerate().take(crate::render::LIGHTS) {
+            r.slot_scale[k] = *v;
+        }
     }
     if fresh
         && r.slot_scale.iter().all(|s| *s == 0.0)
@@ -23050,7 +23053,10 @@ fn draw_effects(
         // Seamless zoning: the zone across's effects too, their lights into its light table (seamless_fx.rs).
         perf::timed(
             || "across effects".into(),
-            || w.across_fx.step(w.zone, w.pos, &mut w.preload, &gfx.gpu, &mut fg.encoder, camera, &f, scene_fmt),
+            || {
+                let cfg = seamless_fx::NightCfg { night_lighting: cx.cfg.night_lighting, lamp_lights: cx.cfg.lamp_lights };
+                w.across_fx.step(w.zone, w.pos, &mut w.preload, &gfx.gpu, &mut fg.encoder, camera, &f, scene_fmt, &cfg)
+            },
         );
         fg.mark("fx update");
         let (fog_color, fog) =

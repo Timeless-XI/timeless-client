@@ -457,7 +457,9 @@ pub fn draw_neighbour(
     };
     // Its night as when it was the zone you were in: its lamps on their scenery, each lamp's level (Modern nights),
     // with the flicker's clock running on (else its walls lit differently until the crossing, then snapped).
-    if let Some((night, scale, lamps)) = zone_night(to) {
+    if across_night() == Some(to) {
+        // Its own (seamless_fx.rs), set after its effects last frame.
+    } else if let Some((night, scale, lamps)) = zone_night(to) {
         r.night = [night[0], main.night[1], night[2], night[3]];
         r.slot_scale = scale;
         let key = r as *const crate::render::ZoneRenderer as usize;
@@ -595,6 +597,18 @@ type Night = ([f32; 4], [f32; crate::render::LIGHTS], Option<Vec<(Vec3, u32)>>);
 static NIGHTS: std::sync::Mutex<Vec<(u16, Night)>> = std::sync::Mutex::new(Vec::new());
 /// The zone and renderer the cached lamps were last set on (set once per renderer).
 static LAMPS_ON: std::sync::Mutex<Option<(u16, usize)>> = std::sync::Mutex::new(None);
+
+/// The zone whose night (lamps, levels, uniform) the zone across's own effects keep this frame (seamless_fx.rs):
+/// draw_neighbour leaves it as they set it, instead of the cached night.
+static ACROSS_NIGHT: std::sync::Mutex<Option<u16>> = std::sync::Mutex::new(None);
+
+pub fn set_across_night(zone: Option<u16>) {
+    *ACROSS_NIGHT.lock().unwrap() = zone;
+}
+
+fn across_night() -> Option<u16> {
+    *ACROSS_NIGHT.lock().unwrap()
+}
 
 pub fn note_night(zone: u16, night: [f32; 4], scale: &[f32; crate::render::LIGHTS], lamps: Option<&[(Vec3, u32)]>) {
     let mut n = NIGHTS.lock().unwrap();
