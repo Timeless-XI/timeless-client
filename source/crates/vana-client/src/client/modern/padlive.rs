@@ -189,9 +189,7 @@ pub fn draw(ui: &mut Ui, v: &View, width: f32) {
 
     // D-pad: the pressed arm lit, with its arrow.
     let pad_c = (196.0, 232.0);
-    for (button, (dx, dy)) in
-        [(b::UP, (0.0, -1.0)), (b::DOWN, (0.0, 1.0)), (b::LEFT, (-1.0, 0.0)), (b::RIGHT, (1.0, 0.0))]
-    {
+    for (button, (dx, dy)) in [(b::UP, (0.0, -1.0)), (b::DOWN, (0.0, 1.0)), (b::LEFT, (-1.0, 0.0)), (b::RIGHT, (1.0, 0.0))] {
         if !down(button) {
             continue;
         }
@@ -208,12 +206,9 @@ pub fn draw(ui: &mut Ui, v: &View, width: f32) {
     }
 
     // Face buttons: the pressed one hot, glowing, its mark dark on it.
-    for (button, which, (x, y)) in [
-        (b::Y, 'Y', (584.0, 194.0)),
-        (b::X, 'X', (546.0, 232.0)),
-        (b::B, 'B', (622.0, 232.0)),
-        (b::A, 'A', (584.0, 270.0)),
-    ] {
+    for (button, which, (x, y)) in
+        [(b::Y, 'Y', (584.0, 194.0)), (b::X, 'X', (546.0, 232.0)), (b::B, 'B', (622.0, 232.0)), (b::A, 'A', (584.0, 270.0))]
+    {
         let c = at(x, y);
         let lit = down(button);
         if lit {

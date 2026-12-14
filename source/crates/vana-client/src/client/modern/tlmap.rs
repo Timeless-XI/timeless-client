@@ -528,18 +528,7 @@ fn dots(w: &World, scanned: bool) -> Vec<Dot> {
         if let Some(p) = pin_of(e.index).filter(|_| e.mob) {
             pinned.insert(e.index);
             let name = pinned_name(&name, &p.label);
-            v.push(Dot {
-                x: e.pos.x,
-                z: e.pos.z,
-                colour: pin_colour(p.colour),
-                size: 5.0,
-                ring,
-                star,
-                pulse,
-                name,
-                kind,
-                pin: true,
-            });
+            v.push(Dot { x: e.pos.x, z: e.pos.z, colour: pin_colour(p.colour), size: 5.0, ring, star, pulse, name, kind, pin: true });
             continue;
         }
         v.push(Dot { x: e.pos.x, z: e.pos.z, colour, size, ring, star, pulse, name, kind, pin: false });
@@ -554,8 +543,7 @@ fn dots(w: &World, scanned: bool) -> Vec<Dot> {
             }
             // The server names only renamed entities; the rest are named from the zone's own data by their id.
             let id = 0x0100_0000 | (w.pos_zone as u32) << 12 | e.index as u32;
-            let name =
-                if e.name.is_empty() { w.npc_names.get(&id).cloned().unwrap_or_default() } else { e.name.clone() };
+            let name = if e.name.is_empty() { w.npc_names.get(&id).cloned().unwrap_or_default() } else { e.name.clone() };
             if name.trim().is_empty() || name.starts_with('_') {
                 continue;
             }
@@ -589,22 +577,14 @@ fn dots(w: &World, scanned: bool) -> Vec<Dot> {
                 star: false,
                 pulse: false,
                 name: name.replace('_', " "),
-                kind: if e.kind == 0 {
-                    0
-                } else if e.kind == 1 {
-                    1
-                } else {
-                    2
-                },
+                kind: if e.kind == 0 { 0 } else if e.kind == 1 { 1 } else { 2 },
                 pin: false,
             });
         }
     }
     // Pins out of range (and not in the scan): where the mod says.
     for p in &pins {
-        if p.index
-            .is_some_and(|i| pinned.contains(&i) || w.entities.values().any(|e| e.index == i && e.mob && e.hpp == 0))
-        {
+        if p.index.is_some_and(|i| pinned.contains(&i) || w.entities.values().any(|e| e.index == i && e.mob && e.hpp == 0)) {
             continue;
         }
         v.push(Dot {
@@ -626,17 +606,10 @@ fn dots(w: &World, scanned: bool) -> Vec<Dot> {
 /// The kind of map point an NPC's name makes it ('H' Home Point…), as the server's feed names them.
 fn point_kind(name: &str) -> Option<char> {
     let n: String = name.chars().filter(|c| c.is_ascii_alphabetic()).collect::<String>().to_ascii_lowercase();
-    [
-        ("homepoint", 'H'),
-        ("survivalguide", 'S'),
-        ("loggingpoint", 'L'),
-        ("miningpoint", 'M'),
-        ("harvestingpoint", 'V'),
-        ("excavationpoint", 'X'),
-    ]
-    .into_iter()
-    .find(|(p, _)| n.starts_with(p))
-    .map(|(_, k)| k)
+    [("homepoint", 'H'), ("survivalguide", 'S'), ("loggingpoint", 'L'), ("miningpoint", 'M'), ("harvestingpoint", 'V'), ("excavationpoint", 'X')]
+        .into_iter()
+        .find(|(p, _)| n.starts_with(p))
+        .map(|(_, k)| k)
 }
 
 /// Points the client can see for itself (NPCs in range), added to the server's feed where it lacks them, so they
@@ -979,11 +952,7 @@ pub(super) fn draw_mini(p: &mut Panels, w: &mut World) {
         // North on the rim: a badge with a point outward; a click locks north on top or turns with us.
         let up = vec2((-PI / 2.0 + turn).cos(), (-PI / 2.0 + turn).sin());
         let n = c + up * rad;
-        let n_resp = ui.interact(
-            Rect::from_center_size(n, vec2(22.0, 22.0)),
-            egui::Id::unique("tl_minimap north"),
-            Sense::click(),
-        );
+        let n_resp = ui.interact(Rect::from_center_size(n, vec2(22.0, 22.0)), egui::Id::unique("tl_minimap north"), Sense::click());
         let lit = n_resp.hovered();
         let side = vec2(-up.y, up.x);
         let tip = n + up * 13.0;
@@ -994,22 +963,12 @@ pub(super) fn draw_mini(p: &mut Panels, w: &mut World) {
         ));
         painter.circle_filled(n, 9.0, Color32::from_rgb(0x12, 0x15, 0x1c));
         painter.circle_stroke(n, 9.0, Stroke::new(if lit { 2.0 } else { 1.4 }, GOLD));
-        painter.text(
-            n + vec2(0.0, 0.5),
-            Align2::CENTER_CENTER,
-            "N",
-            strong(11.5),
-            if lit { Color32::WHITE } else { GOLD },
-        );
+        painter.text(n + vec2(0.0, 0.5), Align2::CENTER_CENTER, "N", strong(11.5), if lit { Color32::WHITE } else { GOLD });
         if n_resp.clicked() {
             north = Some(());
         }
         if lit {
-            let (now, other) = if w_north {
-                ("North stays on top", "Click: turn with the camera")
-            } else {
-                ("Turns with the camera", "Click: north on top")
-            };
+            let (now, other) = if w_north { ("North stays on top", "Click: turn with the camera") } else { ("Turns with the camera", "Click: north on top") };
             m.tip(ui, n_resp.rect, now, other);
         }
         // The zone over it, the clock under it.
@@ -1139,8 +1098,7 @@ struct FullActs {
 /// The full map looking at a neighbouring zone through an exit: its map, moved and zoomed, and the way back.
 fn draw_peek(p: &mut Panels, w: &mut World) {
     let m = p.m;
-    let Some((zone, img)) = w.tlmap.full.as_mut().and_then(|f| f.peek.as_mut()).map(|(z, o)| (*z, o.modern_image()))
-    else {
+    let Some((zone, img)) = w.tlmap.full.as_mut().and_then(|f| f.peek.as_mut()).map(|(z, o)| (*z, o.modern_image())) else {
         return;
     };
     let Some(full) = w.tlmap.full.as_ref() else { return };
@@ -1172,21 +1130,10 @@ fn draw_peek(p: &mut Panels, w: &mut World) {
             match (tex, img.as_ref()) {
                 (Some(tex), Some(img)) => paint_image(&painter, tex, img, &v, area, false, 1.0),
                 _ => {
-                    painter.text(
-                        area.center(),
-                        Align2::CENTER_CENTER,
-                        "You don't have this map.",
-                        FontId::proportional(13.0),
-                        Color32::from_rgb(0x9a, 0xa3, 0xb5),
-                    );
+                    painter.text(area.center(), Align2::CENTER_CENTER, "You don't have this map.", FontId::proportional(13.0), Color32::from_rgb(0x9a, 0xa3, 0xb5));
                 }
             }
-            painter.rect_stroke(
-                area,
-                6.0,
-                Stroke::new(1.0, Color32::from_rgb(0x3a, 0x32, 0x26)),
-                egui::StrokeKind::Inside,
-            );
+            painter.rect_stroke(area, 6.0, Stroke::new(1.0, Color32::from_rgb(0x3a, 0x32, 0x26)), egui::StrokeKind::Inside);
             if resp.hovered() {
                 let wheel = ui.input(|i| i.smooth_scroll_delta.y);
                 if wheel != 0.0 {
@@ -1227,11 +1174,7 @@ fn draw_peek(p: &mut Panels, w: &mut World) {
                 ui.add_space(12.0);
                 ui.label(egui::RichText::new("WAYPOINT").size(11.0).color(Color32::from_rgb(0xa9, 0x95, 0x72)));
                 if wp.is_some() {
-                    ui.label(
-                        egui::RichText::new(format!("{name} ({wp_grid})"))
-                            .size(13.0)
-                            .color(Color32::from_rgb(0xc7, 0xcd, 0xdb)),
-                    );
+                    ui.label(egui::RichText::new(format!("{name} ({wp_grid})")).size(13.0).color(Color32::from_rgb(0xc7, 0xcd, 0xdb)));
                     ui.horizontal(|ui| {
                         if small_button(ui, "Share").clicked() {
                             acts.share = true;
@@ -1241,11 +1184,7 @@ fn draw_peek(p: &mut Panels, w: &mut World) {
                         }
                     });
                 } else {
-                    ui.label(
-                        egui::RichText::new("Click the map to set one.")
-                            .size(12.0)
-                            .color(Color32::from_rgb(0x8d, 0x95, 0xa6)),
-                    );
+                    ui.label(egui::RichText::new("Click the map to set one.").size(12.0).color(Color32::from_rgb(0x8d, 0x95, 0xa6)));
                 }
             });
         });
@@ -1291,11 +1230,7 @@ pub(super) fn draw_full(p: &mut Panels, w: &mut World) {
         let title = Title { icon: Some("icons/map"), text: &zone, note: None, name: false };
         p.panel_closable(FULL, Some(title), 320.0, |ui| {
             ui.add_space(6.0);
-            ui.label(
-                egui::RichText::new("No map is available here.")
-                    .size(m.theme.ui)
-                    .color(Color32::from_rgb(0xc7, 0xcd, 0xdb)),
-            );
+            ui.label(egui::RichText::new("No map is available here.").size(m.theme.ui).color(Color32::from_rgb(0xc7, 0xcd, 0xdb)));
             ui.add_space(6.0);
         });
         if m.take_closed(FULL) {
@@ -1351,8 +1286,7 @@ pub(super) fn draw_full(p: &mut Panels, w: &mut World) {
             i.region.grid(px, py)
         })
     };
-    let wp_grid =
-        if wp_far.is_some() { wp_set_grid.clone() } else { wp.map(|(_, x, z)| grid_of(x, z)).unwrap_or_default() };
+    let wp_grid = if wp_far.is_some() { wp_set_grid.clone() } else { wp.map(|(_, x, z)| grid_of(x, z)).unwrap_or_default() };
     let wp_dist = wp.map(|(_, x, z)| ((x - w.pos.x).powi(2) + (z - w.pos.z).powi(2)).sqrt()).unwrap_or(0.0);
     let q = search.trim().to_lowercase();
     // A name found by how it starts ("d" finds Dabih, not Goodal).
@@ -1415,25 +1349,12 @@ pub(super) fn draw_full(p: &mut Panels, w: &mut World) {
                     };
                     let lit = hit(&n.name);
                     // The name and status on a small dark plate under the circle, readable on the parchment.
-                    let g1 = painter.layout_no_wrap(
-                        n.name.clone(),
-                        strong(12.0),
-                        if lit { GOLD } else { col.lerp_to_gamma(Color32::WHITE, 0.35) },
-                    );
-                    let g2 =
-                        painter.layout_no_wrap(status, FontId::proportional(11.0), Color32::from_rgb(0xd7, 0xdb, 0xe4));
+                    let g1 = painter.layout_no_wrap(n.name.clone(), strong(12.0), if lit { GOLD } else { col.lerp_to_gamma(Color32::WHITE, 0.35) });
+                    let g2 = painter.layout_no_wrap(status, FontId::proportional(11.0), Color32::from_rgb(0xd7, 0xdb, 0xe4));
                     let pw = g1.size().x.max(g2.size().x) + 12.0;
-                    let plate = Rect::from_min_size(
-                        pos2(q.x - pw / 2.0, q.y + r + 3.0),
-                        vec2(pw, g1.size().y + g2.size().y + 6.0),
-                    );
+                    let plate = Rect::from_min_size(pos2(q.x - pw / 2.0, q.y + r + 3.0), vec2(pw, g1.size().y + g2.size().y + 6.0));
                     painter.rect_filled(plate, 4.0, Color32::from_rgba_unmultiplied(0x12, 0x15, 0x1c, 200));
-                    painter.rect_stroke(
-                        plate,
-                        4.0,
-                        Stroke::new(1.0, col.gamma_multiply(0.6)),
-                        egui::StrokeKind::Inside,
-                    );
+                    painter.rect_stroke(plate, 4.0, Stroke::new(1.0, col.gamma_multiply(0.6)), egui::StrokeKind::Inside);
                     let (h1, w1, w2) = (g1.size().y, g1.size().x, g2.size().x);
                     painter.galley(pos2(q.x - w1 / 2.0, plate.min.y + 3.0), g1, Color32::WHITE);
                     painter.galley(pos2(q.x - w2 / 2.0, plate.min.y + 3.0 + h1), g2, Color32::WHITE);
@@ -1493,13 +1414,7 @@ pub(super) fn draw_full(p: &mut Panels, w: &mut World) {
                     painter.circle_stroke(q, 7.0, Stroke::new(1.5, col));
                     painter.text(q, Align2::CENTER_CENTER, "»", FontId::proportional(12.0), col);
                     if !name.is_empty() && v.zoom > 1.5 {
-                        painter.text(
-                            q + vec2(10.0, 0.0),
-                            Align2::LEFT_CENTER,
-                            name,
-                            FontId::proportional(11.0),
-                            col.gamma_multiply(0.9),
-                        );
+                        painter.text(q + vec2(10.0, 0.0), Align2::LEFT_CENTER, name, FontId::proportional(11.0), col.gamma_multiply(0.9));
                     }
                     let near = resp.hover_pos().is_some_and(|h| (h - q).length() < 9.0);
                     if near {
@@ -1558,13 +1473,7 @@ pub(super) fn draw_full(p: &mut Panels, w: &mut World) {
                     Some(zn) => format!("Mission ▸ {zn}"),
                     None => "Mission".to_string(),
                 };
-                painter.text(
-                    q + vec2(10.0, 0.0),
-                    Align2::LEFT_CENTER,
-                    label,
-                    FontId::proportional(11.0),
-                    super::tlguide::PIN,
-                );
+                painter.text(q + vec2(10.0, 0.0), Align2::LEFT_CENTER, label, FontId::proportional(11.0), super::tlguide::PIN);
             }
             if let Some((_, x, z)) = wp {
                 let q = at(x, z);
@@ -1583,21 +1492,14 @@ pub(super) fn draw_full(p: &mut Panels, w: &mut World) {
                 Stroke::new(1.0, Color32::from_rgb(0x3a, 0x32, 0x26)),
                 egui::StrokeKind::Inside,
             );
-            help_strip(
-                &painter,
-                area,
-                "Click: waypoint · Shift-click: share to party · Right-click: clear · Drag: move · Wheel: zoom",
-            );
+            help_strip(&painter, area, "Click: waypoint · Shift-click: share to party · Right-click: clear · Drag: move · Wheel: zoom");
             // The search, over the map's top.
             // As wide as what it shows (never past the map).
             let wide = ui.fonts_mut(|f| {
                 let t = if search.is_empty() { "Search (NPC, Monster, etc.)" } else { search.as_str() };
                 f.layout_no_wrap(t.to_string(), FontId::proportional(12.0), Color32::WHITE).size().x
             });
-            let sr = Rect::from_min_size(
-                area.min + vec2(8.0, 8.0),
-                vec2((wide + 22.0).clamp(200.0, area.width() - 16.0), 26.0),
-            );
+            let sr = Rect::from_min_size(area.min + vec2(8.0, 8.0), vec2((wide + 22.0).clamp(200.0, area.width() - 16.0), 26.0));
             painter.rect_filled(sr, 6.0, Color32::from_rgba_unmultiplied(15, 18, 24, 230));
             painter.rect_stroke(
                 sr,
@@ -1612,7 +1514,11 @@ pub(super) fn draw_full(p: &mut Panels, w: &mut World) {
                 ),
                 egui::StrokeKind::Inside,
             );
-            let shown = if search.is_empty() { "Search (NPC, Monster, etc.)".to_string() } else { search.clone() };
+            let shown = if search.is_empty() {
+                "Search (NPC, Monster, etc.)".to_string()
+            } else {
+                search.clone()
+            };
             painter.text(
                 sr.left_center() + vec2(10.0, 0.0),
                 Align2::LEFT_CENTER,
@@ -1731,7 +1637,11 @@ pub(super) fn draw_full(p: &mut Panels, w: &mut World) {
                         (Some(zn), false) => format!("{zn} ({wp_grid})"),
                         _ => format!("{wp_grid} · {} yalms", wp_dist.round() as i32),
                     };
-                    ui.label(egui::RichText::new(text).size(13.0).color(Color32::from_rgb(0xc7, 0xcd, 0xdb)));
+                    ui.label(
+                        egui::RichText::new(text)
+                            .size(13.0)
+                            .color(Color32::from_rgb(0xc7, 0xcd, 0xdb)),
+                    );
                     ui.horizontal(|ui| {
                         if small_button(ui, "Share").clicked() {
                             acts.share = true;
@@ -1810,11 +1720,7 @@ pub(super) fn draw_full(p: &mut Panels, w: &mut World) {
 fn help_strip(p: &egui::Painter, area: Rect, text: &str) {
     let g = p.layout_no_wrap(text.to_string(), FontId::proportional(11.0), Color32::from_rgb(0xd7, 0xdb, 0xe4));
     let strip = Rect::from_min_max(pos2(area.min.x, area.max.y - g.size().y - 8.0), area.max);
-    p.rect_filled(
-        strip,
-        egui::CornerRadius { nw: 0, ne: 0, sw: 6, se: 6 },
-        Color32::from_rgba_unmultiplied(0x12, 0x15, 0x1c, 170),
-    );
+    p.rect_filled(strip, egui::CornerRadius { nw: 0, ne: 0, sw: 6, se: 6 }, Color32::from_rgba_unmultiplied(0x12, 0x15, 0x1c, 170));
     p.galley(pos2(strip.min.x + 10.0, strip.center().y - g.size().y / 2.0), g, Color32::WHITE);
 }
 

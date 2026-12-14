@@ -63,19 +63,7 @@ pub fn names(w: &World) -> Names {
             y: "Triangle",
         }
     } else {
-        Names {
-            ps,
-            lt: "LT",
-            rt: "RT",
-            lb: "LB",
-            rb: "RB",
-            view: "View",
-            start: "Menu",
-            a: "A",
-            b: "B",
-            x: "X",
-            y: "Y",
-        }
+        Names { ps, lt: "LT", rt: "RT", lb: "LB", rb: "RB", view: "View", start: "Menu", a: "A", b: "B", x: "X", y: "Y" }
     }
 }
 
@@ -167,19 +155,7 @@ mod tests {
 
     #[test]
     fn tour_names_follow_the_pad() {
-        let xbox = Names {
-            ps: false,
-            lt: "LT",
-            rt: "RT",
-            lb: "LB",
-            rb: "RB",
-            view: "View",
-            start: "Menu",
-            a: "A",
-            b: "B",
-            x: "X",
-            y: "Y",
-        };
+        let xbox = Names { ps: false, lt: "LT", rt: "RT", lb: "LB", rb: "RB", view: "View", start: "Menu", a: "A", b: "B", x: "X", y: "Y" };
         let (t, _) = step_text(&xbox, 2);
         assert_eq!(t, "Hold LT or RT");
         let (_, l) = step_text(&xbox, 3);

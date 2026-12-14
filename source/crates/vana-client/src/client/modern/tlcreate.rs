@@ -43,14 +43,8 @@ pub fn prev_step(step: usize) -> Option<usize> {
 
 /// The races' words (Timeless's own), by retail's race row: Hume ♂ ♀, Elvaan ♂ ♀, Tarutaru ♂ ♀, Mithra, Galka.
 const RACE_WORDS: [(&str, &str); 8] = [
-    (
-        "Adaptable folk found in every corner of Vana'diel.",
-        "Balanced in every art, with no great strength or weakness.",
-    ),
-    (
-        "Adaptable folk found in every corner of Vana'diel.",
-        "Balanced in every art, with no great strength or weakness.",
-    ),
+    ("Adaptable folk found in every corner of Vana'diel.", "Balanced in every art, with no great strength or weakness."),
+    ("Adaptable folk found in every corner of Vana'diel.", "Balanced in every art, with no great strength or weakness."),
     ("Proud knights of the forests of San d'Oria.", "Strong of arm and spirit; slow to magic."),
     ("Proud knights of the forests of San d'Oria.", "Strong of arm and spirit; slow to magic."),
     ("Small of stature, vast of magical talent.", "Born to the arcane arts of Windurst."),
@@ -513,14 +507,7 @@ fn slider(ui: &mut Ui, m: &Modern, id: &str, v: &mut f32, range: (f32, f32), end
 }
 
 /// A row of small toggles; the one lit is `v`'s.
-pub(super) fn toggles<T: PartialEq + Copy>(
-    ui: &mut Ui,
-    m: &Modern,
-    id: &str,
-    v: &mut T,
-    opts: &[(T, &str)],
-    width: f32,
-) {
+pub(super) fn toggles<T: PartialEq + Copy>(ui: &mut Ui, m: &Modern, id: &str, v: &mut T, opts: &[(T, &str)], width: f32) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
         for (k, (val, label)) in opts.iter().enumerate() {

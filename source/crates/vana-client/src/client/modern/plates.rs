@@ -131,8 +131,11 @@ pub fn draw(
     }
     // Timeless XI: the Timeless interface draws names in retail's own font, redrawn in HD (timeless::hdname).
     let hd = super::timeless_now() && super::super::timeless::hdname::ready();
-    let (text_w, top, mid) =
-        if hd { hd_name(gu, name, x, y, scale, tint, pulse)? } else { ttf_name(gu, name, x, y, scale, tint, pulse)? };
+    let (text_w, top, mid) = if hd {
+        hd_name(gu, name, x, y, scale, tint, pulse)?
+    } else {
+        ttf_name(gu, name, x, y, scale, tint, pulse)?
+    };
     // Retail's badges (GM, new adventurer, linkshell ...) end just left of the name; the stars stay above.
     // The badges right to left from the name: the first at the text's height, those after it smaller; the job master
     // stars above the name.
@@ -366,15 +369,7 @@ fn ttf_name(
 /// letters' top on the anchor, centred on x, `scale` pixels a unit (push_name_plate's layout), tinted as retail tints
 /// them (the white face takes the name colour, the dark border stays dark). Rasters at a few sizes (pixels a unit) and
 /// drawn scaled to the exact one, as the modern plates. Returns the text's width, its top and its middle height.
-fn hd_name(
-    gu: &mut GameUi,
-    name: &str,
-    x: f32,
-    y: f32,
-    scale: [f32; 2],
-    tint: u32,
-    pulse: f32,
-) -> Option<(f32, f32, f32)> {
+fn hd_name(gu: &mut GameUi, name: &str, x: f32, y: f32, scale: [f32; 2], tint: u32, pulse: f32) -> Option<(f32, f32, f32)> {
     use super::super::timeless::hdname;
     /// Pixels a unit the plates are redrawn at: the smallest at or above the drawn size.
     const UNITS: [f32; 5] = [1.0, 1.5, 2.25, 3.5, 5.5];

@@ -1904,14 +1904,7 @@ fn main() -> Result<()> {
                         r.render(gpu, enc, view, depth, &c, size.width as f32 / size.height as f32, &[]);
                     };
                     println!("with zone {other} through {}", border.name);
-                    render::render_pngs_post(
-                        &scene,
-                        &[(&camera, out.as_path(), lighting)],
-                        1600,
-                        900,
-                        &setup,
-                        &mut post,
-                    )?
+                    render::render_pngs_post(&scene, &[(&camera, out.as_path(), lighting)], 1600, 900, &setup, &mut post)?
                 }
                 None => render::render_pngs_lit(&scene, &[(&camera, out.as_path(), lighting)], 1600, 900, &setup)?,
                 Some(ticks) => {

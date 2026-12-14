@@ -600,9 +600,7 @@ pub fn work_dir(root: &Path, slug: &str) -> Result<PathBuf> {
     if let Ok(dir) = std::fs::read_dir(root) {
         for d in dir.flatten() {
             let name = d.file_name().to_string_lossy().into_owned();
-            if (name == format!("{slug}.partial") || name.starts_with(&format!("{slug}.partial-")))
-                && !name.starts_with(&ours)
-            {
+            if (name == format!("{slug}.partial") || name.starts_with(&format!("{slug}.partial-"))) && !name.starts_with(&ours) {
                 let _ = std::fs::remove_dir_all(d.path());
             }
         }

@@ -154,10 +154,7 @@ fn list(ui: &mut Ui, m: &super::Modern, p: &PadCfg, click: &mut Option<Click>) {
                 // At the right edge: the left one is the selected row's (Timeless View's hourglass).
                 let lit = super::padlive::accent(m.theme.timeless());
                 if held {
-                    let bar = egui::Rect::from_min_max(
-                        pos2(rect.max.x - 3.0, rect.min.y + 4.0),
-                        pos2(rect.max.x, rect.max.y - 4.0),
-                    );
+                    let bar = egui::Rect::from_min_max(pos2(rect.max.x - 3.0, rect.min.y + 4.0), pos2(rect.max.x, rect.max.y - 4.0));
                     ui.painter().rect_filled(bar, 1.0, lit);
                 }
                 let ink = if on { m.theme.color("gold") } else { m.theme.color("text") };

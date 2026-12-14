@@ -5,6 +5,7 @@ mod border;
 mod chair;
 mod charlnk;
 mod chaticons;
+mod stuckkeys;
 pub mod cloth;
 pub mod combat;
 mod costume;
@@ -16,6 +17,8 @@ mod friends;
 mod gm;
 mod gmtell;
 pub mod ground;
+pub mod seamless;
+pub mod seamless_fx;
 mod modern;
 mod moncustom;
 mod monstrosity;
@@ -30,10 +33,7 @@ mod record;
 mod regime;
 mod rest;
 mod resttick;
-pub mod seamless;
-pub mod seamless_fx;
 mod spamfilter;
-mod stuckkeys;
 mod twofa;
 mod uiconf;
 #[cfg(windows)]
@@ -63,6 +63,7 @@ mod game_ui;
 mod gamepad;
 #[cfg(target_os = "linux")]
 mod gamepad_sdl;
+mod pshid;
 mod hudtop;
 mod input;
 mod iteminfo;
@@ -78,7 +79,6 @@ mod modsui;
 mod myroom;
 pub mod net;
 mod night;
-mod pshid;
 mod storm;
 pub(crate) use storm::{fall as storm_fall, lighter as storm_lighter};
 mod notes;
@@ -1205,17 +1205,16 @@ fn login_window(
     let tl_span = tl_row.map(|(slots, ..)| (slots[1][0], slots[3][0] + slots[3][2] - slots[1][0]));
     let f = match tl_span {
         Some((_, span)) => {
-            let need = (lab + check_w + 12.0 + stay_w + 16.0).max(if trusting {
-                lab + code_w + 16.0 + trust_w + 16.0
-            } else {
-                0.0
-            });
+            let need = (lab + check_w + 12.0 + stay_w + 16.0)
+                .max(if trusting { lab + code_w + 16.0 + trust_w + 16.0 } else { 0.0 });
             f.min(span / need).max(1.0)
         }
         None => f,
     };
     let (ww, wh) = (
-        380.0f32.max(148.0 + check_w + 12.0 + stay_w + 8.0 + upd_w + 16.0).max(148.0 + code_w + 16.0 + trust_w + 16.0)
+        380.0f32
+            .max(148.0 + check_w + 12.0 + stay_w + 8.0 + upd_w + 16.0)
+            .max(148.0 + code_w + 16.0 + trust_w + 16.0)
             * f,
         base_h * f,
     );
@@ -1224,11 +1223,9 @@ fn login_window(
     let (wx, wy) = (((sw - ww) / 2.0).round(), (sh * 0.65 - wh / 2.0).max(sh * 0.52).round());
     let (wx, ww) = match tl_span {
         Some((x, span)) => {
-            let need = ((lab + check_w + 12.0 + stay_w + 16.0).max(if trusting {
-                lab + code_w + 16.0 + trust_w + 16.0
-            } else {
-                0.0
-            }) * f)
+            let need = ((lab + check_w + 12.0 + stay_w + 16.0)
+                .max(if trusting { lab + code_w + 16.0 + trust_w + 16.0 } else { 0.0 })
+                * f)
                 .max(span);
             ((x - (need - span) / 2.0).round(), need.round())
         }
@@ -1272,9 +1269,8 @@ fn login_window(
     let enabled = [filled, filled && !playonline, true];
     // Two-factor (also needing them) under the labels, on the box's row.
     const TF: &str = "Account";
-    let tf_rect = (!playonline).then(|| {
-        [wx + 16.0 * f, row(check) + 1.0 * f, ((lu.label_width(TF) + 14.0).max(lab - 32.0) * f).round(), 16.0 * f]
-    });
+    let tf_rect = (!playonline)
+        .then(|| [wx + 16.0 * f, row(check) + 1.0 * f, ((lu.label_width(TF) + 14.0).max(lab - 32.0) * f).round(), 16.0 * f]);
     // Update at the row's other end, under the fields' right edge.
     let upd_rect = update.then(|| {
         let w = (upd_w * f).round();
@@ -2844,9 +2840,7 @@ fn anchor_point(world: &World, id: u32, which: usize) -> Option<Vec3> {
     }
     // A door's screen point (XiDoorActor vtable +0x27c, FUN_100ac390) is its position (+0x1bc), unlifted; the
     // Mog House door is one too (FUN_101d2ff0, at its `_720` box centre).
-    if let Some(e) =
-        world.entities.get(&id).filter(|e| e.door != 0 || id == myroom::DOOR_ID || id == timeless::mirror::ID)
-    {
+    if let Some(e) = world.entities.get(&id).filter(|e| e.door != 0 || id == myroom::DOOR_ID || id == timeless::mirror::ID) {
         return Some(e.pos);
     }
     let (pos, status) = if id == world.my_id {
@@ -7077,9 +7071,7 @@ struct Place {
 
 /// The application icon (assets/vana-client.png at 256 px) for the window and the task bar.
 fn window_icon() -> Option<winit::window::Icon> {
-    let mut dec = png::Decoder::new(std::io::Cursor::new(
-        &include_bytes!("../../assets/timeless/timeless-256.png")[..], /* Timeless XI: the hourglass */
-    ));
+    let mut dec = png::Decoder::new(std::io::Cursor::new(&include_bytes!("../../assets/timeless/timeless-256.png")[..] /* Timeless XI: the hourglass */));
     dec.set_transformations(png::Transformations::normalize_to_color8() | png::Transformations::ALPHA);
     let mut reader = dec.read_info().ok()?;
     let mut buf = vec![0u8; reader.output_buffer_size()?];
@@ -9787,10 +9779,11 @@ impl App {
         // Config 0022 (FUN_10010d20 state 1): the opening movie before the title; in a test drive only with FFXI_OPENING.
         // Timeless XI: the setup wizard (TimelessXI-Setup.exe) plays no movie and checks for no updates.
         let setup_mode = timeless::setup::wanted();
-        let opening =
-            (!setup_mode && cfg.tool("0022") != 0 && (!drive.driven() || std::env::var_os("FFXI_OPENING").is_some()))
-                .then(|| opening::Opening::open(&cfg.ffxi_dir().join("mov")))
-                .flatten();
+        let opening = (!setup_mode
+            && cfg.tool("0022") != 0
+            && (!drive.driven() || std::env::var_os("FFXI_OPENING").is_some()))
+            .then(|| opening::Opening::open(&cfg.ffxi_dir().join("mov")))
+            .flatten();
         let installed = crate::dat::installed(&cfg.ffxi_dir());
         let monitor = cfg.monitor.clone();
         // The executable's path while it is still the running file (a restart after an update needs it).
@@ -10669,8 +10662,7 @@ impl App {
         // xi_connect silently drops requests it considers malformed, so check its rules here.
         let printable = |s: &str| s.bytes().all(|b| (0x20..0x7F).contains(&b));
         if self.cfg.username.is_empty() || self.cfg.username.len() > 16 || !printable(&self.cfg.username) {
-            self.status =
-                "Account names are 1 to 16 characters: letters, numbers and plain symbols (no accents).".into();
+            self.status = "Account names are 1 to 16 characters: letters, numbers and plain symbols (no accents).".into();
             return;
         }
         if password.is_empty() || password.len() > 32 || !printable(&password) {
@@ -12119,17 +12111,12 @@ impl App {
         match (result, &self.gfx) {
             (Ok((mut scene, ground, weather, geometry, fx)), Some(gfx)) => {
                 let names = scene.textures.iter().map(|t| t.name.clone()).collect();
-                let r = perf::timed(
-                    || "preloaded: renderer".into(),
-                    || {
-                        ZoneRenderer::streamed(
-                            &gfx.gpu,
-                            geometry.clone(),
-                            std::mem::take(&mut scene.textures),
-                            gfx.config.format.remove_srgb_suffix(),
-                        )
-                    },
-                );
+                let r = perf::timed(|| "preloaded: renderer".into(), || ZoneRenderer::streamed(
+                    &gfx.gpu,
+                    geometry.clone(),
+                    std::mem::take(&mut scene.textures),
+                    gfx.config.format.remove_srgb_suffix(),
+                ));
                 seamless::note_stand_ins(zone_id, seamless::stand_ins(zone_id, &scene.placements));
                 log::info!("preload: zone {zone_id} loaded in {ms:.0} ms; streaming to the GPU");
                 p.ready = Some(preload::Ready { data: (scene, ground, weather, geometry, fx), gpu: (r, names) });
@@ -12224,9 +12211,7 @@ impl App {
                         if lit {
                             world.effects.skip_seam_in();
                         }
-                        world
-                            .effects
-                            .set_weather(crate::dat::weather::weather_tag(world.weather), seamless::MORPH_SECS);
+                        world.effects.set_weather(crate::dat::weather::weather_tag(world.weather), seamless::MORPH_SECS);
                     } else {
                         world.effects.load_zone(z);
                         world.effects.set_weather(crate::dat::weather::weather_tag(world.weather), 0.0);
@@ -12280,10 +12265,7 @@ impl App {
                 world.doors = Default::default();
                 perf_laps.lap("doors");
                 let old_zone = world.zone.replace(zone_id);
-                perf::timed(
-                    || "zone swap: lua".into(),
-                    || world.lua.raise("zone_change", vec![zone_id.into(), old_zone.into()]),
-                );
+                perf::timed(|| "zone swap: lua".into(), || world.lua.raise("zone_change", vec![zone_id.into(), old_zone.into()]));
                 world.scene = Some(map_no);
                 perf_laps.lap("zone set+lua");
                 world.npc_names = perf::timed(
@@ -12545,10 +12527,7 @@ impl App {
             return;
         }
         if logout_lost(world) {
-            log::info!(
-                "logout: no word from the server {}s after the countdown; taking it as the logout",
-                LOGOUT_QUIET_MS / 1000
-            );
+            log::info!("logout: no word from the server {}s after the countdown; taking it as the logout", LOGOUT_QUIET_MS / 1000);
             self.status = "Logged out.".into();
             self.exit_requested = world.shutdown;
             self.back_to_login(false);
@@ -12915,10 +12894,7 @@ impl App {
                             // Our heading byte and float facing too: they were the old zone's (a 30-degree turn at the
                             // settle, then back as we stepped on).
                             if let Ok(mut me) = world.net.me.lock() {
-                                let f0 = world
-                                    .my_face
-                                    .filter(|f| f.0 == me.dir)
-                                    .map_or_else(|| forward_from_dir(me.dir), |f| f.1);
+                                let f0 = world.my_face.filter(|f| f.0 == me.dir).map_or_else(|| forward_from_dir(me.dir), |f| f.1);
                                 let f = c.xf.transform_vector3(f0);
                                 me.dir = dir_from_forward(f);
                                 world.my_face = Some((me.dir, f));
@@ -14079,11 +14055,7 @@ impl App {
                     world.look_base.insert(id, l);
                     let l = world.lua.model(id).map_or(l, |m| m.applied(l));
                     // Timeless XI: the custom looks' try-on (timeless/looks.rs), our own model only.
-                    Source::Pc(if id == world.my_id {
-                        timeless::looks::try_on(&world.looks, l)
-                    } else {
-                        timeless::mirror::try_on_other(&world.tl_mirror, id, l)
-                    })
+                    Source::Pc(if id == world.my_id { timeless::looks::try_on(&world.looks, l) } else { timeless::mirror::try_on_other(&world.tl_mirror, id, l) })
                 }
                 // Timeless XI: an NPC on a player model (companions, townsfolk) is kept as its look too, for its made
                 // look (timeless/npclook.rs; owner 2026-12-10: their HD hair showed near white). Still an NPC model.
@@ -14091,11 +14063,7 @@ impl App {
                     // Race 0 is drawn with the Hume male tables (dat/character.rs pc_race): it is a Hume male.
                     let l = if l.race == 0 { Look { race: 1, ..l } } else { l };
                     world.look_base.insert(id, l);
-                    Source::Npc(crate::dat::npc::NpcLook::Equipped(timeless::mirror::try_on_other(
-                        &world.tl_mirror,
-                        id,
-                        l,
-                    )))
+                    Source::Npc(crate::dat::npc::NpcLook::Equipped(timeless::mirror::try_on_other(&world.tl_mirror, id, l)))
                 }
                 other => {
                     world.look_base.remove(&id);
@@ -14181,10 +14149,7 @@ impl App {
                 "preload: zone {zone_id} taken at its zone-in, {:.0} ms after it started",
                 since.elapsed().as_secs_f32() * 1000.0
             );
-            perf::timed(
-                || "zone swap (preloaded) total".into(),
-                || self.zone_loaded(zone_id, map_no, Ok(r.data), Some(r.gpu)),
-            );
+            perf::timed(|| "zone swap (preloaded) total".into(), || self.zone_loaded(zone_id, map_no, Ok(r.data), Some(r.gpu)));
         }
         let want = match &mut self.phase {
             Phase::World(w) => {
@@ -14221,8 +14186,7 @@ impl App {
                         })
                         .map_err(|e| log::warn!("seamless: zone {zone_id}'s effects: {e:#}"))
                         .ok();
-                    let global =
-                        need.then(|| index.read(0).and_then(|f| crate::fx::lib::Library::load(0, f)).ok()).flatten();
+                    let global = need.then(|| index.read(0).and_then(|f| crate::fx::lib::Library::load(0, f)).ok()).flatten();
                     Task::AcrossFx(zone_id, lib, global)
                 });
             }
@@ -15212,13 +15176,12 @@ impl App {
             let f = Vec3::new(h.sin(), 0.0, h.cos());
             -f * ay + if fp_side { f.cross(Vec3::NEG_Y) * ax } else { Vec3::ZERO }
         };
-        let turn =
-            if type2 && !face_cam && !director_holds && cx == 0.0 && cy == 0.0 && px == 0.0 && py == 0.0 && ax == 0.0 {
-                self.input.test(0xaa, input::mode::HELD) as i32 as f32
-                    - self.input.test(0xa9, input::mode::HELD) as i32 as f32
-            } else {
-                0.0
-            };
+        let turn = if type2 && !face_cam && !director_holds && cx == 0.0 && cy == 0.0 && px == 0.0 && py == 0.0 && ax == 0.0 {
+            self.input.test(0xaa, input::mode::HELD) as i32 as f32
+                - self.input.test(0xa9, input::mode::HELD) as i32 as f32
+        } else {
+            0.0
+        };
         // Walk / run (0x45: Num/, compact Z) and autorun (0x1c: Num7, compact R): FUN_10151910 / FUN_100a4580.
         if !in_event && self.input.test(0x45, input::mode::PRESS) {
             world.walk = !world.walk;
@@ -15727,11 +15690,7 @@ impl App {
             && let Some(z) = world.zone
             && (seamless::crossing_now().is_some() || seamless::recent(z, 1.5).is_some())
         {
-            let to_j = if z == 110 {
-                seamless::crossing(Some(110), 245).unwrap_or(glam::Mat4::IDENTITY)
-            } else {
-                glam::Mat4::IDENTITY
-            };
+            let to_j = if z == 110 { seamless::crossing(Some(110), 245).unwrap_or(glam::Mat4::IDENTITY) } else { glam::Mat4::IDENTITY };
             let (eye, look, me) = (
                 to_j.transform_point3(world.cam.eye),
                 to_j.transform_point3(world.cam.look),
@@ -15741,18 +15700,8 @@ impl App {
             log::info!(
                 "seamless cam: zone {z} dt {:.1} prev eye {:.3},{:.3},{:.3} eye {:.3},{:.3},{:.3} look {:.3},{:.3},{:.3} me {:.3},{:.3},{:.3} dist {:.3} dy {:.3} yaw {:.4} {}",
                 dt * 1000.0,
-                prev.x,
-                prev.y,
-                prev.z,
-                eye.x,
-                eye.y,
-                eye.z,
-                look.x,
-                look.y,
-                look.z,
-                me.x,
-                me.y,
-                me.z,
+                prev.x, prev.y, prev.z,
+                eye.x, eye.y, eye.z, look.x, look.y, look.z, me.x, me.y, me.z,
                 (eye - look).length(),
                 eye.y - look.y,
                 world.yaw,
@@ -15907,9 +15856,9 @@ impl App {
         let starts_search = self.gfx.as_ref().is_some_and(|g| {
             let ev = &g.egui_state.egui_input().events;
             (letters
-                && ev.iter().any(
-                    |e| matches!(e, egui::Event::Text(t) if t.chars().next().is_some_and(|c| c.is_alphanumeric())),
-                ))
+                && ev
+                    .iter()
+                    .any(|e| matches!(e, egui::Event::Text(t) if t.chars().next().is_some_and(|c| c.is_alphanumeric()))))
                 || (!letters && listsearch::ctrl_f(ev))
         });
         if let Phase::World(w) = &self.phase {
@@ -16630,10 +16579,11 @@ impl App {
         // Doors (FUN_100ad320, set up by FUN_100acba0): with a '_' RID record of their id (+0x870) the rect of its 8
         // world corners; without one a 0.5-tall box at the door (+0x874 = 1), unless the door is named "StreetLamp"
         // (then not pickable at all). Always a hit inside the rect (no fine test).
-        for (id, e) in world.entities.iter().filter(|(id, e)| {
-            (e.door != 0 || **id == myroom::DOOR_ID || **id == timeless::mirror::ID)
-                && target::mouse_candidate(world, &hidden, **id)
-        }) {
+        for (id, e) in world
+            .entities
+            .iter()
+            .filter(|(id, e)| (e.door != 0 || **id == myroom::DOOR_ID || **id == timeless::mirror::ID) && target::mouse_candidate(world, &hidden, **id))
+        {
             let rid = (e.door != 0)
                 .then(|| world.sub.regions.iter().find(|r| r.name.starts_with('_') && r.tag() == e.door))
                 .flatten();
@@ -16882,9 +16832,7 @@ impl App {
                 modern::GateOut::None => {}
                 modern::GateOut::Exit => self.exit_requested = true,
                 modern::GateOut::Restart => {
-                    match updater::exe()
-                        .map(|exe| std::process::Command::new(&exe).args(std::env::args().skip(1)).spawn())
-                    {
+                    match updater::exe().map(|exe| std::process::Command::new(&exe).args(std::env::args().skip(1)).spawn()) {
                         Some(Ok(c)) => log::info!("update: restarted (pid {})", c.id()),
                         Some(Err(e)) => log::warn!("update: restart failed: {e}"),
                         None => log::warn!("update: restart failed: no executable path"),
@@ -17024,7 +16972,8 @@ impl App {
                         });
                     }
                     let mut form_focus = map.local(*focus);
-                    let mut form_combo = combo.and_then(|(i, c)| map.vis.iter().position(|&v| v == i).map(|p| (p, c)));
+                    let mut form_combo =
+                        combo.and_then(|(i, c)| map.vis.iter().position(|&v| v == i).map(|p| (p, c)));
                     let remembered = self.cfg.remember_password;
                     let trusted = self.cfg.trust_computer;
                     let stayed = self.cfg.stay_logged_in;
@@ -17102,10 +17051,9 @@ impl App {
                         && self.update_ui.is_none()
                         && self.drive.login.is_none()
                         && (self.started_at.elapsed().as_secs_f32() > 8.0
-                            || !self
-                                .updates
-                                .as_ref()
-                                .is_some_and(|u| matches!(u.lock().unwrap().client, updater::Client::Checking)))
+                            || !self.updates.as_ref().is_some_and(|u| {
+                                matches!(u.lock().unwrap().client, updater::Client::Checking)
+                            }))
                     {
                         self.auto_login_done = true;
                         log::info!("login: Stay logged in, logging in by itself");
@@ -17474,10 +17422,9 @@ impl App {
                         // screen's Update): Select Character becomes Update, Create and Delete Character grey out. Only
                         // the client program counts, never the game files (a retail file update would undo the Timeless
                         // DAT patches).
-                        let client_update = self
-                            .updates
-                            .as_ref()
-                            .is_some_and(|u| matches!(u.lock().unwrap().client, updater::Client::Available(_)));
+                        let client_update = self.updates.as_ref().is_some_and(|u| {
+                            matches!(u.lock().unwrap().client, updater::Client::Available(_))
+                        });
                         let mut items = ITEMS;
                         // Timeless XI: the Timeless title's names; its last button closes the game.
                         let tl_title = self.cfg.modern_ui && self.cfg.timeless_ui;
@@ -17560,11 +17507,7 @@ impl App {
                                     .enumerate()
                                     .collect()
                             } else {
-                                lu.button_rects(sw, sh, logos)
-                                    .into_iter()
-                                    .enumerate()
-                                    .map(|(i, r)| (CHILD[i], r))
-                                    .collect()
+                                lu.button_rects(sw, sh, logos).into_iter().enumerate().map(|(i, r)| (CHILD[i], r)).collect()
                             };
                             for (m, r) in &rects {
                                 if !config_open && input.pointer.is_some_and(|p| inside(r, p)) {
@@ -18073,13 +18016,8 @@ impl App {
                                 v.help = t.to_string();
                             }
                             let m = self.modern.get_or_insert_with(|| modern::Modern::new(ctx));
-                            let ptr = m.select_screen(
-                                ctx,
-                                Some(gu),
-                                [screen_size[0], screen_size[1]],
-                                self.cfg.modern_scale,
-                                &v,
-                            );
+                            let ptr =
+                                m.select_screen(ctx, Some(gu), [screen_size[0], screen_size[1]], self.cfg.modern_scale, &v);
                             let more = self.select_ui.pointer(gu, ptr, &list, chars, deleting, busy);
                             out.sounds.extend(more.sounds);
                             out.action = out.action.or(more.action);
@@ -18160,9 +18098,7 @@ impl App {
                     }
                     LobbyScreen::Create
                         if self.game_ui.is_some()
-                            && (self.creator.is_some()
-                                || self.creator_simple
-                                || self.cfg.modern_ui && self.cfg.timeless_ui) =>
+                            && (self.creator.is_some() || self.creator_simple || self.cfg.modern_ui && self.cfg.timeless_ui) =>
                     {
                         // Steps and their menus (0x30 layouts); help lines from groups 8 / 0x1b (creator::draw_ui).
                         // Step 7 is the type-5 confirm, 8 the create under way; menu ok popups over any step.
@@ -18337,13 +18273,7 @@ impl App {
                                 let window = [screen_size[0], screen_size[1]];
                                 m.tl_creator_screen(ctx, Some(gu), window, self.cfg.modern_scale, &page, look, has)
                             } else {
-                                m.creator_screen(
-                                    ctx,
-                                    gu,
-                                    [screen_size[0], screen_size[1]],
-                                    self.cfg.modern_scale,
-                                    &page,
-                                )
+                                m.creator_screen(ctx, gu, [screen_size[0], screen_size[1]], self.cfg.modern_scale, &page)
                             };
                             (Vec::new(), ptr)
                         } else {
@@ -18399,9 +18329,7 @@ impl App {
                                         Some(None) => self.tl_retail = false,
                                         None => {}
                                     }
-                                    if let Some(k) =
-                                        ptr.goto.filter(|k| modern::tl_place_of(*k) < modern::tl_place_of(step))
-                                    {
+                                    if let Some(k) = ptr.goto.filter(|k| modern::tl_place_of(*k) < modern::tl_place_of(step)) {
                                         self.creator_step = k;
                                         self.creator_yes = false;
                                         self.creator_world = None;
@@ -19758,8 +19686,7 @@ impl App {
         }
         // Timeless XI: on the Create Character screen, the new character alone before Altana (timeless/studio.rs)
         // in place of retail's dancer, in their colours.
-        let tl_create =
-            matches!(&self.phase, Phase::Characters { screen: LobbyScreen::Create, .. }) && self.timeless_title();
+        let tl_create = matches!(&self.phase, Phase::Characters { screen: LobbyScreen::Create, .. }) && self.timeless_title();
         if let (true, Phase::Characters { race, face, size, job, .. }) = (tl_create, &self.phase) {
             let (r, f) = (*race as u8 + 1, *face as u16);
             // The job's starting weapon, sheathed (the server's starting gear: Onion Sword, Rod, Staff, Dagger, Knife;
@@ -19769,18 +19696,7 @@ impl App {
             // A retail face (Customize's Retail menu): the install's own face file, no custom look on it.
             let shown_face = if self.tl_retail { f | crate::dat::character::RETAIL_FACE } else { f };
             let want = timeless::studio::Want {
-                look: Look {
-                    race: r,
-                    face: shown_face,
-                    head: 0,
-                    body: 8,
-                    hands: 8,
-                    legs: 8,
-                    feet: 8,
-                    main,
-                    sub: 0,
-                    range: 0,
-                },
+                look: Look { race: r, face: shown_face, head: 0, body: 8, hands: 8, legs: 8, feet: 8, main, sub: 0, range: 0 },
                 size: *size,
             };
             if self.tl_look.as_ref().is_none_or(|l| l.0 != (r, f)) {
@@ -20463,7 +20379,8 @@ impl App {
         }
         gfx.egui_state.handle_platform_output(&gfx.window, platform);
         // Timeless XI: the Timeless interface's soft shadow under its text.
-        let shapes = if modern::timeless_now() { modern::text_shadows(output.shapes) } else { output.shapes };
+        let shapes =
+            if modern::timeless_now() { modern::text_shadows(output.shapes) } else { output.shapes };
         let jobs = ctx.tessellate(shapes, output.pixels_per_point);
         // egui-wgpu writes its meshes too (update_buffers): counted with ours.
         let egui_bytes: usize = jobs
@@ -21014,7 +20931,8 @@ impl App {
         if self.recorder.as_ref().is_some_and(|r| {
             r.size != size
                 || if r.owner == timeless::director::OWNER { !director_takes } else { !ids.contains(&r.owner) }
-        }) && let Some(r) = self.recorder.take()
+        })
+            && let Some(r) = self.recorder.take()
         {
             r.stop();
         }
@@ -21413,11 +21331,7 @@ fn world_prepare(cx: &mut WorldDraw, gfx: &Gfx, fg: &mut FrameGpu, w: &mut World
         }
         let t =
             if *id == w.my_id { w.target? } else { by_index(w.entities.get(id).map(|e| e.face).filter(|f| *f != 0)?)? };
-        if t == *id
-            || t == myroom::DOOR_ID
-            || t == timeless::mirror::ID
-            || w.entities.get(&t).is_some_and(|e| e.door != 0)
-        {
+        if t == *id || t == myroom::DOOR_ID || t == timeless::mirror::ID || w.entities.get(&t).is_some_and(|e| e.door != 0) {
             return None;
         }
         let mut q = attach_point(w, places, t, 3)?;
@@ -21784,7 +21698,8 @@ fn world_lighting(cx: &WorldDraw, w: &mut World, r: &mut ZoneRenderer, wf: &Worl
             let (outdoor, fixed) = (l.sky.is_some(), l.fixed);
             let k = night::strength(amount, cx.cfg.night_darkness as f32 / 100.0, outdoor, fixed);
             if cx.cfg.night_lighting && k > 0.0 {
-                let moon = night::moon(w.clock.map_or(6, |(t, at)| night::moon_phase(t, at.elapsed().as_secs_f32())));
+                let moon =
+                    night::moon(w.clock.map_or(6, |(t, at)| night::moon_phase(t, at.elapsed().as_secs_f32())));
                 night::grade(&mut l, k, moon);
             }
             Some((to, l))
@@ -22902,8 +22817,7 @@ fn draw_scene(
     // FUN_10179390: the camera list under the eye (render/cull.rs); past Retail it holds within retail's
     // distance and the rest draws beyond it.
     // Timeless XI: Director Mode's "all of the zone's scenery" draws list 0 (no mask), as the title reel's shots can.
-    let list =
-        if timeless::director::all_scenery(w) { 0 } else { w.ground.as_ref().map_or(0, |g| g.camera_list(camera.eye)) };
+    let list = if timeless::director::all_scenery(w) { 0 } else { w.ground.as_ref().map_or(0, |g| g.camera_list(camera.eye)) };
     let far = (cx.cfg.draw_distance != 100).then_some(r.retail_reach).filter(|d| *d > 0.0);
     r.set_camera_list(&gfx.gpu, list, far);
     // Config 0017: bump mapping's lighting (one eased light, vertex fog) or the two-light model; never in 182.
@@ -22942,17 +22856,7 @@ fn draw_scene(
     r.update_leak(&gfx.gpu, camera, aspect);
     // Timeless XI: the Vanity Mirror's reflection, the room drawn again from the reflected camera in a submission of
     // its own before this frame's (timeless/mirror.rs, render/mirror.rs).
-    timeless::mirror::reflect(
-        &gfx.gpu,
-        w,
-        r,
-        camera,
-        aspect,
-        &actors,
-        scene_fmt,
-        [scene_tex.width(), scene_tex.height()],
-        &mut fg.encoder,
-    );
+    timeless::mirror::reflect(&gfx.gpu, w, r, camera, aspect, &actors, scene_fmt, [scene_tex.width(), scene_tex.height()], &mut fg.encoder);
     // Seamless zoning: this zone's scenery past a border is cut (client/seamless.rs).
     r.seam = seamless::main_seam(w.zone, draw_pos);
     seamless::set_cam_seam(r.seam);
@@ -23215,8 +23119,7 @@ fn draw_effects(
         perf::timed(
             || "across effects".into(),
             || {
-                let cfg =
-                    seamless_fx::NightCfg { night_lighting: cx.cfg.night_lighting, lamp_lights: cx.cfg.lamp_lights };
+                let cfg = seamless_fx::NightCfg { night_lighting: cx.cfg.night_lighting, lamp_lights: cx.cfg.lamp_lights };
                 w.across_fx.step(w.zone, w.pos, &mut w.preload, &gfx.gpu, &mut fg.encoder, camera, &f, scene_fmt, &cfg)
             },
         );
@@ -23226,16 +23129,7 @@ fn draw_effects(
         // Timeless XI: the Vanity Mirror: the effects in its reflection, then its glass, before the frame's effects
         // (timeless/mirror.rs).
         timeless::mirror::reflect_effects(&gfx.gpu, eg, &w.effects, &f, &mut fg.encoder, fog_color, fog);
-        timeless::mirror::draw_glass(
-            &gfx.gpu,
-            w,
-            &mut fg.encoder,
-            &scene_raw,
-            &scene_depth,
-            camera,
-            aspect,
-            [scene_tex.width(), scene_tex.height()],
-        );
+        timeless::mirror::draw_glass(&gfx.gpu, w, &mut fg.encoder, &scene_raw, &scene_depth, camera, aspect, [scene_tex.width(), scene_tex.height()]);
         let keys: Vec<f32> = late.iter().map(|p| p.0).collect();
         late_done = eg.draw_with_breaks(
             &gfx.gpu,
@@ -23259,16 +23153,7 @@ fn draw_effects(
         late_one(&mut *r, &mut fg.encoder, l);
     }
     // Timeless XI: the Vanity Mirror's glass, when the effects didn't draw this frame (a no-op when it was drawn).
-    timeless::mirror::draw_glass(
-        &gfx.gpu,
-        w,
-        &mut fg.encoder,
-        &scene_raw,
-        &scene_depth,
-        camera,
-        aspect,
-        [scene_tex.width(), scene_tex.height()],
-    );
+    timeless::mirror::draw_glass(&gfx.gpu, w, &mut fg.encoder, &scene_raw, &scene_depth, camera, aspect, [scene_tex.width(), scene_tex.height()]);
     r.defer_faded = false;
     // Settings' Weather Modern: breath in the cold, the falling snow, then the frost at the screen's edges
     // (render/snow.rs).

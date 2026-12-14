@@ -13,11 +13,11 @@ pub mod invwin;
 pub mod lampshadow;
 pub mod leak;
 pub mod mipgen;
-pub mod mirror;
 pub mod movie;
 pub mod mtext;
 pub mod occlusion;
 pub mod points;
+pub mod mirror;
 pub mod portrait;
 pub mod postfx;
 pub mod scale;
@@ -1148,10 +1148,7 @@ impl SkinMesh {
                     _ => None,
                 };
                 let order: Vec<usize> = match &split {
-                    Some(o) => (0..g.triangles.len())
-                        .filter(|i| !o[*i])
-                        .chain((0..g.triangles.len()).filter(|i| o[*i]))
-                        .collect(),
+                    Some(o) => (0..g.triangles.len()).filter(|i| !o[*i]).chain((0..g.triangles.len()).filter(|i| o[*i])).collect(),
                     None => (0..g.triangles.len()).collect(),
                 };
                 let mut cut = None;
@@ -1224,9 +1221,7 @@ pub(crate) fn model_pos(ch: &crate::dat::character::Character, inf: &[crate::dat
 /// Timeless XI: the head's centre line at rest along `ax`: halfway between each mirrored face / hair vertex and its
 /// copy.
 pub(crate) fn rest_centre(ch: &crate::dat::character::Character, ax: usize) -> f32 {
-    let face_part = |p: &crate::dat::character::MeshPart| {
-        p.groups.iter().any(|g| ch.face_texture.as_deref() == Some(g.texture.as_str()))
-    };
+    let face_part = |p: &crate::dat::character::MeshPart| p.groups.iter().any(|g| ch.face_texture.as_deref() == Some(g.texture.as_str()));
     let (mut sum, mut n) = (0.0f32, 0.0f32);
     for copy in ch.parts.iter().filter(|p| p.mirrored && face_part(p)) {
         let Some(own) = ch.parts.iter().find(|p| !p.mirrored && p.name == copy.name) else { continue };
@@ -1249,10 +1244,7 @@ pub(crate) fn face_other(
 ) -> Vec<bool> {
     g.triangles
         .iter()
-        .map(|t| {
-            (t.iter().map(|c| model_pos(ch, &part.vertices[c.vertex as usize])[ax]).sum::<f32>() / 3.0 - centre) * left
-                < -0.002
-        })
+        .map(|t| (t.iter().map(|c| model_pos(ch, &part.vertices[c.vertex as usize])[ax]).sum::<f32>() / 3.0 - centre) * left < -0.002)
         .collect()
 }
 
@@ -2858,14 +2850,8 @@ impl ZoneRenderer {
         };
         // The culling reads the instances as storage.
         let instances = buffer("instances", m, wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::STORAGE);
-        let cull = crate::client::perf::timed(
-            || "renderer: cull".into(),
-            || cull::Cull::new(gpu, &p.cull_layout, &geo.cull, &instances),
-        );
-        let sway = crate::client::perf::timed(
-            || "renderer: sway".into(),
-            || sway::Sway::new(gpu, &geo.sway_insts, &geo.sway_curves, &instances),
-        );
+        let cull = crate::client::perf::timed(|| "renderer: cull".into(), || cull::Cull::new(gpu, &p.cull_layout, &geo.cull, &instances));
+        let sway = crate::client::perf::timed(|| "renderer: sway".into(), || sway::Sway::new(gpu, &geo.sway_insts, &geo.sway_curves, &instances));
         // Config 0017: the normal maps, uploaded at once (few and small).
         if !geo.bumps.is_empty() {
             log::info!(
@@ -4177,12 +4163,7 @@ impl ZoneRenderer {
             area_info: [0.0; 4],
             voyage: self.voyage.to_cols_array_2d(),
             two: [[0.0; 4]; 4],
-            modes: [
-                self.bump_mode as u32 as f32,
-                self.smooth_lights as u32 as f32,
-                self.two_sided_actors as u32 as f32,
-                self.debug_pieces as u32 as f32,
-            ],
+            modes: [self.bump_mode as u32 as f32, self.smooth_lights as u32 as f32, self.two_sided_actors as u32 as f32, self.debug_pieces as u32 as f32],
             boost: self.light_boost,
             night: self.night,
             slot_scale: bytemuck::cast(self.slot_scale),
@@ -4190,21 +4171,12 @@ impl ZoneRenderer {
             looks: [self.soft_skin as u32 as f32, 0.0, 0.0, 0.0],
             seam: self.seam.map_or([0.0; 4], |c| [c.normal.x, 0.0, c.normal.z, c.d]),
             seam_centre: self.seam.map_or([0.0; 4], |c| [c.centre.x, c.centre.z, c.radius, 1.0]),
-            portal: self
-                .seam
-                .and_then(|c| c.portal)
-                .map_or([0.0; 4], |p| [p.normal.x, p.normal.z, p.d, if p.hide_inside { 2.0 } else { 1.0 }]),
+            portal: self.seam.and_then(|c| c.portal).map_or([0.0; 4], |p| [p.normal.x, p.normal.z, p.d, if p.hide_inside { 2.0 } else { 1.0 }]),
             door: self.seam.and_then(|c| c.portal).map_or([0.0; 4], |p| [p.centre.x, p.centre.z, p.half_width, 0.0]),
             door_y: self.seam.and_then(|c| c.portal).map_or([0.0; 4], |p| [p.top, p.bottom, 0.0, 0.0]),
-            keep_a: self
-                .seam
-                .and_then(|c| c.keep)
-                .map_or([0.0; 4], |k| [k.centre.x, k.centre.z, k.inward.x, k.inward.z]),
+            keep_a: self.seam.and_then(|c| c.keep).map_or([0.0; 4], |k| [k.centre.x, k.centre.z, k.inward.x, k.inward.z]),
             keep_b: self.seam.and_then(|c| c.keep).map_or([0.0; 4], |k| [k.depth, k.half_side, k.top, k.floor]),
-            keep_c: self
-                .seam
-                .and_then(|c| c.keep)
-                .map_or([0.0; 4], |k| [if k.draw { 1.0 } else { 2.0 }, 0.0, 0.0, 0.0]),
+            keep_c: self.seam.and_then(|c| c.keep).map_or([0.0; 4], |k| [if k.draw { 1.0 } else { 2.0 }, 0.0, 0.0, 0.0]),
         };
         let mut clear = self.fog_color;
         if let Some(l) = &self.lighting {

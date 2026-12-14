@@ -2203,9 +2203,7 @@ fn account_choose(c: &mut ConfigUi, item: AccountItem, out: &mut configui::Out) 
     let pol = super::super::is_playonline(&c.server);
     let act = match item {
         AccountItem::Type(p) if p != pol => Some(AccountAct::Type(p)),
-        AccountItem::Server(j) => {
-            c.servers.get(j).filter(|s| !same_server(s, &c.server)).cloned().map(AccountAct::Server)
-        }
+        AccountItem::Server(j) => c.servers.get(j).filter(|s| !same_server(s, &c.server)).cloned().map(AccountAct::Server),
         AccountItem::Other => Some(AccountAct::Other),
         AccountItem::SignOut => {
             out.sign_out = true;

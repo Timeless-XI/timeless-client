@@ -119,8 +119,9 @@ pub fn for_character(id: u32, race: u8, face: u16) -> Option<Settings> {
         s.mark_colour = INK[rng.below(INK.len() as u64) as usize];
         s.mark_strength = 0.45 + rng.unit() * 0.3;
     }
-    let skin: Vec<usize> =
-        (0..n).filter(|&k| matches!(looks::mark_kind(race, k), Some(Kind::Freckle) | Some(Kind::Mole))).collect();
+    let skin: Vec<usize> = (0..n)
+        .filter(|&k| matches!(looks::mark_kind(race, k), Some(Kind::Freckle) | Some(Kind::Mole)))
+        .collect();
     if !skin.is_empty() && rng.below(100) < SKIN_CHANCE {
         let k = skin[rng.below(skin.len() as u64) as usize];
         s.marks[k] = BOTH;

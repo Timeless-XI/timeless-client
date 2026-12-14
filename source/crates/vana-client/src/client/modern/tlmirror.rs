@@ -11,10 +11,10 @@ use super::super::World;
 use super::super::creator::Pointer;
 use super::super::timeless::looks;
 use super::super::timeless::mirror;
-use super::Modern;
 use super::craft::button;
 use super::tlcreate::{caption, colors, diamond, toggles, words};
 use super::tlselect::{glint_rule, spaced};
+use super::Modern;
 use egui::{Align2, Color32, Context, FontFamily, FontId, Id, Order, Rect, Sense, Stroke, pos2, vec2};
 
 const W: f32 = 440.0;
@@ -51,15 +51,8 @@ impl Modern {
                 frame(m).show(ui, |ui| {
                     ui.set_width(384.0);
                     let r = ui.max_rect();
-                    spaced(
-                        ui,
-                        pos2(r.center().x, r.min.y + 8.0),
-                        Align2::CENTER_CENTER,
-                        "The Vanity Mirror",
-                        m.theme.small,
-                        m.theme.color("muted"),
-                        2.4,
-                    );
+                    spaced(ui, pos2(r.center().x, r.min.y + 8.0), Align2::CENTER_CENTER, "The Vanity Mirror",
+                        m.theme.small, m.theme.color("muted"), 2.4);
                     ui.add_space(22.0);
                     words(
                         ui,
@@ -69,14 +62,7 @@ impl Modern {
                         m.theme.color("text").gamma_multiply(0.9),
                     );
                     ui.add_space(6.0);
-                    answer = super::tlselect::prompt(
-                        ui,
-                        m,
-                        "Change your look?",
-                        ["Change Look", "Cancel"],
-                        yes,
-                        m.theme.title,
-                    );
+                    answer = super::tlselect::prompt(ui, m, "Change your look?", ["Change Look", "Cancel"], yes, m.theme.title);
                 });
             });
         match answer {
@@ -93,54 +79,57 @@ impl Modern {
         let (mut cancel, mut save) = (false, false);
         let note = w.tl_mirror.note.as_ref().filter(|n| n.1.elapsed().as_secs() < 8).map(|n| n.0.clone());
         let at = pos2(screen.max.x - screen.width() * 0.022 - W, screen.min.y + screen.height() * 0.1);
-        egui::Area::new(Id::unique("tl mirror edit")).order(Order::Middle).fixed_pos(at).show(ctx, |ui| {
-            frame(m).show(ui, |ui| {
-                ui.set_width(W - 36.0);
-                header(ui, m, &mut e);
-                ui.add_space(8.0);
-                let busy = e.sent.is_some();
-                if busy {
-                    ui.disable();
-                }
-                match e.step {
-                    0 => likeness(ui, m, &mut e),
-                    _ => {
-                        let face = e.face();
-                        let has = looks::layers_of(e.race, looks::model_face(e.race, face));
-                        let race = e.race;
-                        colors(ui, m, &mut e.settings, has, e.ab as usize, || looks::start_for(race, face), &mut out);
+        egui::Area::new(Id::unique("tl mirror edit"))
+            .order(Order::Middle)
+            .fixed_pos(at)
+            .show(ctx, |ui| {
+                frame(m).show(ui, |ui| {
+                    ui.set_width(W - 36.0);
+                    header(ui, m, &mut e);
+                    ui.add_space(8.0);
+                    let busy = e.sent.is_some();
+                    if busy {
+                        ui.disable();
                     }
-                }
-                ui.add_space(10.0);
-                if let Some(n) = &note {
-                    words(ui, m, n, m.theme.color("gold"));
-                    ui.add_space(6.0);
-                } else if busy {
-                    words(ui, m, "Saving your look…", m.theme.color("muted"));
-                    ui.add_space(6.0);
-                }
-                ui.horizontal(|ui| {
-                    let back = if e.step == 0 { "Cancel" } else { STEPS[0] };
-                    if button(ui, m, &format!("‹  {back}"), 150.0, false, false) {
-                        if e.step == 0 {
-                            cancel = true;
-                        } else {
-                            e.step = 0;
+                    match e.step {
+                        0 => likeness(ui, m, &mut e),
+                        _ => {
+                            let face = e.face();
+                            let has = looks::layers_of(e.race, looks::model_face(e.race, face));
+                            let race = e.race;
+                            colors(ui, m, &mut e.settings, has, e.ab as usize, || looks::start_for(race, face), &mut out);
                         }
                     }
-                    let rest = ui.available_width();
-                    ui.add_space((rest - 150.0).max(0.0));
-                    let next = if e.step == 0 { format!("{}  ›", STEPS[1]) } else { "Save Look".to_string() };
-                    if button(ui, m, &next, 150.0, true, busy) {
-                        if e.step == 0 {
-                            e.step = 1;
-                        } else {
-                            save = true;
-                        }
+                    ui.add_space(10.0);
+                    if let Some(n) = &note {
+                        words(ui, m, n, m.theme.color("gold"));
+                        ui.add_space(6.0);
+                    } else if busy {
+                        words(ui, m, "Saving your look…", m.theme.color("muted"));
+                        ui.add_space(6.0);
                     }
+                    ui.horizontal(|ui| {
+                        let back = if e.step == 0 { "Cancel" } else { STEPS[0] };
+                        if button(ui, m, &format!("‹  {back}"), 150.0, false, false) {
+                            if e.step == 0 {
+                                cancel = true;
+                            } else {
+                                e.step = 0;
+                            }
+                        }
+                        let rest = ui.available_width();
+                        ui.add_space((rest - 150.0).max(0.0));
+                        let next = if e.step == 0 { format!("{}  ›", STEPS[1]) } else { "Save Look".to_string() };
+                        if button(ui, m, &next, 150.0, true, busy) {
+                            if e.step == 0 {
+                                e.step = 1;
+                            } else {
+                                save = true;
+                            }
+                        }
+                    });
                 });
             });
-        });
         // The camera's keys, low in the middle (the drag turns it, the wheel brings it nearer).
         egui::Area::new(Id::unique("tl mirror hints"))
             .order(Order::Background)
@@ -149,21 +138,13 @@ impl Modern {
             .show(ctx, |ui| {
                 ui.set_width(320.0);
                 let r = ui.max_rect();
-                spaced(
-                    ui,
-                    pos2(r.center().x, r.min.y + 10.0),
-                    Align2::CENTER_CENTER,
-                    "Drag  Turn     Wheel  Zoom     Esc  Cancel",
-                    m.theme.small * 0.9,
-                    m.theme.color("muted"),
-                    1.4,
-                );
+                spaced(ui, pos2(r.center().x, r.min.y + 10.0), Align2::CENTER_CENTER, "Drag  Turn     Wheel  Zoom     Esc  Cancel",
+                    m.theme.small * 0.9, m.theme.color("muted"), 1.4);
             });
         // What the Customize step asked for.
         let face = e.face();
         if out.surprise {
-            let seed =
-                std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(7, |d| d.as_nanos() as u64);
+            let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(7, |d| d.as_nanos() as u64);
             let has = looks::layers_of(e.race, looks::model_face(e.race, face));
             super::tlcreate::surprise(&mut e.settings, has, seed, e.race == 7);
         }
@@ -203,15 +184,8 @@ impl Modern {
 fn header(ui: &mut egui::Ui, m: &Modern, e: &mut mirror::Edit) {
     let r = ui.max_rect();
     let top = ui.cursor().top();
-    spaced(
-        ui,
-        pos2(r.center().x, top + 10.0),
-        Align2::CENTER_CENTER,
-        "Change Look",
-        m.theme.title * 1.05,
-        m.theme.color("gold"),
-        3.0,
-    );
+    spaced(ui, pos2(r.center().x, top + 10.0), Align2::CENTER_CENTER, "Change Look", m.theme.title * 1.05,
+        m.theme.color("gold"), 3.0);
     glint_rule(ui, m, r.min.x + r.width() * 0.1, r.max.x - r.width() * 0.1, top + 28.0, 0.3);
     let y = top + 50.0;
     let xs = [r.min.x + r.width() * 0.3, r.min.x + r.width() * 0.7];
@@ -221,15 +195,8 @@ fn header(ui: &mut egui::Ui, m: &Modern, e: &mut mirror::Edit) {
         let here = k as u8 == e.step;
         let fill = if here { m.theme.color("focus") } else { m.theme.color("gold").gamma_multiply(0.75) };
         diamond(ui.painter(), pos2(*x, y), if here { 7.0 } else { 5.5 }, fill);
-        spaced(
-            ui,
-            pos2(*x, y + 18.0),
-            Align2::CENTER_CENTER,
-            name,
-            m.theme.small * 0.9,
-            if here { m.theme.color("text") } else { m.theme.color("muted") },
-            1.6,
-        );
+        spaced(ui, pos2(*x, y + 18.0), Align2::CENTER_CENTER, name, m.theme.small * 0.9,
+            if here { m.theme.color("text") } else { m.theme.color("muted") }, 1.6);
         let hit = Rect::from_center_size(pos2(*x, y + 8.0), vec2(110.0, 40.0));
         if ui.interact(hit, Id::unique(("tl mirror step", k)), Sense::click()).clicked() {
             e.step = k as u8;
@@ -282,15 +249,8 @@ fn likeness(ui: &mut egui::Ui, m: &Modern, e: &mut mirror::Edit) {
                 FontId::new(m.theme.title * 1.3, FontFamily::Name(super::SERIF.into())),
                 if on { m.theme.color("gold") } else { m.theme.color("text").gamma_multiply(0.8) },
             );
-            spaced(
-                ui,
-                pos2(tile.center().x, tile.max.y - 12.0),
-                Align2::CENTER_CENTER,
-                "Style",
-                m.theme.small * 0.78,
-                m.theme.color("muted"),
-                1.2,
-            );
+            spaced(ui, pos2(tile.center().x, tile.max.y - 12.0), Align2::CENTER_CENTER, "Style", m.theme.small * 0.78,
+                m.theme.color("muted"), 1.2);
             if resp.clicked() {
                 e.style = i as u8;
             }

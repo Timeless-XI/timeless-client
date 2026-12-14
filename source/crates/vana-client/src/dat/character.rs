@@ -1027,17 +1027,8 @@ pub fn part_file(race: u8, slot: usize, id: u16) -> Option<u32> {
 pub fn file_ids(look: &Look) -> Result<(u32, Vec<(&'static str, u16, u32)>)> {
     let Some(skel) = skeleton_file(look.race) else { bail!("race {} has no model tables (0..8, 29..36)", look.race) };
     let npc = pc_race(look.race).is_none();
-    let ids = [
-        look.face & !RETAIL_FACE,
-        look.head,
-        look.body,
-        look.hands,
-        look.legs,
-        look.feet,
-        look.main,
-        look.sub,
-        look.range,
-    ];
+    let ids =
+        [look.face & !RETAIL_FACE, look.head, look.body, look.hands, look.legs, look.feet, look.main, look.sub, look.range];
     let mut parts = Vec::new();
     for (slot, &id) in ids.iter().enumerate() {
         // Weapon id 0 is an empty dummy mesh; skip it rather than draw it. The range slot always loads, id 0 too
@@ -1284,9 +1275,7 @@ fn load_look(index: &DatIndex, look: &Look) -> Result<Character> {
     for (slot, model, id) in part_ids {
         // Timeless XI: a retail face reads the install's own face file, past the HD face patch and the mods.
         let bytes = match (slot, stock_face(look.race, look.face)) {
-            ("face", Some((dir, file))) if look.face & RETAIL_FACE != 0 => {
-                index.read_rom1(dir, file).or_else(|_| index.read(id))
-            }
+            ("face", Some((dir, file))) if look.face & RETAIL_FACE != 0 => index.read_rom1(dir, file).or_else(|_| index.read(id)),
             _ => index.read(id),
         };
         let f = match bytes.and_then(|b| load_file(&b)) {

@@ -1725,9 +1725,7 @@ pub(super) fn install(
                 "key_item" => n.key_item(id).map(|x| x.bare),
                 "spell" => n.spell(id),
                 "ability" => n.ability(id),
-                "zone" => {
-                    n.place(id).or_else(|| if lang == crate::dat::items::Lang::En { area_name(lua, id) } else { None })
-                }
+                "zone" => n.place(id).or_else(|| if lang == crate::dat::items::Lang::En { area_name(lua, id) } else { None }),
                 "title" => n.title(id),
                 _ => return Err(mlua::Error::runtime("kind: item, key_item, spell, ability, zone or title")),
             })

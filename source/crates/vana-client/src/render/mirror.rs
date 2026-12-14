@@ -396,8 +396,7 @@ mod tests {
     #[test]
     fn reflected_camera() {
         let g = glass();
-        let cam =
-            Camera { eye: Vec3::new(-3.0, -2.0, 1.0), target: Vec3::new(-6.0, -1.5, 0.5), up: Vec3::NEG_Y, fov_y: 0.7 };
+        let cam = Camera { eye: Vec3::new(-3.0, -2.0, 1.0), target: Vec3::new(-6.0, -1.5, 0.5), up: Vec3::NEG_Y, fov_y: 0.7 };
         let r = g.reflected(&cam).unwrap();
         assert!((r.eye - Vec3::new(-9.88, -2.0, 1.0)).length() < 1e-4, "{:?}", r.eye);
         assert!(g.reflected(&Camera { eye: Vec3::new(-8.0, -2.0, 0.0), ..cam }).is_none(), "behind the wall");
@@ -422,8 +421,7 @@ mod tests {
     #[test]
     fn seen() {
         let g = glass();
-        let cam =
-            Camera { eye: Vec3::new(-3.0, -2.0, 1.0), target: Vec3::new(-6.0, -1.5, 0.5), up: Vec3::NEG_Y, fov_y: 0.7 };
+        let cam = Camera { eye: Vec3::new(-3.0, -2.0, 1.0), target: Vec3::new(-6.0, -1.5, 0.5), up: Vec3::NEG_Y, fov_y: 0.7 };
         assert!(g.seen(&cam, 1.6, 30.0));
         let away = Camera { target: Vec3::new(0.0, -2.0, 1.0), ..cam };
         assert!(!g.seen(&away, 1.6, 30.0), "looking away");

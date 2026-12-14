@@ -182,14 +182,7 @@ impl Border {
     pub fn seam(&self, zone: u16, radius: f32, margin: f32) -> Option<crate::render::Seam> {
         let (n, c) = self.face(zone)?;
         // Cut where n.p - n.c - margin > 0 (radius 0: nothing by the disc; a portal may still cut).
-        Some(crate::render::Seam {
-            normal: n,
-            d: -n.dot(c) - margin,
-            centre: c,
-            radius: radius.max(0.0),
-            portal: None,
-            keep: None,
-        })
+        Some(crate::render::Seam { normal: n, d: -n.dot(c) - margin, centre: c, radius: radius.max(0.0), portal: None, keep: None })
     }
 
     /// `zone`'s cut as the zone you are in: within its radius, and past its line wherever the door shows the zone
@@ -818,33 +811,35 @@ fn smooth(t: f32) -> f32 {
 /// the shadows with the sun). Otherwise as it is.
 pub fn morph(env: Option<crate::dat::weather::Env>) -> Option<crate::dat::weather::Env> {
     let mut l = LIGHT.lock().unwrap();
-    let out =
-        match (env, l.from) {
-            (Some(e), Some((from, since))) => {
-                let t = since.elapsed().as_secs_f32() / MORPH_SECS;
-                if t >= 1.0 {
-                    l.from = None;
-                    Some(e)
-                } else {
-                    // Not the draw distance: each zone is drawn at its own all along (the zone across with its own).
-                    // Only the sky, the clear colour and the fog turn: the new zone was drawn under its own light from
-                    // across the border, so its scenery keeps it (a whole-light morph lit it with the old zone's for a moment).
-                    let m = crate::dat::weather::Env::lerp(&from, &e, smooth(t));
-                    let fog = |g: crate::dat::weather::Group, n: crate::dat::weather::Group| {
-                        crate::dat::weather::Group { fog: n.fog, fog_start: n.fog_start, fog_end: n.fog_end, ..g }
-                    };
-                    Some(crate::dat::weather::Env {
-                        clear: m.clear,
-                        sky: m.sky,
-                        stops: m.stops,
-                        bg: fog(e.bg, m.bg),
-                        actor: fog(e.actor, m.actor),
-                        ..e
-                    })
-                }
+    let out = match (env, l.from) {
+        (Some(e), Some((from, since))) => {
+            let t = since.elapsed().as_secs_f32() / MORPH_SECS;
+            if t >= 1.0 {
+                l.from = None;
+                Some(e)
+            } else {
+                // Not the draw distance: each zone is drawn at its own all along (the zone across with its own).
+                // Only the sky, the clear colour and the fog turn: the new zone was drawn under its own light from
+                // across the border, so its scenery keeps it (a whole-light morph lit it with the old zone's for a moment).
+                let m = crate::dat::weather::Env::lerp(&from, &e, smooth(t));
+                let fog = |g: crate::dat::weather::Group, n: crate::dat::weather::Group| crate::dat::weather::Group {
+                    fog: n.fog,
+                    fog_start: n.fog_start,
+                    fog_end: n.fog_end,
+                    ..g
+                };
+                Some(crate::dat::weather::Env {
+                    clear: m.clear,
+                    sky: m.sky,
+                    stops: m.stops,
+                    bg: fog(e.bg, m.bg),
+                    actor: fog(e.actor, m.actor),
+                    ..e
+                })
             }
-            (e, _) => e,
-        };
+        }
+        (e, _) => e,
+    };
     l.last = out;
     out
 }

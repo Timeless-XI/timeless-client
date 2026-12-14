@@ -186,9 +186,7 @@ pub fn merge(stock: &[u8], mods: &[Vec<u8>]) -> Option<Vec<u8>> {
     let parsed: Vec<Vec<Raw>> = mods.iter().map(|m| raw(m)).collect::<Option<_>>()?;
     let mut take: HashMap<&(Vec<[u8; 4]>, [u8; 4], u8, Vec<u8>, usize), &[u8]> = HashMap::new();
     for m in parsed.iter().rev() {
-        for c in
-            m.iter().filter(|c| (MERGED.contains(&c.kind) || c.kind == MESH) && (c.kind != 0x20 || image_ok(c.bytes)))
-        {
+        for c in m.iter().filter(|c| (MERGED.contains(&c.kind) || c.kind == MESH) && (c.kind != 0x20 || image_ok(c.bytes))) {
             take.insert(&c.key, c.bytes);
         }
     }
