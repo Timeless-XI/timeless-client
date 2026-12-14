@@ -547,6 +547,32 @@ pub(super) fn can_wear(w: &World, it: &crate::dat::items::Item, id: u16) -> bool
         && u32::from(it.slots) & jobs.encumbrance == 0
 }
 
+/// Why this piece can't be worn right now, in the order a player would fix it: race, job, level, Superior level,
+/// a locked slot. None when it can be worn, or when the stats aren't in yet (the Items window says nothing then).
+pub(super) fn wear_block(w: &World, it: &crate::dat::items::Item, id: u16) -> Option<String> {
+    let (st, jobs) = (w.stats.as_ref()?, w.job_info.as_ref()?);
+    if !w.recasts_seen || it.slots == 0 || (0x2000..0x2200).contains(&id) {
+        return None;
+    }
+    if it.races & (1 << w.my_race) == 0 {
+        return Some("Your race can't wear this.".into());
+    }
+    if it.jobs & (1 << st.main.0) == 0 {
+        return Some("Your job can't wear this.".into());
+    }
+    if it.level > st.main.1 as u16 {
+        return Some(format!("Requires level {}. You're level {}.", it.level, st.main.1));
+    }
+    let su = (it.superior_level & 0xff) as u8;
+    if su > st.su {
+        return Some(format!("Requires Superior level {su}."));
+    }
+    if u32::from(it.slots) & jobs.encumbrance != 0 {
+        return Some("That gear slot is locked right now.".into());
+    }
+    None
+}
+
 /// A scroll's spell (FUN_1022b680 / b570): the first spell with its name that is not blue magic (kind 6).
 fn scroll_spell(w: &World, arg: u16) -> Option<u16> {
     let (names, acts) = (w.names.as_ref()?, w.actions.as_ref()?);
