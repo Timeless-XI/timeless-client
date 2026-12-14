@@ -14960,6 +14960,16 @@ impl App {
             };
             if let Some(y) = settled {
                 log::info!("settled from y {:.2} to {:.2}", world.pos.y, y);
+                // Over a seamless border the drawn steps go with it: a settle that moved us at all (into Lower Jeuno
+                // by 0.00001, its paving's floor against the carried height) started the step history over, so our
+                // model was drawn jumping to the stepped spot, standing a frame or few, then easing back to speed
+                // (the jolt of the whole view coming into Jeuno; going out the floor matched to the bit).
+                if seamless::crossing_now().is_some() && world.pos == world.step_to {
+                    let dy = y - world.pos.y;
+                    world.step_hist.iter_mut().for_each(|h| h.y += dy);
+                    world.draw_pos.y += dy;
+                    world.step_to.y = y;
+                }
                 world.pos.y = y;
             }
             world.unsettled = false;
