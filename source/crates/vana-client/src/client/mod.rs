@@ -15611,7 +15611,8 @@ impl App {
         mlaps.lap("camera");
         // Every frame from a crossing's start until 1.5 s after its zone-in: the camera, in Lower Jeuno's
         // coordinates both sides of the border (so a jump shows as one), with the state it keeps between frames.
-        if let Some(z) = world.zone
+        if seamless::tracing()
+            && let Some(z) = world.zone
             && (seamless::crossing_now().is_some() || seamless::recent(z, 1.5).is_some())
         {
             let to_j = if z == 110 { seamless::crossing(Some(110), 245).unwrap_or(glam::Mat4::IDENTITY) } else { glam::Mat4::IDENTITY };

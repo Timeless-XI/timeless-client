@@ -622,7 +622,17 @@ fn zone_night(zone: u16) -> Option<Night> {
 }
 
 /// Whether to log the light this frame: from a crossing's start until 6 s after its zone-in, ten times a second.
+/// The seamless traces (light 10 a second, camera every frame) only with FFXI_SEAM_TRACE set: written every frame
+/// to the log, they cost frames of 11-38 ms of their own on Windows (the "movement" spikes near every crossing).
+pub fn tracing() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("FFXI_SEAM_TRACE").is_some())
+}
+
 pub fn trace_due(zone: Option<u16>) -> bool {
+    if !tracing() {
+        return false;
+    }
     static NEXT: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
     let on = crossing_now().is_some() || zone.is_some_and(|z| recent(z, 6.0).is_some());
     if !on {
