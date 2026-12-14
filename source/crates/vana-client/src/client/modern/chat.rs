@@ -480,6 +480,25 @@ pub struct ChatView<'a> {
     pub hint: Option<&'static str>,
     /// Timeless XI: each line's opacity (the idle fade; none: all full).
     pub alpha: Vec<f32>,
+    /// Timeless XI: the tells and party lines to hold at the top while they are new (log index, opacity), oldest
+    /// first: shown there when newer lines have pushed them out of the window.
+    pub pinned: Vec<(usize, f32)>,
+}
+
+/// Timeless XI (owner 2026-12-14): a tell or a party line from someone else stays readable at the top of the chat
+/// window for this long (seconds) even when other lines push it out; the last second it fades.
+const HOLD: f64 = 10.0;
+/// The most held at once (the newest).
+const HOLD_MOST: usize = 3;
+
+/// Whether a line of this mode is held: others' tells and party lines.
+fn held(mode: u16) -> bool {
+    mode == 12 || mode == 13
+}
+
+/// The held lines' opacity at `age` seconds: full, fading over the last second, gone after HOLD.
+fn hold_alpha(age: f64) -> f32 {
+    ((HOLD - age) as f32).clamp(0.0, 1.0)
 }
 
 /// Other players' lines (retail's incoming modes: say, shout, yell, tell, party, linkshells, emote, unity, assist).
@@ -612,7 +631,7 @@ fn view_of(w: &World, ks: impl IntoIterator<Item = usize>) -> ChatView<'_> {
             "Space to chat"
         }
     });
-    ChatView { lines, input, waiting: event::prompt(w), unread: [0; 11], hint, alpha: Vec::new() }
+    ChatView { lines, input, waiting: event::prompt(w), unread: [0; 11], hint, alpha: Vec::new(), pinned: Vec::new() }
 }
 
 /// Timeless XI: the WASD keyboard's reminder, small and faint at the lines' bottom right (it takes no click).
@@ -967,7 +986,12 @@ pub fn panel(p: &mut Panels, w: &mut World) {
     // back, and a new line, the pointer, the chat line or a message waiting brings it all back at once.
     let fade = w.chat_fade;
     if fade {
-        let busy = over || m.chat_poke.take() || rule.typing || rule.line_open || rule.page_rows.is_some() || m.chat_settings.get();
+        let busy = over
+            || m.chat_poke.take()
+            || rule.typing
+            || rule.line_open
+            || rule.page_rows.is_some()
+            || m.chat_settings.get();
         if busy || fresh.iter().any(|&md| shows(tab, md, battle_in_all)) {
             ml.active = now;
         }
@@ -987,6 +1011,16 @@ pub fn panel(p: &mut Panels, w: &mut World) {
     m.chat_quiet.set(if fade { quiet } else { 0.0 });
     let mut v = view(w);
     v.unread = unread(m, w, *p.battle_in_all);
+    let mut pinned: Vec<(usize, f32)> = v
+        .lines
+        .iter()
+        .filter(|l| held(l.3))
+        .filter_map(|l| w.modern_log.arrived.get(&l.5).map(|t| (l.5, now - t)))
+        .filter(|&(_, age)| age < HOLD)
+        .map(|(k, age)| (k, hold_alpha(age)))
+        .collect();
+    pinned.drain(..pinned.len().saturating_sub(HOLD_MOST));
+    v.pinned = pinned;
     if let Some(arrived) = arrived {
         v.alpha = v.lines.iter().map(|l| line_alpha(quiet, arrived.get(&l.5).map_or(1e9, |t| now - t))).collect();
     }
@@ -1498,6 +1532,7 @@ pub fn draw(p: &mut Panels, v: &ChatView, s: Shown, lift: bool) {
             let mut newest = None;
             let sel = *m.log_sel.borrow();
             let mut drawn: chatsel::Drawn = Vec::new();
+            let mut whole_k: Vec<usize> = Vec::new();
             // Timeless XI: the chips' column, and a little room between lines.
             let (gut, space) = (chatlook::gutter(size), (size * 0.2).round());
             for (i, (st, line, c, mode, named, k)) in v.lines.iter().enumerate().rev() {
@@ -1537,10 +1572,76 @@ pub fn draw(p: &mut Panels, v: &ChatView, s: Shown, lift: bool) {
                 if at.y + galley.size().y > clip.min.y {
                     drawn.push((*k, at, galley.clone()));
                 }
+                if at.y >= clip.min.y - 0.5 {
+                    whole_k.push(*k);
+                }
                 lp.galley(at, galley.clone(), m.theme.color("text"));
                 icons(&lp, m, line, &galley, at);
             }
             chatsel::log_mouse(m, &resp, &drawn);
+            // Timeless XI: new tells and party lines pushed out of the window stay at its top for a while.
+            if back == 0 {
+                let held: Vec<_> = v
+                    .pinned
+                    .iter()
+                    .filter(|(k, _)| !whole_k.contains(k))
+                    .filter_map(|&(k, a)| v.lines.iter().find(|l| l.5 == k).map(|l| (l, a)))
+                    .filter(|(l, _)| shows(tab, l.3, battle_in_all))
+                    .collect();
+                if !held.is_empty() {
+                    let jobs: Vec<_> = held
+                        .iter()
+                        .map(|(l, a)| {
+                            let look = chatlook::look(l.1, l.3);
+                            let g = painter.layout_job(styled_job(
+                                (&l.0, m.theme.color("muted")),
+                                l.1,
+                                l.2,
+                                &font,
+                                wrap - gut - 8.0,
+                                &look,
+                            ));
+                            (g, look, colour(l.2), *a)
+                        })
+                        .collect();
+                    let hh: f32 = jobs.iter().map(|j| j.0.size().y + space).sum::<f32>() + 6.0;
+                    let band = Rect::from_min_size(pos2(area.min.x - 6.0, clip.min.y), vec2(area.width() + 10.0, hh));
+                    let ba = jobs.iter().map(|j| j.3).fold(0.0, f32::max);
+                    let bp = ui.painter().with_clip_rect(clip.expand2(vec2(0.0, 0.0)).intersect(ui.clip_rect()));
+                    bp.add(
+                        egui::epaint::Shadow {
+                            offset: [0, 2],
+                            blur: 8,
+                            spread: 0,
+                            color: Color32::from_black_alpha((110.0 * ba) as u8),
+                        }
+                        .as_shape(band, 5.0),
+                    );
+                    bp.rect_filled(band, 5.0, m.theme.color("charcoal").gamma_multiply(0.94 * ba));
+                    let mut yy = band.min.y + 3.0;
+                    for (g, look, c, a) in jobs {
+                        let mut lp = bp.clone();
+                        lp.multiply_opacity(a);
+                        lp.rect_filled(
+                            Rect::from_min_size(pos2(band.min.x + 2.0, yy + 1.0), vec2(2.5, g.size().y - 2.0)),
+                            1.0,
+                            c,
+                        );
+                        let whole = Rect::from_min_size(pos2(area.min.x + 2.0, yy), vec2(gut + g.size().x, g.size().y));
+                        let first = g.rows.first().map_or(row, |r| r.rect().height());
+                        chatlook::decorate(&lp, &look, whole, first, size, c, 1.0);
+                        let h = g.size().y;
+                        lp.galley(pos2(area.min.x + 2.0 + gut, yy), g, m.theme.color("text"));
+                        yy += h + space;
+                    }
+                    bp.hline(
+                        band.min.x + 4.0..=band.max.x - 4.0,
+                        band.max.y - 0.5,
+                        egui::Stroke::new(1.0, m.theme.color("gold").gamma_multiply(0.35 * ba)),
+                    );
+                    ui.ctx().request_repaint();
+                }
+            }
             if newest.is_none() && tab != 0 {
                 empty_tab(&painter, m, tab, pos2(area.min.x, base - row), size);
             }
@@ -1594,7 +1695,7 @@ pub fn draw(p: &mut Panels, v: &ChatView, s: Shown, lift: bool) {
 
 #[cfg(test)]
 mod tests {
-    use super::{fitting, mentions, tab_shown, tab_unread};
+    use super::{fitting, held, hold_alpha, mentions, tab_shown, tab_unread};
 
     /// Tabs past the settings button are left out, but the open one stays (the ones before it give way).
     #[test]
@@ -1616,6 +1717,16 @@ mod tests {
         assert_eq!(tab_unread(2, &[12, 4, 9], false), 0, "answered");
         assert_eq!(tab_unread(2, &[12, 4, 12], false), 1);
         assert_eq!(tab_unread(1, &[1, 9, 12], false), 2);
+    }
+
+    /// Others' tells and party lines are held 10 seconds at the top, the last second fading.
+    #[test]
+    fn held_lines() {
+        assert!(held(12) && held(13) && !held(4) && !held(5) && !held(9));
+        assert_eq!(hold_alpha(0.0), 1.0);
+        assert_eq!(hold_alpha(8.9), 1.0);
+        assert!((hold_alpha(9.5) - 0.5).abs() < 1e-6);
+        assert_eq!(hold_alpha(10.0), 0.0);
     }
 
     #[test]
