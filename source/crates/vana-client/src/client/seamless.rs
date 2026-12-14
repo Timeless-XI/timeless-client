@@ -182,7 +182,14 @@ impl Border {
     pub fn seam(&self, zone: u16, radius: f32, margin: f32) -> Option<crate::render::Seam> {
         let (n, c) = self.face(zone)?;
         // Cut where n.p - n.c - margin > 0 (radius 0: nothing by the disc; a portal may still cut).
-        Some(crate::render::Seam { normal: n, d: -n.dot(c) - margin, centre: c, radius: radius.max(0.0), portal: None, keep: None })
+        Some(crate::render::Seam {
+            normal: n,
+            d: -n.dot(c) - margin,
+            centre: c,
+            radius: radius.max(0.0),
+            portal: None,
+            keep: None,
+        })
     }
 
     /// `zone`'s cut as the zone you are in: within its radius, and past its line wherever the door shows the zone
@@ -475,6 +482,15 @@ pub fn hidden(s: &crate::render::Seam, p: Vec3, eye: Vec3) -> bool {
         }
         if p.y > k.floor + 0.05 && in_keep(&k, 1.0e6) {
             return false;
+        }
+    }
+    // The door zone short of the face: only across the gatehouse's width (zone.wgsl).
+    if let Some(k) = s.keep.filter(|k| k.draw) {
+        let o = Vec2::new(p.x - k.centre.x, p.z - k.centre.z);
+        if o.dot(Vec2::new(k.inward.x, k.inward.z)) < 0.0
+            && o.dot(Vec2::new(-k.inward.z, k.inward.x)).abs() > k.half_side + 0.5
+        {
+            return true;
         }
     }
     let off = Vec2::new(p.x - s.centre.x, p.z - s.centre.z);
@@ -802,35 +818,33 @@ fn smooth(t: f32) -> f32 {
 /// the shadows with the sun). Otherwise as it is.
 pub fn morph(env: Option<crate::dat::weather::Env>) -> Option<crate::dat::weather::Env> {
     let mut l = LIGHT.lock().unwrap();
-    let out = match (env, l.from) {
-        (Some(e), Some((from, since))) => {
-            let t = since.elapsed().as_secs_f32() / MORPH_SECS;
-            if t >= 1.0 {
-                l.from = None;
-                Some(e)
-            } else {
-                // Not the draw distance: each zone is drawn at its own all along (the zone across with its own).
-                // Only the sky, the clear colour and the fog turn: the new zone was drawn under its own light from
-                // across the border, so its scenery keeps it (a whole-light morph lit it with the old zone's for a moment).
-                let m = crate::dat::weather::Env::lerp(&from, &e, smooth(t));
-                let fog = |g: crate::dat::weather::Group, n: crate::dat::weather::Group| crate::dat::weather::Group {
-                    fog: n.fog,
-                    fog_start: n.fog_start,
-                    fog_end: n.fog_end,
-                    ..g
-                };
-                Some(crate::dat::weather::Env {
-                    clear: m.clear,
-                    sky: m.sky,
-                    stops: m.stops,
-                    bg: fog(e.bg, m.bg),
-                    actor: fog(e.actor, m.actor),
-                    ..e
-                })
+    let out =
+        match (env, l.from) {
+            (Some(e), Some((from, since))) => {
+                let t = since.elapsed().as_secs_f32() / MORPH_SECS;
+                if t >= 1.0 {
+                    l.from = None;
+                    Some(e)
+                } else {
+                    // Not the draw distance: each zone is drawn at its own all along (the zone across with its own).
+                    // Only the sky, the clear colour and the fog turn: the new zone was drawn under its own light from
+                    // across the border, so its scenery keeps it (a whole-light morph lit it with the old zone's for a moment).
+                    let m = crate::dat::weather::Env::lerp(&from, &e, smooth(t));
+                    let fog = |g: crate::dat::weather::Group, n: crate::dat::weather::Group| {
+                        crate::dat::weather::Group { fog: n.fog, fog_start: n.fog_start, fog_end: n.fog_end, ..g }
+                    };
+                    Some(crate::dat::weather::Env {
+                        clear: m.clear,
+                        sky: m.sky,
+                        stops: m.stops,
+                        bg: fog(e.bg, m.bg),
+                        actor: fog(e.actor, m.actor),
+                        ..e
+                    })
+                }
             }
-        }
-        (e, _) => e,
-    };
+            (e, _) => e,
+        };
     l.last = out;
     out
 }
@@ -1035,4 +1049,154 @@ pub fn note_stand_ins(zone: u16, list: Vec<u32>) {
 
 pub fn stand_in_of(zone: u16) -> Option<Vec<u32>> {
     STAND_INS.lock().unwrap().iter().find(|(z, _)| *z == zone).map(|(_, l)| l.clone())
+}
+
+/// A zone's own scenery rearranged at a seamless border (borders.json `dress`): its pieces placed again in a frame at
+/// the line (`origin`, `along` into the other zone, side to the left of it, up), with their collision, and walls the
+/// player cannot pass.
+#[derive(Clone, Debug, Deserialize)]
+pub struct Dress {
+    pub zone: u16,
+    pub origin: [f32; 3],
+    pub along: [f32; 3],
+    /// The placement the new pieces copy their other fields from (lights, area, level of detail, camera lists).
+    pub like: u32,
+    #[serde(default)]
+    pub pieces: Vec<Piece>,
+    #[serde(default)]
+    pub fences: Vec<Fence>,
+    /// Placements not drawn (their collision stays).
+    #[serde(default)]
+    pub hide: Vec<u32>,
+}
+
+/// One of the zone's meshes at `at` (along, side, up; its centre and base) turned so its +z faces `out` (along,
+/// side), mirrored in x when `flip`, its collision with it.
+#[derive(Clone, Debug, Deserialize)]
+pub struct Piece {
+    pub mesh: String,
+    pub at: [f32; 3],
+    pub out: [f32; 2],
+    #[serde(default)]
+    pub flip: bool,
+    #[serde(default = "one")]
+    pub scale: f32,
+}
+
+fn one() -> f32 {
+    1.0
+}
+
+/// A wall the player cannot pass, not drawn: through the points (along, side) from `low` to `high` up.
+#[derive(Clone, Debug, Deserialize)]
+pub struct Fence {
+    pub points: Vec<[f32; 2]>,
+    pub low: f32,
+    pub high: f32,
+}
+
+#[derive(Deserialize)]
+struct DressFile {
+    #[serde(default)]
+    dress: Vec<Dress>,
+}
+
+pub fn dressings() -> &'static [Dress] {
+    static T: OnceLock<Vec<Dress>> = OnceLock::new();
+    T.get_or_init(|| match serde_json::from_str::<DressFile>(TABLE) {
+        Ok(f) => f.dress,
+        Err(e) => {
+            log::warn!("seamless: borders.json dress: {e}");
+            Vec::new()
+        }
+    })
+}
+
+impl Dress {
+    /// The frame's point (along, side, up) in the zone's coordinates (y down).
+    pub fn point(&self, a: f32, s: f32, up: f32) -> Vec3 {
+        let d = Vec3::from(self.along).normalize();
+        Vec3::from(self.origin) + d * a + Vec3::new(-d.z, 0.0, d.x) * s - Vec3::Y * up
+    }
+
+    fn dir(&self, a: f32, s: f32) -> Vec3 {
+        let d = Vec3::from(self.along).normalize();
+        (d * a + Vec3::new(-d.z, 0.0, d.x) * s).normalize_or_zero()
+    }
+}
+
+/// Dresses a zone's scene for its seamless borders (borders.json `dress`): its own pieces placed again near the line,
+/// with their collision, and walls. Called right after the scene loads, before its ground and geometry are built.
+pub fn dress(zone: u16, scene: &mut crate::dat::zone::ZoneScene) {
+    // For comparing renders with and without it.
+    if std::env::var_os("FFXI_NO_DRESS").is_some() {
+        return;
+    }
+    for d in dressings().iter().filter(|d| d.zone == zone) {
+        let Some(like) = scene.placements.get(d.like as usize).cloned() else {
+            log::warn!("seamless: dress {zone}: no placement {}", d.like);
+            continue;
+        };
+        for &h in &d.hide {
+            if let Some(p) = scene.placements.get_mut(h as usize) {
+                p.id = 0xffff_ff01;
+            }
+        }
+        let lists: Vec<u32> = scene.camera_lists.iter().filter(|(_, l)| l.contains(&d.like)).map(|(k, _)| *k).collect();
+        let mut tris: Vec<[Vec3; 3]> = Vec::new();
+        for piece in &d.pieces {
+            let Some(mesh) = scene.meshes.iter().find(|m| m.name == piece.mesh) else {
+                log::warn!("seamless: dress {zone}: no mesh {}", piece.mesh);
+                continue;
+            };
+            let o = d.dir(piece.out[0], piece.out[1]);
+            let mut p = like.clone();
+            p.name = piece.mesh.clone();
+            p.translate = d.point(piece.at[0], piece.at[1], piece.at[2]).to_array();
+            p.rotate = [0.0, o.x.atan2(o.z), 0.0];
+            p.scale = [if piece.flip { -piece.scale } else { piece.scale }, piece.scale, piece.scale];
+            let m = Mat4::from_cols_array_2d(&p.matrix());
+            let nm = glam::Mat3::from_mat4(m);
+            for md in &mesh.models {
+                for t in crate::client::furniture::model_tris_pub(md) {
+                    let w = t.map(|v| m.transform_point3(v));
+                    // The face's own way out, from its vertices' normals.
+                    let vn: Vec3 = md
+                        .vertices
+                        .iter()
+                        .filter(|v| t.contains(&Vec3::from(v.pos)))
+                        .map(|v| nm * Vec3::from(v.normal))
+                        .sum();
+                    let n = (w[2] - w[0]).cross(w[1] - w[0]);
+                    tris.push(if n.dot(vn) < 0.0 { [w[0], w[2], w[1]] } else { w });
+                }
+            }
+            let i = scene.placements.len() as u32;
+            scene.placements.push(p);
+            for k in &lists {
+                if let Some(l) = scene.camera_lists.get_mut(k) {
+                    l.push(i);
+                }
+            }
+        }
+        let mut walls: Vec<[Vec3; 3]> = Vec::new();
+        for f in &d.fences {
+            for w in f.points.windows(2) {
+                let (a0, a1) = (d.point(w[0][0], w[0][1], f.low), d.point(w[1][0], w[1][1], f.low));
+                let (b0, b1) = (d.point(w[0][0], w[0][1], f.high), d.point(w[1][0], w[1][1], f.high));
+                // Both faces: blocks from either side.
+                walls.extend([[a0, a1, b1], [a0, b1, b0], [a0, b1, a1], [a0, b0, b1]]);
+            }
+        }
+        if let Some(c) = scene.collision.as_mut() {
+            c.add_tris(&tris, false);
+            c.add_tris(&walls, true);
+        }
+        log::info!(
+            "seamless: dressed zone {zone}: {} pieces ({} faces), {} fence faces",
+            d.pieces.len(),
+            tris.len(),
+            walls.len()
+        );
+    }
 }

@@ -68,7 +68,8 @@ pub fn decode(code: &str) -> Option<Settings> {
     }
     let flags = next()?;
     let rgb = |next: &mut dyn FnMut() -> Option<u8>| Some([next()?, next()?, next()?]);
-    let mut s = Settings { on: flags & 1 != 0, two_tone: flags & 2 != 0, retail: flags & 4 != 0, ..Settings::default() };
+    let mut s =
+        Settings { on: flags & 1 != 0, two_tone: flags & 2 != 0, retail: flags & 4 != 0, ..Settings::default() };
     s.hair = rgb(&mut next)?;
     s.tip = rgb(&mut next)?;
     s.tip_start = next()? as f32 / 255.0;
@@ -183,14 +184,24 @@ mod tests {
         assert!(code.len() < 120, "{} letters", code.len());
         let back = decode(&code).expect("decodes");
         assert_eq!((back.on, back.two_tone, back.retail), (true, true, false));
-        assert_eq!((back.hair, back.tip, back.eyes, back.lips, back.mark_colour), (s.hair, s.tip, s.eyes, s.lips, s.mark_colour));
-        for (a, b) in [(back.tip_start, s.tip_start), (back.tip_blend, s.tip_blend), (back.blush, s.blush), (back.mark_strength, s.mark_strength)] {
+        assert_eq!(
+            (back.hair, back.tip, back.eyes, back.lips, back.mark_colour),
+            (s.hair, s.tip, s.eyes, s.lips, s.mark_colour)
+        );
+        for (a, b) in [
+            (back.tip_start, s.tip_start),
+            (back.tip_blend, s.tip_blend),
+            (back.blush, s.blush),
+            (back.mark_strength, s.mark_strength),
+        ] {
             assert!((a - b).abs() < 0.003, "{a} {b}");
         }
         assert_eq!(back.marks, s.marks);
         assert_eq!(back.mark_colours.get(3).copied().flatten(), Some([1, 2, 3]));
         assert!(back.mark_colours.iter().enumerate().all(|(k, c)| k == 3 || c.is_none()));
-        assert!((back.mark_levels[1].unwrap() - 2.5).abs() < 0.02 && (back.mark_levels[3].unwrap() - 0.25).abs() < 0.02);
+        assert!(
+            (back.mark_levels[1].unwrap() - 2.5).abs() < 0.02 && (back.mark_levels[3].unwrap() - 0.25).abs() < 0.02
+        );
         assert_eq!(encode(&back), code, "a decoded look encodes the same");
     }
 

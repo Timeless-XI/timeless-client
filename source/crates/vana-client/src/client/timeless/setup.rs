@@ -526,7 +526,9 @@ pub fn uninstall() -> Result<()> {
     };
     let exe = std::env::current_exe().context("no executable path")?;
     let dir = exe.parent().context("no folder")?.to_path_buf();
-    if !ask("Remove Timeless XI from this computer?\n\nYour characters are safe on the server, and your settings and hotbars stay on this computer for next time.") {
+    if !ask(
+        "Remove Timeless XI from this computer?\n\nYour characters are safe on the server, and your settings and hotbars stay on this computer for next time.",
+    ) {
         return Ok(());
     }
     let game = game_dir_in(&dir);

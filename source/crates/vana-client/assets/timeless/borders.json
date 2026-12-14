@@ -52,7 +52,9 @@
       "stand_ins": [
         {
           "zone": 110,
-          "names": ["ju_e01_m"]
+          "names": [
+            "ju_e01_m"
+          ]
         }
       ],
       "gate": {
@@ -61,6 +63,175 @@
         "height": 19.0,
         "floor": 0.0
       }
+    }
+  ],
+  "dress": [
+    {
+      "_comment": "Rolanberry's own mountains (pl_moa_st1_m, the wall pieces around the old gate's hollow) placed again around Lower Jeuno's drawn gatehouse: walls flush with its sides and back, flaring out from its face into the hollow's hillsides, so the gate is the only way on and the hollow behind (and its stand-in Jeuno walls) is out of sight. Frame: origin at Rolanberry's line, along into Jeuno, side to the left, up. fences: walls not drawn along the funnel's feet and the gatehouse's face beside the door.",
+      "zone": 110,
+      "origin": [
+        340.012,
+        23.851,
+        613.586
+      ],
+      "along": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "like": 592,
+      "pieces": [
+        {
+          "mesh": "pl_moa_st1_m",
+          "at": [
+            28,
+            20.5,
+            -1
+          ],
+          "out": [
+            0,
+            1
+          ]
+        },
+        {
+          "mesh": "pl_moa_st1_m",
+          "at": [
+            60,
+            20.5,
+            -1
+          ],
+          "out": [
+            0,
+            1
+          ],
+          "flip": true
+        },
+        {
+          "mesh": "pl_moa_st1_m",
+          "at": [
+            28,
+            -20.5,
+            -1
+          ],
+          "out": [
+            0,
+            -1
+          ],
+          "flip": true
+        },
+        {
+          "mesh": "pl_moa_st1_m",
+          "at": [
+            60,
+            -20.5,
+            -1
+          ],
+          "out": [
+            0,
+            -1
+          ]
+        },
+        {
+          "mesh": "pl_moa_st1_m",
+          "at": [
+            -9.06,
+            30.74,
+            -1
+          ],
+          "out": [
+            0.7071,
+            0.7071
+          ]
+        },
+        {
+          "mesh": "pl_moa_st1_m",
+          "at": [
+            -9.06,
+            -30.74,
+            -1
+          ],
+          "out": [
+            0.7071,
+            -0.7071
+          ],
+          "flip": true
+        },
+        {
+          "mesh": "pl_moa_st1_m",
+          "at": [
+            34.5,
+            0,
+            -1
+          ],
+          "out": [
+            1,
+            0
+          ]
+        },
+        {
+          "mesh": "pl_moa_st1_m",
+          "at": [
+            34.5,
+            24,
+            -1
+          ],
+          "out": [
+            1,
+            0
+          ],
+          "flip": true
+        },
+        {
+          "mesh": "pl_moa_st1_m",
+          "at": [
+            34.5,
+            -24,
+            -1
+          ],
+          "out": [
+            1,
+            0
+          ]
+        }
+      ],
+      "fences": [
+        {
+          "points": [
+            [
+              -31.5,
+              37.0
+            ],
+            [
+              -8.3,
+              12.8
+            ],
+            [
+              -8.3,
+              7.0
+            ]
+          ],
+          "low": -3,
+          "high": 30
+        },
+        {
+          "points": [
+            [
+              -31.5,
+              -37.0
+            ],
+            [
+              -8.3,
+              -12.8
+            ],
+            [
+              -8.3,
+              -7.0
+            ]
+          ],
+          "low": -3,
+          "high": 30
+        }
+      ]
     }
   ]
 }

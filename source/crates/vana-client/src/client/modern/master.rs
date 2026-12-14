@@ -2229,8 +2229,7 @@ fn draw_menu(
                         }
                         let mut next = None;
                         for (k, en) in list.iter().enumerate() {
-                            let (r, resp) =
-                                ui.allocate_exact_size(vec2(width, 28.0), Sense::click());
+                            let (r, resp) = ui.allocate_exact_size(vec2(width, 28.0), Sense::click());
                             let open = menu.path.get(depth).is_some_and(|&s| Some(s) == en.sub);
                             if !en.off && (resp.hovered() || open) {
                                 ui.painter().rect_filled(r, 5.0, Color32::from_rgba_unmultiplied(226, 185, 85, 40));

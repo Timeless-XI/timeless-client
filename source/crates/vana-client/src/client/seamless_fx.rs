@@ -4,7 +4,7 @@
 //! EffectsGpu writes the lights into the zone across's light table. Nothing of it is drawn yet (its flames come next).
 
 use super::seamless::{carry_camera, near};
-use crate::fx::{lib::Library, Effects};
+use crate::fx::{Effects, lib::Library};
 use glam::Vec3;
 use std::collections::{HashMap, HashSet};
 
@@ -35,7 +35,15 @@ impl Across {
     }
 
     /// A preload's copy of its zone's library (and DAT 0's, the first time) is in.
-    pub fn libs(&mut self, index: Option<std::sync::Arc<crate::dat::DatIndex>>, keys: Option<std::sync::Arc<crate::dat::zone::Keys>>, knock: Option<[[f32; 3]; 8]>, zone: u16, lib: Library, global: Option<Library>) {
+    pub fn libs(
+        &mut self,
+        index: Option<std::sync::Arc<crate::dat::DatIndex>>,
+        keys: Option<std::sync::Arc<crate::dat::zone::Keys>>,
+        knock: Option<[[f32; 3]; 8]>,
+        zone: u16,
+        lib: Library,
+        global: Option<Library>,
+    ) {
         let fx = self.fx.get_or_insert_with(Effects::new);
         if let Some(k) = keys {
             fx.set_keys(k);
@@ -138,9 +146,9 @@ impl Across {
         };
         // What its border cut hides (Jeuno's own lamps past its tunnel mouth, over Rolanberry) isn't drawn.
         let eye = c.eye;
-        fx.hide = border.seam_across(to).map(|seam| -> Box<dyn Fn(Vec3) -> bool> {
-            Box::new(move |p| super::seamless::hidden(&seam, p, eye))
-        });
+        fx.hide = border
+            .seam_across(to)
+            .map(|seam| -> Box<dyn Fn(Vec3) -> bool> { Box::new(move |p| super::seamless::hidden(&seam, p, eye)) });
         fx.tick(&af, &fa);
         fx.drop_requests();
         let eg = self.gpu.get_or_insert_with(|| crate::render::effects::EffectsGpu::new(gpu, scene_fmt));

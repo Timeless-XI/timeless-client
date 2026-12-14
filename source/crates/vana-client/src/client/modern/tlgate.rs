@@ -156,28 +156,71 @@ impl Gate {
             let inner = r.shrink2(vec2(34.0, 26.0));
             let target = m.target();
             let p = ui.painter();
-            spaced(p, pos2(inner.center().x, inner.min.y), &format!("NEW VERSION  ·  {}", manifest::shown(&target).to_uppercase()), font(ctx, body(11.5)), FOCUS, 3.0, true);
+            spaced(
+                p,
+                pos2(inner.center().x, inner.min.y),
+                &format!("NEW VERSION  ·  {}", manifest::shown(&target).to_uppercase()),
+                font(ctx, body(11.5)),
+                FOCUS,
+                3.0,
+                true,
+            );
             let title = match &job {
                 Some(Job::Done) => "Updated",
                 Some(Job::Running(..)) => "Updating Timeless XI",
                 _ => "An update is required",
             };
-            p.text(pos2(inner.center().x, inner.min.y + 22.0), egui::Align2::CENTER_TOP, title, font(ctx, serif(31.0)), SILVER);
-            super::borders::fade_rule(p, inner.min.x, inner.max.x, inner.min.y + 72.0, super::tlsetup::PEWTER.gamma_multiply(0.7));
+            p.text(
+                pos2(inner.center().x, inner.min.y + 22.0),
+                egui::Align2::CENTER_TOP,
+                title,
+                font(ctx, serif(31.0)),
+                SILVER,
+            );
+            super::borders::fade_rule(
+                p,
+                inner.min.x,
+                inner.max.x,
+                inner.min.y + 72.0,
+                super::tlsetup::PEWTER.gamma_multiply(0.7),
+            );
             let body_y = inner.min.y + 86.0;
             match &job {
                 Some(Job::Running(d, total)) => {
-                    let line = if *total > 0 { format!("Downloading  ·  {} of {}", bytes(*d), bytes(*total)) } else { "Downloading…".into() };
+                    let line = if *total > 0 {
+                        format!("Downloading  ·  {} of {}", bytes(*d), bytes(*total))
+                    } else {
+                        "Downloading…".into()
+                    };
                     p.text(pos2(inner.min.x, body_y), egui::Align2::LEFT_TOP, line, font(ctx, body(14.5)), TEXT);
-                    sand_bar(p, Rect::from_min_size(pos2(inner.min.x, body_y + 30.0), vec2(inner.width(), 12.0)), (*total > 0).then(|| *d as f32 / *total as f32), t);
+                    sand_bar(
+                        p,
+                        Rect::from_min_size(pos2(inner.min.x, body_y + 30.0), vec2(inner.width(), 12.0)),
+                        (*total > 0).then(|| *d as f32 / *total as f32),
+                        t,
+                    );
                     ctx.request_repaint();
                 }
                 Some(Job::Done) => {
-                    para(p, pos2(inner.min.x, body_y), "The update is in place. Timeless XI is restarting now.", font(ctx, body(15.0)), TEXT, inner.width());
+                    para(
+                        p,
+                        pos2(inner.min.x, body_y),
+                        "The update is in place. Timeless XI is restarting now.",
+                        font(ctx, body(15.0)),
+                        TEXT,
+                        inner.width(),
+                    );
                     out = GateOut::Restart;
                 }
                 Some(Job::Failed(e)) => {
-                    let h = para(p, pos2(inner.min.x, body_y), "The update didn't finish. Check your internet connection, then choose Try Again.", font(ctx, body(15.0)), TEXT, inner.width());
+                    let h = para(
+                        p,
+                        pos2(inner.min.x, body_y),
+                        "The update didn't finish. Check your internet connection, then choose Try Again.",
+                        font(ctx, body(15.0)),
+                        TEXT,
+                        inner.width(),
+                    );
                     para(p, pos2(inner.min.x, body_y + h + 6.0), e, font(ctx, body(12.5)), ALERT, inner.width());
                 }
                 None => {
@@ -188,7 +231,13 @@ impl Gate {
                         m.message.trim()
                     };
                     let h = para(p, pos2(inner.min.x, body_y), text, font(ctx, body(15.0)), TEXT, inner.width());
-                    p.text(pos2(inner.min.x, body_y + h + 6.0), egui::Align2::LEFT_TOP, format!("This computer has {}.", manifest::shown(manifest::current())), font(ctx, body(12.5)), MUTED);
+                    p.text(
+                        pos2(inner.min.x, body_y + h + 6.0),
+                        egui::Align2::LEFT_TOP,
+                        format!("This computer has {}.", manifest::shown(manifest::current())),
+                        font(ctx, body(12.5)),
+                        MUTED,
+                    );
                 }
             }
             let running = matches!(job, Some(Job::Running(..)) | Some(Job::Done));

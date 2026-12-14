@@ -551,7 +551,10 @@ impl UpdateUi {
                     // TimelessXI: an updated game file is Square Enix's again; the Timeless patches go back in.
                     match super::timeless::repatch(&root) {
                         Ok(r) if r.written > 0 => {
-                            lines.push(format!("Timeless XI's game file changes are back in ({} files); restart to use them.", r.written));
+                            lines.push(format!(
+                                "Timeless XI's game file changes are back in ({} files); restart to use them.",
+                                r.written
+                            ));
                             restart = true;
                         }
                         Ok(_) => {}
@@ -597,7 +600,10 @@ impl UpdateUi {
                     verify(&r, &dest)?;
                     replace_self(&dest)?;
                     status.lock().unwrap().client = Client::Current;
-                    lines.push(format!("Timeless XI {} is installed; restart to use it.", super::timeless::manifest::shown(&r.tag)));
+                    lines.push(format!(
+                        "Timeless XI {} is installed; restart to use it.",
+                        super::timeless::manifest::shown(&r.tag)
+                    ));
                     restart = true;
                     // The notes since this version, for the restarted client to show (none if GitHub won't say).
                     let from = env!("CARGO_PKG_VERSION");
@@ -1025,7 +1031,12 @@ mod tests {
         // RFC 8032 test 1's private key as PKCS#8 PEM.
         std::fs::write(dir.join("k.pem"), "-----BEGIN PRIVATE KEY-----\nMC4CAQAwBQYDK2VwBCIEIJ1hsZ3v/VpguoRK9JLsLMREScVpezJpGXA7rAMcrn9g\n-----END PRIVATE KEY-----\n").unwrap();
         std::fs::write(dir.join("a.exe"), b"x").unwrap();
-        assert!(super::sign_release(&dir.join("k.pem"), "v1", &dir.join("a.exe")).unwrap_err().to_string().contains("not one of"));
+        assert!(
+            super::sign_release(&dir.join("k.pem"), "v1", &dir.join("a.exe"))
+                .unwrap_err()
+                .to_string()
+                .contains("not one of")
+        );
         std::fs::remove_dir_all(&dir).unwrap();
         let rng = ring::rand::SystemRandom::new();
         let pair = |rng| Ed25519KeyPair::from_pkcs8(Ed25519KeyPair::generate_pkcs8(rng).unwrap().as_ref()).unwrap();

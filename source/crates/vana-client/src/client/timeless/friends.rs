@@ -283,9 +283,7 @@ impl Friends {
 
     /// On the list already, or asked.
     pub fn knows(&self, name: &str) -> bool {
-        self.list
-            .as_ref()
-            .is_some_and(|l| l.friends.iter().any(|f| f.name == name) || l.sent.iter().any(|n| n == name))
+        self.list.as_ref().is_some_and(|l| l.friends.iter().any(|f| f.name == name) || l.sent.iter().any(|n| n == name))
     }
 
     fn feed(&mut self, line: &str) -> Got {
@@ -460,7 +458,10 @@ pub fn command(w: &mut World, args: &[&str]) {
                 w.tl_friends.send(format!("{} {n}", a.to_ascii_lowercase()));
             }
         }
-        _ => super::angler::chat_note(w, "/friends shows or hides your friends. /friends add <name>, accept <name>, remove <name>."),
+        _ => super::angler::chat_note(
+            w,
+            "/friends shows or hides your friends. /friends add <name>, accept <name>, remove <name>.",
+        ),
     }
 }
 

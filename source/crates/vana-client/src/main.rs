@@ -1715,6 +1715,7 @@ fn main() -> Result<()> {
             let keys = dat::zone::Keys::from_ffximain(&std::fs::read(crate::dat::ffximain(&cfg.ffxi_dir()))?)?;
             let file = index.read(dat::zone::file_id(zone))?;
             let mut scene = dat::zone::load_scene(&keys, &file)?;
+            client::seamless::dress(zone as u16, &mut scene);
             // Config 0017 (FUN_10171360 / FUN_101720a0): the bump maps, never in zone 182.
             let bump = cfg.tool("0017") != 0 && zone != 182;
             if bump {
@@ -1862,7 +1863,8 @@ fn main() -> Result<()> {
                         .ok_or_else(|| anyhow::anyhow!("no seamless border between {zone} and {other}"))?;
                     let xf = border.from(zone as u16).map(|f| f.1).unwrap_or_default();
                     let ofile = index.read(dat::zone::file_id(other))?;
-                    let oscene = dat::zone::load_scene(&keys, &ofile)?;
+                    let mut oscene = dat::zone::load_scene(&keys, &ofile)?;
+                    client::seamless::dress(other as u16, &mut oscene);
                     let olight = hour.and_then(|h| {
                         let w = dat::weather::ZoneWeather::parse(&ofile)
                             .ok()
@@ -1896,7 +1898,14 @@ fn main() -> Result<()> {
                         r.render(gpu, enc, view, depth, &c, size.width as f32 / size.height as f32, &[]);
                     };
                     println!("with zone {other} through {}", border.name);
-                    render::render_pngs_post(&scene, &[(&camera, out.as_path(), lighting)], 1600, 900, &setup, &mut post)?
+                    render::render_pngs_post(
+                        &scene,
+                        &[(&camera, out.as_path(), lighting)],
+                        1600,
+                        900,
+                        &setup,
+                        &mut post,
+                    )?
                 }
                 None => render::render_pngs_lit(&scene, &[(&camera, out.as_path(), lighting)], 1600, 900, &setup)?,
                 Some(ticks) => {

@@ -203,7 +203,12 @@ fn body(ui: &mut Ui, m: &Modern, w: &World, f: &mut Friends) -> Vec<Ask> {
                     let at = pos2(t.max.x + 10.0, r.center().y);
                     p.text(at, Align2::LEFT_CENTER, s, strong(small * 0.9), m.theme.color("tp"));
                 }
-                m.tip(ui, r, "", if f.prefs.folded { "Click to show the list." } else { "Click to fold the list away." });
+                m.tip(
+                    ui,
+                    r,
+                    "",
+                    if f.prefs.folded { "Click to show the list." } else { "Click to fold the list away." },
+                );
                 if resp.clicked() {
                     asks.push(Ask::Fold);
                 }

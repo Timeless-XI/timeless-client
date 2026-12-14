@@ -22,7 +22,11 @@ pub fn draw(p: &mut Panels, w: &mut World) {
 fn angler_tab(p: &mut Panels, w: &mut World) {
     let a = &w.angler;
     let Some(v) = a.view.as_ref() else { return };
-    if hidden(w) || !a.prefs.hud || !a.prefs.minimized || (a.prefs.hud_auto && !v.has_rod() && !a.hole.active && !v.fishing) {
+    if hidden(w)
+        || !a.prefs.hud
+        || !a.prefs.minimized
+        || (a.prefs.hud_auto && !v.has_rod() && !a.hole.active && !v.fishing)
+    {
         return;
     }
     if edge_window(p, "tl_angler", 300.0, false, true, "Fishing", |_, _, _| false) {

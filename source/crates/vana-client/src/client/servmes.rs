@@ -201,7 +201,10 @@ mod tests {
     #[test]
     fn the_banner_reads_the_message() {
         let msg = b"Welcome to the alpha!\nThank you for testing.\n\nReport bugs on the Discord.";
-        assert_eq!(super::lines(msg), vec!["Welcome to the alpha!", "Thank you for testing.", "Report bugs on the Discord."]);
+        assert_eq!(
+            super::lines(msg),
+            vec!["Welcome to the alpha!", "Thank you for testing.", "Report bugs on the Discord."]
+        );
         assert_eq!(super::fnv(msg), super::fnv(msg));
         assert_ne!(super::fnv(msg), super::fnv(b"Something else"));
     }

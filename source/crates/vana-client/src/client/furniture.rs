@@ -461,6 +461,11 @@ fn mannequins(w: &mut World, keys: &[Key], map: u16, floor: u8) {
     }
 }
 
+/// A model's triangles, for others (seamless dressing).
+pub fn model_tris_pub(m: &crate::dat::zone::Model) -> Vec<[Vec3; 3]> {
+    model_tris(m)
+}
+
 /// A model's triangles (a strip's in order, degenerate ones dropped).
 fn model_tris(m: &crate::dat::zone::Model) -> Vec<[Vec3; 3]> {
     let v = |i: u16| m.vertices.get(i as usize).map(|v| Vec3::from(v.pos));

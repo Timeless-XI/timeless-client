@@ -676,7 +676,6 @@ impl Items {
     }
 }
 
-
 /// Timeless XI: the server's own jobs and level per item (assets/timeless/item_rules.tsv, made by timeless-server
 /// tools/timeless/item_rules/make_item_rules.py). The server's job bits start at WAR = bit 0; the DAT's at bit 1.
 pub fn server_rules() -> &'static std::collections::HashMap<u32, (u32, u16)> {

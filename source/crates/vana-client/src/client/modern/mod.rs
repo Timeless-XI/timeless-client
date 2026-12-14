@@ -8,11 +8,10 @@
 mod auction;
 mod bluset;
 mod borders;
+pub mod bubbles;
 mod charlnk;
 mod chat;
 mod chatlook;
-pub mod bubbles;
-pub mod toasts;
 mod chatsel;
 mod combat;
 mod command;
@@ -32,11 +31,10 @@ mod journal;
 mod keyboard;
 mod kit;
 mod lists;
-pub mod master;
-pub mod tlmap;
 mod lobby;
 mod loot;
 mod macros;
+pub mod master;
 mod maze;
 mod modmgr;
 mod modwin;
@@ -44,6 +42,8 @@ mod padlive;
 mod padwin;
 mod pupset;
 mod regioninfo;
+pub mod tlmap;
+pub mod toasts;
 pub use modwin::Click as ModClick;
 mod minor;
 mod modes;
@@ -54,10 +54,10 @@ mod points;
 mod rows;
 mod search;
 pub use search::SEARCH_LISTS;
-pub use tlselect::record_played;
 pub use tlcreate::{
     next_step as tl_next_step, place_of as tl_place_of, prev_step as tl_prev_step, surprise as tl_surprise,
 };
+pub use tlselect::record_played;
 mod post;
 mod shop;
 pub mod shot;
@@ -76,10 +76,10 @@ mod tlsetup;
 pub(super) use tlgate::{Gate, GateOut};
 pub(super) use tlsetup::{SetupAction, SetupUi};
 // Timeless XI: the Timeless title's logo and /titlecam's guide.
-mod tltitle;
+mod tlbook;
 mod tlcreate;
 mod tlselect;
-mod tlbook;
+mod tltitle;
 // Timeless XI: the Timeless Fishing bar game on screen (every interface).
 mod tlfish;
 mod tlfriends;
@@ -117,8 +117,8 @@ pub use gmwin::{events as gm_events, takes_keys as gm_takes_keys};
 pub use journal::key as journal_key;
 pub use lists::key as magic_key;
 pub use macros::key as macro_key;
-pub use modmgr::{ModMgr, events as mods_events, open as open_mods, takes_keys as mods_takes_keys};
 pub use master::{Master, events as master_events};
+pub use modmgr::{ModMgr, events as mods_events, open as open_mods, takes_keys as mods_takes_keys};
 pub use padwin::{events as pad_events, takes_keys as pad_takes_keys};
 pub use status::key as status_key;
 pub use storage::key as storage_key;
@@ -597,9 +597,8 @@ impl Modern {
             }
         }
         ctxmenu::draw(self, ctx, w);
-        w.ctx_menu_open = self.ctx_menu.borrow().is_some()
-            || self.chat_menu.borrow().is_some()
-            || w.tl_friends.menu.is_some();
+        w.ctx_menu_open =
+            self.ctx_menu.borrow().is_some() || self.chat_menu.borrow().is_some() || w.tl_friends.menu.is_some();
         keyboard::draw(&mut p, w);
         let this = std::mem::take(&mut p.this);
         // Where each panel is, for mods (ui.native.rect, HUD anchors), in window pixels.
@@ -1364,7 +1363,11 @@ fn corner_grips(ui: &Ui, m: &Modern, r: Rect, id: &str) -> Option<(Corner, Optio
         let gw = if top && !left { 9.0 } else { G };
         let x = if left { r.min.x } else { r.max.x - gw };
         let y = if top { r.min.y } else { r.max.y - G };
-        let g = ui.interact(Rect::from_min_size(pos2(x, y), vec2(gw, G)), Id::unique(("tl corner", id, k)), Sense::click_and_drag());
+        let g = ui.interact(
+            Rect::from_min_size(pos2(x, y), vec2(gw, G)),
+            Id::unique(("tl corner", id, k)),
+            Sense::click_and_drag(),
+        );
         let lit = g.hovered() || g.dragged();
         if lit {
             ui.ctx().set_cursor_icon(if left == top {
@@ -1376,7 +1379,8 @@ fn corner_grips(ui: &Ui, m: &Modern, r: Rect, id: &str) -> Option<(Corner, Optio
         if over || lit {
             let c = if lit { m.theme.color("gold") } else { m.theme.color("bronze").gamma_multiply(0.6) };
             let stroke = egui::Stroke::new(if lit { 1.5 } else { 1.0 }, c);
-            let (cx, cy) = (if left { r.min.x + 3.0 } else { r.max.x - 3.0 }, if top { r.min.y + 3.0 } else { r.max.y - 3.0 });
+            let (cx, cy) =
+                (if left { r.min.x + 3.0 } else { r.max.x - 3.0 }, if top { r.min.y + 3.0 } else { r.max.y - 3.0 });
             let (dx, dy) = (if left { 8.0 } else { -8.0 }, if top { 8.0 } else { -8.0 });
             ui.painter().line_segment([pos2(cx, cy), pos2(cx + dx, cy)], stroke);
             ui.painter().line_segment([pos2(cx, cy), pos2(cx, cy + dy)], stroke);
@@ -1427,7 +1431,13 @@ impl<'a> Panels<'a> {
     }
 
     /// Timeless XI: a panel whose close X its owner acts on (`Modern::take_closed` after it is drawn).
-    fn panel_closable(&mut self, id: &str, title: Option<Title>, width: f32, add: impl FnOnce(&mut Ui)) -> Option<Rect> {
+    fn panel_closable(
+        &mut self,
+        id: &str,
+        title: Option<Title>,
+        width: f32,
+        add: impl FnOnce(&mut Ui),
+    ) -> Option<Rect> {
         self.show(id, Show { title, size: vec2(width, 0.0), close: Some(true), ..Default::default() }, |ui, _| add(ui))
     }
 
@@ -1606,7 +1616,10 @@ impl<'a> Panels<'a> {
         // The pointer over a window docked on chat wakes them all, as the pointer over chat does (Zylynor 2026-12-12:
         // only chat woke them).
         if on_chat
-            && self.ctx.pointer_hover_pos().is_some_and(|q| self.m.rects.borrow().get(id).is_some_and(|r| r.contains(q)))
+            && self
+                .ctx
+                .pointer_hover_pos()
+                .is_some_and(|q| self.m.rects.borrow().get(id).is_some_and(|r| r.contains(q)))
         {
             self.m.chat_poke.set(true);
         }
@@ -2167,7 +2180,13 @@ impl Modern {
     /// Timeless XI: a name in retail's font redrawn in HD (timeless::hdname): its letter cell `cell` points tall, cut
     /// with retail's ellipsis to `max` points. Its texture, its size in points, and the padding before its text (the
     /// letters' top is that far below the image's). None until the game's menus have loaded.
-    pub(super) fn hd_name(&self, ctx: &Context, text: &str, cell: f32, max: f32) -> Option<(egui::TextureId, Vec2, f32)> {
+    pub(super) fn hd_name(
+        &self,
+        ctx: &Context,
+        text: &str,
+        cell: f32,
+        max: f32,
+    ) -> Option<(egui::TextureId, Vec2, f32)> {
         use super::timeless::hdname;
         let ppp = ctx.pixels_per_point();
         let unit = cell / hdname::CELL;

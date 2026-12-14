@@ -54,7 +54,8 @@ fn card(p: &mut Panels, w: &mut World) {
 /// The card; true when Got it or its X was clicked.
 fn card_panel(p: &mut Panels, c: &welcome::Card) -> bool {
     let m = p.m;
-    let (text, muted, focus, gold) = (m.theme.color("text"), m.theme.color("muted"), m.theme.color("focus"), m.theme.color("tp"));
+    let (text, muted, focus, gold) =
+        (m.theme.color("text"), m.theme.color("muted"), m.theme.color("focus"), m.theme.color("tp"));
     let small = m.theme.small;
     let title = c.title();
     let sub = c.subtitle();
@@ -192,7 +193,10 @@ fn tester(p: &mut Panels, w: &mut World) {
         w.welcome.tester.hidden = true;
         welcome::print(
             w,
-            vec!["The Alpha Tester window is hidden until you log in again. Type !tester to bring it back sooner.".into()],
+            vec![
+                "The Alpha Tester window is hidden until you log in again. Type !tester to bring it back sooner."
+                    .into(),
+            ],
         );
     }
     match out.run {
@@ -229,7 +233,8 @@ fn tester_panel(p: &mut Panels, t: &welcome::Tester, now: Instant) -> TesterOut 
         .collect();
     let ready = t.unstuck_note(now).is_none();
     let m = p.m;
-    let (text, muted, gold, title_c) = (m.theme.color("text"), m.theme.color("muted"), m.theme.color("tp"), m.theme.color("gold"));
+    let (text, muted, gold, title_c) =
+        (m.theme.color("text"), m.theme.color("muted"), m.theme.color("tp"), m.theme.color("gold"));
     let small = m.theme.small;
     let title_font = FontId::new(m.theme.ui * 1.02, super::menu_family());
     let mut run: Option<&'static str> = None;
@@ -284,14 +289,20 @@ fn tester_panel(p: &mut Panels, t: &welcome::Tester, now: Instant) -> TesterOut 
             });
             let resp = ui.interact(row.response.rect, ui.auto_id_with(("tester row", i)), Sense::click());
             if resp.hovered() {
-                ui.painter().rect_filled(row.response.rect.expand(2.0), 2.0, m.theme.color("focus").gamma_multiply(0.12));
+                ui.painter().rect_filled(
+                    row.response.rect.expand(2.0),
+                    2.0,
+                    m.theme.color("focus").gamma_multiply(0.12),
+                );
             }
             if resp.clicked() {
                 run = Some(cmd);
             }
         }
         ui.add_space(4.0);
-        ui.label(RichText::new("Click a command to use it. Found a bug? Post it in #report-a-bug.").size(small).color(muted));
+        ui.label(
+            RichText::new("Click a command to use it. Found a bug? Post it in #report-a-bug.").size(small).color(muted),
+        );
         // Hide: a small boxed button at the bottom right (owner 2026-12-13; it was "Hide For Now" in the title row).
         ui.add_space(4.0);
         ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
@@ -311,8 +322,13 @@ fn tester_panel(p: &mut Panels, t: &welcome::Tester, now: Instant) -> TesterOut 
 /// `vana-client modern-shot --welcome`: the card as the canvas's mock (a day away, three sales, seven rows, the alpha
 /// banner) and the tester window open (awake); `dim`: the window as it is 15 s on.
 pub(super) fn sample(p: &mut Panels, dim: bool) {
-    let row = |label: &str, text: &str, cmd: &str| welcome::Row { label: label.into(), text: text.into(), cmd: cmd.into() };
-    let sale = |what: &str, price: &str, buyer: &str| welcome::Sale { what: what.into(), price: price.into(), buyer: buyer.into() };
+    let row =
+        |label: &str, text: &str, cmd: &str| welcome::Row { label: label.into(), text: text.into(), cmd: cmd.into() };
+    let sale = |what: &str, price: &str, buyer: &str| welcome::Sale {
+        what: what.into(),
+        price: price.into(),
+        buyer: buyer.into(),
+    };
     let c = welcome::Card {
         kind: "back".into(),
         away: 108_000,

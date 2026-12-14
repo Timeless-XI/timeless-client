@@ -1612,11 +1612,8 @@ fn chat_text(p: &SubPacket) -> (String, String) {
     let kind = p.u8(4);
     // Timeless XI: the server's system lines (6, 7, 0x1d: never a player's text) keep their colour codes. (They
     // carry a name: the server fills in the player's own when a script gives none.)
-    let cut_text = if matches!(kind, 6 | 7 | 0x1d) {
-        crate::dat::font::chat_cut_codes
-    } else {
-        crate::dat::font::chat_cut
-    };
+    let cut_text =
+        if matches!(kind, 6 | 7 | 0x1d) { crate::dat::font::chat_cut_codes } else { crate::dat::font::chat_cut };
     let (nk, tk) = (crate::dat::font::chat_cut(name), cut_text(text));
     let decode = crate::dat::font::decode_sjis;
     // Kind 0x19 takes the name only when the packet sent one, so an all-control-byte name there is a text-only line.
