@@ -42,6 +42,15 @@ pub(super) fn world(lua: &Lua) -> mlua::Result<&World> {
 /// The game UI's data (augment tables and texts...), lent for the mod phase (null otherwise).
 pub(super) struct GuRef(pub *const super::super::game_ui::GameUi);
 
+/// A zone's name from the game UI's area names (FUN_1014e1c0's table), None before the UI is up or for no name.
+fn area_name(lua: &Lua, id: u32) -> Option<String> {
+    let id = u16::try_from(id).ok()?;
+    let raw = gu(lua).ok()?.area_name(id);
+    let name = crate::dat::font::plain(&crate::dat::font::decode_sjis(&raw));
+    let name = name.trim();
+    (!name.is_empty() && name != "unknown").then(|| name.to_string())
+}
+
 pub(super) fn gu(lua: &Lua) -> mlua::Result<&super::super::game_ui::GameUi> {
     let p = lua.app_data_ref::<GuRef>().map_or(std::ptr::null(), |r| r.0);
     if p.is_null() {
@@ -1523,7 +1532,9 @@ pub(super) fn install(
         lua.create_function(|lua, id: u32| {
             use crate::dat::names::NameSource;
             let w = world(lua)?;
-            Ok(w.names.as_ref().and_then(|n| n.place(id)))
+            // As the map panel (tlmap::zone_name): the game UI's area names when the name list has none
+            // (alpha 2026-12-14: "World map: Time Rift in Zone 197", Crawlers' Nest).
+            Ok(w.names.as_ref().and_then(|n| n.place(id)).or_else(|| area_name(lua, id)))
         })?,
     )?;
     res.set(
@@ -1714,7 +1725,7 @@ pub(super) fn install(
                 "key_item" => n.key_item(id).map(|x| x.bare),
                 "spell" => n.spell(id),
                 "ability" => n.ability(id),
-                "zone" => n.place(id),
+                "zone" => n.place(id).or_else(|| if lang == crate::dat::items::Lang::En { area_name(lua, id) } else { None }),
                 "title" => n.title(id),
                 _ => return Err(mlua::Error::runtime("kind: item, key_item, spell, ability, zone or title")),
             })
@@ -1940,7 +1951,8 @@ fn entity_in(
     let t = lua.create_table()?;
     t.set("id", id)?;
     t.set("index", e.index)?;
-    t.set("name", e.name.as_str())?;
+    // Timeless XI: a Champion's whole name when a mod gave one (Entity::long_name), as the HUD shows it.
+    t.set("name", e.long_name.as_deref().unwrap_or(e.name.as_str()))?;
     t.set("kind", kind_name(e))?;
     let pos = lua.create_table()?;
     pos.set("x", e.pos.x)?;
