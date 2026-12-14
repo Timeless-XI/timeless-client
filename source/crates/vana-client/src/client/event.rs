@@ -2735,6 +2735,25 @@ fn begin(w: &mut World, mut wt: Box<Waiting>, index: &DatIndex) {
         }
     }
     log::info!("event {:#x}: {} actors bound, {} start hidden", st.start.event, st.bound.len(), st.hidden.len());
+    // Timeless XI: one line per bound actor (alpha 2026-12-14: Windurst 1-2's zone-in cutscene showed Pore-Ohre as a
+    // Cardian and Ace of Swords as a Mithra on one tester's client and nowhere else; the report needs what each was).
+    let mut ids: Vec<u32> = st.bound.iter().copied().collect();
+    ids.sort_unstable();
+    for id in ids {
+        let e = w.entities.get(&id);
+        let look = w.actors.get(&id).and_then(|a| a.source.as_ref()).map(|src| {
+            let s = format!("{src:?}");
+            if s.len() > 120 { format!("{}...", &s[..120]) } else { s }
+        });
+        log::info!(
+            "event {:#x} actor {id:#010x} index {:#05x} {:?}: look {}{}",
+            st.start.event,
+            e.map_or(0, |e| e.index),
+            e.map_or("", |e| e.name.as_str()),
+            look.as_deref().unwrap_or("none"),
+            if st.hidden.contains(&id) { " (hidden)" } else { "" }
+        );
+    }
     let mem = w.event_mem.clone();
     // FUN_100aed00 clears op 0x97's saved flag (DAT_10488978) without restoring: gusts an unfinished event left
     // become the originals. Before the start, whose init threads may run a 0x97 already.
