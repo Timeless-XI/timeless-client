@@ -2826,8 +2826,8 @@ impl ZoneRenderer {
         };
         // The culling reads the instances as storage.
         let instances = buffer("instances", m, wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::STORAGE);
-        let cull = cull::Cull::new(gpu, &p.cull_layout, &geo.cull, &instances);
-        let sway = sway::Sway::new(gpu, &geo.sway_insts, &geo.sway_curves, &instances);
+        let cull = crate::client::perf::timed(|| "renderer: cull".into(), || cull::Cull::new(gpu, &p.cull_layout, &geo.cull, &instances));
+        let sway = crate::client::perf::timed(|| "renderer: sway".into(), || sway::Sway::new(gpu, &geo.sway_insts, &geo.sway_curves, &instances));
         // Config 0017: the normal maps, uploaded at once (few and small).
         if !geo.bumps.is_empty() {
             log::info!(
@@ -3706,6 +3706,19 @@ impl ZoneRenderer {
             } else {
                 i += 1;
             }
+        }
+    }
+
+    /// Seamless zoning (client/seamless.rs): a model's and its motion files' animations put up ahead in this
+    /// renderer (the zone across), so the first frames after it takes over don't pose from words not up yet.
+    pub fn warm_anims(
+        &mut self,
+        ch: &std::sync::Arc<crate::dat::character::Character>,
+        files: &[std::sync::Arc<crate::dat::motionfile::MotionFile>],
+    ) {
+        self.anim.register(ch);
+        for f in files {
+            self.anim.register_file(f);
         }
     }
 
