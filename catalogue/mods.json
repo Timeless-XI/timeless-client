@@ -3864,7 +3864,7 @@
       "id": "timeless-map",
       "name": "Timeless Map",
       "kind": "lua",
-      "version": "1.2.0",
+      "version": "1.2.1",
       "authors": [
         "Timeless XI"
       ],
@@ -3873,8 +3873,8 @@
         {
           "path": "init.lua",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-map/init.lua",
-          "sha256": "39f84ad4eeff09393d72efee54ac7a3cea45e7ada1e77aa9fc6e5303b4888ea6",
-          "size": 5544
+          "sha256": "d396c7546284fbc6f3d797b5b92da4c4f0107281bdcaec6afd2dd2fa65fbd121",
+          "size": 5823
         },
         {
           "path": "lib/action.lua",
@@ -3921,7 +3921,7 @@
         {
           "path": "mod.toml",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-map/mod.toml",
-          "sha256": "a72ae735b6bf114aab0f76c8f6696c283c35ea8abda632f7cd246665c912323e",
+          "sha256": "c0188dd0fba2e9f62cfcf41e1a7d2b2c531ff1b3668a938355eb26fbf292845d",
           "size": 933
         }
       ],
