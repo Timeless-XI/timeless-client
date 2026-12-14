@@ -829,7 +829,10 @@ pub(super) fn draw_mini(p: &mut Panels, w: &mut World) {
         let c = super::super::App::camera(w);
         let (f_new, f_old) = (c.target - c.eye, to_old.transform_vector3(c.target - c.eye));
         let (h_new, h_old) = (f_new.x.atan2(f_new.z), f_old.x.atan2(f_old.z));
-        (oi.clone(), *os, map_px(*os, p_old.x, p_old.z), turn + h_new - h_old)
+        // North up: the old map stays as it was (north up), not turned by the crossing (it snapped round 30 degrees
+        // before fading). Turning with the camera: the bearing it had in its own zone.
+        let oturn = if w.tlmap_north { 0.0 } else { turn + h_new - h_old };
+        (oi.clone(), *os, map_px(*os, p_old.x, p_old.z), oturn)
     });
     let old_tex = old_map.as_ref().map(|o| super::extras::map_texture(m, p.ctx, &o.0));
     let ds = dots(w, false);

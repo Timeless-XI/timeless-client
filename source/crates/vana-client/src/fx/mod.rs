@@ -448,6 +448,8 @@ pub struct Instance {
     pub target_depth: f32,
     pub mslot: u32,
     pub weather: f32,
+    /// Ours: the turn its camera-relative elements take (slot SEAM_TURN): the old zone's sky over a seamless crossing.
+    pub seam_turn: f32,
     /// Oldest first (the first is the one `model_hide` and `ramp_light` take); deaths are mostly at the front.
     pub live: std::collections::VecDeque<u32>,
     pub finished: bool,
@@ -1164,8 +1166,9 @@ pub struct Effects {
     /// time while online) and its sun / moon yaw in degrees (+0x1cc, FUN_10180700); reset with each zone.
     pub zone_clock: Option<u32>,
     pub zone_yaw: i16,
-    /// load_zone_keeping_weather's switch under way.
+    /// load_zone_keeping_weather's switch under way, and its turn.
     keep_weather: bool,
+    keep_turn: f32,
     /// Ours: a seamless crossing's fade-in of the new zone's own effects, 0 to 1 over SEAM_SECS (seam_dim).
     seam_in: Option<f32>,
     /// Scheduler op 0xb4: (actor, the plate's lift in y, ticks) for client/mod.rs.
@@ -1365,6 +1368,7 @@ impl Effects {
             zone_clock: None,
             zone_yaw: 0,
             keep_weather: false,
+            keep_turn: 0.0,
             seam_in: None,
             plate_lifts: Vec::new(),
             base_resets: Vec::new(),
@@ -1436,7 +1440,10 @@ impl Effects {
 
     /// Ours: a new zone over a seamless crossing (client/seamless.rs): as load_zone, but the old zone's weather (its
     /// sky and clouds) stays to cross-fade into the new zone's (set_weather with seconds after this).
-    pub fn load_zone_keeping_weather(&mut self, lib: Library) -> usize {
+    /// `turn`: the crossing's turn about up (radians, old zone to new): the kept sky turns with it, so it stays put on
+    /// screen while it fades.
+    pub fn load_zone_keeping_weather(&mut self, lib: Library, turn: f32) -> usize {
+        self.keep_turn = turn;
         self.keep_weather = true;
         let l = self.load_zone(lib);
         self.keep_weather = false;
@@ -1492,14 +1499,19 @@ impl Effects {
         for i in 0..self.insts.len() {
             let Some(x) = self.insts[i].as_ref() else { continue };
             if keep && matches!(x.owner, Owner::Weather(_)) {
+                let t = self.keep_turn;
+                if let Some(x) = self.insts[i].as_mut() {
+                    x.seam_turn += t;
+                }
                 continue;
             }
             let sky = matches!(x.owner, Owner::Zone | Owner::SubArea)
                 && (matches!(x.mode, 0xe | 0xf)
                     || self.reg.libs.get(x.src.0).and_then(|l| l.generator(x.src.1)).is_some_and(roofed));
             if let (Some(s), true) = (old_set, sky) {
+                let t = self.keep_turn;
                 if let Some(x) = self.insts[i].as_mut() {
-                    (x.owner, x.weather) = (Owner::Weather(s), 1.0);
+                    (x.owner, x.weather, x.seam_turn) = (Owner::Weather(s), 1.0, x.seam_turn + t);
                 }
                 continue;
             }
@@ -1942,6 +1954,7 @@ impl Effects {
             target_depth: 1.0,
             mslot,
             weather: 1.0,
+            seam_turn: 0.0,
             live: Default::default(),
             finished: false,
             clone: false,
@@ -2005,7 +2018,8 @@ impl Effects {
         }
     }
 
-    fn put_slot(&mut self, i: u32, m: Option<Mat4>, a: Vec3, b: Vec3, weather: f32, size_scaled: bool, dim: f32) {
+    #[allow(clippy::too_many_arguments)]
+    fn put_slot(&mut self, i: u32, m: Option<Mat4>, a: Vec3, b: Vec3, weather: f32, size_scaled: bool, dim: f32, turn: f32) {
         let s = &mut self.slots[i as usize];
         let arr = m.unwrap_or(Mat4::IDENTITY).to_cols_array();
         for k in 0..16 {
@@ -2019,6 +2033,7 @@ impl Effects {
         s[slot::SIZE_SCALED] = size_scaled as u32;
         s[slot::HAS_MATRIX] = m.is_some() as u32;
         s[slot::SEAM_DIM] = dim.clamp(0.0, 1.0).to_bits();
+        s[slot::SEAM_TURN] = turn.to_bits();
     }
 
     /// Ours: how far instance `i`'s elements are faded during a seamless crossing (client/seamless.rs): the weather
@@ -2201,8 +2216,8 @@ impl Effects {
             let in_elem = inst.driven.is_some();
             let (m, a, b, wgt, ss, ms) =
                 (inst.matrix, inst.scale_a, inst.scale_b, inst.weather, inst.size_scaled, inst.mslot);
-            let dim = self.seam_dim(inst.owner, wgt);
-            self.put_slot(ms, m, a, b, wgt, ss, dim);
+            let (dim, turn) = (self.seam_dim(inst.owner, wgt), inst.seam_turn);
+            self.put_slot(ms, m, a, b, wgt, ss, dim, turn);
             if driven {
                 self.in_elem = in_elem;
                 self.update_instance(i, f, actors);
@@ -2620,7 +2635,7 @@ impl Effects {
             let ms = self.alloc_slot();
             let ss = self.insts[inst].as_ref().is_some_and(|x| x.size_scaled);
             let (a, b) = cpu.snap_scale;
-            self.put_slot(ms, Some(m), a, b, 1.0, ss, 0.0);
+            self.put_slot(ms, Some(m), a, b, 1.0, ss, 0.0, 0.0);
             cpu.mslot = ms;
             cpu.frame = ms;
             elem.0[w::PARENT] = ms;

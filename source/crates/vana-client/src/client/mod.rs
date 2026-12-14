@@ -12143,8 +12143,10 @@ impl App {
                     }
                     // A seamless crossing: the old zone's sky and clouds cross-fade into the new zone's over the light
                     // morph's time, instead of being swapped at once (seamless.rs).
-                    if seamless::crossing_now().is_some() {
-                        world.effects.load_zone_keeping_weather(z);
+                    if let Some(c) = seamless::crossing_now() {
+                        // The crossing's turn about up (its x axis: (cos, 0, sin)).
+                        let x = c.xf.transform_vector3(Vec3::X);
+                        world.effects.load_zone_keeping_weather(z, x.z.atan2(x.x));
                         world.effects.set_weather(crate::dat::weather::weather_tag(world.weather), seamless::MORPH_SECS);
                     } else {
                         world.effects.load_zone(z);
@@ -15545,7 +15547,11 @@ impl App {
         {
             target::step_camera(world, ticks, turn, rise);
         }
+        // The zone across a seamless border: its drawn walls stop the camera too (seamless.rs).
+        // (camera::step changes neither the preload nor seam_ground, which the pointer it keeps reads.)
+        seamless::set_cam_across(world.zone, world.pos, &world.preload, &world.seam_ground);
         camera::step(world, dt, &cam_in);
+        seamless::clear_cam_across();
         let in_event = event::active(world);
         // FUN_100adf70: the "Screen shaking" filter is off while the player is busy, not only in an event.
         world.effects.busy = textcmd::busy(world);
