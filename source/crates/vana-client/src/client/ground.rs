@@ -746,17 +746,28 @@ impl Ground {
         // stop the camera, or it bumps in and out on what the player can't see (client/seamless.rs).
         let dir = (to - from).normalize_or_zero();
         let mut start = from;
+        let mut own = None;
         for _ in 0..8 {
-            let hit = self.cam_ray_drawn(start, to)?;
+            let Some(hit) = self.cam_ray_drawn(start, to) else { break };
             if !super::seamless::cam_hidden(hit, to) {
-                return Some(hit);
+                own = Some(hit);
+                break;
             }
             start = hit + dir * 0.05;
             if (to - start).dot(dir) <= 0.0 {
-                return None;
+                break;
             }
         }
-        None
+        // The zone across's drawn walls too, while the camera steps (seamless.rs set_cam_across): the nearer.
+        match (own, super::seamless::cam_ray_across(self, from, to)) {
+            (Some(a), Some(b)) => Some(if (a - from).length_squared() <= (b - from).length_squared() { a } else { b }),
+            (a, b) => a.or(b),
+        }
+    }
+
+    /// cam_ray_drawn for the seamless border's zone across.
+    pub fn cam_ray_drawn_pub(&self, from: Vec3, to: Vec3) -> Option<Vec3> {
+        self.cam_ray_drawn(from, to)
     }
 
     fn cam_ray_drawn(&self, from: Vec3, to: Vec3) -> Option<Vec3> {

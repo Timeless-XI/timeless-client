@@ -316,6 +316,65 @@ pub fn set_cam_seam(s: Option<crate::render::Seam>) {
     *CAM_SEAM.lock().unwrap() = s;
 }
 
+thread_local! {
+    /// The zone across's ground, its transform and seam while the camera steps (`set_cam_across`): its walls stop
+    /// the camera too, where drawn (else the camera passed through the gatehouse's walls before the crossing and was
+    /// pushed in after it: the jitter coming into Jeuno).
+    static CAM_ACROSS: std::cell::Cell<Option<(*const super::ground::Ground, Mat4, crate::render::Seam)>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// For the camera's step that follows (until clear_cam_across): the zone across's walls stop the camera too. The
+/// caller must not change or drop `preload` / `back` before clear_cam_across.
+pub fn set_cam_across(
+    zone: Option<u16>,
+    pos: Vec3,
+    preload: &Option<super::preload::Preload>,
+    back: &Option<(u16, super::ground::Ground)>,
+) {
+    let across = zone.and_then(|zone| {
+        let b = near(zone, pos, |b| b.draw)?;
+        let (to, xf) = b.from(zone)?;
+        let g = preload
+            .as_ref()
+            .filter(|p| p.zone == to)
+            .and_then(|p| p.ready.as_ref())
+            .map(|r| &r.data.1)
+            .or_else(|| back.as_ref().filter(|(z, _)| *z == to).map(|(_, g)| g))
+            .filter(|g| !g.is_empty())?;
+        Some((g as *const super::ground::Ground, xf, b.seam_across(to)?))
+    });
+    CAM_ACROSS.with(|c| c.set(across));
+}
+
+pub fn clear_cam_across() {
+    CAM_ACROSS.with(|c| c.set(None));
+}
+
+/// The zone across's nearest drawn wall on the camera's ray from -> to, in this zone's coordinates (Ground::cam_ray).
+pub fn cam_ray_across(me: *const super::ground::Ground, from: Vec3, to: Vec3) -> Option<Vec3> {
+    let (g, xf, seam) = CAM_ACROSS.with(|c| c.get())?;
+    if std::ptr::eq(g, me) {
+        return None;
+    }
+    // SAFETY: set_cam_across .. clear_cam_across brackets the camera's step, which changes neither ground's owner.
+    let g = unsafe { &*g };
+    let (a, b) = (xf.transform_point3(from), xf.transform_point3(to));
+    let dir = (b - a).normalize_or_zero();
+    let mut start = a;
+    for _ in 0..8 {
+        let hit = g.cam_ray_drawn_pub(start, b)?;
+        if !hidden(&seam, hit, b) {
+            return Some(xf.inverse().transform_point3(hit));
+        }
+        start = hit + dir * 0.05;
+        if (b - start).dot(dir) <= 0.0 {
+            return None;
+        }
+    }
+    None
+}
+
 /// Whether the zone you are in's scenery at `p` is hidden by its seam, seen from `eye` (zone.wgsl seam_cut).
 pub fn cam_hidden(p: Vec3, eye: Vec3) -> bool {
     let Some(s) = *CAM_SEAM.lock().unwrap() else { return false };

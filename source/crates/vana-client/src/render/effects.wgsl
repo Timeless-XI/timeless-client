@@ -53,7 +53,17 @@ fn view_pos(b: u32, parent: u32) -> vec3<f32> {
     }
     if ((flags & 4u) != 0u) {
         if ((flags & 8u) != 0u) { return pos; }
-        return (p.view_rot * vec4<f32>(pos, 0.0)).xyz;
+        // Ours: the old zone's sky kept over a seamless crossing, turned with it (fx/mod.rs seam_turn).
+        var q = pos;
+        if (parent != NONE) {
+            let a = slot_f(parent, S_SEAM_TURN);
+            if (a != 0.0) {
+                let c = cos(a);
+                let s = sin(a);
+                q = vec3<f32>(pos.x * c - pos.z * s, pos.y, pos.x * s + pos.z * c);
+            }
+        }
+        return (p.view_rot * vec4<f32>(q, 0.0)).xyz;
     }
     return (p.view * vec4<f32>(world_of(b, parent), 1.0)).xyz;
 }
