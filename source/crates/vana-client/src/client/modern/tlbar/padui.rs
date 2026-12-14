@@ -37,7 +37,10 @@ pub(super) fn views(p: &Panels, w: &World) -> Vec<View> {
                 armed: hotbar::armed(w) == Some((b, k)),
                 ws_ready: why.is_none() && matches!(s, Some(hotbar::Slot::Ability { id, .. }) if id < 0x200),
                 target: s.as_ref().and_then(|s| hotbar::target_tag(s)).map(str::to_string),
-                need: s.as_ref().filter(|_| why == Some(hotbar::Why::Level)).and_then(|s| hotbar::need_level(w, s)),
+                need: s
+                    .as_ref()
+                    .filter(|_| why == Some(hotbar::Why::Level))
+                    .and_then(|s| hotbar::need_level(w, s)),
                 name: s.as_ref().map(|s| hotbar::name(w, s)).unwrap_or_default(),
                 fighting: matches!(s, Some(hotbar::Slot::Attack)) && hotbar::engaged(w),
                 icon: s.as_ref().and_then(|s| icon(p, w, s)),
@@ -88,37 +91,20 @@ pub(super) fn bar(ctx: &egui::Context, m: &super::super::Modern, w: &World, view
         pos2(screen.center().x + half_w + 10.0, bottom),
     );
     let set = w.tl_bar.pad.get(&w.tl_bar.job).map_or(0, |j| j.set);
-    egui::Area::new(Id::unique("tl pad cross bar"))
-        .order(Order::Middle)
-        .fixed_pos(screen.min)
-        .interactable(false)
-        .show(ctx, |ui| {
+    egui::Area::new(Id::unique("tl pad cross bar")).order(Order::Middle).fixed_pos(screen.min).interactable(false).show(
+        ctx,
+        |ui| {
             let mut painter = ui.painter().clone();
             let lit_any = held.is_some() || touring;
-            let anim =
-                ctx.animate_value_with_time(Id::unique("tl pad cross lit"), if lit_any { 1.0 } else { 0.0 }, 0.12);
+            let anim = ctx.animate_value_with_time(Id::unique("tl pad cross lit"), if lit_any { 1.0 } else { 0.0 }, 0.12);
             painter.multiply_opacity(0.55 + 0.45 * anim);
             let mut bg = m.theme.color("surface");
             bg = Color32::from_rgba_unmultiplied(bg.r(), bg.g(), bg.b(), 190);
-            painter.rect(
-                rect,
-                CornerRadius::same(12),
-                bg,
-                Stroke::new(1.0, m.theme.color("bronze")),
-                egui::StrokeKind::Outside,
-            );
+            painter.rect(rect, CornerRadius::same(12), bg, Stroke::new(1.0, m.theme.color("bronze")), egui::StrokeKind::Outside);
             // The job and the set over the middle.
             let job = hotbar::job_name(w.tl_bar.job);
-            let label =
-                if w.pad_cfg.sets { format!("{job}  ·  Set {} of {PAD_SETS}", set + 1) } else { job.to_string() };
-            outlined(
-                &painter,
-                pos2(rect.center().x, rect.min.y + 3.0),
-                Align2::CENTER_TOP,
-                &label,
-                11.5,
-                m.theme.color("gold"),
-            );
+            let label = if w.pad_cfg.sets { format!("{job}  ·  Set {} of {PAD_SETS}", set + 1) } else { job.to_string() };
+            outlined(&painter, pos2(rect.center().x, rect.min.y + 3.0), Align2::CENTER_TOP, &label, 11.5, m.theme.color("gold"));
             for half in 0..2 {
                 // The expanded view shows in the half whose trigger went first.
                 let view = match held {
@@ -155,18 +141,12 @@ pub(super) fn bar(ctx: &egui::Context, m: &super::super::Modern, w: &World, view
                 if t < 1.4 {
                     let mut np = painter.clone();
                     np.multiply_opacity((1.4 - t).min(1.0));
-                    outlined(
-                        &np,
-                        pos2(rect.center().x, rect.min.y - 6.0),
-                        Align2::CENTER_BOTTOM,
-                        note,
-                        14.0,
-                        m.theme.color("gold"),
-                    );
+                    outlined(&np, pos2(rect.center().x, rect.min.y - 6.0), Align2::CENTER_BOTTOM, note, 14.0, m.theme.color("gold"));
                     ctx.request_repaint();
                 }
             }
-        });
+        },
+    );
     if held.is_some() || w.tl_bar.pad_note.is_some() {
         ctx.request_repaint();
     }
@@ -187,15 +167,12 @@ fn dpad_mark(p: &egui::Painter, c: Pos2, dir: usize, col: Color32) {
 pub(super) fn face(p: &egui::Painter, c: Pos2, r: f32, which: char, ps: bool) {
     p.circle_filled(c, r + 1.5, Color32::from_black_alpha(190));
     if ps {
-        let st = Stroke::new(
-            1.6,
-            match which {
-                'Y' => Color32::from_rgb(0x4f, 0xd1, 0xa0),
-                'B' => Color32::from_rgb(0xf0, 0x5a, 0x5a),
-                'A' => Color32::from_rgb(0x7f, 0xa8, 0xff),
-                _ => Color32::from_rgb(0xe8, 0x8c, 0xd8),
-            },
-        );
+        let st = Stroke::new(1.6, match which {
+            'Y' => Color32::from_rgb(0x4f, 0xd1, 0xa0),
+            'B' => Color32::from_rgb(0xf0, 0x5a, 0x5a),
+            'A' => Color32::from_rgb(0x7f, 0xa8, 0xff),
+            _ => Color32::from_rgb(0xe8, 0x8c, 0xd8),
+        });
         let s = r * 0.62;
         match which {
             'Y' => {
@@ -210,12 +187,7 @@ pub(super) fn face(p: &egui::Painter, c: Pos2, r: f32, which: char, ps: bool) {
                 p.line_segment([c + vec2(s, -s), c + vec2(-s, s)], st);
             }
             _ => {
-                p.rect_stroke(
-                    Rect::from_center_size(c, vec2(s * 1.7, s * 1.7)),
-                    CornerRadius::ZERO,
-                    st,
-                    egui::StrokeKind::Middle,
-                );
+                p.rect_stroke(Rect::from_center_size(c, vec2(s * 1.7, s * 1.7)), CornerRadius::ZERO, st, egui::StrokeKind::Middle);
             }
         }
     } else {
@@ -297,93 +269,71 @@ pub(super) fn picker(p: &mut Panels, w: &mut World) {
     let mut chosen: Option<Option<hotbar::Slot>> = None;
     let mut close = false;
     let mut pick_tab = None;
-    p.panel(
-        "tl_pad_picker",
-        Some(Title { icon: None, text: &title, note: Some("Choose an action"), name: false }),
-        400.0,
-        |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.label(egui::RichText::new(pad_name(&n, "LB")).size(11.0).color(m.theme.color("muted")));
-                for (i, t) in TABS.iter().enumerate() {
-                    if ui.selectable_label(i == tab, *t).clicked() {
-                        pick_tab = Some(i);
-                    }
+    p.panel("tl_pad_picker", Some(Title { icon: None, text: &title, note: Some("Choose an action"), name: false }), 400.0, |ui| {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(egui::RichText::new(pad_name(&n, "LB")).size(11.0).color(m.theme.color("muted")));
+            for (i, t) in TABS.iter().enumerate() {
+                if ui.selectable_label(i == tab, *t).clicked() {
+                    pick_tab = Some(i);
                 }
-                ui.label(egui::RichText::new(pad_name(&n, "RB")).size(11.0).color(m.theme.color("muted")));
-            });
-            ui.add_space(4.0);
-            egui::ScrollArea::vertical().max_height(320.0).auto_shrink([false, true]).show(ui, |ui| {
-                if rows.is_empty() {
-                    ui.label(egui::RichText::new("Nothing here yet for this job.").color(m.theme.color("muted")));
+            }
+            ui.label(egui::RichText::new(pad_name(&n, "RB")).size(11.0).color(m.theme.color("muted")));
+        });
+        ui.add_space(4.0);
+        egui::ScrollArea::vertical().max_height(320.0).auto_shrink([false, true]).show(ui, |ui| {
+            if rows.is_empty() {
+                ui.label(egui::RichText::new("Nothing here yet for this job.").color(m.theme.color("muted")));
+            }
+            for (i, s) in rows.iter().enumerate() {
+                let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::click());
+                let pt = ui.painter();
+                let cursor = i == pick.row;
+                let on = current.as_ref() == Some(s);
+                if cursor {
+                    pt.rect_filled(r, CornerRadius::same(4), m.theme.color("focus").gamma_multiply(0.3));
+                    pt.rect_stroke(r, CornerRadius::same(4), Stroke::new(1.0, m.theme.color("focus")), egui::StrokeKind::Inside);
+                    resp.scroll_to_me(None);
+                } else if resp.hovered() || on {
+                    pt.rect_filled(r, CornerRadius::same(4), Color32::from_white_alpha(14));
                 }
-                for (i, s) in rows.iter().enumerate() {
-                    let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::click());
-                    let pt = ui.painter();
-                    let cursor = i == pick.row;
-                    let on = current.as_ref() == Some(s);
-                    if cursor {
-                        pt.rect_filled(r, CornerRadius::same(4), m.theme.color("focus").gamma_multiply(0.3));
-                        pt.rect_stroke(
-                            r,
-                            CornerRadius::same(4),
-                            Stroke::new(1.0, m.theme.color("focus")),
-                            egui::StrokeKind::Inside,
-                        );
-                        resp.scroll_to_me(None);
-                    } else if resp.hovered() || on {
-                        pt.rect_filled(r, CornerRadius::same(4), Color32::from_white_alpha(14));
+                let ir = Rect::from_min_size(r.min + vec2(4.0, 3.0), vec2(24.0, 24.0));
+                match icons[i] {
+                    Some((t, uv)) => {
+                        pt.image(t, ir, uv, Color32::WHITE);
                     }
-                    let ir = Rect::from_min_size(r.min + vec2(4.0, 3.0), vec2(24.0, 24.0));
-                    match icons[i] {
-                        Some((t, uv)) => {
-                            pt.image(t, ir, uv, Color32::WHITE);
-                        }
-                        None => super::glyph(m, pt, ir.expand(2.0), s),
-                    }
-                    let col = if usable[i] { m.theme.color("text") } else { m.theme.color("muted") };
-                    pt.text(
-                        pos2(ir.max.x + 10.0, r.center().y),
-                        Align2::LEFT_CENTER,
-                        &names[i],
-                        FontId::proportional(m.theme.ui),
-                        col,
-                    );
-                    if on {
-                        pt.text(
-                            pos2(r.max.x - 8.0, r.center().y),
-                            Align2::RIGHT_CENTER,
-                            "In this slot",
-                            FontId::proportional(11.0),
-                            m.theme.color("muted"),
-                        );
-                    }
-                    if resp.clicked() {
-                        chosen = Some(Some(s.clone()));
-                    }
+                    None => super::glyph(m, pt, ir.expand(2.0), s),
                 }
-            });
-            ui.add_space(6.0);
-            ui.horizontal_wrapped(|ui| {
-                // Confirm and cancel as the Confirm Button setting has them.
-                let (place, back) = if w.pad_cfg.swap { ("B", "A") } else { ("A", "B") };
-                key(ui, m, &n, place, "Place");
-                ui.add_space(8.0);
-                key(ui, m, &n, "Y", "Clear");
-                ui.add_space(8.0);
-                key(ui, m, &n, back, "Back");
-                ui.add_space(8.0);
-                key(ui, m, &n, &format!("{} {}", pad_name(&n, "LB"), pad_name(&n, "RB")), "Tabs");
-            });
-            ui.horizontal(|ui| {
-                if ui.add_enabled(current.is_some(), egui::Button::new("Clear Slot")).clicked() {
-                    chosen = Some(None);
+                let col = if usable[i] { m.theme.color("text") } else { m.theme.color("muted") };
+                pt.text(pos2(ir.max.x + 10.0, r.center().y), Align2::LEFT_CENTER, &names[i], FontId::proportional(m.theme.ui), col);
+                if on {
+                    pt.text(pos2(r.max.x - 8.0, r.center().y), Align2::RIGHT_CENTER, "In this slot", FontId::proportional(11.0), m.theme.color("muted"));
                 }
-                if ui.button("Close").clicked() {
-                    close = true;
+                if resp.clicked() {
+                    chosen = Some(Some(s.clone()));
                 }
-            });
-        },
-    );
+            }
+        });
+        ui.add_space(6.0);
+        ui.horizontal_wrapped(|ui| {
+            // Confirm and cancel as the Confirm Button setting has them.
+            let (place, back) = if w.pad_cfg.swap { ("B", "A") } else { ("A", "B") };
+            key(ui, m, &n, place, "Place");
+            ui.add_space(8.0);
+            key(ui, m, &n, "Y", "Clear");
+            ui.add_space(8.0);
+            key(ui, m, &n, back, "Back");
+            ui.add_space(8.0);
+            key(ui, m, &n, &format!("{} {}", pad_name(&n, "LB"), pad_name(&n, "RB")), "Tabs");
+        });
+        ui.horizontal(|ui| {
+            if ui.add_enabled(current.is_some(), egui::Button::new("Clear Slot")).clicked() {
+                chosen = Some(None);
+            }
+            if ui.button("Close").clicked() {
+                close = true;
+            }
+        });
+    });
     if let Some(t) = pick_tab
         && let Some(pp) = w.tl_bar.pad_pick.as_mut()
     {
@@ -404,49 +354,39 @@ pub(super) fn intro(ctx: &egui::Context, m: &super::super::Modern, w: &World) {
     let (ok, no) = if w.pad_cfg.swap { ("B", "A") } else { ("A", "B") };
     let screen = ctx.content_rect();
     let card = |id: &str, at: Pos2, anchor: Align2, add: &mut dyn FnMut(&mut egui::Ui)| {
-        egui::Area::new(Id::unique(id)).order(Order::Foreground).pivot(anchor).fixed_pos(at).interactable(false).show(
-            ctx,
-            |ui| {
-                egui::Frame::new()
-                    .fill(m.theme.color("surface").gamma_multiply(0.97))
-                    .stroke(Stroke::new(1.0, m.theme.color("gold")))
-                    .corner_radius(CornerRadius::same(12))
-                    .inner_margin(egui::Margin::same(16))
-                    .show(ui, |ui| {
-                        ui.set_max_width(400.0);
-                        add(ui);
-                    });
-            },
-        );
+        egui::Area::new(Id::unique(id)).order(Order::Foreground).pivot(anchor).fixed_pos(at).interactable(false).show(ctx, |ui| {
+            egui::Frame::new()
+                .fill(m.theme.color("surface").gamma_multiply(0.97))
+                .stroke(Stroke::new(1.0, m.theme.color("gold")))
+                .corner_radius(CornerRadius::same(12))
+                .inner_margin(egui::Margin::same(16))
+                .show(ui, |ui| {
+                    ui.set_max_width(400.0);
+                    add(ui);
+                });
+        });
     };
     match w.padx.intro {
         0 => {}
         padx::NOTICE => {
             let name = if w.padx.name.is_empty() { "Your controller".to_string() } else { w.padx.name.clone() };
-            card(
-                "tl pad notice",
-                pos2(screen.center().x, screen.min.y + screen.height() * 0.22),
-                Align2::CENTER_TOP,
-                &mut |ui| {
-                    ui.label(
-                        egui::RichText::new("Controller connected").size(18.0).strong().color(m.theme.color("gold")),
-                    );
-                    ui.add_space(4.0);
-                    ui.label(
-                        egui::RichText::new(format!(
-                            "{name} is ready. Hold {} or {} for your actions. We filled them from your keyboard bars.",
-                            n.lt, n.rt
-                        ))
-                        .color(m.theme.color("text")),
-                    );
-                    ui.add_space(10.0);
-                    ui.horizontal(|ui| {
-                        key(ui, m, &n, ok, "Show me");
-                        ui.add_space(14.0);
-                        key(ui, m, &n, no, "Not now");
-                    });
-                },
-            );
+            card("tl pad notice", pos2(screen.center().x, screen.min.y + screen.height() * 0.22), Align2::CENTER_TOP, &mut |ui| {
+                ui.label(egui::RichText::new("Controller connected").size(18.0).strong().color(m.theme.color("gold")));
+                ui.add_space(4.0);
+                ui.label(
+                    egui::RichText::new(format!(
+                        "{name} is ready. Hold {} or {} for your actions. We filled them from your keyboard bars.",
+                        n.lt, n.rt
+                    ))
+                    .color(m.theme.color("text")),
+                );
+                ui.add_space(10.0);
+                ui.horizontal(|ui| {
+                    key(ui, m, &n, ok, "Show me");
+                    ui.add_space(14.0);
+                    key(ui, m, &n, no, "Not now");
+                });
+            });
         }
         s => {
             let (title, line) = padx::step_text(&n, s);

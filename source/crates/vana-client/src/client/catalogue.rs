@@ -259,11 +259,7 @@ fn fetch_files(e: &Entry, work: &Path, progress: &AtomicU32) -> Result<()> {
     for f in &e.files {
         let file = work.join(f.path.as_deref().unwrap_or_default());
         if !file.is_file() || sha256(&file)? != f.sha256.to_ascii_lowercase() {
-            bail!(
-                "{}: {} is missing or changed after its download; not installed",
-                e.id,
-                f.path.as_deref().unwrap_or("")
-            );
+            bail!("{}: {} is missing or changed after its download; not installed", e.id, f.path.as_deref().unwrap_or(""));
         }
     }
     Ok(())

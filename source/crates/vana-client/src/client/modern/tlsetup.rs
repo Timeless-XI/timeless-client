@@ -520,10 +520,7 @@ impl SetupUi {
         spaced(
             &bg,
             pos2(left.min.x + 64.0, screen.max.y - 34.0),
-            &format!(
-                "TIMELESS XI SETUP  ·  {}",
-                super::super::timeless::manifest::shown(super::super::timeless::manifest::current()).to_uppercase()
-            ),
+            &format!("TIMELESS XI SETUP  ·  {}", super::super::timeless::manifest::shown(super::super::timeless::manifest::current()).to_uppercase()),
             font(ctx, body(10.5)),
             MUTED.gamma_multiply(0.6),
             1.5,

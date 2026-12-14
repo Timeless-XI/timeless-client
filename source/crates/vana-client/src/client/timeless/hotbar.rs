@@ -1351,7 +1351,12 @@ fn cross_take(w: &mut World, held: u64, menu: bool) -> u64 {
     if held & (lt | rt) == 0 {
         w.tl_bar.cross_first = None;
     }
-    let blocked = !active(w) || !c.on || w.tl_bar.job == 0 || w.typing || event::active(w) || (menu && !c.over);
+    let blocked = !active(w)
+        || !c.on
+        || w.tl_bar.job == 0
+        || w.typing
+        || event::active(w)
+        || (menu && !c.over);
     if blocked || held & (lt | rt) == 0 {
         w.tl_bar.cross_set = None;
         return 0;

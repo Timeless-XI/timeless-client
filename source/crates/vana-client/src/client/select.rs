@@ -988,15 +988,7 @@ impl SelectUi {
                     c.main_level.max(1).to_string(),
                     sjis(gu.area_name(c.zone)),
                 ];
-                RowView {
-                    name: c.name.clone(),
-                    tint: name_tint(c),
-                    info,
-                    job: c.main_job,
-                    sub_job: c.sub_job,
-                    nation: c.nation,
-                    rank: 0,
-                }
+                RowView { name: c.name.clone(), tint: name_tint(c), info, job: c.main_job, sub_job: c.sub_job, nation: c.nation, rank: 0 }
             })
             .collect();
         let labels = std::array::from_fn(|k| {

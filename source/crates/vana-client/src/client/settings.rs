@@ -478,13 +478,7 @@ fn pad_rows() -> &'static [SRow] {
             PAD_EX,
             Now,
         ),
-        row(
-            "Change Sets",
-            "With a trigger held, LB and RB change the set: four sets for each job.",
-            PadSets,
-            OFF_ON,
-            Now,
-        ),
+        row("Change Sets", "With a trigger held, LB and RB change the set: four sets for each job.", PadSets, OFF_ON, Now),
         row(
             "Cross Hotbar Over Menus",
             "TRIGGER WINS: a held trigger uses your actions even with the Battle menu or another window open. MENU \
@@ -503,13 +497,7 @@ fn pad_rows() -> &'static [SRow] {
             PAD_ENGAGE,
             Now,
         ),
-        row(
-            "Button Guide",
-            "The main buttons in the corner while you use a controller; it fades when you rest.",
-            PadGuide,
-            OFF_ON,
-            Now,
-        ),
+        row("Button Guide", "The main buttons in the corner while you use a controller; it fades when you rest.", PadGuide, OFF_ON, Now),
         row(
             "Mission Tracker",
             "A small window with the step you are on in your missions: where to go and what to do, marked on the Timeless map when it is near. The arrows switch storylines.",
@@ -976,13 +964,7 @@ fn rows(kind: Kind, tab: usize, in_game: bool, modern: bool) -> &'static [SRow] 
             BUBBLES,
             Now,
         ),
-        row(
-            "Show Minimap",
-            "The Timeless minimap on the screen: the zone's map round you, the party, monsters and NPCs.",
-            MapMini,
-            OFF_ON,
-            Now,
-        ),
+        row("Show Minimap", "The Timeless minimap on the screen: the zone's map round you, the party, monsters and NPCs.", MapMini, OFF_ON, Now),
         row("Map Size", "How large the minimap is.", MapSize, MAP_SIZES, Now),
         row(
             "Map Turns",

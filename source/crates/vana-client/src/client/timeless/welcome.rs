@@ -99,10 +99,7 @@ impl Card {
     pub fn chat_lines(&self) -> Vec<String> {
         let mut out = Vec::new();
         if let Some(s) = &self.sales {
-            out.push(format!(
-                "While you were away, {} of your Auction House listings sold ({} gil in all):",
-                s.count, s.total
-            ));
+            out.push(format!("While you were away, {} of your Auction House listings sold ({} gil in all):", s.count, s.total));
             for x in &s.list {
                 out.push(format!("  {} for {} gil to {}.", x.what, x.price, x.buyer));
             }
@@ -400,17 +397,9 @@ mod tests {
     fn classic_prints_the_lines_instead() {
         let now = Instant::now();
         let mut w = Welcome::default();
-        let out = feed(
-            &mut w,
-            &["WB1|B|back|3600|Koru|0", "WB1|S|Garden|!garden pots", "WB1|T|2 ready to harvest.", "WB1|E"],
-            true,
-            now,
-        );
+        let out = feed(&mut w, &["WB1|B|back|3600|Koru|0", "WB1|S|Garden|!garden pots", "WB1|T|2 ready to harvest.", "WB1|E"], true, now);
         assert!(w.card.is_none());
-        assert_eq!(
-            out,
-            vec!["Welcome back, Koru! You were away 1 hour.", "  - Garden: 2 ready to harvest. (!garden pots)"]
-        );
+        assert_eq!(out, vec!["Welcome back, Koru! You were away 1 hour.", "  - Garden: 2 ready to harvest. (!garden pots)"]);
     }
 
     #[test]

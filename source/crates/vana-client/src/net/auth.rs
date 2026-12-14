@@ -321,10 +321,7 @@ mod reply_tests {
     #[test]
     fn version_names_the_timeless_build() {
         let v = env!("CARGO_PKG_VERSION");
-        assert!(
-            v.ends_with(&format!("-timeless.{TIMELESS_BUILD}")),
-            "Cargo.toml's version {v} is not -timeless.{TIMELESS_BUILD}"
-        );
+        assert!(v.ends_with(&format!("-timeless.{TIMELESS_BUILD}")), "Cargo.toml's version {v} is not -timeless.{TIMELESS_BUILD}");
     }
 
     /// A taken version is kept per server, and a store that can't be read or written only means none.

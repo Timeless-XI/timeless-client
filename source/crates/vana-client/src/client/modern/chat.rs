@@ -954,12 +954,7 @@ pub fn panel(p: &mut Panels, w: &mut World) {
     // back, and a new line, the pointer, the chat line or a message waiting brings it all back at once.
     let fade = w.chat_fade;
     if fade {
-        let busy = over
-            || m.chat_poke.take()
-            || rule.typing
-            || rule.line_open
-            || rule.page_rows.is_some()
-            || m.chat_settings.get();
+        let busy = over || m.chat_poke.take() || rule.typing || rule.line_open || rule.page_rows.is_some() || m.chat_settings.get();
         if busy || fresh.iter().any(|&md| shows(tab, md, battle_in_all)) {
             ml.active = now;
         }

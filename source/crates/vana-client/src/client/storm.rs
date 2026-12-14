@@ -302,13 +302,7 @@ impl State {
                         continue;
                     }
                     let size = 0.06 + 0.40 * age.sqrt() * (0.8 + 0.4 * push);
-                    out.push(crate::render::snow::Puff {
-                        pos,
-                        size,
-                        alpha,
-                        seed: (seed + k as f32 * 0.37).fract(),
-                        age,
-                    });
+                    out.push(crate::render::snow::Puff { pos, size, alpha, seed: (seed + k as f32 * 0.37).fract(), age });
                 }
                 back += period;
             }
@@ -532,8 +526,7 @@ mod tests {
     #[test]
     fn breath_keeps_time_with_the_idle() {
         // The head highest a quarter of the way through a 90-frame idle at 30 fps (3 s a breath)
-        let heights: Vec<f32> =
-            (0..32).map(|i| -1.6 - 0.01 * ((i as f32 / 32.0 - 0.25) * std::f32::consts::TAU).cos()).collect();
+        let heights: Vec<f32> = (0..32).map(|i| -1.6 - 0.01 * ((i as f32 / 32.0 - 0.25) * std::f32::consts::TAU).cos()).collect();
         let r = Rhythm::read(1, &heights, 90.0);
         assert!(r.ok && (r.exhale - 22.5).abs() < 3.0, "{r:?}");
         let (since, period) = r.now(22.5, 90.0, 30.0).unwrap();

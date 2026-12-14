@@ -951,8 +951,7 @@ fn tl_party_row(
         let at = pos2(x, name_y - g.size().y / 2.0);
         super::slanted(painter, at, &g, m.theme.color("text"));
     }
-    let jobs =
-        super::one_line(painter, &row.jobs, FontId::proportional(m.theme.small - 1.5), m.theme.color("muted"), name_w);
+    let jobs = super::one_line(painter, &row.jobs, FontId::proportional(m.theme.small - 1.5), m.theme.color("muted"), name_w);
     painter.galley(pos2(x, name_y + 9.0), jobs, m.theme.color("muted"));
     if full {
         let mut ex = x;
@@ -1124,9 +1123,7 @@ fn tl_target(p: &mut Panels, v: &TargetView, frame: &str, dist: Option<&str>) {
         let painter = ui.painter();
         let pct = v.hp.map(|(pct, _)| format!("{pct}%"));
         let small = FontId::proportional(m.theme.ui);
-        let pct_w = pct
-            .as_ref()
-            .map_or(0.0, |s| painter.layout_no_wrap(s.clone(), small.clone(), m.theme.color("muted")).size().x);
+        let pct_w = pct.as_ref().map_or(0.0, |s| painter.layout_no_wrap(s.clone(), small.clone(), m.theme.color("muted")).size().x);
         let colour = v.colour.unwrap_or(m.theme.color("text"));
         let max = (width - pct_w - 12.0).max(0.0);
         // Timeless XI: the target's name in retail's font redrawn in HD (tl_name), larger.

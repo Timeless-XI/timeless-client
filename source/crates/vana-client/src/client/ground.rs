@@ -1842,8 +1842,7 @@ mod seam_probe {
         let dll = std::fs::read(crate::dat::ffximain(&cfg.ffxi_dir())).unwrap();
         let keys = crate::dat::zone::Keys::from_ffximain(&dll).unwrap();
         for zone in [245u16, 110] {
-            let sc = crate::dat::zone::load_scene(&keys, &index.read(crate::dat::zone::file_id(zone as u32)).unwrap())
-                .unwrap();
+            let sc = crate::dat::zone::load_scene(&keys, &index.read(crate::dat::zone::file_id(zone as u32)).unwrap()).unwrap();
             let (line, d) = if zone == 245 {
                 (Vec3::new(-123.0, 0.0, -200.5), Vec3::new(0.5, 0.0, 0.866))
             } else {
@@ -1860,11 +1859,7 @@ mod seam_probe {
                 let mut amin = Vec3::splat(f32::MAX);
                 let mut amax = Vec3::splat(f32::MIN);
                 for k in 0..8 {
-                    let c = Vec3::new(
-                        if k & 1 != 0 { hi.x } else { lo.x },
-                        if k & 2 != 0 { hi.y } else { lo.y },
-                        if k & 4 != 0 { hi.z } else { lo.z },
-                    );
+                    let c = Vec3::new(if k & 1 != 0 { hi.x } else { lo.x }, if k & 2 != 0 { hi.y } else { lo.y }, if k & 4 != 0 { hi.z } else { lo.z });
                     let w = m.transform_point3(c) - line;
                     let l = Vec3::new(w.dot(d), -w.y, w.dot(s));
                     amin = amin.min(l);
@@ -1872,14 +1867,7 @@ mod seam_probe {
                 }
                 let far = std::env::var("PROBE_FAR").is_ok();
                 if far {
-                    if zone != 110
-                        || amax.x < 10.0
-                        || amin.x > 700.0
-                        || amax.z < -300.0
-                        || amin.z > 300.0
-                        || (amax - amin).max_element() < 15.0
-                        || p.name.starts_with("pl_")
-                    {
+                    if zone != 110 || amax.x < 10.0 || amin.x > 700.0 || amax.z < -300.0 || amin.z > 300.0 || (amax - amin).max_element() < 15.0 || p.name.starts_with("pl_") {
                         continue;
                     }
                 } else if amax.x < -100.0
@@ -1890,10 +1878,7 @@ mod seam_probe {
                 {
                     continue;
                 }
-                println!(
-                    "{i:5} {:16} along {:7.1}..{:7.1} side {:7.1}..{:7.1} up {:6.1}..{:6.1}",
-                    p.name, amin.x, amax.x, amin.z, amax.z, amin.y, amax.y
-                );
+                println!("{i:5} {:16} along {:7.1}..{:7.1} side {:7.1}..{:7.1} up {:6.1}..{:6.1}", p.name, amin.x, amax.x, amin.z, amax.z, amin.y, amax.y);
             }
         }
     }
@@ -1905,26 +1890,19 @@ mod seam_probe {
         let index = crate::dat::DatIndex::open(&cfg.ffxi_dir()).unwrap();
         let dll = std::fs::read(crate::dat::ffximain(&cfg.ffxi_dir())).unwrap();
         let keys = crate::dat::zone::Keys::from_ffximain(&dll).unwrap();
-        let j = Ground::build(
-            &crate::dat::zone::load_scene(&keys, &index.read(crate::dat::zone::file_id(245)).unwrap()).unwrap(),
-        );
+        let j = Ground::build(&crate::dat::zone::load_scene(&keys, &index.read(crate::dat::zone::file_id(245)).unwrap()).unwrap());
         let line = Vec3::new(-123.0, 0.0, -200.5);
         let d = Vec3::new(0.5, 0.0, 0.866); // into Jeuno
         let s = Vec3::new(-0.866, 0.0, 0.5);
         print!("along\\side");
-        for k in -14..=14 {
-            print!("{:>4}", k * 2);
-        }
+        for k in -14..=14 { print!("{:>4}", k * 2); }
         println!();
         for a in (-40..=10).rev().step_by(2) {
             print!("{a:>10}");
             for k in -14..=14 {
                 let p = line + d * a as f32 + s * (k * 2) as f32;
                 let top = j.cam_ray_drawn_pub(Vec3::new(p.x, -60.0, p.z), Vec3::new(p.x, 60.0, p.z)).map(|h| h.y);
-                match top {
-                    Some(y) => print!("{:>4.0}", -y),
-                    None => print!("   ."),
-                }
+                match top { Some(y) => print!("{:>4.0}", -y), None => print!("   ."), }
             }
             println!();
         }

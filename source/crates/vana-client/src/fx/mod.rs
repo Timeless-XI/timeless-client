@@ -2030,17 +2030,7 @@ impl Effects {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn put_slot(
-        &mut self,
-        i: u32,
-        m: Option<Mat4>,
-        a: Vec3,
-        b: Vec3,
-        weather: f32,
-        size_scaled: bool,
-        dim: f32,
-        turn: f32,
-    ) {
+    fn put_slot(&mut self, i: u32, m: Option<Mat4>, a: Vec3, b: Vec3, weather: f32, size_scaled: bool, dim: f32, turn: f32) {
         let s = &mut self.slots[i as usize];
         let arr = m.unwrap_or(Mat4::IDENTITY).to_cols_array();
         for k in 0..16 {
