@@ -12087,12 +12087,12 @@ impl App {
         match (result, &self.gfx) {
             (Ok((mut scene, ground, weather, geometry, fx)), Some(gfx)) => {
                 let names = scene.textures.iter().map(|t| t.name.clone()).collect();
-                let r = ZoneRenderer::streamed(
+                let r = perf::timed(|| "preloaded: renderer".into(), || ZoneRenderer::streamed(
                     &gfx.gpu,
                     geometry.clone(),
                     std::mem::take(&mut scene.textures),
                     gfx.config.format.remove_srgb_suffix(),
-                );
+                ));
                 log::info!("preload: zone {zone_id} loaded in {ms:.0} ms; streaming to the GPU");
                 p.ready = Some(preload::Ready { data: (scene, ground, weather, geometry, fx), gpu: (r, names) });
             }
@@ -12113,10 +12113,12 @@ impl App {
         pre: Option<(ZoneRenderer, Vec<String>)>,
     ) {
         let Phase::World(world) = &mut self.phase else { return };
+        let mut perf_laps = perf::Laps::new("zone swap");
         world.loading = None;
         world.furniture.reset();
         (world.ships, world.ship_jobs) = (Default::default(), Vec::new());
         world.area = AreaSwitch::default();
+        perf_laps.lap("reset furniture/ships/area");
         match result {
             Ok((mut scene, ground, weather, geometry, (zone_fx, global_fx))) => {
                 let asked = world.sub.asked.take();
@@ -12137,15 +12139,19 @@ impl App {
                     },
                 );
                 world.sub.asked = asked;
+                perf_laps.lap("sub-areas+names");
                 world.zone_weather = weather;
+                perf_laps.lap("weather (old dropped)");
                 // A seamless crossing keeps the eased light going (it turns into the new zone's: seamless.rs morph).
                 if seamless::crossing_now().is_none() {
                     (world.light_ease, world.light_acc) = (Default::default(), 0.0);
                     world.area_ease.clear();
                 }
+                perf_laps.lap("light ease");
                 if let Some(g) = global_fx {
                     world.effects.set_global(g);
                 }
+                perf_laps.lap("global fx");
                 if let Some(z) = zone_fx {
                     if let Some(keys) = self.keys_table.clone() {
                         world.effects.set_keys(keys);
@@ -12171,6 +12177,7 @@ impl App {
                         world.effects.set_weather(crate::dat::weather::weather_tag(world.weather), 0.0);
                     }
                 }
+                perf_laps.lap("zone fx");
                 world.lamps = Default::default();
                 world.zone_lines = scene
                     .regions
@@ -12178,8 +12185,10 @@ impl App {
                     .filter(|r| r.name.starts_with(['z', 'Z']) && r.name.len() == 8)
                     .cloned()
                     .collect();
+                perf_laps.lap("lamps+zone lines");
                 world.lifts = perf::timed(|| "zone swap: lifts".into(), || lifts::Lifts::load(&scene.regions));
                 world.voyage.set_path(&scene.paths);
+                perf_laps.lap("lifts+voyage");
                 // Its geometry and textures go up over the next frames; the indicator stays until then.
                 if let Some(gfx) = &self.gfx {
                     world.effects.reg.light_keys = geometry.light_keys.clone();
@@ -12209,12 +12218,16 @@ impl App {
                     });
                     world.zone_uploading = Some(Instant::now());
                 }
+                perf_laps.lap("renderer swap");
                 world.ground = Some(ground);
+                perf_laps.lap("ground in");
                 // FUN_10173c10 builds the new zone's door groups solid (+0xf0 = 1); its doors are seen anew.
                 world.doors = Default::default();
+                perf_laps.lap("doors");
                 let old_zone = world.zone.replace(zone_id);
                 perf::timed(|| "zone swap: lua".into(), || world.lua.raise("zone_change", vec![zone_id.into(), old_zone.into()]));
                 world.scene = Some(map_no);
+                perf_laps.lap("zone set+lua");
                 world.npc_names = perf::timed(
                     || "zone swap: npc names".into(),
                     || world.index.as_ref().map(|i| npc_names(i, zone_id)).unwrap_or_default(),
@@ -12225,7 +12238,10 @@ impl App {
                         e.name = n.clone();
                     }
                 }
+                perf_laps.lap("npc names");
                 self.status.clear();
+                seamless::drop_later(scene);
+                perf_laps.lap("end");
             }
             Err(e) => {
                 world.downloading = None;
@@ -21312,6 +21328,15 @@ fn world_uploads(gfx: &Gfx, fg: &mut FrameGpu, w: &mut World, r: &mut ZoneRender
     perf::timed(|| "uploads".into(), || r.upload_step(&gfx.gpu, &mut fg.encoder));
     // A preloaded zone streams in whatever room is left (client/preload.rs).
     if let Some(p) = w.preload.as_mut().and_then(|p| p.ready.as_mut()) {
+        // Over a seamless border our own model's animations go up in it ahead: at the crossing it takes over, and
+        // the 2 MB of our motions went up piece by piece after it, our first frames posed from words not up yet.
+        if let Some(me) = w.actors.get(&w.my_id)
+            && let Some(ch) = me.character.as_ref()
+            && seamless::near(w.zone.unwrap_or(0), w.pos, |b| b.load).is_some()
+        {
+            let files: Vec<_> = me.extra.iter().map(|(_, f)| f.clone()).collect();
+            p.gpu.0.warm_anims(ch, &files);
+        }
         p.gpu.0.upload_step(&gfx.gpu, &mut fg.encoder);
     }
     fg.mark("uploads");

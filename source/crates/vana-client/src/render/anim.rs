@@ -503,6 +503,11 @@ impl GpuAnim {
         self.source(Arc::as_ptr(ch) as usize, ch.clone(), Some(&ch.skeleton), &ch.animations, ch.packed.as_deref());
     }
 
+    /// Adds a motion file's animations ahead of its first job.
+    pub fn register_file(&mut self, f: &Arc<crate::dat::motionfile::MotionFile>) {
+        self.source(Arc::as_ptr(f) as usize, f.clone(), None, &f.animations, f.packed.as_deref());
+    }
+
     /// A registered model's words are all on the GPU.
     pub fn ready(&self, ch: &Arc<Character>) -> bool {
         self.sources.get(&(Arc::as_ptr(ch) as usize)).is_some_and(|s| s.3 as usize <= self.uploaded)

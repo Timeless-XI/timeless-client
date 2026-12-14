@@ -48,6 +48,25 @@ impl Drop for Span {
     }
 }
 
+/// Time since the last lap, noted per step when it reaches 0.3 ms (perf logging only).
+pub struct Laps(Option<(Instant, &'static str)>);
+
+impl Laps {
+    pub fn new(what: &'static str) -> Self {
+        Self(on().then(|| (Instant::now(), what)))
+    }
+    pub fn lap(&mut self, step: &str) {
+        if let Some((t, what)) = self.0.as_mut() {
+            let ms = t.elapsed().as_secs_f32() * 1000.0;
+            if ms >= 0.3 {
+                let what = *what;
+                note(|| format!("{what}: {step} {ms:.1} ms"));
+            }
+            *t = Instant::now();
+        }
+    }
+}
+
 pub fn timed<T>(what: impl FnOnce() -> String, f: impl FnOnce() -> T) -> T {
     if !ON.load(Ordering::Relaxed) {
         return f();
