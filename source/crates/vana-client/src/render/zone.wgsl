@@ -77,11 +77,12 @@ fn seam_cut(w: vec3<f32>) -> bool {
         return false;
     }
     // The gatehouse drawn from the other zone: of the door zone short of the face (its margin over this side's
-    // ground), only what is across the gatehouse's width (its paving); else a yalm-thick slice of whatever stands at
-    // the face beside it (Lower Jeuno's bridge: a thin brown pole by the gatehouse).
+    // ground), only what is across this zone's walked-on footprint (keep_c.y; its paving there is walked on); else a
+    // yalm-thick slice of whatever stands at the face beside it (Lower Jeuno's bridge: a thin brown pole by the
+    // gatehouse), and paving over this zone's grass at the gatehouse's corners (we seemed to sink into it).
     if (u.keep_c.x > 0.5 && u.keep_c.x < 1.5) {
         let ko = vec2<f32>(w.x, w.z) - u.keep_a.xy;
-        if (dot(ko, u.keep_a.zw) < 0.0 && abs(dot(ko, vec2<f32>(-u.keep_a.w, u.keep_a.z))) > u.keep_b.y + 0.5) {
+        if (dot(ko, u.keep_a.zw) < 0.0 && abs(dot(ko, vec2<f32>(-u.keep_a.w, u.keep_a.z))) > u.keep_c.y) {
             return true;
         }
     }
@@ -104,7 +105,7 @@ fn seam_cut(w: vec3<f32>) -> bool {
             let lat = dot(side, vec2<f32>(x.x, x.z) - u.door.xy);
             let inside = abs(lat) <= u.door.z && x.y >= u.door_y.x && x.y <= u.door_y.y;
             // The gatehouse itself, seen from the other zone: drawn whole, not only through the opening.
-            if (!inside && u.portal.w < 1.5 && u.keep_c.x > 0.5 && u.keep_c.x < 1.5 && in_keep(w, 3.0)) {
+            if (!inside && u.portal.w < 1.5 && u.keep_c.x > 0.5 && u.keep_c.x < 1.5 && in_keep(w, 1.0)) {
                 return false;
             }
             // portal.w 1: the zone across, drawn only through the opening; 2: the zone you are in, hidden there.

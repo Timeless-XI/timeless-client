@@ -338,6 +338,10 @@ pub struct Keep {
     pub top: f32,
     pub floor: f32,
     pub draw: bool,
+    /// Drawn from the other zone: how far across the door zone's yalm past the face is kept (the other zone's walked-on
+    /// footprint, where its paving is walked on; beyond it the other zone's own grass is, and paving over it looked
+    /// like sinking into the floor).
+    pub apron: f32,
 }
 
 /// The opening at a seamless border: the line's plane (`normal` towards the zone you are in, `d` its offset), centred
@@ -4176,7 +4180,7 @@ impl ZoneRenderer {
             door_y: self.seam.and_then(|c| c.portal).map_or([0.0; 4], |p| [p.top, p.bottom, 0.0, 0.0]),
             keep_a: self.seam.and_then(|c| c.keep).map_or([0.0; 4], |k| [k.centre.x, k.centre.z, k.inward.x, k.inward.z]),
             keep_b: self.seam.and_then(|c| c.keep).map_or([0.0; 4], |k| [k.depth, k.half_side, k.top, k.floor]),
-            keep_c: self.seam.and_then(|c| c.keep).map_or([0.0; 4], |k| [if k.draw { 1.0 } else { 2.0 }, 0.0, 0.0, 0.0]),
+            keep_c: self.seam.and_then(|c| c.keep).map_or([0.0; 4], |k| [if k.draw { 1.0 } else { 2.0 }, k.apron, 0.0, 0.0]),
         };
         let mut clear = self.fog_color;
         if let Some(l) = &self.lighting {

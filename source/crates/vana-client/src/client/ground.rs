@@ -1589,6 +1589,46 @@ mod seam_probe {
     /// Where a player can walk from in front of Jeuno's gate in Rolanberry with the dressing: a flood over a 1-yalm
     /// grid by real walks between neighbours; each reached cell with its height and the top floor over it, to
     /// /tmp/rolreach.txt.
+
+    /// Lower Jeuno's ground at the gatehouse's mouth with its dressing: no stepping out of the door sideways.
+    #[test]
+    #[ignore]
+    fn jeuno_mouth_walls() {
+        let cfg = crate::config::Config::load();
+        let index = crate::dat::DatIndex::open(&cfg.ffxi_dir()).unwrap();
+        let dll = std::fs::read(crate::dat::ffximain(&cfg.ffxi_dir())).unwrap();
+        let keys = crate::dat::zone::Keys::from_ffximain(&dll).unwrap();
+        let mut sc = crate::dat::zone::load_scene(&keys, &index.read(crate::dat::zone::file_id(245)).unwrap()).unwrap();
+        if std::env::var("NODRESS").is_err() {
+            crate::client::seamless::dress(245, &mut sc);
+        }
+        let g = Ground::build(&sc);
+        let d = crate::client::seamless::dressings().iter().find(|d| d.zone == 245).unwrap().clone();
+        let walk = |pts: &[(f32, f32)]| {
+            let p0 = d.point(pts[0].0, pts[0].1, 0.0);
+            let mut p = Vec3::new(p0.x, g.settle(p0.x, p0.z, p0.y - 3.0).unwrap_or(p0.y), p0.z);
+            for &(a1, s1) in &pts[1..] {
+                let to = d.point(a1, s1, 0.0);
+                for _ in 0..400 {
+                    let dir = Vec3::new(to.x - p.x, 0.0, to.z - p.z);
+                    if dir.length() < 0.3 { break; }
+                    let next = p + dir.normalize() * 0.25;
+                    let q = g.walk_player(p, next, STEP_TICKS, None);
+                    if (q - p).length() < 0.01 { break; }
+                    p = q;
+                }
+            }
+            let o = p - Vec3::from(d.origin);
+            let dd = Vec3::from(d.along).normalize();
+            println!("{pts:?}: ended at along {:.1} side {:.1} up {:.1}", o.dot(dd), o.dot(Vec3::new(-dd.z, 0.0, dd.x)), -o.y);
+        };
+        walk(&[(0.0, 0.0), (-8.7, 0.0), (-8.7, 14.0), (5.0, 14.0)]);
+        walk(&[(0.0, 0.0), (-8.7, 0.0), (-8.7, -14.0), (5.0, -14.0)]);
+        walk(&[(0.0, 0.0), (-7.6, 0.0), (-7.6, 14.0), (5.0, 14.0)]);
+        walk(&[(0.0, 0.0), (-7.6, 0.0), (-7.6, -14.0), (5.0, -14.0)]);
+        walk(&[(0.0, 0.0), (-12.0, 0.0)]);
+    }
+
     #[test]
     #[ignore]
     fn rol_gate_reach() {
@@ -1864,6 +1904,12 @@ mod seam_probe {
                     let l = Vec3::new(w.dot(d), -w.y, w.dot(s));
                     amin = amin.min(l);
                     amax = amax.max(l);
+                }
+                if zone == 245 && std::env::var("PROBE_PAST").is_ok() {
+                    if amin.x < -9.0 && (amax - amin).max_element() > 8.0 {
+                        println!("{i:5} {:16} along {:7.1}..{:7.1} side {:7.1}..{:7.1} up {:6.1}..{:6.1}", p.name, amin.x, amax.x, amin.z, amax.z, amin.y, amax.y);
+                    }
+                    continue;
                 }
                 let far = std::env::var("PROBE_FAR").is_ok();
                 if far {
