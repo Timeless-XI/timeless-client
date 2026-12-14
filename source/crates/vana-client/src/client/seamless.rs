@@ -220,6 +220,7 @@ impl Border {
             top: floor - g.height,
             floor,
             draw,
+            apron: self.cut(if self.door.zone == self.a { self.b } else { self.a }).map_or(g.half_side, |c| c.radius),
         })
     }
 
@@ -477,12 +478,10 @@ pub fn hidden(s: &crate::render::Seam, p: Vec3, eye: Vec3) -> bool {
             return false;
         }
     }
-    // The door zone short of the face: only across the gatehouse's width (zone.wgsl).
+    // The door zone short of the face: only across the other zone's footprint (zone.wgsl).
     if let Some(k) = s.keep.filter(|k| k.draw) {
         let o = Vec2::new(p.x - k.centre.x, p.z - k.centre.z);
-        if o.dot(Vec2::new(k.inward.x, k.inward.z)) < 0.0
-            && o.dot(Vec2::new(-k.inward.z, k.inward.x)).abs() > k.half_side + 0.5
-        {
+        if o.dot(Vec2::new(k.inward.x, k.inward.z)) < 0.0 && o.dot(Vec2::new(-k.inward.z, k.inward.x)).abs() > k.apron {
             return true;
         }
     }
@@ -502,7 +501,7 @@ pub fn hidden(s: &crate::render::Seam, p: Vec3, eye: Vec3) -> bool {
         let side = Vec2::new(-q.normal.z, q.normal.x);
         let lat = side.dot(Vec2::new(x.x - q.centre.x, x.z - q.centre.z));
         let inside = lat.abs() <= q.half_width && x.y >= q.top && x.y <= q.bottom;
-        if !inside && !q.hide_inside && s.keep.is_some_and(|k| k.draw && in_keep(&k, 3.0)) {
+        if !inside && !q.hide_inside && s.keep.is_some_and(|k| k.draw && in_keep(&k, 1.0)) {
             return false;
         }
         return if q.hide_inside { inside } else { !inside };
