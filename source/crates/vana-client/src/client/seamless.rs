@@ -469,10 +469,13 @@ pub fn hidden(s: &crate::render::Seam, p: Vec3, eye: Vec3) -> bool {
         let side = o.dot(Vec2::new(-k.inward.z, k.inward.x));
         (0.0..=k.depth).contains(&along) && side.abs() <= k.half_side && p.y >= k.top && p.y <= k.floor + floor_pad
     };
-    if let Some(k) = s.keep.filter(|k| !k.draw)
-        && in_keep(&k, -0.05)
-    {
-        return true;
+    if let Some(k) = s.keep.filter(|k| !k.draw) {
+        if in_keep(&k, -0.05) {
+            return true;
+        }
+        if p.y > k.floor + 0.05 && in_keep(&k, 1.0e6) {
+            return false;
+        }
     }
     let off = Vec2::new(p.x - s.centre.x, p.z - s.centre.z);
     let past = |q: Vec3| s.normal.x * q.x + s.normal.z * q.z + s.d > 0.0;
