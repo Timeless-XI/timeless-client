@@ -682,6 +682,9 @@ struct Entity {
     /// +0x212 / +0x213: the name prefixes; the names built from them (+0x214 full, +0x235 short) and their key.
     mon_prefix: [u8; 2],
     mon_name: Option<(String, String)>,
+    /// Timeless XI: the whole name a mod gave it (render.entity name, e.g. a Champion's), when the game's packet had to
+    /// cut it to 15 letters; shown everywhere its name is (`monstrosity::name`) until the server names it anew.
+    long_name: Option<String>,
     mon_key: (u16, [u8; 2]),
     /// The name plate's other fields (0x00D @0x32 / @0x33) and 0x067 @0x10 (Campaign bit 1, Level Sync bit 2).
     plate: net::PlateExtra,
@@ -1794,7 +1797,32 @@ fn name_update(entry: &mut Entity, e: &net::EntityUpdate, list: &HashMap<u32, St
             entry.name,
             if e.listed { "zone list" } else { "packet" }
         );
+        // A whole name a mod gave it stays only while it still goes on from the game's (a reverted Champion's goes).
+        entry.long_name = goes_on(entry.long_name.take(), name);
         entry.name = name.into();
+    }
+}
+
+/// A whole name kept only while it goes on from the game's `name` (longer, starting with it).
+fn goes_on(long: Option<String>, name: &str) -> Option<String> {
+    long.filter(|l| l.len() > name.len() && l.starts_with(name))
+}
+
+/// Timeless XI: the whole names mods give entities (render.entity name, e.g. a Champion's: the game's packets carry 15
+/// letters, alpha 2026-12-14: "Juggernaut Deat" in the battle log and the enmity list) stay on the entities, so every
+/// place that names one shows it, its corpse too after the mod lets it go. Only a name that goes on from the game's.
+fn long_names(w: &mut World) {
+    let looks = w.lua.looks();
+    for (id, l) in looks.iter() {
+        let Some(n) = l.name.as_deref() else { continue };
+        if let Some(e) = w.entities.get_mut(id)
+            && e.monstrosity == 0
+            && n.len() > e.name.len()
+            && n.starts_with(e.name.as_str())
+            && e.long_name.as_deref() != Some(n)
+        {
+            e.long_name = Some(n.to_string());
+        }
     }
 }
 
@@ -2440,6 +2468,7 @@ fn self_entity(w: &World) -> Entity {
         monstrosity: w.my_plate.monstrosity,
         mon_prefix: w.my_plate.mon_prefix,
         mon_name: w.my_mon_name.clone(),
+        long_name: None,
         mon_key: w.my_mon_key,
         sub: [0, 8, 0],
         sub_prev: 8,
@@ -6201,6 +6230,7 @@ fn place_mogdoor(w: &mut World) {
             monstrosity: 0,
             mon_prefix: [0; 2],
             mon_name: None,
+            long_name: None,
             mon_key: (0, [0; 2]),
             sub: [0, 8, 0],
             sub_prev: 8,
@@ -6297,6 +6327,7 @@ fn door_like_entity(name: &str, pos: Vec3, index: u16) -> Entity {
         monstrosity: 0,
         mon_prefix: [0; 2],
         mon_name: None,
+        long_name: None,
         mon_key: (0, [0; 2]),
         sub: [0, 8, 0],
         sub_prev: 8,
@@ -12879,6 +12910,7 @@ impl App {
                         monstrosity: 0,
                         mon_prefix: [0; 2],
                         mon_name: None,
+                        long_name: None,
                         mon_key: (0, [0; 2]),
                         sub: [0, 8, 0],
                         sub_prev: 8,
@@ -19547,6 +19579,7 @@ impl App {
                 w.chat.push_colour(n, lua::ERROR);
             }
             lua::frame(w, self.game_ui.as_ref());
+            long_names(w);
             // Keys the mods pressed: the key functions now, egui with this frame's input.
             for k in std::mem::take(&mut w.lua.synth) {
                 self.synth_key(&k);
@@ -23655,6 +23688,19 @@ pub(crate) fn egui_pass(ctx: &egui::Context, raw: egui::RawInput, ui: impl FnMut
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn champion_whole_names() {
+        // Alpha 2026-12-14: "Juggernaut Deat" (the packet's 15 letters) in the battle log and enmity list.
+        let mut e = door_like_entity("Juggernaut Deat", Vec3::ZERO, 0x40);
+        assert_eq!(monstrosity::name(&e), "Juggernaut Deat");
+        e.long_name = Some("Juggernaut Death Jacket".into());
+        assert_eq!(monstrosity::name(&e), "Juggernaut Death Jacket");
+        // Kept while it goes on from the game's name; gone when the server names it anew (reverted, respawned).
+        assert_eq!(goes_on(e.long_name.clone(), "Juggernaut Deat").as_deref(), Some("Juggernaut Death Jacket"));
+        assert_eq!(goes_on(e.long_name.clone(), "Death Jacket"), None);
+        assert_eq!(goes_on(Some("Moat Carp".into()), "Moat Carp"), None);
+    }
+
     /// The server's NPC names read from npc_names.tsv (Northern San d'Oria's Survival Guide, not "Unity Master").
     #[test]
     fn server_npc_names_read() {
