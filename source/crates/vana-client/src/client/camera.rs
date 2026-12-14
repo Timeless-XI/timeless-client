@@ -332,6 +332,18 @@ pub fn face(w: &mut World, yaw: f32) {
 
 /// Ours (seamless zoning, client/seamless.rs): the camera carried as it is into a new zone's coordinates over a seamless
 /// border: the same eye, look, distance and angle, no reset behind the player (face() would snap the view).
+/// Seamless zoning's camera trace: the state that lives between frames.
+pub fn trace_state(st: &State) -> String {
+    format!(
+        "acc {:.2} hold {} home {} last_dy {:.2} out {:.2} zone_in {} chase_hold {}",
+        st.acc, st.hold, st.home, st.last_dy, st.out, st.zone_in, st.chase_hold
+    )
+}
+
+pub fn trace_prev(st: &State) -> LockCam {
+    st.prev
+}
+
 pub fn carry(w: &mut World, xf: glam::Mat4) {
     let at = |p: Vec3| xf.transform_point3(p);
     w.cam = LockCam { eye: at(w.cam.eye), look: at(w.cam.look) };
