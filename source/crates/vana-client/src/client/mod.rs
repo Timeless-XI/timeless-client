@@ -21536,12 +21536,26 @@ fn night_frame(cx: &WorldDraw, gfx: &Gfx, w: &mut World, r: &mut ZoneRenderer, w
         me,
         fires: &fires,
     });
-    if let Some((all, quiet)) = scenery {
-        r.set_lamps(&gfx.gpu, &all, quiet);
+    // Seamless zoning: just after a crossing the new zone's lamps aren't scanned yet (about a second); its lamps as
+    // drawn from across stay on meanwhile instead of going out and coming back (seamless.rs).
+    let fresh = w.zone.is_some_and(|z| seamless::recent(z, 3.0).is_some());
+    let scenery = scenery.filter(|(all, _)| !(fresh && all.is_empty()));
+    if let Some((all, quiet)) = scenery.as_ref() {
+        r.set_lamps(&gfx.gpu, all, *quiet);
     }
     r.night = w.night.uniform(on);
     for (k, v) in w.night.scale.iter().enumerate().take(crate::render::LIGHTS) {
         r.slot_scale[k] = *v;
+    }
+    if fresh
+        && r.slot_scale.iter().all(|s| *s == 0.0)
+        && let Some(s) = w.zone.and_then(seamless::night_scale)
+    {
+        r.slot_scale = s;
+    }
+    // Seamless zoning: this zone's night, for drawing it from across a border later (seamless.rs).
+    if let Some(z) = w.zone {
+        seamless::note_night(z, r.night, &r.slot_scale, scenery.as_ref().map(|s| s.0.as_slice()));
     }
     // What render.night and render.lamps answer.
     if w.lua.started() {
