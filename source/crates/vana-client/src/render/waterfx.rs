@@ -6,8 +6,10 @@
 //!   buildings, trees, lamps and halos around it (and the sky where the ray finds it); where it finds nothing on
 //!   screen the water keeps what was drawn,
 //! * ripples: an animated wavy surface that bends the reflections and catches the sun in glints,
-//! * depth: where the water's own mesh doesn't hide the bed, the deeper it is the darker and bluer, and white foam
-//!   rides where it is shallow against the shore and round what stands in it.
+//! * depth: where the water's own mesh doesn't hide the bed, the water is murky as retail draws it (a dark green-grey
+//!   that hides most of the bed even where it's shallow, more the deeper it is), not glass over a pale bed,
+//! * the shore: the water fades in over its first hand's depth instead of stopping in a hard line, with a thin, faint
+//!   waterline where it meets the bank and round what stands in it (not foam over the whole of a shallow stream).
 //!
 //! The water is found per pixel: the eye ray meets a spot's surface (a plane at its height) in front of whatever the
 //! depth buffer holds there.
@@ -190,15 +192,19 @@ fn waves(p: vec2<f32>, t: f32) -> vec2<f32> {
     }
   }
 
-  // What lies under: the bed (when the water's mesh doesn't hide it), darker and bluer with depth
+  // What lies under: the bed (when the water's mesh doesn't hide it) seen through murky water, as retail's dark
+  // green-grey streams and ponds: a good part of it hidden even in the shallows, nearly all of it where it's deep.
   var under = c.rgb;
   let deep = select((far.y - level), 0.0, d0 >= 1.0);
   let night = u.params.w;
-  let tint = mix(vec3<f32>(0.10, 0.24, 0.30), vec3<f32>(0.02, 0.05, 0.08), night);
-  if (deep > 0.05) {
-    let k = 1.0 - exp(-deep * 0.35);
-    under = mix(under, tint, clamp(k, 0.0, 0.85));
+  let tint = mix(vec3<f32>(0.09, 0.12, 0.10), vec3<f32>(0.02, 0.04, 0.05), night);
+  if (deep > 0.02) {
+    let k = 0.5 + 0.42 * (1.0 - exp(-deep * 1.5));
+    under = mix(under, tint, clamp(k, 0.0, 0.92));
   }
+  // The shore: where what's drawn is the water mesh itself (deep about 0) the water is whole; over the bed it fades
+  // in over its first 0.3 yalms of depth; on the bank (drawn above the surface) there is none, so no hard line
+  let shore = select(smoothstep(0.02, 0.3, deep), 1.0, abs(deep) < 0.02 || d0 >= 1.0);
   var rgb = mix(under, refl, clamp(fres * 0.9 + 0.12, 0.0, 1.0) * found);
   // Where nothing was found on screen, a little of the water's colour so it still reads as water
   rgb = mix(rgb, mix(rgb, tint, 0.25), (1.0 - found) * 0.4);
@@ -208,18 +214,18 @@ fn waves(p: vec2<f32>, t: f32) -> vec2<f32> {
   let glint = pow(max(dot(r, -sun), 0.0), 220.0) * u.sun.w;
   rgb = rgb + vec3<f32>(1.0, 0.95, 0.85) * glint * 1.4;
 
-  // Foam where it's shallow: against the shore and round what stands in the water
-  if (deep > 0.0 && deep < 0.6) {
-    // Foam that laps where it is (no drift: still water has no current)
+  // A thin waterline where it meets the bank and round what stands in it: a faint, broken pale edge that laps where
+  // it is (no drift: still water has no current), only in the first 0.15 yalms of depth
+  if (deep > 0.02 && deep < 0.15) {
     let lap = vec2<f32>(sin(tsec * 0.4), cos(tsec * 0.33)) * 0.25;
-    let f = noise2(q.xz * 3.0 + lap) * noise2(q.xz * 7.0 - lap * 1.3);
-    let band = 1.0 - deep / 0.6;
-    let foam = smoothstep(0.18, 0.4, f * band * 1.6) * band;
-    let lit = mix(vec3<f32>(0.92, 0.95, 0.96), vec3<f32>(0.25, 0.28, 0.32), night);
-    rgb = mix(rgb, lit, foam * 0.5);
+    let f = noise2(q.xz * 9.0 + lap);
+    let band = 1.0 - (deep - 0.02) / 0.13;
+    let line = band * band * smoothstep(0.35, 0.7, f);
+    let lit = mix(vec3<f32>(0.78, 0.82, 0.80), vec3<f32>(0.22, 0.25, 0.28), night);
+    rgb = mix(rgb, lit, line * 0.22);
   }
 
-  let strength = clamp(u.params.z, 0.0, 1.0) * reach;
+  let strength = clamp(u.params.z, 0.0, 1.0) * reach * shore;
   return vec4<f32>(mix(c.rgb, rgb, strength), c.a);
 }
 "#;
@@ -425,6 +431,196 @@ mod tests {
         wgpu::naga::valid::Validator::new(Default::default(), wgpu::naga::valid::Capabilities::all())
             .validate(&m)
             .expect("water.wgsl validates");
+    }
+
+    /// A stream in a channel drawn analytically (pale blotchy bed, green banks, sky), then the water pass over it:
+    /// with WATER_PREVIEW set the picture is written there (raw RGBA, 480 x 270) to look at. The shore must fade
+    /// (no water drawn over the bank) and the bed must be mostly hidden in the middle of the stream.
+    #[test]
+    fn water_over_a_stream() {
+        use super::super::Gpu;
+        let Ok(gpu) = Gpu::headless() else { return };
+        // GL (the container's software adapter) can't load from a depth texture: the game's Vulkan / DX12 can
+        if gpu.adapter.get_info().backend == wgpu::Backend::Gl {
+            return;
+        }
+        let (w, h) = (480u32, 270u32);
+        let format = wgpu::TextureFormat::Rgba8Unorm;
+        let eye = glam::Vec3::new(0.6, -2.4, -9.0);
+        let cam = super::super::Camera { eye, target: glam::Vec3::new(0.0, 0.6, 8.0), up: glam::Vec3::NEG_Y, fov_y: 0.9 };
+        let vp = cam.view_proj(w as f32 / h as f32);
+        let tex = |fmt, usage| {
+            gpu.device.create_texture(&wgpu::TextureDescriptor {
+                label: None,
+                size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: fmt,
+                usage,
+                view_formats: &[],
+            })
+        };
+        let color = tex(
+            format,
+            wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::TEXTURE_BINDING,
+        );
+        let depth = tex(
+            wgpu::TextureFormat::Depth32Float,
+            wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+        );
+        let (cv, dv) = (color.create_view(&Default::default()), depth.create_view(&Default::default()));
+        // The scene: each pixel's ray marched to the ground (banks at y 0, the bed 0.6 down in |x| < 3, sloping up
+        // to the banks by |x| 4), coloured and given its depth
+        let src = format!(
+            r#"
+const VP = mat4x4<f32>({vp});
+const IVP = mat4x4<f32>({ivp});
+const EYE = vec3<f32>({ex}, {ey}, {ez});
+struct O {{ @location(0) c: vec4<f32>, @builtin(frag_depth) d: f32 }};
+@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {{
+  let p = vec2<f32>(f32((i << 1u) & 2u), f32(i & 2u));
+  return vec4<f32>(p * 2.0 - 1.0, 0.0, 1.0);
+}}
+fn ground(x: f32) -> f32 {{ return 0.6 * (1.0 - smoothstep(3.0, 4.0, abs(x))); }}
+fn h(p: vec2<f32>) -> f32 {{ return fract(sin(dot(floor(p), vec2<f32>(127.1, 311.7))) * 43758.5453); }}
+@fragment fn fs(@builtin(position) pos: vec4<f32>) -> O {{
+  let uv = pos.xy / vec2<f32>({w}.0, {h}.0);
+  let ndc = vec4<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, 1.0, 1.0);
+  let far = IVP * ndc;
+  let ray = normalize(far.xyz / far.w - EYE);
+  var o: O;
+  o.c = vec4<f32>(0.62, 0.68, 0.74, 1.0);
+  o.d = 1.0;
+  var t = 0.2;
+  for (var k = 0; k < 600; k++) {{
+    let p = EYE + ray * t;
+    if (p.y >= ground(p.x)) {{
+      let bed = 1.0 - smoothstep(2.8, 3.6, abs(p.x));
+      let blot = step(0.55, h(p.xz * 1.3)) * 0.35 + h(p.xz * 4.0) * 0.1;
+      let bedc = vec3<f32>(0.42, 0.42, 0.38) + blot;
+      let bank = vec3<f32>(0.30, 0.42, 0.20) + h(p.xz * 6.0) * 0.06;
+      o.c = vec4<f32>(mix(bank, bedc, bed), 1.0);
+      let c = VP * vec4<f32>(p, 1.0);
+      o.d = c.z / c.w;
+      break;
+    }}
+    t = t + 0.03 + t * 0.01;
+    if (t > 200.0) {{ break; }}
+  }}
+  return o;
+}}
+"#,
+            vp = vp.to_cols_array().map(|v| format!("{v:.8}")).join(", "),
+            ivp = vp.inverse().to_cols_array().map(|v| format!("{v:.8}")).join(", "),
+            ex = eye.x,
+            ey = eye.y,
+            ez = eye.z,
+        );
+        let module = gpu
+            .device
+            .create_shader_module(wgpu::ShaderModuleDescriptor { label: None, source: wgpu::ShaderSource::Wgsl(src.into()) });
+        let pipe = gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: None,
+            layout: None,
+            vertex: wgpu::VertexState { module: &module, entry_point: Some("vs"), compilation_options: Default::default(), buffers: &[] },
+            primitive: Default::default(),
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(wgpu::CompareFunction::Always),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: Default::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &module,
+                entry_point: Some("fs"),
+                compilation_options: Default::default(),
+                targets: &[Some(format.into())],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+        let mut enc = gpu.device.create_command_encoder(&Default::default());
+        {
+            let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: None,
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &cv,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
+                })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &dv,
+                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            rp.set_pipeline(&pipe);
+            rp.draw(0..3, 0..1);
+        }
+        gpu.queue.submit([enc.finish()]);
+        let read = |gpu: &Gpu| {
+            let row = (w * 4).div_ceil(256) * 256;
+            let buf = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+                label: None,
+                size: (row * h) as u64,
+                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                mapped_at_creation: false,
+            });
+            let mut enc = gpu.device.create_command_encoder(&Default::default());
+            enc.copy_texture_to_buffer(
+                color.as_image_copy(),
+                wgpu::TexelCopyBufferInfo {
+                    buffer: &buf,
+                    layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: Some(h) },
+                },
+                wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+            );
+            gpu.queue.submit([enc.finish()]);
+            buf.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+            gpu.device.poll(wgpu::PollType::Wait { submission_index: None, timeout: None }).unwrap();
+            let d = buf.slice(..).get_mapped_range().unwrap();
+            (0..h).flat_map(|y| d[(y * row) as usize..(y * row + w * 4) as usize].to_vec()).collect::<Vec<u8>>()
+        };
+        let before = read(&gpu);
+        let mut fx = super::WaterFx::new(&gpu, format);
+        let frame = super::Frame {
+            view_proj: vp,
+            eye,
+            sun: glam::Vec3::new(0.3, 0.9, 0.3).normalize(),
+            sun_strength: 1.0,
+            seconds: 3.0,
+            strength: 1.0,
+            night: 0.0,
+            // The surface 0.15 under the banks' top
+            water: vec![[0.0, 6.0, 0.15, 60.0]],
+        };
+        let mut enc = gpu.device.create_command_encoder(&Default::default());
+        fx.draw(&gpu, &mut enc, &color, &cv, &dv, &frame);
+        gpu.queue.submit([enc.finish()]);
+        let after = read(&gpu);
+        if let Ok(path) = std::env::var("WATER_PREVIEW") {
+            let mut both = before.clone();
+            both.extend_from_slice(&after);
+            std::fs::write(path, both).unwrap();
+        }
+        let px = |v: &[u8], x: u32, y: u32| {
+            let i = ((y * w + x) * 4) as usize;
+            [v[i] as f32, v[i + 1] as f32, v[i + 2] as f32]
+        };
+        let luma = |c: [f32; 3]| 0.3 * c[0] + 0.55 * c[1] + 0.15 * c[2];
+        // The middle of the stream near the camera: the pale bed mostly hidden by murk
+        let (mx, my) = (w / 2, h - 30);
+        assert!(luma(px(&after, mx, my)) < luma(px(&before, mx, my)) * 0.7, "{:?} -> {:?}", px(&before, mx, my), px(&after, mx, my));
+        // The bank beside it: untouched (no water drawn over what stands above the surface)
+        let bank = (0..w).find(|&x| px(&before, x, my)[1] > px(&before, x, my)[0] * 1.2).unwrap();
+        assert_eq!(px(&before, bank, my), px(&after, bank, my));
     }
 
     #[test]

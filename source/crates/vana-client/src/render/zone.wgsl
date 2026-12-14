@@ -1031,7 +1031,7 @@ fn lit_zone(in: VertexOut, t: vec4<f32>) -> vec4<f32> {
     var rgb = clamp(to_gamma(t.rgb) * lit * 2.0 + glow, vec3<f32>(0.0), vec3<f32>(1.0));
     rgb = snow_cover(rgb, lit, n, in.world);
     rgb = wet_ground(rgb, n, in.world, in.lights);
-    rgb = caustics(rgb, n, in.world);
+    rgb = caustics(rgb, n, in.world, dapple(in.world, sun));
     let f = clamp((fog.y - d) / (fog.y - fog.x), 0.0, 1.0);
     let c = mix(fog_color + fog_glow(in.lights, in.world), rgb, f);
     return vec4<f32>(select(pow(c, vec3<f32>(2.2)), c, u.fog.z > 0.5), 1.0);
@@ -1178,8 +1178,9 @@ fn fog_glow(lights: vec4<u32>, world: vec3<f32>) -> vec3<f32> {
 }
 
 fn caustic_lines(p: vec2<f32>, t: f32) -> f32 {
-    // The pattern shifts about where it is (no drift one way, which reads as a current in still water)
-    let a = p * 0.55 + vec2<f32>(sin(t * 0.21), cos(t * 0.17)) * 0.6;
+    // The pattern shifts about where it is (no drift one way, which reads as a current in still water); fine, as the
+    // ripples of a stream or pond focus it, not a web of cracks a yalm across
+    let a = p * 1.1 + vec2<f32>(sin(t * 0.21), cos(t * 0.17)) * 0.6;
     // The bends rock to and fro (no phase running one way, which would stream up a wall like a current)
     let w = vec2<f32>(sin(a.y * 2.1 + sin(t * 0.9) * 1.6), cos(a.x * 1.7 - sin(t * 0.7) * 1.6));
     let q = a + w * 0.38;
@@ -1188,7 +1189,10 @@ fn caustic_lines(p: vec2<f32>, t: f32) -> f32 {
     return pow(clamp(1.0 - v * 0.55, 0.0, 1.0), 6.0) + 0.6 * pow(clamp(1.0 - b * 0.55, 0.0, 1.0), 8.0);
 }
 
-fn caustics(rgb: vec3<f32>, n: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
+// `shade` is the canopy's shade there (dapple: 1 in the open sun, 0.3 under the leaves): the light is focused only
+// where the sun reaches the water, so under trees it comes in flecks through the gaps. Faint: a shimmer on the bed,
+// not white lines over it. Ground just above the water is darkened a little, wet where it meets it.
+fn caustics(rgb: vec3<f32>, n: vec3<f32>, world: vec3<f32>, shade: f32) -> vec3<f32> {
     let count = u32(u.caustic.x);
     if (count == 0u) {
         return rgb;
@@ -1211,20 +1215,27 @@ fn caustics(rgb: vec3<f32>, n: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
     }
     let t = u.caustic.y;
     var amount = 0.0;
+    var out = rgb;
     let below = world.y - level; // y down: positive under the surface
-    if (below > 0.0 && below < 8.0) {
-        // Under the water: strongest just under the surface, on what faces up most
-        amount = (1.0 - below / 8.0) * (0.45 + 0.55 * clamp(-n.y, 0.0, 1.0));
-    } else if (below <= 0.0 && below > -3.0) {
-        // Just above it: thrown back up onto undersides and walls
-        let face = clamp(n.y, 0.0, 1.0) + 0.6 * (1.0 - abs(n.y));
-        amount = (1.0 + below / 3.0) * face * 0.6;
+    if (below > 0.0 && below < 4.0) {
+        // Under the water: strongest just under the surface, on what faces up most, gone by 4 yalms down
+        let fall = 1.0 - below / 4.0;
+        amount = fall * fall * (0.4 + 0.6 * clamp(-n.y, 0.0, 1.0));
+    } else if (below <= 0.0 && below > -2.0) {
+        // Just above it: thrown back up onto undersides and walls (not onto the bank's top)
+        let face = clamp(n.y, 0.0, 1.0) + 0.5 * (1.0 - abs(n.y));
+        amount = (1.0 + below / 2.0) * face * 0.5;
+        // The bank where it meets the water: darker, wet, over its last half yalm
+        if (below > -0.5 && n.y < -0.5) {
+            out = out * mix(0.74, 1.0, clamp(smoothstep(0.0, 0.5, -below) + (1.0 - reach), 0.0, 1.0));
+        }
     }
     if (amount <= 0.0) {
-        return rgb;
+        return out;
     }
+    let sun = shade * shade;
     let lines = caustic_lines(world.xz + vec2<f32>(world.y * 0.3, 0.0), t);
-    return clamp(rgb + vec3<f32>(0.75, 0.92, 1.0) * lines * amount * reach * u.caustic.z * 0.45, vec3<f32>(0.0), vec3<f32>(1.0));
+    return clamp(out + vec3<f32>(0.8, 0.9, 0.85) * lines * amount * reach * sun * u.caustic.z * 0.16, vec3<f32>(0.0), vec3<f32>(1.0));
 }
 
 // Ours (client/storm.rs settle): a fine dusting of snow on a character, as much as has settled on them (`s`): loose
@@ -1277,7 +1288,7 @@ fn fs_bump(in: VertexOut) -> @location(0) vec4<f32> {
     let t3 = clamp((min(boost(ambient), vec3<f32>(1.0)) * 0.5 + point_lights(in.lights, in.world, n)) * in.color.rgb + in.point, vec3<f32>(0.0), vec3<f32>(1.0));
     var rgb = clamp(2.0 * (r1 * t2 + t3) * to_gamma(t0.rgb), vec3<f32>(0.0), vec3<f32>(1.0));
     rgb = wet_ground(rgb, n, in.world, in.lights);
-    rgb = caustics(rgb, n, in.world);
+    rgb = caustics(rgb, n, in.world, 1.0);
     let f = clamp((fog.y - in.depth) / (fog.y - fog.x), 0.0, 1.0);
     let c = mix(fog_color + fog_glow(in.lights, in.world), rgb, f);
     return vec4<f32>(select(pow(c, vec3<f32>(2.2)), c, u.fog.z > 0.5), 1.0);
