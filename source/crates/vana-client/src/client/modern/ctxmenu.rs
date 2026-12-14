@@ -293,7 +293,13 @@ fn item_rows(w: &World, bag: u8, index: u8, id: u16, moving: bool) -> Option<Vec
     let [can_use, can_drop] = gitems::iuse_states(w, bag, index, id);
     let bazaar = super::items::bazaar_price(w, bag, index).is_some();
     if direct {
-        return Some(vec![("Use".into(), Act::Use, can_use && !bazaar)]);
+        // Timeless XI: Drop here too (alpha bug #9, 2026-12-14: no way to drop from the action menu's Items). Retail's
+        // list only uses; the drop goes through the iuse / Dispose questions as from the main menu's Items. Inventory
+        // rows only: the list's wardrobe rows can't be dropped from where they are.
+        return Some(vec![
+            ("Use".into(), Act::Use, can_use && !bazaar),
+            ("Drop".into(), Act::Drop, can_drop && !bazaar && bag == gitems::INVENTORY),
+        ]);
     }
     let movable = !bazaar && !w.inv.equip.contains(&Some((gitems::INVENTORY, index)));
     Some(vec![
@@ -452,6 +458,7 @@ fn item_act(w: &mut World, bag: u8, index: u8, id: u16, act: Act) {
     match act {
         Act::Use if *direct => {}
         Act::Use => *sub = Some(Sub::Use { child: 1, c: gitems::INVENTORY, index, id }),
+        Act::Drop if bag != gitems::INVENTORY => return,
         Act::Drop => *sub = Some(Sub::Use { child: 2, c: gitems::INVENTORY, index, id }),
         Act::Sort => *sort = Some(gitems::SortWin { cursor: 1, ask: None }),
         _ => return,
