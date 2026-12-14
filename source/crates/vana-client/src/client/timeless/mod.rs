@@ -10,6 +10,7 @@ pub mod director;
 pub mod fishing;
 pub mod friends;
 pub mod hdicon;
+pub mod hdlab;
 pub mod hdname;
 pub mod hotbar;
 pub mod icons;

@@ -8334,6 +8334,8 @@ struct World {
     tlmap_save: bool,
     /// Timeless XI: Director Mode, the filming toolkit (timeless/director.rs, the window in modern/tldirector.rs).
     director: timeless::director::Director,
+    /// Timeless XI: HD Lab, the GM's before / after bench (timeless/hdlab.rs, the window in modern/tlhdlab.rs).
+    hdlab: timeless::hdlab::HdLab,
     /// Config `modern_condense` (with `modern`): an action's battle lines merge (combat::condense).
     condense: bool,
     /// The lines later records of their action merge into, and the last action's serial.
@@ -11150,6 +11152,7 @@ impl App {
                             tlmap_trail: self.cfg.tlmap_trail,
                             tlmap_save: false,
                             director: Default::default(),
+                            hdlab: Default::default(),
                             condense: self.cfg.modern_condense,
                             condensed: Vec::new(),
                             condensed_targets: Vec::new(),
@@ -14779,6 +14782,8 @@ impl App {
         // the arrows turn it); the character stays put meanwhile unless the window lets it walk too.
         // Timeless XI: a take list dropped by a script (timeless/director.rs) films itself.
         timeless::director::poll(world);
+        // Timeless XI: HD Lab's views waiting for the ground, and its before / after pictures.
+        timeless::hdlab::step(world);
         if world.director.open {
             use KeyCode as Kc;
             let held = |k: &[Kc]| k.iter().any(|k| self.held_keys.contains(k));
@@ -16132,7 +16137,9 @@ impl App {
     fn camera(world: &World) -> Camera {
         // Timeless XI: the custom looks' free camera (timeless/looks.rs) first.
         // Then Director Mode's (timeless/director.rs) when it has the view.
+        // Then HD Lab's saved view (timeless/hdlab.rs) while one is in force.
         let mut c = timeless::looks::free_camera(world)
+            .or_else(|| timeless::hdlab::camera(world))
             .or_else(|| timeless::director::camera(world))
             .or_else(|| rig_camera(world))
             .or_else(|| event::camera(world))
@@ -18460,6 +18467,11 @@ impl App {
                     let m = self.modern.get_or_insert_with(|| modern::Modern::new(ctx));
                     m.tl_director(ctx, world);
                 }
+                // Timeless XI: HD Lab's window (timeless/hdlab.rs), shown with the HUD hidden too, gone for its pictures.
+                if world.hdlab.open {
+                    let m = self.modern.get_or_insert_with(|| modern::Modern::new(ctx));
+                    m.tl_hdlab(ctx, world);
+                }
                 // What the Config windows and the settings screen hand to the app.
                 let keys = [world.cam_keys[1] as u32, world.cam_keys[0] as u32];
                 if keys != [self.cfg.cam_keys_x, self.cfg.cam_keys_y] {
@@ -18588,6 +18600,28 @@ impl App {
                 if world.modmgr.as_ref().is_some_and(|m| !m.open) {
                     world.modmgr = None;
                 }
+                // Timeless XI: HD Lab's switch: the HD settings held (retail's look shown) or put back.
+                // Closed (or a new world after a logout) with the HD settings still held: put them back.
+                if !world.hdlab.open && self.cfg.hd_held.is_some() && world.hdlab.switch.is_none() {
+                    world.hdlab.switch = Some(false);
+                }
+                if let Some(off) = world.hdlab.switch.take() {
+                    if off && self.cfg.hd_held.is_none() {
+                        self.cfg.hd_held = Some(crate::config::HdLook::of(&self.cfg));
+                        crate::config::HdLook::RETAIL.put(&mut self.cfg);
+                        apply = true;
+                    } else if !off && let Some(h) = self.cfg.hd_held.take() {
+                        h.put(&mut self.cfg);
+                        apply = true;
+                    }
+                    world.hdlab.hd_off = self.cfg.hd_held.is_some();
+                    // The Settings window shows what is in force, and stores that back.
+                    if let Some(s) = world.settings.as_mut() {
+                        s.s = settings::Settings::of(&self.cfg);
+                    }
+                }
+                world.hdlab.hd_count =
+                    self.cfg.hd_held.unwrap_or_else(|| crate::config::HdLook::of(&self.cfg)).count_on();
                 let mut copy_ui = None;
                 if let Some(s) = world.settings.as_mut().filter(|s| s.dirty) {
                     s.dirty = false;
@@ -19822,6 +19856,17 @@ impl App {
         }
         // A Print Screen shot from the game (key function 0x55).
         let mut game_shot = false;
+        // Timeless XI: HD Lab's before / after pictures, full size, the HUD and its window already out of the frame.
+        if script_shot.is_none()
+            && let Phase::World(w) = &mut self.phase
+            && let Some(p) = timeless::hdlab::photo_due(w)
+        {
+            if let Some(dir) = p.parent() {
+                let _ = std::fs::create_dir_all(dir);
+            }
+            *script_shot = Some(p);
+            return false;
+        }
         // Timeless XI: Director Mode's photo, full size, once its window and the HUD are out of the frame.
         if script_shot.is_none()
             && let Phase::World(w) = &mut self.phase
@@ -20623,6 +20668,14 @@ impl App {
         perf::timed(|| "present".into(), || gfx.gpu.queue.present(frame));
         self.perf.counts = counts;
         self.perf.frame(t0, [m_update, m_ui, m_acquire, m_actors, m_encode, Instant::now()]);
+        // Timeless XI: HD Lab's frame rate readout.
+        if let Phase::World(w) = &mut self.phase
+            && w.hdlab.open
+        {
+            let h = &mut w.hdlab;
+            (h.fps, h.cpu_ms, h.worst_ms) = (self.perf.fps, self.perf.cpu_ms, self.perf.worst_ms);
+            h.limit = if self.frame_limit == 0 { "unlimited".into() } else { format!("{} fps", self.frame_limit) };
+        }
         // The frame limit paces every screen from this frame's start; game time runs on dt either way.
         if self.frame_limit > 0 {
             self.next_frame = Some(t0 + std::time::Duration::from_secs_f64(1.0 / self.frame_limit as f64));
@@ -20987,7 +21040,8 @@ fn world_prepare(cx: &mut WorldDraw, gfx: &Gfx, fg: &mut FrameGpu, w: &mut World
         None
     };
     // Timeless XI: Director Mode's hour and moon are held as an event's clock is (timeless/director.rs).
-    let ev_clock = timeless::director::clock(w).or_else(|| event::clock(w));
+    // Timeless XI: HD Lab's test light, on this screen only (timeless/hdlab.rs).
+    let ev_clock = timeless::director::clock(w).or_else(|| timeless::hdlab::clock(w)).or_else(|| event::clock(w));
     // The Lua HUD's portraits: each wanted actor's face camera, or its whole body (client/portrait.rs).
     portrait_cams.extend(w.lua.portraits_wanted().into_iter().take(portrait::SLOTS).filter_map(|p| {
         let cam = if p.body || preview::is(p.entity) {
