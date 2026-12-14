@@ -247,6 +247,7 @@ function M.draw_call(c)
           sub_colour = job.party and S.FOCUS or S.GOOD
         end
         local subText = (job.sub or 0) > 0 and ("/" .. S.job_short(job.sub)) or "default sub job"
+        if (m.modes or {}).subs == false then subText = "no support job yet" end
         hint = ("%s\n%s"):format(subText, hint)
         if keptByJob[id] then hint = hint .. ("\n%s answers (kept)."):format(keptByJob[id]) end
         local hot = c:region(cx, cy, tw, th, { key = "call" .. id, enabled = ok, title = S.job_long(id), tip = hint,
@@ -643,6 +644,13 @@ function M.draw_settings(c)
     Md.drktank, "Great sword and tanking gear; holds the monster.", "!companion drk tank", "Damage",
     "Damage dealer (the default).", "!companion drk dps", SLOW, "drk")
 
+  -- No support job yet (an older server sends no "subs"): one line in place of the menus
+  if Md.subs == false then
+    y = c:heading(0, y + 8, CW, "Sub jobs", "")
+    c:text(0, y + 4, "Your companions take support jobs once you have unlocked your own support job.",
+      { colour = S.MUTED, size = 0.85 })
+    y = y + 28
+  else
   y = c:heading(0, y + 8, CW, "Sub jobs", "Click one to change it")
   local per = 4
   local colw, rowh = CW / per, 30
@@ -673,6 +681,7 @@ function M.draw_settings(c)
       end })
   end
   y = y + ((#m.jobOrder - 1) // per + 1) * rowh + 6
+  end
 
   y = c:heading(0, y + 4, CW, "In chat", "The answer goes to your chat log")
   local x = 0

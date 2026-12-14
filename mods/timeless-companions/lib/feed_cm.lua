@@ -8,7 +8,7 @@
 *   B  begin a batch
 *   L  limits: party, partymax, keptmax, presetmax, presetjobs, cd, downed
 *   C  state: can, battle, raise, reason (merged into model.limits too)
-*   M  modes: th, nuke, chat, wardps, plddps, drktank (1/0), engage (attack|retail)
+*   M  modes: th, nuke, chat, wardps, plddps, drktank, subs (1/0), engage (attack|retail)
 *   J  a job (id = job id): cmd, role, wait (seconds), sub (job id, 0 = default), party (1/0),
 *      egp (Everglass to call it while on cooldown; 0 = can't)
 *   P  a companion in the party (id = target index): name, job, lv, sjob, slv, hpp, mpp, kept, bond
@@ -48,7 +48,7 @@ protocol.TACTICS_DEFAULTS = {
 
 local FLAG_KEYS = {
     can = true, battle = true, raise = true, th = true, nuke = true, chat = true,
-    wardps = true, plddps = true, drktank = true,
+    wardps = true, plddps = true, drktank = true, subs = true,
 }
 
 local function empty_batch()
