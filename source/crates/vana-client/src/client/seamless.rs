@@ -289,6 +289,29 @@ pub fn onto_floor(g: &super::ground::Ground, p: Vec3) -> Vec3 {
     }
 }
 
+/// Whether the eye is under the zone across's roof where that zone is drawn (past the border's face): the weather
+/// that falls at the camera stops there as under this zone's own (Effects::set_covered). Rain fell inside Jeuno's
+/// drawn tunnel from Rolanberry, and in it just after the crossing while the eye was still on the field side.
+pub fn covered_across(
+    zone: Option<u16>,
+    eye: Vec3,
+    preload: &Option<super::preload::Preload>,
+    back: &Option<(u16, super::ground::Ground)>,
+) -> bool {
+    let Some(zone) = zone else { return false };
+    if !past_face(zone, eye) {
+        return false;
+    }
+    let Some((to, xf)) = near(zone, eye, |b| b.draw).and_then(|b| b.from(zone)) else { return false };
+    let g = preload
+        .as_ref()
+        .filter(|p| p.zone == to)
+        .and_then(|p| p.ready.as_ref())
+        .map(|r| &r.data.1)
+        .or_else(|| back.as_ref().filter(|(z, _)| *z == to).map(|(_, g)| g));
+    g.is_some_and(|g| g.covered(xf.transform_point3(eye)))
+}
+
 /// Whether `pos` is past the seam's face toward the zone across (any distance along it).
 fn past_face(zone: u16, pos: Vec3) -> bool {
     near(zone, pos, |b| b.draw)

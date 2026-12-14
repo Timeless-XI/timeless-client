@@ -23061,7 +23061,9 @@ fn draw_effects(
             doors: &door_fx,
         };
         if let Some(g) = &w.ground {
-            w.effects.set_covered(g.covered(camera.eye));
+            // Seamless zoning: under the zone across's drawn roof too (seamless.rs).
+            let across = seamless::covered_across(w.zone, camera.eye, &w.preload, &w.seam_ground);
+            w.effects.set_covered(g.covered(camera.eye) || across);
         }
         if let Some(a) = &cx.audio {
             w.effects.set_alive(a.alive());
