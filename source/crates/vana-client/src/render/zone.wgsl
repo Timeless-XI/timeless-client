@@ -48,12 +48,29 @@ struct Uniforms {
     portal: vec4<f32>,
     door: vec4<f32>,
     door_y: vec4<f32>,
+    // Ours: the door zone's gatehouse box: keep_a = (centre x, z, inward x, z), keep_b = (depth, half side, top y,
+    // floor y), keep_c.x = 1 drawn whole as the zone across, 2 the zone you are in hidden inside it above its floor.
+    keep_a: vec4<f32>,
+    keep_b: vec4<f32>,
+    keep_c: vec4<f32>,
 };
 
 // Seamless zoning (client/seamless.rs): this point of the scenery lies past the border.
+// Within the gatehouse box (keep_*), to `top_pad` above its top and `floor_pad` below its floor.
+fn in_keep(w: vec3<f32>, floor_pad: f32) -> bool {
+    let o = vec2<f32>(w.x, w.z) - u.keep_a.xy;
+    let along = dot(o, u.keep_a.zw);
+    let side = dot(o, vec2<f32>(-u.keep_a.w, u.keep_a.z));
+    return along >= 0.0 && along <= u.keep_b.x && abs(side) <= u.keep_b.y && w.y >= u.keep_b.z && w.y <= u.keep_b.w + floor_pad;
+}
+
 fn seam_cut(w: vec3<f32>) -> bool {
     if (u.seam_centre.w < 0.5) {
         return false;
+    }
+    // The other zone's gatehouse stands here: none of this zone inside it above its floor.
+    if (u.keep_c.x > 1.5 && in_keep(w, -0.05)) {
+        return true;
     }
     let off = vec2<f32>(w.x, w.z) - u.seam_centre.xy;
     let r2 = u.seam_centre.z * u.seam_centre.z;
@@ -73,6 +90,10 @@ fn seam_cut(w: vec3<f32>) -> bool {
             let side = vec2<f32>(-u.portal.y, u.portal.x);
             let lat = dot(side, vec2<f32>(x.x, x.z) - u.door.xy);
             let inside = abs(lat) <= u.door.z && x.y >= u.door_y.x && x.y <= u.door_y.y;
+            // The gatehouse itself, seen from the other zone: drawn whole, not only through the opening.
+            if (!inside && u.portal.w < 1.5 && u.keep_c.x > 0.5 && u.keep_c.x < 1.5 && in_keep(w, 3.0)) {
+                return false;
+            }
             // portal.w 1: the zone across, drawn only through the opening; 2: the zone you are in, hidden there.
             return select(!inside, inside, u.portal.w > 1.5);
         }
