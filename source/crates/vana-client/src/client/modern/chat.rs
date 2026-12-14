@@ -28,6 +28,7 @@ pub const TABS: [(&str, &[u8]); 11] = [
     ("Battle", &[]),
 ];
 const BATTLE_TAB: u8 = 10;
+const TELL_TAB: u8 = 2;
 
 /// Whether tab `i` is in the tab row: All always, the others unless the settings hide them (by name).
 fn tab_shown(hidden: &[String], i: usize) -> bool {
@@ -497,14 +498,16 @@ pub fn mentions(line: &str, me: &str) -> bool {
 }
 
 /// The unread counts for the tabs (not All, not Battle): what each tab shows since it (or All showing it) was last
-/// on screen; the shown tab's mark moves to the log's end.
+/// on screen; the shown tab's mark moves to the log's end. Tells are the exception (alpha 2026-12-14: "I'm not
+/// getting a number notice on my Tell tab"): All showing them doesn't clear the Tell tab's count, only opening the
+/// Tell tab or answering one does.
 fn unread(m: &Modern, w: &World, battle_in_all: bool) -> [u32; 11] {
     let (n, base) = (w.chat.len(), w.chat.start());
     let modes = w.chat.modes();
     let mut seen = m.chat_seen.borrow_mut();
     let tab = m.chat_tab.get() as usize;
     for t in 0..TABS.len() {
-        let looked = t == tab || (tab == 0 && (t != BATTLE_TAB as usize || battle_in_all));
+        let looked = t == tab || (tab == 0 && t != TELL_TAB as usize && (t != BATTLE_TAB as usize || battle_in_all));
         if seen[t].is_none() || looked {
             seen[t] = Some(n);
         }
@@ -512,9 +515,19 @@ fn unread(m: &Modern, w: &World, battle_in_all: bool) -> [u32; 11] {
     let mut out = [0u32; 11];
     for (t, o) in out.iter_mut().enumerate().skip(1).take(TABS.len() - 2) {
         let from = seen[t].unwrap_or(n).clamp(base, n);
-        *o = modes[from - base..].iter().filter(|&&md| shows(t as u8, md, battle_in_all)).count() as u32;
+        *o = tab_unread(t as u8, &modes[from - base..], battle_in_all);
     }
     out
+}
+
+/// How many of these lines (the ones since the tab was last seen) count on tab `t`: the lines it shows; on the Tell
+/// tab only the tells to us since our own last tell (answering one is reading it).
+fn tab_unread(t: u8, modes: &[u16], battle_in_all: bool) -> u32 {
+    if t == TELL_TAB {
+        let after = modes.iter().rposition(|&md| md == 4).map_or(0, |i| i + 1);
+        return modes[after..].iter().filter(|&&md| md == 12).count() as u32;
+    }
+    modes.iter().filter(|&&md| shows(t, md, battle_in_all)).count() as u32
 }
 
 /// The chat line: its channel, its pieces (phrases flagged) and the caret's character index.
@@ -1581,7 +1594,7 @@ pub fn draw(p: &mut Panels, v: &ChatView, s: Shown, lift: bool) {
 
 #[cfg(test)]
 mod tests {
-    use super::{fitting, mentions, tab_shown};
+    use super::{fitting, mentions, tab_shown, tab_unread};
 
     /// Tabs past the settings button are left out, but the open one stays (the ones before it give way).
     #[test]
@@ -1594,6 +1607,15 @@ mod tests {
         // All stays whatever is hidden.
         let hidden = vec!["All".to_string(), "Say".to_string()];
         assert!(tab_shown(&hidden, 0) && !tab_shown(&hidden, 1) && tab_shown(&hidden, 2));
+    }
+
+    /// The Tell tab counts the tells to us since our own last one; the others every line they show.
+    #[test]
+    fn tell_count() {
+        assert_eq!(tab_unread(2, &[12, 9, 12], false), 2);
+        assert_eq!(tab_unread(2, &[12, 4, 9], false), 0, "answered");
+        assert_eq!(tab_unread(2, &[12, 4, 12], false), 1);
+        assert_eq!(tab_unread(1, &[1, 9, 12], false), 2);
     }
 
     #[test]
