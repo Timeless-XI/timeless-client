@@ -557,7 +557,8 @@ pub fn line(w: &mut World, text: &str) {
     let (_, kind) = (f.next(), f.next());
     match kind {
         Some("L") => {
-            let (Some(id), Some(ver)) = (f.next().and_then(|x| x.parse::<u32>().ok()), f.next().and_then(|x| x.parse::<u32>().ok()))
+            let (Some(id), Some(ver)) =
+                (f.next().and_then(|x| x.parse::<u32>().ok()), f.next().and_then(|x| x.parse::<u32>().ok()))
             else {
                 return;
             };
@@ -659,10 +660,10 @@ pub fn tick(w: &mut World) {
             packet(w, &format!("get {}", ids.join(" ")));
         }
         // Those no longer here go (their look is asked again when they come back).
-        let gone: Vec<u32> =
-            w.tl_mirror.others.keys().filter(|id| !w.entities.contains_key(id)).copied().collect();
+        let gone: Vec<u32> = w.tl_mirror.others.keys().filter(|id| !w.entities.contains_key(id)).copied().collect();
         for id in gone {
-            if w.tl_mirror.others.get(&id).and_then(|o| o.asked).is_none_or(|t| t.elapsed() > Duration::from_secs(300)) {
+            if w.tl_mirror.others.get(&id).and_then(|o| o.asked).is_none_or(|t| t.elapsed() > Duration::from_secs(300))
+            {
                 w.tl_mirror.others.remove(&id);
             }
         }
@@ -686,7 +687,10 @@ fn auto_looks(w: &mut World) {
     }
     let mut fresh = Vec::new();
     for (&id, base) in &w.look_base {
-        if id == w.my_id || !w.entities.contains_key(&id) || w.tl_mirror.others.get(&id).is_some_and(|o| o.auto.is_some()) {
+        if id == w.my_id
+            || !w.entities.contains_key(&id)
+            || w.tl_mirror.others.get(&id).is_some_and(|o| o.auto.is_some())
+        {
             continue;
         }
         let name = w.entities.get(&id).map(|e| e.name.clone()).unwrap_or_default();
@@ -702,7 +706,11 @@ fn auto_looks(w: &mut World) {
             None => {
                 // Once per character: a placeholder so it isn't tried every frame.
                 if !w.tl_mirror.no_auto.contains(&id) {
-                    log::info!("npc look: {name} ({id:#x}) race {} face {}: no look for this face", base.race, base.face);
+                    log::info!(
+                        "npc look: {name} ({id:#x}) race {} face {}: no look for this face",
+                        base.race,
+                        base.face
+                    );
                     w.tl_mirror.no_auto.push(id);
                 }
             }
@@ -730,7 +738,9 @@ pub fn hung_at(w: &World) -> Option<(Vec3, f32)> {
         }
         let ext = w.inv.ext.get(&(c, s))?;
         (ext[1] & 0x40 != 0 && ext[1] & 3 == r.floor)
-            .then(|| super::super::furniture::place(&FURN, r.map, r.floor, ext[6] as i8, ext[7] as i8, ext[8] as i8, ext[9]))
+            .then(|| {
+                super::super::furniture::place(&FURN, r.map, r.floor, ext[6] as i8, ext[7] as i8, ext[8] as i8, ext[9])
+            })
             .flatten()
     })
 }
@@ -777,8 +787,7 @@ fn hang(w: &mut World) {
         w.tl_mirror.hang = Hang::Idle;
     }
     let timed_out = |t: Option<Instant>| t.is_some_and(|t| t.elapsed() > Duration::from_secs(6));
-    let mirrors: Vec<(u8, u8)> =
-        w.inv.slots.iter().filter(|(_, (id, _))| *id == ITEM).map(|(k, _)| *k).collect();
+    let mirrors: Vec<(u8, u8)> = w.inv.slots.iter().filter(|(_, (id, _))| *id == ITEM).map(|(k, _)| *k).collect();
     let installed = mirrors.iter().any(|k| w.inv.ext.get(k).is_some_and(|e| matches!(k.0, 1 | 9) && e[1] & 0x40 != 0));
     match w.tl_mirror.hang {
         Hang::Done => {}
@@ -843,7 +852,8 @@ fn free_wall(w: &World, floor: u8) -> Option<u8> {
         .filter(|e| e[1] & 0x40 != 0 && e[1] & 3 == floor && e[7] == 0 && e[8] == 0)
         .map(|e| e[6])
         .collect();
-    let order: &[u8] = if floor == 0 { &[3, 0, 4, 1, 2] } else { &[17, 65, 41, 89, 13, 21, 61, 69, 37, 45, 1, 33, 49, 81] };
+    let order: &[u8] =
+        if floor == 0 { &[3, 0, 4, 1, 2] } else { &[17, 65, 41, 89, 13, 21, 61, 69, 37, 45, 1, 33, 49, 81] };
     order.iter().copied().find(|s| !taken.contains(s))
 }
 
@@ -956,12 +966,15 @@ pub fn reflect_effects(
         let Some(mg) = slot.as_mut().filter(|m| m.fresh) else { return };
         let before = std::mem::replace(
             frame,
-            gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("frame (after the mirror's effects)") }),
+            gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("frame (after the mirror's effects)"),
+            }),
         );
         gpu.queue.submit([before.finish()]);
         let (color, depth) = mg.target(gpu, size);
-        let mut enc =
-            gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("mirror reflection effects") });
+        let mut enc = gpu
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("mirror reflection effects") });
         // The update pass places the elements in view space: again for the reflected camera, time stopped.
         // Its occlusion test (op 0x53: a flame behind the stove's grate is hidden, its glow stays) reads the
         // reflection's own depth.

@@ -190,7 +190,14 @@ fn chunks(anims: &[Animation], name: &str, skirtless: bool) -> Vec<(u8, usize, f
 }
 
 /// Plays `name` as the status motion (looping), blended in over `blend` ticks.
-pub(super) fn play(q: &mut Queues<usize>, anims: &[Animation], name: &str, skirtless: bool, rate: f32, blend: f32) -> bool {
+pub(super) fn play(
+    q: &mut Queues<usize>,
+    anims: &[Animation],
+    name: &str,
+    skirtless: bool,
+    rate: f32,
+    blend: f32,
+) -> bool {
     let c = chunks(anims, name, skirtless);
     if c.is_empty() {
         return false;

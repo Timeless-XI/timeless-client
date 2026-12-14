@@ -120,7 +120,8 @@ impl Region {
         let on = |r: &Region| {
             let (px, py) = r.px(x, z);
             let (cx, cy) = (px - r.ox as i32 - 16, py - r.oy as i32 - 16);
-            (r.need() != Need::Nothing && (0..32 * 15).contains(&cx) && (0..32 * 15).contains(&cy)).then(|| r.grid(px, py))
+            (r.need() != Need::Nothing && (0..32 * 15).contains(&cx) && (0..32 * 15).contains(&cy))
+                .then(|| r.grid(px, py))
         };
         let mut maps: Vec<&Region> = regions.iter().filter(|r| r.zone == zone as i16).collect();
         maps.sort_by_key(|r| r.key != 0);

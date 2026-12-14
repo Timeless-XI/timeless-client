@@ -1102,7 +1102,9 @@ impl UiRenderer {
             attributes: &wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Float32x4, 3 => Float32],
         })];
         let mut pipelines = HashMap::new();
-        for blend in [Blend::Alpha, Blend::Add, Blend::Subtract, Blend::Opaque, Blend::Replace, Blend::Glyph, Blend::Premul] {
+        for blend in
+            [Blend::Alpha, Blend::Add, Blend::Subtract, Blend::Opaque, Blend::Replace, Blend::Glyph, Blend::Premul]
+        {
             let p = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some("ui"),
                 layout: Some(&layout),

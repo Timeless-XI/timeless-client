@@ -23,7 +23,8 @@ pub enum Style {
 }
 
 impl Style {
-    pub const ALL: [Style; 6] = [Style::Pack, Style::Hairline, Style::Gilt, Style::Corners, Style::Shadow, Style::Glass];
+    pub const ALL: [Style; 6] =
+        [Style::Pack, Style::Hairline, Style::Gilt, Style::Corners, Style::Shadow, Style::Glass];
 
     pub fn name(self) -> &'static str {
         match self {

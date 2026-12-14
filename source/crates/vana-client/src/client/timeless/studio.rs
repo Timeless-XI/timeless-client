@@ -79,7 +79,11 @@ impl Body {
         let look = look.and_then(|s| super::looks::premake(&model, want.look.race, want.look.face, s));
         log::info!(
             "create character: loaded race {} face {} in {:?} (model {:?}, look {:?})",
-            want.look.race, want.look.face, t0.elapsed(), t1, t0.elapsed() - t1
+            want.look.race,
+            want.look.face,
+            t0.elapsed(),
+            t1,
+            t0.elapsed() - t1
         );
         let idle: Vec<_> = model.find_animations("idl").into_iter().map(|a| (a, 0.0)).collect();
         let rest = crate::render::character::pose_character(&model, &idle);
@@ -242,7 +246,11 @@ impl Studio {
                 // on the stage, as for any model).
                 let mut b = self.ready.swap_remove(k);
                 if b.look.as_ref().is_some_and(|p| Some(p.settings()) != self.settings.as_ref()) {
-                    log::info!("create character: pick {} {}: loaded ahead, look made again (colours differ)", w.look.race, w.look.face);
+                    log::info!(
+                        "create character: pick {} {}: loaded ahead, look made again (colours differ)",
+                        w.look.race,
+                        w.look.face
+                    );
                     b.look = None;
                 } else {
                     log::info!("create character: pick {} {}: loaded ahead", w.look.race, w.look.face);
@@ -254,7 +262,12 @@ impl Studio {
                     self.staged = Some((b, None, ActorLook::default(), 0.0));
                 }
             } else if self.body_loading.as_ref().is_none_or(|l| l.0 != w) {
-                log::info!("create character: pick {} {}: not loaded ahead ({} ready)", w.look.race, w.look.face, self.ready.len());
+                log::info!(
+                    "create character: pick {} {}: not loaded ahead ({} ready)",
+                    w.look.race,
+                    w.look.face,
+                    self.ready.len()
+                );
                 let (tx, rx) = channel();
                 let w2 = w.clone();
                 let look = self.settings.clone();
@@ -352,7 +365,11 @@ impl Studio {
             while let Ok(r) = rx.try_recv() {
                 match r {
                     Ok(b) if !self.ready.iter().any(|x| x.want == b.want) => {
-                        if self.wanted.as_ref() == Some(&b.want) && self.body.as_ref().is_some_and(|x| x.want != b.want) && self.staged.is_none() && self.body_loading.as_ref().is_some_and(|l| l.0 == b.want) {
+                        if self.wanted.as_ref() == Some(&b.want)
+                            && self.body.as_ref().is_some_and(|x| x.want != b.want)
+                            && self.staged.is_none()
+                            && self.body_loading.as_ref().is_some_and(|l| l.0 == b.want)
+                        {
                             // Clicked while it was loading: it's the one wanted.
                             self.body_loading = None;
                             self.staged = Some((b, None, ActorLook::default(), 0.0));

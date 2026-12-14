@@ -124,8 +124,8 @@ pub const SIDED: [bool; 31] = [true; 31];
 const MITHRA_UNUSED: usize = 28;
 /// Mithra's markings drawn as (MARKS order).
 const MITHRA_KINDS: [Kind; 31] = [
-    Ink, Ink, Ink, Ink, Ink, Ink, Ink, Ink, Ink, Ink, Ink, Ink, Ink, Ink, Ink, Ink, Shade, Mole, Freckle, Scar, Ink, Ink, Ink,
-    Freckle, Freckle, Mole, Scar, Scar, Scar, Flush, Shade,
+    Ink, Ink, Ink, Ink, Ink, Ink, Ink, Ink, Ink, Ink, Ink, Ink, Ink, Ink, Ink, Ink, Shade, Mole, Freckle, Scar, Ink,
+    Ink, Ink, Freckle, Freckle, Mole, Scar, Scar, Scar, Flush, Shade,
 ];
 
 /// How a race marking is drawn: in the marking colour, as darker skin (freckles), as a raised pink scar, or as the
@@ -378,7 +378,11 @@ fn mark_blend(kind: Kind, c: [f32; 3], mc: [f32; 3], a: f32, rosy: bool) -> [f32
         Scar => {
             let x = 1.0 + 1.8 * (a - 1.0).max(0.0);
             // 2026-12-07 (owner: "I don't see anything for lip scar"): a touch lighter and pinker at the default level.
-            let t = [c[0] * (1.0 + 0.14 * x) + 0.05 * x, c[1] * (1.0 + 0.06 * x) + 0.014 * x, c[2] * (1.0 + 0.06 * x) + 0.022 * x];
+            let t = [
+                c[0] * (1.0 + 0.14 * x) + 0.05 * x,
+                c[1] * (1.0 + 0.06 * x) + 0.014 * x,
+                c[2] * (1.0 + 0.06 * x) + 0.022 * x,
+            ];
             mix(c, t.map(|v| v.min(1.0)), (a * 0.8).min(0.95))
         }
         // The skin in shadow (hollows, creases, tabby bands).
@@ -424,7 +428,8 @@ pub fn mark_kind(race: u8, k: usize) -> Option<Kind> {
 /// (owner 2026-12-06: out of Markings into the old Blush tab).
 pub fn skin_groups(race: u8) -> Vec<(&'static str, Vec<usize>)> {
     let n = mark_names(race).len();
-    let of = |want: &[Kind]| (0..n).filter(|k| mark_kind(race, *k).is_some_and(|x| want.contains(&x))).collect::<Vec<_>>();
+    let of =
+        |want: &[Kind]| (0..n).filter(|k| mark_kind(race, *k).is_some_and(|x| want.contains(&x))).collect::<Vec<_>>();
     [("Freckles & Moles", of(&[Freckle, Mole])), ("Scars", of(&[Scar])), ("Shading & Glow", of(&[Shade, Pale, Flush]))]
         .into_iter()
         .filter(|g| !g.1.is_empty())
@@ -491,8 +496,8 @@ impl Default for Settings {
             eyes: [111, 143, 168],
             lips: [154, 106, 90],
             nose: 0.6,
-            marks: vec![0; 9],   // 2026-12-06: no markings until picked (the slots were renumbered)
-            mark_colour: [62, 36, 24],   // 2026-12-06: deep umber reads on every skin with the tattoo blend
+            marks: vec![0; 9], // 2026-12-06: no markings until picked (the slots were renumbered)
+            mark_colour: [62, 36, 24], // 2026-12-06: deep umber reads on every skin with the tattoo blend
             mark_colours: Vec::new(),
             mark_levels: Vec::new(),
             mark_strength: 0.85,
@@ -508,7 +513,13 @@ fn marks_de<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<u8>, D::Error>
     let mut out: Vec<u8> = v
         .iter()
         .map(|x| match x {
-            serde_json::Value::Bool(b) => if *b { BOTH } else { 0 },
+            serde_json::Value::Bool(b) => {
+                if *b {
+                    BOTH
+                } else {
+                    0
+                }
+            }
             serde_json::Value::Number(n) => n.as_u64().unwrap_or(0).min(3) as u8,
             _ => 0,
         })
@@ -531,7 +542,9 @@ struct Seed {
 
 fn seeds() -> &'static HashMap<u16, Seed> {
     static S: OnceLock<HashMap<u16, Seed>> = OnceLock::new();
-    S.get_or_init(|| serde_json::from_str(include_str!("../../../assets/timeless/looks/faces.json")).unwrap_or_default())
+    S.get_or_init(|| {
+        serde_json::from_str(include_str!("../../../assets/timeless/looks/faces.json")).unwrap_or_default()
+    })
 }
 
 /// A Mithra face's own look as settings (off; the other settings as given), None for a face we have no look for.
@@ -762,7 +775,10 @@ pub fn set_soft_skin(l: &mut Looks, on: bool) {
 }
 
 fn save_light(l: &Looks) {
-    let _ = std::fs::write(light_path(), format!("{{\"both_sides\": {}, \"soft_skin\": {}}}", l.light_both_sides, l.soft_skin));
+    let _ = std::fs::write(
+        light_path(),
+        format!("{{\"both_sides\": {}, \"soft_skin\": {}}}", l.light_both_sides, l.soft_skin),
+    );
 }
 
 /// The free camera: around our character's head, `yaw` from its front, `pitch` up, `dist` away, `height` (0 feet .. 1
@@ -873,14 +889,19 @@ pub struct RaceLayers {
 
 pub fn race_layers(race: u8, style: u8) -> Option<&'static RaceLayers> {
     static L: OnceLock<HashMap<(u8, u8), OnceLock<RaceLayers>>> = OnceLock::new();
-    let all = L.get_or_init(|| {
-        super::look_files::RACE_MASKS.iter().map(|(r, s, _)| ((*r, *s), OnceLock::new())).collect()
-    });
+    let all =
+        L.get_or_init(|| super::look_files::RACE_MASKS.iter().map(|(r, s, _)| ((*r, *s), OnceLock::new())).collect());
     let cell = all.get(&(race, style))?;
     Some(cell.get_or_init(|| {
         let files = super::look_files::RACE_MASKS.iter().find(|(r, s, _)| (*r, *s) == (race, style)).map(|x| x.2);
-        let blush = super::look_files::BLUSH.iter().find(|(r, s, _)| (*r, *s) == (race, style)).map_or(Vec::new(), |x| png_grey(x.2));
-        let x = super::look_files::MARK_X.iter().find(|(r, s, _)| (*r, *s) == (race, style)).map_or(Vec::new(), |x| x.2.iter().map(|b| png_square(b)).collect());
+        let blush = super::look_files::BLUSH
+            .iter()
+            .find(|(r, s, _)| (*r, *s) == (race, style))
+            .map_or(Vec::new(), |x| png_grey(x.2));
+        let x = super::look_files::MARK_X
+            .iter()
+            .find(|(r, s, _)| (*r, *s) == (race, style))
+            .map_or(Vec::new(), |x| x.2.iter().map(|b| png_square(b)).collect());
         RaceLayers { m: files.unwrap_or(&[]).iter().map(|b| png_square(b)).collect(), blush, x }
     }))
 }
@@ -906,7 +927,15 @@ fn sample(m: &[u8], u: f32, v: f32) -> [f32; 4] {
 
 /// Another race's face texture (RGBA w x h, the model's own) recoloured. A mirrored face: the markings on `side`; one
 /// with sides of its own (`sides`): every marking on its own side(s) in one texture.
-pub fn compose_race(rl: &'static RaceLayers, f: &'static RaceFace, tex: &[u8], w: u32, h: u32, s: &Settings, side: u8) -> Vec<u8> {
+pub fn compose_race(
+    rl: &'static RaceLayers,
+    f: &'static RaceFace,
+    tex: &[u8],
+    w: u32,
+    h: u32,
+    s: &Settings,
+    side: u8,
+) -> Vec<u8> {
     compose_prep(&Prep::new(rl, f, tex.to_vec(), w, h), s, side)
 }
 
@@ -1003,7 +1032,20 @@ impl Prep {
                 // MARKS order; slots 9..12 in m2 R, m4 B, m4 A (every race since 2026-12-06).
                 let (x0, x1, x2) = (bb[0], q(d[2]), q(d[3]));
                 let mut left = [0u8; 32];
-                left[..12].copy_from_slice(&[bb[1], bb[2], bb[3], q(c3[0]), q(c3[1]), q(c3[2]), q(c3[3]), q(d[0]), q(d[1]), x0, x1, x2]);
+                left[..12].copy_from_slice(&[
+                    bb[1],
+                    bb[2],
+                    bb[3],
+                    q(c3[0]),
+                    q(c3[1]),
+                    q(c3[2]),
+                    q(c3[3]),
+                    q(d[0]),
+                    q(d[1]),
+                    x0,
+                    x1,
+                    x2,
+                ]);
                 for (j, xm) in p_x.iter().enumerate() {
                     if !xm.is_empty() {
                         let e = sample(xm, u, v);
@@ -1147,14 +1189,16 @@ fn marks_pass(p: &Prep, out: &mut [u8], s: &Settings, side: u8) {
     if f.race == 7 {
         for k in 0..MARKS.len() {
             if s.mark(k) != 0 {
-                (on[k], sides[k], cols[k], lv[k]) = (Some(MITHRA_KINDS[k]), s.mark(k), unit(s.mark_colour_of(k)), s.level_of(k, MITHRA_KINDS[k]));
+                (on[k], sides[k], cols[k], lv[k]) =
+                    (Some(MITHRA_KINDS[k]), s.mark(k), unit(s.mark_colour_of(k)), s.level_of(k, MITHRA_KINDS[k]));
             }
         }
     } else {
         for (k, m) in race_marks(f.race).iter().enumerate() {
             if s.mark(k) != 0 {
                 let j = mark_slot(f.race, k);
-                (on[j], sides[j], cols[j], lv[j]) = (Some(m.1), s.mark(k), unit(s.mark_colour_of(k)), s.level_of(k, m.1));
+                (on[j], sides[j], cols[j], lv[j]) =
+                    (Some(m.1), s.mark(k), unit(s.mark_colour_of(k)), s.level_of(k, m.1));
             }
         }
     }
@@ -1295,7 +1339,12 @@ fn compose_race_rows(p: &Prep, out: &mut [u8], at: usize, s: &Settings, _side: u
     if p.rl.m.first().is_none_or(|m| m.is_empty()) {
         return;
     }
-    let (hair, tip, eyes, lips) = (tone(unit(s.hair), Tone::Hair), tone(unit(s.tip), Tone::Hair), tone(unit(s.eyes), Tone::Eyes), tone(unit(s.lips), Tone::Lips));
+    let (hair, tip, eyes, lips) = (
+        tone(unit(s.hair), Tone::Hair),
+        tone(unit(s.tip), Tone::Hair),
+        tone(unit(s.eyes), Tone::Eyes),
+        tone(unit(s.lips), Tone::Lips),
+    );
     let nose = [nose_grey(s.nose); 3];
     let (t0, t1) = (s.tip_start - s.tip_blend, s.tip_start + s.tip_blend.max(0.005));
     // Floors (hair and skin 20, iris, lips and nose 40, as the tools' preview): a layer nearly black on the face
@@ -1306,7 +1355,8 @@ fn compose_race_rows(p: &Prep, out: &mut [u8], at: usize, s: &Settings, _side: u
     let un = |v: u8| v as f32 / 255.0;
     // The hair colour at each grey, worked out once (two-tone: per texel, by its tip level).
     let two = s.two_tone && TWO_TONE;
-    let one: Vec<[f32; 3]> = if two { Vec::new() } else { (0..256).map(|g| hair_shade(g as f32 / 255.0, hair)).collect() };
+    let one: Vec<[f32; 3]> =
+        if two { Vec::new() } else { (0..256).map(|g| hair_shade(g as f32 / 255.0, hair)).collect() };
     for (i, px) in out.chunks_exact_mut(4).enumerate() {
         let k = at + i;
         let a = p.a[k];
@@ -1387,7 +1437,11 @@ fn png_grey(bytes: &[u8]) -> Vec<u8> {
     let Ok(mut r) = dec.read_info() else { return Vec::new() };
     let mut buf = vec![0; r.output_buffer_size().unwrap_or(0)];
     match r.next_frame(&mut buf) {
-        Ok(info) if info.width == info.height && info.color_type == png::ColorType::Grayscale && info.bit_depth == png::BitDepth::Eight => {
+        Ok(info)
+            if info.width == info.height
+                && info.color_type == png::ColorType::Grayscale
+                && info.bit_depth == png::BitDepth::Eight =>
+        {
             buf.truncate(info.buffer_size());
             buf.iter().flat_map(|g| [*g, 0, 0, 0]).collect()
         }
@@ -1558,8 +1612,13 @@ pub fn compose(style: u8, s: &Settings, side: u8) -> Vec<u8> {
 fn compose_into(l: &Layers, s: &Settings, side: u8, skin_mid: f32, at: usize, out: &mut [u8]) {
     let on: Vec<bool> = (0..MARKS.len()).map(|k| s.mark(k) & side != 0).collect();
     let cols: Vec<[f32; 3]> = (0..MARKS.len()).map(|k| unit(s.mark_colour_of(k))).collect();
-    let (hair, tip, eyes, lips, mark) =
-        (tone(unit(s.hair), Tone::Hair), tone(unit(s.tip), Tone::Hair), tone(unit(s.eyes), Tone::Eyes), tone(unit(s.lips), Tone::Lips), unit(s.mark_colour));
+    let (hair, tip, eyes, lips, mark) = (
+        tone(unit(s.hair), Tone::Hair),
+        tone(unit(s.tip), Tone::Hair),
+        tone(unit(s.eyes), Tone::Eyes),
+        tone(unit(s.lips), Tone::Lips),
+        unit(s.mark_colour),
+    );
     let ng = nose_grey(s.nose);
     let nose = [ng; 3];
     let (t0, t1) = (s.tip_start - s.tip_blend, s.tip_start + s.tip_blend.max(0.005));
@@ -1587,10 +1646,12 @@ fn compose_into(l: &Layers, s: &Settings, side: u8, skin_mid: f32, at: usize, ou
         }
         // Nose: left as the model's own (owner 2026-11-23, every race) - no recolour.
         let _ = nose;
-        let (x1, x2, x3, x4, x5) = (&l.x1[o..o + 4], &l.x2[o..o + 4], &l.x3[o..o + 4], &l.x4[o..o + 4], &l.x5[o..o + 4]);
+        let (x1, x2, x3, x4, x5) =
+            (&l.x1[o..o + 4], &l.x2[o..o + 4], &l.x3[o..o + 4], &l.x4[o..o + 4], &l.x5[o..o + 4]);
         let cover = [
-            m2[1], m2[2], m2[3], m3[0], m3[1], m3[2], m3[3], m4[0], m4[1], m2[0], m4[2], m4[3], x1[0], x1[1], x1[2], x1[3], x2[0], x2[1],
-            x2[2], x2[3], x3[0], x3[1], x3[2], x3[3], x4[0], x4[1], x4[2], x4[3], x5[0], x5[1], x5[2],
+            m2[1], m2[2], m2[3], m3[0], m3[1], m3[2], m3[3], m4[0], m4[1], m2[0], m4[2], m4[3], x1[0], x1[1], x1[2],
+            x1[3], x2[0], x2[1], x2[2], x2[3], x3[0], x3[1], x3[2], x3[3], x4[0], x4[1], x4[2], x4[3], x5[0], x5[1],
+            x5[2],
         ];
         let sk = g * 255.0 / skin_mid;
         let _ = mark;
@@ -1626,16 +1687,20 @@ impl Looks {
     /// Back to our face's own look (or the defaults), keeping on / try-on.
     pub fn reset(&mut self) {
         let keep = self.settings.clone();
-        self.settings = self
-            .preview
-            .or(self.face)
-            .and_then(|(r, f)| seed_any(r, f, &keep))
-            .unwrap_or(Settings { on: keep.on, try_on: keep.try_on, retail: keep.retail, ..Settings::default() });
+        self.settings = self.preview.or(self.face).and_then(|(r, f)| seed_any(r, f, &keep)).unwrap_or(Settings {
+            on: keep.on,
+            try_on: keep.try_on,
+            retail: keep.retail,
+            ..Settings::default()
+        });
     }
 
     /// The settings changed (the window): saved a moment later; a try-on change reloads our look.
     pub fn changed(&mut self, before: &Settings) {
-        if before.try_on != self.settings.try_on || before.on != self.settings.on || before.retail != self.settings.retail {
+        if before.try_on != self.settings.try_on
+            || before.on != self.settings.on
+            || before.retail != self.settings.retail
+        {
             self.try_on_ver = self.try_on_ver.wrapping_add(1);
         }
         self.dirty_save = Some(std::time::Instant::now());
@@ -1794,9 +1859,11 @@ pub fn apply(gpu: &crate::render::Gpu, w: &mut World, r: &crate::render::ZoneRen
         l.soft_skin = !saved.contains("\"soft_skin\": false");
     }
     l.face = w.look_base.get(&w.my_id).map(|lk| (lk.race, lk.face));
-    l.shown = l.preview.or(l.face).map(|(r, f)| (r, if l.settings.on || l.preview.is_some() { model_face(r, f) } else { f }));
+    l.shown =
+        l.preview.or(l.face).map(|(r, f)| (r, if l.settings.on || l.preview.is_some() { model_face(r, f) } else { f }));
     let now = std::time::Instant::now();
-    if l.cam.on && l.cam.spin
+    if l.cam.on
+        && l.cam.spin
         && let Some(t) = l.cam.last
     {
         l.cam.yaw += now.duration_since(t).as_secs_f32().min(0.1) * 0.5;
@@ -1995,7 +2062,8 @@ impl ActorLook {
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => self.job = None,
             }
         }
-        if self.job.is_none() && self.made.as_ref() != Some(&want) && self.pending.as_ref().is_none_or(|p| p.3 != want) {
+        if self.job.is_none() && self.made.as_ref() != Some(&want) && self.pending.as_ref().is_none_or(|p| p.3 != want)
+        {
             let one_sided = want.1.one_sided();
             let (tx, rx) = std::sync::mpsc::channel();
             if race == 7 && (race_face(7, face).is_none() || race_layers(7, style).is_none()) {
@@ -2253,7 +2321,8 @@ mod tests {
                     let mut marks = vec![0; MARKS.len()];
                     marks[k] = BOTH;
                     let on = compose_prep(&prep, &Settings { marks, ..Settings::default() }, BOTH);
-                    let diff: Vec<usize> = (0..(n * n) as usize).filter(|i| on[i * 4..i * 4 + 3] != off[i * 4..i * 4 + 3]).collect();
+                    let diff: Vec<usize> =
+                        (0..(n * n) as usize).filter(|i| on[i * 4..i * 4 + 3] != off[i * 4..i * 4 + 3]).collect();
                     // A marking can be under a style's bangs (markings stay behind hair): counted below.
                     if diff.len() > 3 {
                         shown[k] += 1;
@@ -2328,7 +2397,9 @@ mod tests {
         let s = Settings { hair: [200, 30, 30], ..Settings::default() };
         let _ = compose(6, &s, LEFT);
         let t = std::time::Instant::now();
-        for _ in 0..5 { let _ = compose(6, &s, LEFT); }
+        for _ in 0..5 {
+            let _ = compose(6, &s, LEFT);
+        }
         eprintln!("mithra compose {:?}", t.elapsed() / 5);
         for (r, face, n) in [(1u8, 0u16, 1024u32), (8, 0, 2048)] {
             let f = race_face(r, face).unwrap();
@@ -2338,7 +2409,9 @@ mod tests {
             let prep = Prep::new(rl, f, tex.clone(), n, n);
             eprintln!("race {r} {n} prep {:?}", t.elapsed());
             let t = std::time::Instant::now();
-            for _ in 0..3 { let _ = compose_prep(&prep, &s, LEFT); }
+            for _ in 0..3 {
+                let _ = compose_prep(&prep, &s, LEFT);
+            }
             eprintln!("race {r} {n} compose {:?}", t.elapsed() / 3);
             let t = std::time::Instant::now();
             let _ = hair_level(rl, &tex, n, n, mask_scale(rl, n, f.race));

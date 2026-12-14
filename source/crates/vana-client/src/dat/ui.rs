@@ -406,7 +406,11 @@ mod tests {
         };
         let ui = UiFile {
             images: [("t".to_string(), UiImage { width: 4, height: 4, rgba })].into(),
-            libs: vec![SpriteLib { name: "font    fontshp".into(), textures: vec![], sprites: vec![Sprite { cells: vec![cell] }] }],
+            libs: vec![SpriteLib {
+                name: "font    fontshp".into(),
+                textures: vec![],
+                sprites: vec![Sprite { cells: vec![cell] }],
+            }],
             ..Default::default()
         };
         let (w, h, out, aspect) = ui.cell_rgba("font    fontshp", 0).unwrap();

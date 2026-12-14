@@ -7,7 +7,9 @@ use super::super::World;
 use super::super::magic::Kind;
 use super::super::timeless::hotbar::{self, BARS, SLOTS, Slot, TABS};
 use super::{Panels, Show, Title};
-use egui::{Align2, Color32, CornerRadius, FontId, Id, LayerId, Order, Pos2, Rect, Sense, Shape, Stroke, Vec2, pos2, vec2};
+use egui::{
+    Align2, Color32, CornerRadius, FontId, Id, LayerId, Order, Pos2, Rect, Sense, Shape, Stroke, Vec2, pos2, vec2,
+};
 use std::time::Instant;
 
 mod padui;
@@ -186,7 +188,12 @@ fn snap(p: &mut Panels, w: &mut World) {
         if d != Vec2::ZERO {
             let g = seen(r).translate(d);
             let gp = p.ctx.layer_painter(LayerId::new(Order::Foreground, Id::unique("tl hotbar snap")));
-            gp.rect_stroke(g, CornerRadius::same(10), Stroke::new(1.5, p.m.theme.color("tp")), egui::StrokeKind::Outside);
+            gp.rect_stroke(
+                g,
+                CornerRadius::same(10),
+                Stroke::new(1.5, p.m.theme.color("tp")),
+                egui::StrokeKind::Outside,
+            );
         }
         return;
     }
@@ -302,7 +309,10 @@ pub fn draw(p: &mut Panels, w: &mut World) {
         w.sounds.push(crate::audio::Ui::Cursor as u32);
     }
     w.tl_bar.puffs.retain(|(_, t)| now.duration_since(*t).as_secs_f32() < PUFF);
-    let animating = views.iter().chain(pet_views.iter()).any(|v| v.left > 0.0 || v.press > 0.0 || v.flash > 0.0 || v.queued || v.ws_ready || v.armed)
+    let animating = views
+        .iter()
+        .chain(pet_views.iter())
+        .any(|v| v.left > 0.0 || v.press > 0.0 || v.flash > 0.0 || v.queued || v.ws_ready || v.armed)
         || !w.tl_bar.puffs.is_empty()
         || w.tl_bar.cross_set.is_some();
     let labels = w.tl_labels;
@@ -359,137 +369,170 @@ pub fn draw(p: &mut Panels, w: &mut World) {
         });
         // The panel's inner width: bar 1's strip needs room for its buttons.
         let inner = if b == 0 { width.max(STRIP_W) } else { width };
-        let shown = p.show(id, Show { size: vec2(inner + super::margin().sum().x, 0.0), frame: "none", at: fixed, ..Default::default() }, |ui, _| {
-            ui.multiply_opacity(alpha);
-            // No spacing between the strip and the slots: the panel's height is exactly `bar_height`.
-            ui.spacing_mut().item_spacing.y = 0.0;
-            // Bar 1's strip (padlock, Actions, layout) under its slots, at the stack's foot.
-            let (area, area_resp) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
-            let strip = if b == 0 {
-                if !hidden {
-                    ui.add_space(STRIP_GAP);
-                }
-                Some(ui.allocate_exact_size(vec2(inner, strip_h), Sense::hover()).0)
-            } else {
-                None
-            };
-            let painter = ui.painter().clone();
-            // A soft backdrop the slots sit on; its edge (the panel's margin) moves the bar.
-            let mut back = m.theme.color("surface");
-            back = Color32::from_rgba_unmultiplied(back.r(), back.g(), back.b(), 170);
-            let edge = m.theme.color("bronze");
-            let body = strip.map_or(area, |s| if hidden { s } else { area.union(s) });
-            painter.rect(body.expand(8.0), CornerRadius::same(10), back, Stroke::new(1.0, edge.gamma_multiply(0.6)), egui::StrokeKind::Outside);
-            if let Some(strip) = strip {
-                // The padlock: locks the bars (nothing added, moved or cleared; they stay where they are).
-                let lk = Rect::from_min_size(strip.min + vec2(2.0, 0.0), vec2(STRIP - 4.0, STRIP - 4.0));
-                let lresp = ui.interact(lk, Id::unique("tl hotbar lock"), Sense::click());
-                mouse.lock = lresp.clicked();
-                if lresp.hovered() {
-                    mouse.lock_tip = Some(lk.center_top());
-                    painter.rect_filled(lk, CornerRadius::same(5), Color32::from_white_alpha(18));
-                }
-                if let Some(sp) = m.art.sprite(if locked { "icons/lock" } else { "icons/unlock" }) {
-                    let tint = if locked { m.theme.color("tp") } else { m.theme.color("muted") };
-                    painter.image(sp.tex, lk.shrink(2.0), sp.uv, tint);
-                }
-                // The Actions button: opens the Actions window (the books to drag actions from).
-                let br = Rect::from_min_size(strip.min + vec2(NAME_W - 4.0, 0.0), vec2(96.0, STRIP - 4.0));
-                let bresp = ui.interact(br, Id::unique("tl hotbar actions"), Sense::click());
-                mouse.book = bresp.clicked();
-                if bresp.hovered() {
-                    mouse.book_tip = Some(br.center_top());
-                }
-                let fill = m.theme.color("focus").gamma_multiply(if bresp.hovered() || book_open { 0.4 } else { 0.22 });
-                painter.rect_filled(br, CornerRadius::same(5), fill);
-                if let Some(sp) = m.art.sprite("icons/abilities") {
-                    let ir = Rect::from_min_size(br.min + vec2(6.0, 2.0), vec2(STRIP - 8.0, STRIP - 8.0));
-                    painter.image(sp.tex, ir, sp.uv, m.theme.color("gold"));
-                }
-                painter.text(pos2(br.min.x + STRIP + 4.0, br.center().y), Align2::LEFT_CENTER, "Actions", FontId::proportional(12.5), m.theme.color("text"));
-                // The layout button: shapes, pages, showing, size, opacity and fading.
-                let gr = Rect::from_min_size(pos2(br.max.x + 6.0, br.min.y), vec2(STRIP - 4.0, STRIP - 4.0));
-                let gresp = ui.interact(gr, Id::unique("tl hotbar layout"), Sense::click());
-                mouse.layout = gresp.clicked();
-                if gresp.hovered() || layout_open {
-                    painter.rect_filled(gr, CornerRadius::same(5), m.theme.color("focus").gamma_multiply(0.3));
-                }
-                if gresp.hovered() {
-                    mouse.layout_tip = Some(gr.center_top());
-                }
-                if let Some(sp) = m.art.sprite("icons/settings") {
-                    painter.image(sp.tex, gr.shrink(2.0), sp.uv, m.theme.color("gold"));
-                }
-            }
-            if hidden {
-                return;
-            }
-            // Shift + the wheel over a bar: its page.
-            if area_resp.contains_pointer() || ui.rect_contains_pointer(area.expand(6.0)) {
-                let (shift, d) = ui.input(|i| {
-                    let d: f32 = i
-                        .raw
-                        .events
-                        .iter()
-                        .map(|e| match e {
-                            egui::Event::MouseWheel { delta, .. } => delta.x + delta.y,
-                            _ => 0.0,
-                        })
-                        .sum();
-                    (i.modifiers.shift, d)
-                });
-                if shift && d.abs() > 0.0 {
-                    mouse.wheel = Some((b, if d < 0.0 { 1 } else { -1 }));
-                }
-            }
-            // The bar's label: its key and whose bar it is (ALL shared, else the main job), its page; a click
-            // switches shared / this job's.
-            let lr = Rect::from_min_size(pos2(area.min.x - 4.0, area.min.y), vec2(NAME_W, sz.min(area.height())));
-            let lresp = ui.interact(lr, Id::unique(("tl hotbar label", b)), Sense::click());
-            if lresp.clicked() {
-                mouse.toggle = Some(b);
-            }
-            if lresp.hovered() {
-                mouse.label = Some((b, lr.center_top()));
-                painter.rect_filled(lr.shrink(2.0), CornerRadius::same(4), Color32::from_white_alpha(14));
-            }
-            let cy = lr.center().y;
-            painter.text(pos2(lr.center().x, cy - 9.0), Align2::CENTER_CENTER, hotbar::BAR_NAMES[b].trim_start_matches("Bar "), FontId::proportional(11.5), m.theme.color("text"));
-            let (tag, col) = if shared[b] { ("ALL", m.theme.color("tp")) } else { (job, m.theme.color("muted")) };
-            painter.text(pos2(lr.center().x, cy + 4.0), Align2::CENTER_CENTER, tag, FontId::proportional(10.0), col);
-            // The page: three dots, the shown one lit.
-            for pg in 0..hotbar::PAGES {
-                let c = pos2(lr.center().x - 6.0 + pg as f32 * 6.0, cy + 14.0);
-                let on = pg == pages[b];
-                painter.circle_filled(c, if on { 2.2 } else { 1.6 }, if on { m.theme.color("tp") } else { m.theme.color("muted").gamma_multiply(0.6) });
-            }
-            for k in 0..SLOTS {
-                let (row, col) = (k / cols, k % cols);
-                let r = Rect::from_min_size(
-                    pos2(area.min.x + NAME_W + col as f32 * (sz + gap), area.min.y + row as f32 * (sz + gap)),
-                    vec2(sz, sz),
+        let shown = p.show(
+            id,
+            Show { size: vec2(inner + super::margin().sum().x, 0.0), frame: "none", at: fixed, ..Default::default() },
+            |ui, _| {
+                ui.multiply_opacity(alpha);
+                // No spacing between the strip and the slots: the panel's height is exactly `bar_height`.
+                ui.spacing_mut().item_spacing.y = 0.0;
+                // Bar 1's strip (padlock, Actions, layout) under its slots, at the stack's foot.
+                let (area, area_resp) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+                let strip = if b == 0 {
+                    if !hidden {
+                        ui.add_space(STRIP_GAP);
+                    }
+                    Some(ui.allocate_exact_size(vec2(inner, strip_h), Sense::hover()).0)
+                } else {
+                    None
+                };
+                let painter = ui.painter().clone();
+                // A soft backdrop the slots sit on; its edge (the panel's margin) moves the bar.
+                let mut back = m.theme.color("surface");
+                back = Color32::from_rgba_unmultiplied(back.r(), back.g(), back.b(), 170);
+                let edge = m.theme.color("bronze");
+                let body = strip.map_or(area, |s| if hidden { s } else { area.union(s) });
+                painter.rect(
+                    body.expand(8.0),
+                    CornerRadius::same(10),
+                    back,
+                    Stroke::new(1.0, edge.gamma_multiply(0.6)),
+                    egui::StrokeKind::Outside,
                 );
-                slot_rects.push((b, k, r));
-                let sense = if locked { Sense::click() } else { Sense::click_and_drag() };
-                let resp = ui.interact(r, Id::unique(("tl hotbar slot", b, k)), sense);
-                let v = &views[b * SLOTS + k];
-                if resp.clicked() {
-                    mouse.click = Some((b, k));
+                if let Some(strip) = strip {
+                    // The padlock: locks the bars (nothing added, moved or cleared; they stay where they are).
+                    let lk = Rect::from_min_size(strip.min + vec2(2.0, 0.0), vec2(STRIP - 4.0, STRIP - 4.0));
+                    let lresp = ui.interact(lk, Id::unique("tl hotbar lock"), Sense::click());
+                    mouse.lock = lresp.clicked();
+                    if lresp.hovered() {
+                        mouse.lock_tip = Some(lk.center_top());
+                        painter.rect_filled(lk, CornerRadius::same(5), Color32::from_white_alpha(18));
+                    }
+                    if let Some(sp) = m.art.sprite(if locked { "icons/lock" } else { "icons/unlock" }) {
+                        let tint = if locked { m.theme.color("tp") } else { m.theme.color("muted") };
+                        painter.image(sp.tex, lk.shrink(2.0), sp.uv, tint);
+                    }
+                    // The Actions button: opens the Actions window (the books to drag actions from).
+                    let br = Rect::from_min_size(strip.min + vec2(NAME_W - 4.0, 0.0), vec2(96.0, STRIP - 4.0));
+                    let bresp = ui.interact(br, Id::unique("tl hotbar actions"), Sense::click());
+                    mouse.book = bresp.clicked();
+                    if bresp.hovered() {
+                        mouse.book_tip = Some(br.center_top());
+                    }
+                    let fill =
+                        m.theme.color("focus").gamma_multiply(if bresp.hovered() || book_open { 0.4 } else { 0.22 });
+                    painter.rect_filled(br, CornerRadius::same(5), fill);
+                    if let Some(sp) = m.art.sprite("icons/abilities") {
+                        let ir = Rect::from_min_size(br.min + vec2(6.0, 2.0), vec2(STRIP - 8.0, STRIP - 8.0));
+                        painter.image(sp.tex, ir, sp.uv, m.theme.color("gold"));
+                    }
+                    painter.text(
+                        pos2(br.min.x + STRIP + 4.0, br.center().y),
+                        Align2::LEFT_CENTER,
+                        "Actions",
+                        FontId::proportional(12.5),
+                        m.theme.color("text"),
+                    );
+                    // The layout button: shapes, pages, showing, size, opacity and fading.
+                    let gr = Rect::from_min_size(pos2(br.max.x + 6.0, br.min.y), vec2(STRIP - 4.0, STRIP - 4.0));
+                    let gresp = ui.interact(gr, Id::unique("tl hotbar layout"), Sense::click());
+                    mouse.layout = gresp.clicked();
+                    if gresp.hovered() || layout_open {
+                        painter.rect_filled(gr, CornerRadius::same(5), m.theme.color("focus").gamma_multiply(0.3));
+                    }
+                    if gresp.hovered() {
+                        mouse.layout_tip = Some(gr.center_top());
+                    }
+                    if let Some(sp) = m.art.sprite("icons/settings") {
+                        painter.image(sp.tex, gr.shrink(2.0), sp.uv, m.theme.color("gold"));
+                    }
                 }
-                if resp.secondary_clicked() {
-                    mouse.menu = Some((b, k));
+                if hidden {
+                    return;
                 }
-                if resp.drag_started() && v.slot.is_some() {
-                    mouse.drag = Some((b, k));
+                // Shift + the wheel over a bar: its page.
+                if area_resp.contains_pointer() || ui.rect_contains_pointer(area.expand(6.0)) {
+                    let (shift, d) = ui.input(|i| {
+                        let d: f32 = i
+                            .raw
+                            .events
+                            .iter()
+                            .map(|e| match e {
+                                egui::Event::MouseWheel { delta, .. } => delta.x + delta.y,
+                                _ => 0.0,
+                            })
+                            .sum();
+                        (i.modifiers.shift, d)
+                    });
+                    if shift && d.abs() > 0.0 {
+                        mouse.wheel = Some((b, if d < 0.0 { 1 } else { -1 }));
+                    }
                 }
-                if resp.hovered() && dragging.is_none() {
-                    mouse.hover = Some((b, k, r.center_top()));
+                // The bar's label: its key and whose bar it is (ALL shared, else the main job), its page; a click
+                // switches shared / this job's.
+                let lr = Rect::from_min_size(pos2(area.min.x - 4.0, area.min.y), vec2(NAME_W, sz.min(area.height())));
+                let lresp = ui.interact(lr, Id::unique(("tl hotbar label", b)), Sense::click());
+                if lresp.clicked() {
+                    mouse.toggle = Some(b);
                 }
-                let lit = resp.hovered() || dragging.is_some_and(|_| resp.contains_pointer());
-                let held = dragging == Some((b, k)) && !w_copy;
-                slot(ui, m, &painter, r, v, &hotbar::label_of(sets[b], k), lit, held, labels == 0);
-            }
-        });
+                if lresp.hovered() {
+                    mouse.label = Some((b, lr.center_top()));
+                    painter.rect_filled(lr.shrink(2.0), CornerRadius::same(4), Color32::from_white_alpha(14));
+                }
+                let cy = lr.center().y;
+                painter.text(
+                    pos2(lr.center().x, cy - 9.0),
+                    Align2::CENTER_CENTER,
+                    hotbar::BAR_NAMES[b].trim_start_matches("Bar "),
+                    FontId::proportional(11.5),
+                    m.theme.color("text"),
+                );
+                let (tag, col) = if shared[b] { ("ALL", m.theme.color("tp")) } else { (job, m.theme.color("muted")) };
+                painter.text(
+                    pos2(lr.center().x, cy + 4.0),
+                    Align2::CENTER_CENTER,
+                    tag,
+                    FontId::proportional(10.0),
+                    col,
+                );
+                // The page: three dots, the shown one lit.
+                for pg in 0..hotbar::PAGES {
+                    let c = pos2(lr.center().x - 6.0 + pg as f32 * 6.0, cy + 14.0);
+                    let on = pg == pages[b];
+                    painter.circle_filled(
+                        c,
+                        if on { 2.2 } else { 1.6 },
+                        if on { m.theme.color("tp") } else { m.theme.color("muted").gamma_multiply(0.6) },
+                    );
+                }
+                for k in 0..SLOTS {
+                    let (row, col) = (k / cols, k % cols);
+                    let r = Rect::from_min_size(
+                        pos2(area.min.x + NAME_W + col as f32 * (sz + gap), area.min.y + row as f32 * (sz + gap)),
+                        vec2(sz, sz),
+                    );
+                    slot_rects.push((b, k, r));
+                    let sense = if locked { Sense::click() } else { Sense::click_and_drag() };
+                    let resp = ui.interact(r, Id::unique(("tl hotbar slot", b, k)), sense);
+                    let v = &views[b * SLOTS + k];
+                    if resp.clicked() {
+                        mouse.click = Some((b, k));
+                    }
+                    if resp.secondary_clicked() {
+                        mouse.menu = Some((b, k));
+                    }
+                    if resp.drag_started() && v.slot.is_some() {
+                        mouse.drag = Some((b, k));
+                    }
+                    if resp.hovered() && dragging.is_none() {
+                        mouse.hover = Some((b, k, r.center_top()));
+                    }
+                    let lit = resp.hovered() || dragging.is_some_and(|_| resp.contains_pointer());
+                    let held = dragging == Some((b, k)) && !w_copy;
+                    slot(ui, m, &painter, r, v, &hotbar::label_of(sets[b], k), lit, held, labels == 0);
+                }
+            },
+        );
         if let Some(r) = shown {
             bars = bars.union(r);
         }
@@ -503,30 +546,47 @@ pub fn draw(p: &mut Panels, w: &mut World) {
             let h = m.rects.borrow().get("tl_petbar").map_or(0.0, |r| r.height());
             p.resolve("tl_petbar", &p.place("tl_petbar"), h)
         });
-        let shown = p.show("tl_petbar", Show { size: vec2(width + 44.0, 0.0), frame: "none", at: fixed, ..Default::default() }, |ui, _| {
-            ui.multiply_opacity(alpha);
-            ui.spacing_mut().item_spacing.y = 0.0;
-            let (area, _) = ui.allocate_exact_size(vec2(width.max(60.0), ps + 14.0), Sense::hover());
-            let painter = ui.painter().clone();
-            let mut back = m.theme.color("surface");
-            back = Color32::from_rgba_unmultiplied(back.r(), back.g(), back.b(), 170);
-            painter.rect(area.expand(8.0), CornerRadius::same(10), back, Stroke::new(1.0, m.theme.color("bronze").gamma_multiply(0.6)), egui::StrokeKind::Outside);
-            painter.text(area.left_top(), Align2::LEFT_TOP, "Pet", FontId::proportional(10.5), m.theme.color("muted"));
-            for (k, v) in pet_views.iter().enumerate() {
-                let r = Rect::from_min_size(pos2(area.min.x + k as f32 * (ps + gap), area.min.y + 14.0), vec2(ps, ps));
-                let resp = ui.interact(r, Id::unique(("tl pet slot", k)), Sense::click_and_drag());
-                if resp.clicked() {
-                    mouse.pet_click = Some(k);
+        let shown = p.show(
+            "tl_petbar",
+            Show { size: vec2(width + 44.0, 0.0), frame: "none", at: fixed, ..Default::default() },
+            |ui, _| {
+                ui.multiply_opacity(alpha);
+                ui.spacing_mut().item_spacing.y = 0.0;
+                let (area, _) = ui.allocate_exact_size(vec2(width.max(60.0), ps + 14.0), Sense::hover());
+                let painter = ui.painter().clone();
+                let mut back = m.theme.color("surface");
+                back = Color32::from_rgba_unmultiplied(back.r(), back.g(), back.b(), 170);
+                painter.rect(
+                    area.expand(8.0),
+                    CornerRadius::same(10),
+                    back,
+                    Stroke::new(1.0, m.theme.color("bronze").gamma_multiply(0.6)),
+                    egui::StrokeKind::Outside,
+                );
+                painter.text(
+                    area.left_top(),
+                    Align2::LEFT_TOP,
+                    "Pet",
+                    FontId::proportional(10.5),
+                    m.theme.color("muted"),
+                );
+                for (k, v) in pet_views.iter().enumerate() {
+                    let r =
+                        Rect::from_min_size(pos2(area.min.x + k as f32 * (ps + gap), area.min.y + 14.0), vec2(ps, ps));
+                    let resp = ui.interact(r, Id::unique(("tl pet slot", k)), Sense::click_and_drag());
+                    if resp.clicked() {
+                        mouse.pet_click = Some(k);
+                    }
+                    if resp.drag_started() && !locked {
+                        mouse.pet_drag = Some(k);
+                    }
+                    if resp.hovered() {
+                        mouse.pet_hover = Some((k, r.center_top()));
+                    }
+                    slot(ui, m, &painter, r, v, "", resp.hovered(), false, false);
                 }
-                if resp.drag_started() && !locked {
-                    mouse.pet_drag = Some(k);
-                }
-                if resp.hovered() {
-                    mouse.pet_hover = Some((k, r.center_top()));
-                }
-                slot(ui, m, &painter, r, v, "", resp.hovered(), false, false);
-            }
-        });
+            },
+        );
         if let Some(r) = shown {
             bars = bars.union(r);
         }
@@ -604,7 +664,12 @@ pub fn draw(p: &mut Panels, w: &mut World) {
         w.sounds.push(crate::audio::Ui::Select as u32);
     }
     if let Some(at) = mouse.layout_tip {
-        m.tip_at(&ctx, at, "Hotbar Layout", "Each bar's shape, page and when it shows; the bars' size, opacity and fading.");
+        m.tip_at(
+            &ctx,
+            at,
+            "Hotbar Layout",
+            "Each bar's shape, page and when it shows; the bars' size, opacity and fading.",
+        );
     }
     if let Some((b, step)) = mouse.wheel {
         let n = (w.tl_bar.page[b] as i32 + step).rem_euclid(hotbar::PAGES as i32) as usize;
@@ -1166,7 +1231,14 @@ fn slot(
         outlined(painter, pos2(r.max.x - 4.0, r.min.y + 2.0), Align2::RIGHT_TOP, &target_short(tag), 9.5, gold);
     }
     if let Some(mp) = v.mp {
-        outlined(painter, pos2(r.min.x + 4.0, r.max.y - 2.0), Align2::LEFT_BOTTOM, &mp.to_string(), 9.5, m.theme.color("mp"));
+        outlined(
+            painter,
+            pos2(r.min.x + 4.0, r.max.y - 2.0),
+            Align2::LEFT_BOTTOM,
+            &mp.to_string(),
+            9.5,
+            m.theme.color("mp"),
+        );
     }
     if let Some((n, low)) = v.count
         && v.left <= 0.0
@@ -1460,7 +1532,10 @@ fn menu(p: &mut Panels, w: &mut World, opened: bool) {
                                     act = Some(MenuAct::Target(None));
                                 }
                                 for (tag, label) in hotbar::TARGETS {
-                                    if ui.selectable_label(cur.as_deref() == Some(tag), format!("{label}  {tag}")).clicked() {
+                                    if ui
+                                        .selectable_label(cur.as_deref() == Some(tag), format!("{label}  {tag}"))
+                                        .clicked()
+                                    {
                                         act = Some(MenuAct::Target(Some(tag.to_string())));
                                     }
                                 }
@@ -2013,7 +2088,10 @@ mod tests {
             // A panel whose backdrop (seen) starts at (x, y) and is 300 x 60.
             let m = super::super::margin();
             let min = pos2(x - (m.left as f32 - 8.0), y - (m.top as f32 - 8.0));
-            Rect::from_min_size(min, vec2(300.0 + m.left as f32 + m.right as f32 - 16.0, 60.0 + m.top as f32 + m.bottom as f32 - 16.0))
+            Rect::from_min_size(
+                min,
+                vec2(300.0 + m.left as f32 + m.right as f32 - 16.0, 60.0 + m.top as f32 + m.bottom as f32 - 16.0),
+            )
         };
         let other = seen(panel(100.0, 500.0));
         // Let go 9 px right and just over it with a 10 px gap: lines up on the left, sits SNAP_GAP over it.

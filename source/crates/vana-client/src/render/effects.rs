@@ -1637,8 +1637,10 @@ impl EffectsGpu {
                 ],
             })
         });
-        let mut pass =
-            encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("effects reproject"), timestamp_writes: None });
+        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+            label: Some("effects reproject"),
+            timestamp_writes: None,
+        });
         pass.set_pipeline(&self.update);
         pass.set_bind_group(0, own.as_ref().or(self.update_group.as_ref()).unwrap(), &[]);
         pass.dispatch_workgroups(self.count.div_ceil(64), 1, 1);

@@ -1373,7 +1373,10 @@ pub fn step(w: &mut World, dt: f32, input: FlyInput) {
         w.director.recording = None;
         w.director.say("The recording stopped: is ffmpeg installed? Resizing the window also ends a recording.");
         if w.director.run.is_some() {
-            super::angler::chat_note(w, "Director: a recording didn't start or stopped early (is ffmpeg installed? was the window resized?).");
+            super::angler::chat_note(
+                w,
+                "Director: a recording didn't start or stopped early (is ffmpeg installed? was the window resized?).",
+            );
             close(w);
         }
     }
@@ -1897,7 +1900,6 @@ mod tests {
     }
 }
 
-
 // ---------------------------------------------------------------------------------------------------------------
 // Take lists: a script drops `takes.json` in the shots folder; the client films every take on it by itself.
 
@@ -1927,7 +1929,10 @@ pub fn poll(w: &mut World) {
         use std::sync::atomic::Ordering;
         open(w);
         if w.director.ffmpeg.load(Ordering::Relaxed) == FF_MISSING {
-            super::angler::chat_note(w, "Director: the take list needs ffmpeg to record. Install it (winget install --id Gyan.FFmpeg -e) and restart Timeless XI.");
+            super::angler::chat_note(
+                w,
+                "Director: the take list needs ffmpeg to record. Install it (winget install --id Gyan.FFmpeg -e) and restart Timeless XI.",
+            );
             close(w);
             return;
         }
@@ -1935,7 +1940,12 @@ pub fn poll(w: &mut World) {
             w.director.prefs.fps = fps;
         }
         let n = list.takes.len();
-        super::angler::chat_note(w, &format!("Director: filming {n} takes by themselves. Hands off the keyboard and mouse; Ctrl+Shift+D stops."));
+        super::angler::chat_note(
+            w,
+            &format!(
+                "Director: filming {n} takes by themselves. Hands off the keyboard and mouse; Ctrl+Shift+D stops."
+            ),
+        );
         w.director.run = Some(Run { list, index: 0, stage: Stage::Settling, at: Instant::now(), saved: Vec::new() });
         begin_take(w);
         return;
@@ -1948,7 +1958,12 @@ pub fn poll(w: &mut World) {
             if w.zone == Some(z) {
                 set_stage(w, Stage::Settling);
             } else if waited > 40.0 {
-                super::angler::chat_note(w, &format!("Director: never reached zone {z}. The take list zones with !zone, which needs a GM character."));
+                super::angler::chat_note(
+                    w,
+                    &format!(
+                        "Director: never reached zone {z}. The take list zones with !zone, which needs a GM character."
+                    ),
+                );
                 close(w);
             }
         }
@@ -1961,7 +1976,10 @@ pub fn poll(w: &mut World) {
         Stage::Staging if waited >= 3.0 => {
             use std::sync::atomic::Ordering;
             if w.director.ffmpeg.load(Ordering::Relaxed) == FF_MISSING {
-                super::angler::chat_note(w, "Director: the take list needs ffmpeg to record. Install it (winget install --id Gyan.FFmpeg -e) and restart Timeless XI.");
+                super::angler::chat_note(
+                    w,
+                    "Director: the take list needs ffmpeg to record. Install it (winget install --id Gyan.FFmpeg -e) and restart Timeless XI.",
+                );
                 close(w);
                 return;
             }
@@ -2001,7 +2019,9 @@ fn set_stage(w: &mut World, stage: Stage) {
 fn begin_take(w: &mut World) {
     let Some(run) = w.director.run.as_ref() else { return };
     let name = run.list.takes[run.index].clone();
-    let file = std::fs::read_to_string(shots_dir().join(format!("{name}.json"))).ok().and_then(|s| serde_json::from_str::<ShotFile>(&s).ok());
+    let file = std::fs::read_to_string(shots_dir().join(format!("{name}.json")))
+        .ok()
+        .and_then(|s| serde_json::from_str::<ShotFile>(&s).ok());
     let Some(file) = file else {
         super::angler::chat_note(w, &format!("Director: no saved shot \"{name}\"; skipping it."));
         if let Some(r) = w.director.run.as_mut() {

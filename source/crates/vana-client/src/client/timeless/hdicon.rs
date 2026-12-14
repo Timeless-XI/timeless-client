@@ -47,7 +47,13 @@ pub fn upscale_by(w: usize, h: usize, rgba: &[u8], factor: f32) -> Option<(usize
     for y in 0..mh {
         for x in 0..mw {
             // The source's edge strength at this output pixel, bilinear so the blend has no blocks.
-            let k = sample_bilinear(&strength, w, h, (x as f32 + 0.5) / MASTER as f32 - 0.5, (y as f32 + 0.5) / MASTER as f32 - 0.5);
+            let k = sample_bilinear(
+                &strength,
+                w,
+                h,
+                (x as f32 + 0.5) / MASTER as f32 - 0.5,
+                (y as f32 + 0.5) / MASTER as f32 - 0.5,
+            );
             let t = smoothstep(0.06, 0.22, k);
             let (a, b) = (smooth[y * mw + x], edge[y * mw + x]);
             master[y * mw + x] = std::array::from_fn(|c| a[c] + (b[c] - a[c]) * t);
@@ -415,12 +421,7 @@ fn epx_master(src: &[Px], w: usize, h: usize) -> Vec<Px> {
 
 pub(super) fn catmull_rom(t: f32) -> [f32; 4] {
     let (t2, t3) = (t * t, t * t * t);
-    [
-        -0.5 * t3 + t2 - 0.5 * t,
-        1.5 * t3 - 2.5 * t2 + 1.0,
-        -1.5 * t3 + 2.0 * t2 + 0.5 * t,
-        0.5 * t3 - 0.5 * t2,
-    ]
+    [-0.5 * t3 + t2 - 0.5 * t, 1.5 * t3 - 2.5 * t2 + 1.0, -1.5 * t3 + 2.0 * t2 + 0.5 * t, 0.5 * t3 - 0.5 * t2]
 }
 
 /// Catmull-Rom bicubic at `s` times, clamped so it never rings past the premultiplied range.
@@ -576,7 +577,12 @@ mod tests {
     #[test]
     fn no_dark_halo_on_a_transparent_edge() {
         // A white dot on clear: every partly clear pixel stays white (premultiplied work, no black fringe).
-        let src = img(8, 8, |x, y| if (2..6).contains(&x) && (2..6).contains(&y) { [255, 255, 255, 255] } else { [0, 0, 0, 0] });
+        let src =
+            img(
+                8,
+                8,
+                |x, y| if (2..6).contains(&x) && (2..6).contains(&y) { [255, 255, 255, 255] } else { [0, 0, 0, 0] },
+            );
         let (_, _, out) = upscale(8, 8, &src, 4).unwrap();
         for p in out.chunks_exact(4).filter(|p| p[3] > 8) {
             assert!(p[0] > 240 && p[1] > 240 && p[2] > 240, "{p:?}");

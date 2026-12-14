@@ -237,7 +237,10 @@ mod tests {
     #[test]
     fn step_lines_read() {
         let s = parse_step("S|1|10|3|4|147|0|||Bastok 3-1").unwrap();
-        assert_eq!((s.log, s.mission, s.step, s.steps, s.zone, s.at, s.number.as_str()), (1, 10, 3, 4, 147, None, "Bastok 3-1"));
+        assert_eq!(
+            (s.log, s.mission, s.step, s.steps, s.zone, s.at, s.number.as_str()),
+            (1, 10, 3, 4, 147, None, "Bastok 3-1")
+        );
         let s = parse_step("S|1|65535|1|1|236|0|132|-3|Bastok").unwrap();
         assert_eq!(s.at, Some((132.0, -3.0)));
         assert!(parse_step("S|1|2").is_none());
@@ -255,7 +258,8 @@ mod tests {
     #[test]
     fn the_missions_log_cursor_switches_the_tracker() {
         let mut g = Guide::default();
-        g.steps = vec![parse_step("S|1|10|3|4|147|0|||Bastok 3-1").unwrap(), parse_step("S|6|5|1|2|0|0|||CoP 2-2").unwrap()];
+        g.steps =
+            vec![parse_step("S|1|10|3|4|147|0|||Bastok 3-1").unwrap(), parse_step("S|6|5|1|2|0|0|||CoP 2-2").unwrap()];
         // Opening the log on a current mission doesn't switch.
         assert!(!g.log_cursor((1, 2), Some(1)));
         assert_eq!(g.tracked, None);
