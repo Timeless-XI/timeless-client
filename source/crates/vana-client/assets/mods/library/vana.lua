@@ -641,6 +641,11 @@ function render.look(id, look) end
 ---@param look table? 
 function render.entity(id, look) end
 
+--- A marker on the zone map and minimap while the mod is loaded: {x, z (world), colour {r, g, b, a}, label (shown on hover), index (the zone target index it marks: while that entity is in range its own dot takes the colour)}. nil removes it. At most 64 per mod.
+---@param key string the mod's name for it
+---@param pin table? 
+function render.map_pin(key, pin) end
+
 --- Clears every look the mod set (render.entity and render.look).
 function render.clear() end
 
