@@ -35,6 +35,38 @@ pub struct Border {
     pub b_cut: Cut,
     /// The opening each zone sees the other through.
     pub door: Door,
+    /// The door zone's gatehouse, drawn whole from the other zone (render::Keep).
+    #[serde(default)]
+    pub gate: Option<Gate>,
+    /// Each zone's stand-in models of the other side, by mesh name: not drawn near the border.
+    #[serde(default)]
+    pub stand_ins: Vec<StandIn>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct StandIn {
+    pub zone: u16,
+    pub names: Vec<String>,
+}
+
+/// `zone`'s placements that stand in for a zone across one of its borders (by mesh name), for ZoneRenderer::
+/// set_seam_hidden while that border is within its draw range.
+pub fn stand_ins(zone: u16, placements: &[crate::dat::zone::Placement]) -> Vec<u32> {
+    let names: Vec<&str> = borders()
+        .iter()
+        .flat_map(|b| b.stand_ins.iter().filter(|s| s.zone == zone).flat_map(|s| s.names.iter().map(String::as_str)))
+        .collect();
+    placements.iter().enumerate().filter(|(_, p)| names.contains(&p.name.as_str())).map(|(i, _)| i as u32).collect()
+}
+
+/// The door zone's gatehouse as a box: from the door's face `depth` yalms into the door zone, `half_side` across the
+/// line's centre, `height` above `floor` (a y in the door zone's coordinates).
+#[derive(Clone, Copy, Debug, Deserialize)]
+pub struct Gate {
+    pub depth: f32,
+    pub half_side: f32,
+    pub height: f32,
+    pub floor: f32,
 }
 
 /// The opening at the line, in `zone`'s coordinates (the other side's is carried over by the transform): `half_width`
@@ -150,7 +182,7 @@ impl Border {
     pub fn seam(&self, zone: u16, radius: f32, margin: f32) -> Option<crate::render::Seam> {
         let (n, c) = self.face(zone)?;
         // Cut where n.p - n.c - margin > 0 (radius 0: nothing by the disc; a portal may still cut).
-        Some(crate::render::Seam { normal: n, d: -n.dot(c) - margin, centre: c, radius: radius.max(0.0), portal: None })
+        Some(crate::render::Seam { normal: n, d: -n.dot(c) - margin, centre: c, radius: radius.max(0.0), portal: None, keep: None })
     }
 
     /// `zone`'s cut as the zone you are in: within its radius, and past its line wherever the door shows the zone
@@ -165,13 +197,38 @@ impl Border {
             hide_inside: true,
             ..p
         });
+        // The other zone's gatehouse stands here: this zone's scenery inside it, above its floor, isn't drawn.
+        s.keep = (zone != self.door.zone).then(|| self.keep(zone, false)).flatten();
         Some(s)
+    }
+
+    /// The door zone's gatehouse box in `zone`'s coordinates (render::Keep): `draw` to draw the door zone's scenery
+    /// inside it as the zone across (whole, not only through the opening), else to hide `zone`'s own inside it.
+    fn keep(&self, zone: u16, draw: bool) -> Option<crate::render::Keep> {
+        let g = self.gate?;
+        let (n, c) = self.face(zone)?;
+        // Into the door zone from the face: out of the other zone, or into the door zone (against its way out).
+        let inward = if zone == self.door.zone { -n } else { n };
+        let (_, xf) = self.from(self.door.zone)?;
+        let dy = if zone == self.door.zone { 0.0 } else { xf.transform_point3(Vec3::ZERO).y };
+        let floor = g.floor + dy;
+        Some(crate::render::Keep {
+            centre: c,
+            inward,
+            depth: g.depth,
+            half_side: g.half_side,
+            top: floor - g.height,
+            floor,
+            draw,
+        })
     }
 
     /// `zone`'s cut as the zone across: past its line it is only seen through the door.
     pub fn seam_across(&self, zone: u16) -> Option<crate::render::Seam> {
         let mut s = self.seam(zone, f32::MAX.sqrt(), self.cut(zone)?.across_margin)?;
         s.portal = self.portal(zone);
+        // Its gatehouse, seen from the other zone, is drawn whole.
+        s.keep = (zone == self.door.zone).then(|| self.keep(zone, true)).flatten();
         Some(s)
     }
 
@@ -406,6 +463,17 @@ pub fn cam_hidden(p: Vec3, eye: Vec3) -> bool {
 
 /// zone.wgsl `seam_cut` on the CPU.
 pub fn hidden(s: &crate::render::Seam, p: Vec3, eye: Vec3) -> bool {
+    let in_keep = |k: &crate::render::Keep, floor_pad: f32| {
+        let o = Vec2::new(p.x - k.centre.x, p.z - k.centre.z);
+        let along = o.dot(Vec2::new(k.inward.x, k.inward.z));
+        let side = o.dot(Vec2::new(-k.inward.z, k.inward.x));
+        (0.0..=k.depth).contains(&along) && side.abs() <= k.half_side && p.y >= k.top && p.y <= k.floor + floor_pad
+    };
+    if let Some(k) = s.keep.filter(|k| !k.draw)
+        && in_keep(&k, -0.05)
+    {
+        return true;
+    }
     let off = Vec2::new(p.x - s.centre.x, p.z - s.centre.z);
     let past = |q: Vec3| s.normal.x * q.x + s.normal.z * q.z + s.d > 0.0;
     let within = |q: Vec3| Vec2::new(q.x - s.centre.x, q.z - s.centre.z).length_squared() < s.radius * s.radius;
@@ -422,6 +490,9 @@ pub fn hidden(s: &crate::render::Seam, p: Vec3, eye: Vec3) -> bool {
         let side = Vec2::new(-q.normal.z, q.normal.x);
         let lat = side.dot(Vec2::new(x.x - q.centre.x, x.z - q.centre.z));
         let inside = lat.abs() <= q.half_width && x.y >= q.top && x.y <= q.bottom;
+        if !inside && !q.hide_inside && s.keep.is_some_and(|k| k.draw && in_keep(&k, 3.0)) {
+            return false;
+        }
         return if q.hide_inside { inside } else { !inside };
     }
     false
@@ -506,8 +577,11 @@ pub fn draw_neighbour(
     // Drawn as the zone you are in is (no change in look when it becomes it).
     (r.bump_mode, r.smooth_lights, r.mod_clear, r.mod_ambient) =
         (main.bump_mode, main.smooth_lights, main.mod_clear, main.mod_ambient);
-    // The zone across draws only on its own side of the line, all of it.
+    // The zone across draws only on its own side of the line, all of it; not its stand-ins for this zone.
     r.seam = border.seam_across(to);
+    if let Some(h) = stand_in_of(to) {
+        r.set_seam_hidden(gpu, &h);
+    }
     // It draws first: it clears and draws the sky; the zone you are in then draws over it.
     (r.clear_color, r.clear_depth) = (true, true);
     r.set_camera_list(gpu, 0, None);
@@ -945,4 +1019,17 @@ mod tests {
 /// frame of 10-30 ms on the render thread (the hitch just after a crossing).
 pub fn drop_later<T: Send + 'static>(t: T) {
     let _ = std::thread::Builder::new().name("seam-drop".into()).spawn(move || drop(t));
+}
+
+/// Each zone's stand-in placements, as found when it was loaded (client/mod.rs note_stand_ins).
+static STAND_INS: std::sync::Mutex<Vec<(u16, Vec<u32>)>> = std::sync::Mutex::new(Vec::new());
+
+pub fn note_stand_ins(zone: u16, list: Vec<u32>) {
+    let mut s = STAND_INS.lock().unwrap();
+    s.retain(|(z, _)| *z != zone);
+    s.push((zone, list));
+}
+
+pub fn stand_in_of(zone: u16) -> Option<Vec<u32>> {
+    STAND_INS.lock().unwrap().iter().find(|(z, _)| *z == zone).map(|(_, l)| l.clone())
 }

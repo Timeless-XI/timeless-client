@@ -304,6 +304,11 @@ pub struct Uniforms {
     portal: [f32; 4],
     door: [f32; 4],
     door_y: [f32; 4],
+    /// Ours (seamless zoning): the door zone's gatehouse box (Keep): (centre x, z, inward x, z), (depth, half side,
+    /// top y, floor y), (1 draw it whole as the zone across / 2 hide this zone's own inside it above the floor, 0 off).
+    keep_a: [f32; 4],
+    keep_b: [f32; 4],
+    keep_c: [f32; 4],
 }
 
 /// A seamless border's cut in a zone's own coordinates (client/seamless.rs): scenery on the plane's positive side
@@ -316,6 +321,22 @@ pub struct Seam {
     pub radius: f32,
     /// For the zone across: past its line it is drawn only where the eye sees it through this opening.
     pub portal: Option<Portal>,
+    /// The door zone's gatehouse (seamless.rs Gate).
+    pub keep: Option<Keep>,
+}
+
+/// A seamless border's gatehouse as a box from the door's face into the door zone, `half_side` across the face's
+/// centre, from `top` to `floor` (y points down). `draw`: the zone across's scenery inside it is drawn whole (not only
+/// through the opening); else the zone you are in's is hidden inside it above the floor.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Keep {
+    pub centre: Vec3,
+    pub inward: Vec3,
+    pub depth: f32,
+    pub half_side: f32,
+    pub top: f32,
+    pub floor: f32,
+    pub draw: bool,
 }
 
 /// The opening at a seamless border: the line's plane (`normal` towards the zone you are in, `d` its offset), centred
@@ -536,6 +557,8 @@ pub struct ZoneRenderer {
     leak: Option<leak::LeakState>,
     /// The list in force and, beyond retail's draw distance, the reach past which unlisted placements draw (ours).
     camera_list: (u32, Option<f32>),
+    /// Ours (seamless zoning): placements not drawn (another zone's stand-in for what the zone across draws itself).
+    seam_hidden: std::collections::HashSet<u32>,
     /// Per placement its variant group and whether it is the group's simplest mesh (ZoneScene::variant_groups).
     variants: Vec<Option<(u32, bool)>>,
     /// All scenery in one vertex and one index buffer, uploaded once; draws keep the file order.
@@ -2899,6 +2922,7 @@ impl ZoneRenderer {
             list_base: geo.list_base,
             leak: geo.leak.clone().map(leak::LeakState::new),
             camera_list: (0, None),
+            seam_hidden: Default::default(),
             variants: geo.variants.clone(),
             lights,
             light_keys: geo.light_keys.clone(),
@@ -3046,6 +3070,20 @@ impl ZoneRenderer {
     /// `far` (ours, Draw Distance past Retail): beyond that distance, where retail draws nothing, the unlisted
     /// placements draw too, but of a variant group (ZoneScene::variant_groups) only its simplest mesh, and none when
     /// the list holds another of its variants: two variants at one spot fight for depth.
+    /// Ours (seamless zoning, client/seamless.rs): these placements are not drawn (a stand-in for the zone across, which
+    /// is drawn in its own place); empty: all are again.
+    pub fn set_seam_hidden(&mut self, gpu: &Gpu, list: &[u32]) {
+        let set: std::collections::HashSet<u32> = list.iter().copied().collect();
+        if set == self.seam_hidden {
+            return;
+        }
+        self.seam_hidden = set;
+        let (l, far) = self.camera_list;
+        // Again with the list in force (or none), now leaving these out.
+        self.camera_list = (u32::MAX, None);
+        self.set_camera_list(gpu, l, far);
+    }
+
     pub fn set_camera_list(&mut self, gpu: &Gpu, list: u32, far: Option<f32>) {
         let same = |a: Option<f32>, b: Option<f32>| match (a, b) {
             (Some(a), Some(b)) => (a - b).abs() <= a.max(b) * 0.01,
@@ -3070,8 +3108,11 @@ impl ZoneRenderer {
                 let variant = |p: u32| self.variants.get(p as usize).copied().flatten();
                 let groups: std::collections::HashSet<u32> =
                     l.iter().filter_map(|&p| variant(p)).map(|v| v.0).collect();
-                let allowed: Vec<bool> =
-                    self.inst_placement.iter().map(|p| *p == u32::MAX || *p < base || listed.contains(p)).collect();
+                let allowed: Vec<bool> = self
+                    .inst_placement
+                    .iter()
+                    .map(|p| (*p == u32::MAX || *p < base || listed.contains(p)) && !self.seam_hidden.contains(p))
+                    .collect();
                 let beyond: Vec<bool> = match far {
                     Some(_) => self
                         .inst_placement
@@ -3086,7 +3127,11 @@ impl ZoneRenderer {
                 };
                 c.set_mask(gpu, Some((&allowed, &beyond, far.unwrap_or(0.0))));
             }
-            None => c.set_mask(gpu, None),
+            None if self.seam_hidden.is_empty() => c.set_mask(gpu, None),
+            None => {
+                let allowed: Vec<bool> = self.inst_placement.iter().map(|p| !self.seam_hidden.contains(p)).collect();
+                c.set_mask(gpu, Some((&allowed, &[], 0.0)));
+            }
         }
     }
 
@@ -4128,6 +4173,9 @@ impl ZoneRenderer {
             portal: self.seam.and_then(|c| c.portal).map_or([0.0; 4], |p| [p.normal.x, p.normal.z, p.d, if p.hide_inside { 2.0 } else { 1.0 }]),
             door: self.seam.and_then(|c| c.portal).map_or([0.0; 4], |p| [p.centre.x, p.centre.z, p.half_width, 0.0]),
             door_y: self.seam.and_then(|c| c.portal).map_or([0.0; 4], |p| [p.top, p.bottom, 0.0, 0.0]),
+            keep_a: self.seam.and_then(|c| c.keep).map_or([0.0; 4], |k| [k.centre.x, k.centre.z, k.inward.x, k.inward.z]),
+            keep_b: self.seam.and_then(|c| c.keep).map_or([0.0; 4], |k| [k.depth, k.half_side, k.top, k.floor]),
+            keep_c: self.seam.and_then(|c| c.keep).map_or([0.0; 4], |k| [if k.draw { 1.0 } else { 2.0 }, 0.0, 0.0, 0.0]),
         };
         let mut clear = self.fog_color;
         if let Some(l) = &self.lighting {

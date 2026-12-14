@@ -1577,3 +1577,76 @@ mod tests {
         assert!((got.x - bottom.x).abs() < 0.2 && (got.y - 3.0).abs() < 0.1, "ramp down {got}");
     }
 }
+
+#[cfg(test)]
+mod seam_probe {
+    use super::*;
+    #[test]
+    #[ignore]
+    fn jeuno_gate_pieces() {
+        let cfg = crate::config::Config::load();
+        let index = crate::dat::DatIndex::open(&cfg.ffxi_dir()).unwrap();
+        let dll = std::fs::read(crate::dat::ffximain(&cfg.ffxi_dir())).unwrap();
+        let keys = crate::dat::zone::Keys::from_ffximain(&dll).unwrap();
+        for zone in [245u16, 110] {
+            let sc = crate::dat::zone::load_scene(&keys, &index.read(crate::dat::zone::file_id(zone as u32)).unwrap()).unwrap();
+            let (line, d) = if zone == 245 {
+                (Vec3::new(-123.0, 0.0, -200.5), Vec3::new(0.5, 0.0, 0.866))
+            } else {
+                // Rolanberry's line, by the border transform's inverse of Jeuno's.
+                let xf = crate::client::seamless::crossing(Some(110), 245).unwrap().inverse();
+                (xf.transform_point3(Vec3::new(-123.0, 0.0, -200.5)), xf.transform_vector3(Vec3::new(0.5, 0.0, 0.866)))
+            };
+            let s = Vec3::new(-d.z, 0.0, d.x);
+            println!("zone {zone}: line {line} in {d}");
+            for (i, p) in sc.placements.iter().enumerate() {
+                let m = glam::Mat4::from_cols_array_2d(&p.matrix());
+                let Some(mesh) = sc.meshes.iter().find(|x| x.name == p.name) else { continue };
+                let (lo, hi) = (Vec3::from(mesh.min), Vec3::from(mesh.max));
+                let mut amin = Vec3::splat(f32::MAX);
+                let mut amax = Vec3::splat(f32::MIN);
+                for k in 0..8 {
+                    let c = Vec3::new(if k & 1 != 0 { hi.x } else { lo.x }, if k & 2 != 0 { hi.y } else { lo.y }, if k & 4 != 0 { hi.z } else { lo.z });
+                    let w = m.transform_point3(c) - line;
+                    let l = Vec3::new(w.dot(d), -w.y, w.dot(s));
+                    amin = amin.min(l);
+                    amax = amax.max(l);
+                }
+                let far = std::env::var("PROBE_FAR").is_ok();
+                if far {
+                    if zone != 110 || amax.x < 10.0 || amin.x > 700.0 || amax.z < -300.0 || amin.z > 300.0 || (amax - amin).max_element() < 15.0 || p.name.starts_with("pl_") {
+                        continue;
+                    }
+                } else if amax.x < -60.0 || amin.x > 12.0 || amax.z < -45.0 || amin.z > 45.0 {
+                    continue;
+                }
+                println!("{i:5} {:16} along {:7.1}..{:7.1} side {:7.1}..{:7.1} up {:6.1}..{:6.1}", p.name, amin.x, amax.x, amin.z, amax.z, amin.y, amax.y);
+            }
+        }
+    }
+
+    #[test]
+    #[ignore]
+    fn jeuno_gate_heights() {
+        let cfg = crate::config::Config::load();
+        let index = crate::dat::DatIndex::open(&cfg.ffxi_dir()).unwrap();
+        let dll = std::fs::read(crate::dat::ffximain(&cfg.ffxi_dir())).unwrap();
+        let keys = crate::dat::zone::Keys::from_ffximain(&dll).unwrap();
+        let j = Ground::build(&crate::dat::zone::load_scene(&keys, &index.read(crate::dat::zone::file_id(245)).unwrap()).unwrap());
+        let line = Vec3::new(-123.0, 0.0, -200.5);
+        let d = Vec3::new(0.5, 0.0, 0.866); // into Jeuno
+        let s = Vec3::new(-0.866, 0.0, 0.5);
+        print!("along\\side");
+        for k in -14..=14 { print!("{:>4}", k * 2); }
+        println!();
+        for a in (-40..=10).rev().step_by(2) {
+            print!("{a:>10}");
+            for k in -14..=14 {
+                let p = line + d * a as f32 + s * (k * 2) as f32;
+                let top = j.cam_ray_drawn_pub(Vec3::new(p.x, -60.0, p.z), Vec3::new(p.x, 60.0, p.z)).map(|h| h.y);
+                match top { Some(y) => print!("{:>4.0}", -y), None => print!("   ."), }
+            }
+            println!();
+        }
+    }
+}

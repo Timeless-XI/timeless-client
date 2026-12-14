@@ -1789,8 +1789,11 @@ fn main() -> Result<()> {
                     .find(|b| b.from(zone as u16).is_some_and(|(to, _)| to == o as u16))
                     .and_then(|b| b.seam_here(zone as u16))
             });
+            let hide_main: Vec<u32> =
+                if with.is_some() { client::seamless::stand_ins(zone as u16, &scene.placements) } else { Vec::new() };
             let setup = |gpu: &render::Gpu, r: &mut render::ZoneRenderer| {
                 r.seam = seam_main;
+                r.set_seam_hidden(gpu, &hide_main);
                 // Config 0011 at this weather; one frame, so the instances stand at their random start.
                 // FFXI_SWAY_TICKS=N: the environment animation that many ticks on.
                 let sway_t = std::env::var("FFXI_SWAY_TICKS").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0);
@@ -1885,6 +1888,7 @@ fn main() -> Result<()> {
                             r.set_camera_list(gpu, 0, None);
                             (r.clear_color, r.clear_depth) = (false, false);
                             r.seam = border.seam_across(other as u16);
+                            r.set_seam_hidden(gpu, &client::seamless::stand_ins(other as u16, &oscene.placements));
                             r
                         });
                         let c = client::seamless::carry_camera(cam, xf);

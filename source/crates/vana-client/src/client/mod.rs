@@ -12106,6 +12106,7 @@ impl App {
                     std::mem::take(&mut scene.textures),
                     gfx.config.format.remove_srgb_suffix(),
                 ));
+                seamless::note_stand_ins(zone_id, seamless::stand_ins(zone_id, &scene.placements));
                 log::info!("preload: zone {zone_id} loaded in {ms:.0} ms; streaming to the GPU");
                 p.ready = Some(preload::Ready { data: (scene, ground, weather, geometry, fx), gpu: (r, names) });
             }
@@ -12152,6 +12153,7 @@ impl App {
                     },
                 );
                 world.sub.asked = asked;
+                seamless::note_stand_ins(zone_id, seamless::stand_ins(zone_id, &scene.placements));
                 perf_laps.lap("sub-areas+names");
                 let old_weather = std::mem::replace(&mut world.zone_weather, weather);
                 perf_laps.lap("weather (old dropped)");
@@ -22867,6 +22869,11 @@ fn draw_scene(
     // Seamless zoning: the zone across a border, drawn in place first (client/seamless.rs), so this zone's ambient
     // occlusion and real shadows, drawn over the depth of both, fall on it too: nothing changes when it becomes the
     // zone you are in.
+    // Seamless zoning: this zone's stand-ins for the zone across aren't drawn while the border is within its range.
+    if let Some(z) = w.zone {
+        let hide = seamless::across(w.zone, draw_pos).and_then(|_| seamless::stand_in_of(z)).unwrap_or_default();
+        r.set_seam_hidden(&gfx.gpu, &hide);
+    }
     let near = (w.zone, draw_pos, &mut w.preload, &mut w.seam_back);
     let across = seamless::draw_neighbour(near, r, &gfx.gpu, &mut fg.encoder, &scene_raw, &scene_depth, camera, aspect);
     (r.clear_color, r.clear_depth) = (!across, !across);
