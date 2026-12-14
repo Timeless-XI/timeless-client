@@ -8674,6 +8674,10 @@ struct World {
     /// FUN_10187720's eased lights: the zone's, each area's (by sub-area or zone, 4cc), and the time not yet stepped
     /// (once a 2-tick retail frame).
     light_ease: crate::dat::weather::LightEase,
+    /// Seamless zoning: the zone across's eased light (swapped with light_ease at a crossing), and the zone just
+    /// left's weather data until its preload has its own (seamless.rs: the zone across under its own light).
+    across_ease: crate::dat::weather::LightEase,
+    seam_weather: Option<(u16, crate::dat::weather::ZoneWeather)>,
     area_ease: HashMap<(bool, u32), crate::dat::weather::LightEase>,
     light_acc: f32,
     /// Typing a chat line (game keys go to the input line instead).
@@ -11396,6 +11400,8 @@ impl App {
                             static_env: None,
                             zone_weather: None,
                             light_ease: Default::default(),
+                            across_ease: Default::default(),
+                            seam_weather: None,
                             area_ease: HashMap::new(),
                             light_acc: 0.0,
                             area: AreaSwitch::default(),
@@ -12157,8 +12163,17 @@ impl App {
                 );
                 world.sub.asked = asked;
                 perf_laps.lap("sub-areas+names");
-                world.zone_weather = weather;
+                let old_weather = std::mem::replace(&mut world.zone_weather, weather);
                 perf_laps.lap("weather (old dropped)");
+                // A seamless crossing: the zone just left is now the zone across, under its own light: its weather
+                // data kept until its preload has it, and the two eased lights trade places (seamless.rs).
+                if let Some(c) = seamless::crossing_now() {
+                    world.seam_weather = old_weather.map(|zw| (c.from, zw));
+                    std::mem::swap(&mut world.light_ease, &mut world.across_ease);
+                } else {
+                    world.seam_weather = None;
+                    world.across_ease = Default::default();
+                }
                 // A seamless crossing keeps the eased light going (it turns into the new zone's: seamless.rs morph).
                 if seamless::crossing_now().is_none() {
                     (world.light_ease, world.light_acc) = (Default::default(), 0.0);
@@ -21665,6 +21680,28 @@ fn world_lighting(cx: &WorldDraw, w: &mut World, r: &mut ZoneRenderer, wf: &Worl
                 night::grade(l, k, moon);
             }
         }
+        // Seamless zoning: the zone across under its own light for this hour and weather, eased and graded as this
+        // zone's is; its sky, clear colour and fog are this zone's (the zone you are in draws the sky).
+        let across_light = seamless::across(w.zone, w.pos).and_then(|to| {
+            let zw = w
+                .preload
+                .as_ref()
+                .filter(|p| p.zone == to)
+                .and_then(|p| p.ready.as_ref())
+                .and_then(|r| r.data.2.as_ref())
+                .or_else(|| w.seam_weather.as_ref().filter(|(z, _)| *z == to).map(|(_, zw)| zw))?;
+            let env = mix(&|t| zw.at(t, minute))?;
+            let mut l = step(&mut w.across_ease, &env);
+            let (outdoor, fixed) = (l.sky.is_some(), l.fixed);
+            let k = night::strength(amount, cx.cfg.night_darkness as f32 / 100.0, outdoor, fixed);
+            if cx.cfg.night_lighting && k > 0.0 {
+                let moon =
+                    night::moon(w.clock.map_or(6, |(t, at)| night::moon_phase(t, at.elapsed().as_secs_f32())));
+                night::grade(&mut l, k, moon);
+            }
+            Some((to, l))
+        });
+        seamless::set_across_light(across_light);
         // Settings' Weather Modern (client/storm.rs): the storm eased, and its whiteout over the light.
         let on = cx.cfg.modern_weather;
         w.storm.frame(&storm::Frame {

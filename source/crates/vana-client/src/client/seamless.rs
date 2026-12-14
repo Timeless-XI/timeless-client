@@ -469,7 +469,15 @@ pub fn draw_neighbour(
     } else {
         r.night = [0.0; 4];
     }
-    (r.lighting, r.light_boost) = (main.lighting, main.light_boost);
+    // Under its own light (this hour, its weather data) where known, with the sky, clear colour and fog of the zone
+    // you are in (which draws the sky); else the zone you are in's.
+    let own = across_light(to).map(|mut l| {
+        if let Some(m) = main.lighting {
+            (l.fog, l.fog_start, l.fog_end, l.clear, l.sky) = (m.fog, m.fog_start, m.fog_end, m.clear, m.sky);
+        }
+        l
+    });
+    (r.lighting, r.light_boost) = (own.or(main.lighting), main.light_boost);
     // Its own draw distance (as it is drawn when you stand in it), so none of its scenery comes or goes as you cross.
     r.clip = clip_of(to).unwrap_or(main.clip);
     // Drawn as the zone you are in is (no change in look when it becomes it).
@@ -610,6 +618,17 @@ fn across_night() -> Option<u16> {
     *ACROSS_NIGHT.lock().unwrap()
 }
 
+/// The zone across's own light this frame (client/mod.rs world_lighting).
+static ACROSS_LIGHT: std::sync::Mutex<Option<(u16, crate::dat::weather::Lighting)>> = std::sync::Mutex::new(None);
+
+pub fn set_across_light(l: Option<(u16, crate::dat::weather::Lighting)>) {
+    *ACROSS_LIGHT.lock().unwrap() = l;
+}
+
+fn across_light(zone: u16) -> Option<crate::dat::weather::Lighting> {
+    ACROSS_LIGHT.lock().unwrap().filter(|(z, _)| *z == zone).map(|(_, l)| l)
+}
+
 pub fn note_night(zone: u16, night: [f32; 4], scale: &[f32; crate::render::LIGHTS], lamps: Option<&[(Vec3, u32)]>) {
     let mut n = NIGHTS.lock().unwrap();
     let i = match n.iter().position(|e| e.0 == zone) {
@@ -691,7 +710,23 @@ pub fn morph(env: Option<crate::dat::weather::Env>) -> Option<crate::dat::weathe
                 Some(e)
             } else {
                 // Not the draw distance: each zone is drawn at its own all along (the zone across with its own).
-                Some(crate::dat::weather::Env { draw_dist: e.draw_dist, ..crate::dat::weather::Env::lerp(&from, &e, smooth(t)) })
+                // Only the sky, the clear colour and the fog turn: the new zone was drawn under its own light from
+                // across the border, so its scenery keeps it (a whole-light morph lit it with the old zone's for a moment).
+                let m = crate::dat::weather::Env::lerp(&from, &e, smooth(t));
+                let fog = |g: crate::dat::weather::Group, n: crate::dat::weather::Group| crate::dat::weather::Group {
+                    fog: n.fog,
+                    fog_start: n.fog_start,
+                    fog_end: n.fog_end,
+                    ..g
+                };
+                Some(crate::dat::weather::Env {
+                    clear: m.clear,
+                    sky: m.sky,
+                    stops: m.stops,
+                    bg: fog(e.bg, m.bg),
+                    actor: fog(e.actor, m.actor),
+                    ..e
+                })
             }
         }
         (e, _) => e,
