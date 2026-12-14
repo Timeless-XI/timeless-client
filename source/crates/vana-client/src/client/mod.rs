@@ -12058,12 +12058,17 @@ impl App {
                     Some((_, names)) => names.clone(),
                     None => scene.textures.iter().map(|t| t.name.clone()).collect(),
                 };
-                world.sub = subarea::SubArea::new(
-                    scene.regions.clone(),
-                    scene.collision.take(),
-                    geometry.light_keys.clone(),
-                    geometry.area_keys.clone(),
-                    names,
+                world.sub = perf::timed(
+                    || "zone swap: sub-areas".into(),
+                    || {
+                        subarea::SubArea::new(
+                            scene.regions.clone(),
+                            scene.collision.take(),
+                            geometry.light_keys.clone(),
+                            geometry.area_keys.clone(),
+                            names,
+                        )
+                    },
                 );
                 world.sub.asked = asked;
                 world.zone_weather = weather;
@@ -12090,7 +12095,10 @@ impl App {
                     if let Some(c) = seamless::crossing_now() {
                         // The crossing's turn about up (its x axis: (cos, 0, sin)).
                         let x = c.xf.transform_vector3(Vec3::X);
-                        world.effects.load_zone_keeping_weather(z, x.z.atan2(x.x));
+                        perf::timed(
+                            || "zone swap: effects".into(),
+                            || world.effects.load_zone_keeping_weather(z, x.z.atan2(x.x)),
+                        );
                         world.effects.set_weather(crate::dat::weather::weather_tag(world.weather), seamless::MORPH_SECS);
                     } else {
                         world.effects.load_zone(z);
@@ -12104,7 +12112,7 @@ impl App {
                     .filter(|r| r.name.starts_with(['z', 'Z']) && r.name.len() == 8)
                     .cloned()
                     .collect();
-                world.lifts = lifts::Lifts::load(&scene.regions);
+                world.lifts = perf::timed(|| "zone swap: lifts".into(), || lifts::Lifts::load(&scene.regions));
                 world.voyage.set_path(&scene.paths);
                 // Its geometry and textures go up over the next frames; the indicator stays until then.
                 if let Some(gfx) = &self.gfx {
@@ -12113,8 +12121,12 @@ impl App {
                     if pre.is_some()
                         && let Some(c) = seamless::crossing_now()
                     {
-                        world.seam_back = world.renderer.take().map(|r| (c.from, r));
-                        world.seam_ground = world.ground.take().map(|g| (c.from, g));
+                        perf::timed(|| "zone swap: drop old seam renderer".into(), || {
+                            world.seam_back = world.renderer.take().map(|r| (c.from, r));
+                        });
+                        perf::timed(|| "zone swap: drop old seam ground".into(), || {
+                            world.seam_ground = world.ground.take().map(|g| (c.from, g));
+                        });
                     } else {
                         world.seam_ground = None;
                     }
@@ -12137,9 +12149,12 @@ impl App {
                 // FUN_10173c10 builds the new zone's door groups solid (+0xf0 = 1); its doors are seen anew.
                 world.doors = Default::default();
                 let old_zone = world.zone.replace(zone_id);
-                world.lua.raise("zone_change", vec![zone_id.into(), old_zone.into()]);
+                perf::timed(|| "zone swap: lua".into(), || world.lua.raise("zone_change", vec![zone_id.into(), old_zone.into()]));
                 world.scene = Some(map_no);
-                world.npc_names = world.index.as_ref().map(|i| npc_names(i, zone_id)).unwrap_or_default();
+                world.npc_names = perf::timed(
+                    || "zone swap: npc names".into(),
+                    || world.index.as_ref().map(|i| npc_names(i, zone_id)).unwrap_or_default(),
+                );
                 // An NPC that came before the list has the fallback name (retail reads the list before any packet).
                 for (id, e) in world.entities.iter_mut().filter(|(_, e)| e.index < 0x700 && e.name == "NPC") {
                     if let Some(n) = world.npc_names.get(id) {
@@ -12407,6 +12422,10 @@ impl App {
             if world.battle.is_some() { std::mem::take(&mut world.held_text) } else { Vec::new() };
         evs.extend(world.net.events.try_iter());
         for ev in evs {
+            let _span = perf::Span::new(|| {
+                let d = format!("{ev:?}");
+                format!("event {}", d.chars().take(48).collect::<String>())
+            });
             if world.battle.is_none()
                 && matches!(
                     ev,
@@ -14009,7 +14028,7 @@ impl App {
                 "preload: zone {zone_id} taken at its zone-in, {:.0} ms after it started",
                 since.elapsed().as_secs_f32() * 1000.0
             );
-            self.zone_loaded(zone_id, map_no, Ok(r.data), Some(r.gpu));
+            perf::timed(|| "zone swap (preloaded) total".into(), || self.zone_loaded(zone_id, map_no, Ok(r.data), Some(r.gpu)));
         }
         let want = match &mut self.phase {
             Phase::World(w) => {
