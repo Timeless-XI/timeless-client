@@ -12182,13 +12182,17 @@ impl App {
                     // A seamless crossing: the old zone's sky and clouds cross-fade into the new zone's over the light
                     // morph's time, instead of being swapped at once (seamless.rs).
                     if let Some(c) = seamless::crossing_now() {
-                        world.across_fx.crossed(zone_id);
+                        let lit = world.across_fx.crossed(zone_id);
                         // The crossing's turn about up (its x axis: (cos, 0, sin)).
                         let x = c.xf.transform_vector3(Vec3::X);
                         perf::timed(
                             || "zone swap: effects".into(),
                             || world.effects.load_zone_keeping_weather(z, x.z.atan2(x.x)),
                         );
+                        // Its lamps were already lit from across: they carry on, no fade-in.
+                        if lit {
+                            world.effects.skip_seam_in();
+                        }
                         world.effects.set_weather(crate::dat::weather::weather_tag(world.weather), seamless::MORPH_SECS);
                     } else {
                         world.effects.load_zone(z);
@@ -23087,6 +23091,8 @@ fn draw_effects(
             &keys,
             &mut |enc, i| late_one(&mut *r, enc, &late[i].1),
         );
+        // Seamless zoning: the zone across's flames and glows (seamless_fx.rs).
+        w.across_fx.draw(&gfx.gpu, &mut fg.encoder, (&scene_raw, &scene_depth, bg), aspect, fog_color, fog);
         fg.mark("fx draw");
     }
     // Those nearer than every effect (or all of them, with no effects drawn).

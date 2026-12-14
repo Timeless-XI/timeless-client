@@ -1171,6 +1171,10 @@ pub struct Effects {
     keep_turn: f32,
     /// Ours: a seamless crossing's fade-in of the new zone's own effects, 0 to 1 over SEAM_SECS (seam_dim).
     seam_in: Option<f32>,
+    /// Ours (client/seamless_fx.rs, the zone across a border): instances whose place this says is hidden by the
+    /// border's cut are not drawn (their elements fade fully), nor any sky or camera-relative ones (the zone you are in
+    /// draws the sky).
+    pub hide: Option<Box<dyn Fn(Vec3) -> bool>>,
     /// Scheduler op 0xb4: (actor, the plate's lift in y, ticks) for client/mod.rs.
     pub plate_lifts: Vec<(u32, f32, f32)>,
     /// Op 0xab: actor1's entity +0x130 bit 4 (its motion bases reset at each model creation).
@@ -1370,6 +1374,7 @@ impl Effects {
             keep_weather: false,
             keep_turn: 0.0,
             seam_in: None,
+            hide: None,
             plate_lifts: Vec::new(),
             base_resets: Vec::new(),
             death_picks: Vec::new(),
@@ -1442,6 +1447,12 @@ impl Effects {
     /// sky and clouds) stays to cross-fade into the new zone's (set_weather with seconds after this).
     /// `turn`: the crossing's turn about up (radians, old zone to new): the kept sky turns with it, so it stays put on
     /// screen while it fades.
+    /// Ours: the new zone's own effects come on as they are, with no fade-in: they were already running across the
+    /// border (client/seamless_fx.rs), lit before the crossing.
+    pub fn skip_seam_in(&mut self) {
+        self.seam_in = None;
+    }
+
     pub fn load_zone_keeping_weather(&mut self, lib: Library, turn: f32) -> usize {
         self.keep_turn = turn;
         self.keep_weather = true;
@@ -2216,7 +2227,12 @@ impl Effects {
             let in_elem = inst.driven.is_some();
             let (m, a, b, wgt, ss, ms) =
                 (inst.matrix, inst.scale_a, inst.scale_b, inst.weather, inst.size_scaled, inst.mslot);
-            let (dim, turn) = (self.seam_dim(inst.owner, wgt), inst.seam_turn);
+            let (mut dim, turn) = (self.seam_dim(inst.owner, wgt), inst.seam_turn);
+            if let Some(hide) = self.hide.as_ref()
+                && (matches!(inst.mode, 0xe | 0xf) || m.is_some_and(|m| hide(m.w_axis.truncate())))
+            {
+                dim = 1.0;
+            }
             self.put_slot(ms, m, a, b, wgt, ss, dim, turn);
             if driven {
                 self.in_elem = in_elem;

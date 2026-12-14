@@ -16,6 +16,8 @@ pub struct Across {
     zone: Option<u16>,
     /// The library for the zone being preloaded, until its preload is ready.
     pending: Option<(u16, Library)>,
+    /// This frame's carried camera, once stepped (for the draw).
+    cam: Option<crate::render::Camera>,
 }
 
 impl Across {
@@ -42,13 +44,16 @@ impl Across {
     }
 
     /// The zone just crossed into runs its effects as the zone you are in now: this one stops until the next.
-    pub fn crossed(&mut self, zone: u16) {
-        if self.zone == Some(zone) {
+    /// Whether it was running there (its lights were lit across the border).
+    pub fn crossed(&mut self, zone: u16) -> bool {
+        let was = self.zone == Some(zone);
+        if was {
             self.zone = None;
         }
         if self.pending.as_ref().is_some_and(|(z, _)| *z == zone) {
             self.pending = None;
         }
+        was
     }
 
     /// Each frame after this zone's effects: the zone across's, ticked with the carried camera, their lights written
@@ -65,8 +70,10 @@ impl Across {
         f: &crate::fx::Frame,
         scene_fmt: wgpu::TextureFormat,
     ) {
+        self.cam = None;
         let Some(zone) = zone else { return };
-        let Some((to, xf)) = near(zone, pos, |b| b.draw).and_then(|b| b.from(zone)) else { return };
+        let Some(border) = near(zone, pos, |b| b.draw) else { return };
+        let Some((to, xf)) = border.from(zone) else { return };
         let Some(ready) = preload.as_mut().filter(|p| p.zone == to).and_then(|p| p.ready.as_mut()) else { return };
         let Some(fx) = self.fx.as_mut() else { return };
         if self.pending.as_ref().is_some_and(|(z, _)| *z == to)
@@ -117,6 +124,11 @@ impl Across {
             wades: &wades,
             doors: &doors,
         };
+        // What its border cut hides (Jeuno's own lamps past its tunnel mouth, over Rolanberry) isn't drawn.
+        let eye = c.eye;
+        fx.hide = border.seam_across(to).map(|seam| -> Box<dyn Fn(Vec3) -> bool> {
+            Box::new(move |p| super::seamless::hidden(&seam, p, eye))
+        });
         fx.tick(&af, &fa);
         fx.drop_requests();
         let eg = self.gpu.get_or_insert_with(|| crate::render::effects::EffectsGpu::new(gpu, scene_fmt));
@@ -129,5 +141,32 @@ impl Across {
         );
         eg.set_depth(None);
         eg.update(gpu, encoder, fx, &af);
+        self.cam = Some(c);
+    }
+
+    /// After this zone's effects: the zone across's (its flames, glows), drawn with the carried camera over the same
+    /// colour and depth, so this zone's scenery in front hides them.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw(
+        &mut self,
+        gpu: &crate::render::Gpu,
+        encoder: &mut wgpu::CommandEncoder,
+        target: (&wgpu::TextureView, &wgpu::TextureView, [u32; 2]),
+        aspect: f32,
+        fog_color: [f32; 3],
+        fog: [f32; 2],
+    ) {
+        let (Some(c), Some(fx), Some(eg)) = (self.cam.as_ref(), self.fx.as_ref(), self.gpu.as_mut()) else { return };
+        eg.draw(
+            gpu,
+            encoder,
+            target,
+            None,
+            fx,
+            (c.proj(aspect), c.view(), c.eye),
+            [crate::render::NEAR, crate::render::FAR],
+            fog_color,
+            fog,
+        );
     }
 }
