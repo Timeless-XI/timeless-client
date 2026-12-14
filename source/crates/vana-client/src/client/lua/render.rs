@@ -26,6 +26,20 @@ impl Look {
     }
 }
 
+/// Timeless XI: a marker a mod puts on the zone map and minimap (render.map_pin), e.g. a Champion somewhere in the zone
+/// (alpha suggestion 2026-12-14: Champions in their own colour on the map, to track them down). When the entity at
+/// `index` is in range its own dot takes the colour instead.
+#[derive(Clone, Debug, PartialEq)]
+pub(in crate::client) struct MapPin {
+    pub x: f32,
+    pub z: f32,
+    /// RGBA, 0..255.
+    pub colour: [u8; 4],
+    pub label: String,
+    /// The zone target index it marks, if any.
+    pub index: Option<u16>,
+}
+
 /// The parts of a player-style look a mod sets (render.look); the others stay the entity's.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(in crate::client) struct Model {
@@ -107,6 +121,32 @@ pub(super) fn install(lua: &Lua, g: &Table, mod_id: &str) -> mlua::Result<()> {
                 scale: s.get::<Option<f32>>("scale")?.map(|k| k.clamp(0.05, 20.0)),
             };
             f.looks.insert(id, (me.clone(), look));
+            Ok(())
+        })?,
+    )?;
+    let me = mod_id.to_string();
+    t.set(
+        "map_pin",
+        lua.create_function(move |lua, (key, spec): (String, Option<Table>)| {
+            let spec = spec.map(|s| super::api::unhooked(lua, &s)).transpose()?;
+            let info = info(lua);
+            let mut f = info.borrow_mut();
+            let k = (me.clone(), key);
+            let Some(s) = spec else {
+                f.map_pins.remove(&k);
+                return Ok(());
+            };
+            if f.map_pins.len() >= 64 && !f.map_pins.contains_key(&k) {
+                return Err(mlua::Error::runtime("at most 64 map pins"));
+            }
+            let pin = MapPin {
+                x: s.get::<f32>("x")?,
+                z: s.get::<f32>("z")?,
+                colour: colour(s.get("colour")?)?.unwrap_or([247, 204, 97, 255]),
+                label: s.get::<Option<String>>("label")?.unwrap_or_default().chars().take(60).collect(),
+                index: s.get::<Option<u16>>("index")?,
+            };
+            f.map_pins.insert(k, pin);
             Ok(())
         })?,
     )?;

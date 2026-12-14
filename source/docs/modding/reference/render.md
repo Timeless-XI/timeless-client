@@ -82,6 +82,24 @@ A look is kept by server id, so it applies again whenever that entity is drawn, 
 a look for the same entity, the latest call wins; `render.entity(id, nil)` only removes a look your mod set, and
 the other mod's earlier look does not come back.
 
+## `render.map_pin`
+
+```lua
+render.map_pin(key, pin)
+```
+
+A marker on the zone map and minimap while the mod is loaded. `pin` is
+`{x, z, colour = {r, g, b, a}, label = "...", index = n}`: the world position, its colour, a label shown on hover
+(and found by the map's search), and, optionally, the zone target index of the entity it marks. While that entity is
+in range (or in the full map's zone-wide scan), its own dot takes the colour instead. Pins are larger than dots, have a
+light ring, and show whatever the map's filters. `nil` removes it. At most 64 per mod; they go when the mod unloads.
+
+```lua
+-- a Champion the server says is at (120, -40)
+render.map_pin("champ17", { x = 120, z = -40, colour = { 247, 204, 97, 255 }, label = "Champion (Lv. 30)", index = 0x1a3 })
+render.map_pin("champ17", nil)
+```
+
 ## `render.look`
 
 ```lua

@@ -545,6 +545,13 @@ pub const FUNCS: &[Func] = &[
     },
     Func {
         ns: "render",
+        name: "map_pin",
+        doc: "A marker on the zone map and minimap while the mod is loaded: {x, z (world), colour {r, g, b, a}, label (shown on hover), index (the zone target index it marks: while that entity is in range its own dot takes the colour)}. nil removes it. At most 64 per mod.",
+        params: &[("key", "string", "the mod's name for it"), ("pin", "table?", "")],
+        ret: "",
+    },
+    Func {
+        ns: "render",
         name: "clear",
         doc: "Clears every look the mod set (render.entity and render.look).",
         params: &[],

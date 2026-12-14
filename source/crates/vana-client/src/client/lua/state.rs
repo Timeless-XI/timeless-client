@@ -38,6 +38,8 @@ pub(super) struct FrameInfo {
     pub view_proj: glam::Mat4,
     /// Entity looks mods set (render.entity): server id -> (mod, look).
     pub looks: std::collections::HashMap<u32, (String, super::render::Look)>,
+    /// Timeless XI: markers mods put on the zone map and minimap (render.map_pin): (mod, key) -> pin.
+    pub map_pins: std::collections::BTreeMap<(String, String), super::render::MapPin>,
     /// Item name colours mods set for the game's lists (ui.native.item_colour): item -> (mod, game tint).
     pub item_tints: std::collections::HashMap<u16, (String, u32)>,
     /// Post-process passes mods set (render.shader), in order: mod, id, version, WGSL, parameters.

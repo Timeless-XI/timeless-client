@@ -455,6 +455,19 @@ struct Dot {
     name: String,
     /// Which filter it falls under: 0 a player (party and alliance included), 1 an NPC, 2 a monster.
     kind: u8,
+    /// Timeless XI: a mod's map pin (render.map_pin, e.g. a Champion): drawn larger with a light ring, shown whatever
+    /// the filters.
+    pin: bool,
+}
+
+/// A mod's pin colour as the map's.
+fn pin_colour(c: [u8; 4]) -> Color32 {
+    Color32::from_rgba_unmultiplied(c[0], c[1], c[2], c[3])
+}
+
+/// A pinned dot's name: the entity's and the pin's label ("Juggernaut Death Jacket · Elite Champion (Lv. 40)").
+fn pinned_name(name: &str, label: &str) -> String {
+    if label.is_empty() { name.to_string() } else { format!("{name} · {label}") }
 }
 
 const PARTY: Color32 = Color32::from_rgb(0x5a, 0xa9, 0xff);
@@ -471,6 +484,9 @@ fn dots(w: &World, scanned: bool) -> Vec<Dot> {
     let mine: Vec<u32> = w.party.party().map(|m| m.id).collect();
     let all: Vec<u32> = w.party.members().map(|m| m.id).collect();
     let now = Instant::now();
+    let pins = w.lua.map_pins();
+    let pin_of = |index: u16| pins.iter().find(|p| p.index == Some(index));
+    let mut pinned = std::collections::HashSet::new();
     let mut v = Vec::new();
     for (&id, e) in &w.entities {
         if id == w.my_id || e.name.is_empty() || e.name.starts_with('_') || e.no_plate && !e.mob {
@@ -499,14 +515,22 @@ fn dots(w: &World, scanned: bool) -> Vec<Dot> {
             (NPC, 2.6, false, 1)
         };
         let star = e.mob && w.roe_marks && !w.tl_roe.tags(w.zone, e.index, now).is_empty();
-        v.push(Dot { x: e.pos.x, z: e.pos.z, colour, size, ring, star, pulse, name: e.name.replace('_', " "), kind });
+        let name = super::super::monstrosity::name(e).replace('_', " ");
+        // Timeless XI: a pinned monster in range (a Champion): the pin's colour on its own dot, its pulse kept.
+        if let Some(p) = pin_of(e.index).filter(|_| e.mob) {
+            pinned.insert(e.index);
+            let name = pinned_name(&name, &p.label);
+            v.push(Dot { x: e.pos.x, z: e.pos.z, colour: pin_colour(p.colour), size: 5.0, ring, star, pulse, name, kind, pin: true });
+            continue;
+        }
+        v.push(Dot { x: e.pos.x, z: e.pos.z, colour, size, ring, star, pulse, name, kind, pin: false });
     }
     // The zone-wide scan (the full map asks for it): what isn't in range shows where the scan found it.
     if scanned {
         let near: std::collections::HashSet<u16> = w.entities.values().map(|e| e.index).collect();
         let (ox, oz) = w.scan.origin;
         for e in w.scan.entries.values() {
-            if near.contains(&e.index) {
+            if near.contains(&e.index) || pinned.contains(&e.index) {
                 continue;
             }
             // The server names only renamed entities; the rest are named from the zone's own data by their id.
@@ -520,6 +544,22 @@ fn dots(w: &World, scanned: bool) -> Vec<Dot> {
                 1 => (NPC, 2.6),
                 _ => (MOB, 3.0),
             };
+            if let Some(p) = pin_of(e.index).filter(|_| e.kind >= 2) {
+                pinned.insert(e.index);
+                v.push(Dot {
+                    x: ox + e.dx as f32,
+                    z: oz + e.dz as f32,
+                    colour: pin_colour(p.colour),
+                    size: 5.0,
+                    ring: false,
+                    star: false,
+                    pulse: false,
+                    name: pinned_name(&name.replace('_', " "), &p.label),
+                    kind: 2,
+                    pin: true,
+                });
+                continue;
+            }
             v.push(Dot {
                 x: ox + e.dx as f32,
                 z: oz + e.dz as f32,
@@ -530,8 +570,27 @@ fn dots(w: &World, scanned: bool) -> Vec<Dot> {
                 pulse: false,
                 name: name.replace('_', " "),
                 kind: if e.kind == 0 { 0 } else if e.kind == 1 { 1 } else { 2 },
+                pin: false,
             });
         }
+    }
+    // Pins out of range (and not in the scan): where the mod says.
+    for p in &pins {
+        if p.index.is_some_and(|i| pinned.contains(&i) || w.entities.values().any(|e| e.index == i && e.mob && e.hpp == 0)) {
+            continue;
+        }
+        v.push(Dot {
+            x: p.x,
+            z: p.z,
+            colour: pin_colour(p.colour),
+            size: 5.0,
+            ring: false,
+            star: false,
+            pulse: false,
+            name: p.label.clone(),
+            kind: 2,
+            pin: true,
+        });
     }
     v
 }
@@ -791,6 +850,9 @@ pub(super) fn draw_mini(p: &mut Panels, w: &mut World) {
             if dt.pulse {
                 let k = 0.5 + 0.5 * (t * 5.0).sin();
                 clip.circle_filled(q, dt.size + 3.0 * k, dt.colour.gamma_multiply(0.25));
+            }
+            if dt.pin {
+                clip.circle_stroke(q, dt.size + 2.0, Stroke::new(1.5, Color32::from_white_alpha(200)));
             }
             clip.circle_filled(q, dt.size, dt.colour);
             clip.circle_stroke(q, dt.size, Stroke::new(1.0, Color32::from_black_alpha(160)));
@@ -1185,6 +1247,7 @@ pub(super) fn draw_full(p: &mut Panels, w: &mut World) {
     let hit = |name: &str| !q.is_empty() && name.trim().to_lowercase().starts_with(&q);
     // The Monsters / NPCs / Players filters; a search hit shows whatever its filter.
     let hidden = |d: &Dot| match d.kind {
+        _ if d.pin => false,
         2 => layers & L_NO_MOBS != 0,
         1 => layers & L_NO_NPCS != 0,
         _ => layers & L_NO_PCS != 0,
@@ -1326,6 +1389,9 @@ pub(super) fn draw_full(p: &mut Panels, w: &mut World) {
                 if dt.pulse {
                     let k = 0.5 + 0.5 * (t * 5.0).sin();
                     painter.circle_filled(q, dt.size + 3.0 * k, dt.colour.gamma_multiply(0.25));
+                }
+                if dt.pin {
+                    painter.circle_stroke(q, dt.size + 2.0, Stroke::new(1.5, Color32::from_white_alpha(200)));
                 }
                 painter.circle_filled(q, dt.size, dt.colour);
                 painter.circle_stroke(q, dt.size, Stroke::new(1.0, Color32::from_black_alpha(160)));
