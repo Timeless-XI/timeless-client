@@ -12779,11 +12779,15 @@ impl App {
                         (a.alpha, a.rgb, a.fade, a.event_scale) =
                             (actmotion::OPAQUE, [actmotion::OPAQUE; 3], None, None);
                     }
-                    world.my_init_done = false;
-                    // FUN_1008a350 / a new actor table: no costume until 0x037 sends it again.
-                    world.costume = Default::default();
-                    (world.costumes, world.costume_base) = (HashMap::new(), HashMap::new());
-                    world.effects.reset_equip(char_id);
+                    // Over a seamless border the model goes on as it was: no fresh `init` / `!in?` on it (the
+                    // re-run showed as a jolt of the character just after arriving), its costume and weapon glows kept.
+                    if !seam_ui {
+                        world.my_init_done = false;
+                        // FUN_1008a350 / a new actor table: no costume until 0x037 sends it again.
+                        world.costume = Default::default();
+                        (world.costumes, world.costume_base) = (HashMap::new(), HashMap::new());
+                        world.effects.reset_equip(char_id);
+                    }
                     (world.zoning_since, world.zone_touch) = (None, None);
                     // Over a seamless border we arrive on the line back: it waits until we step off (seamless.rs).
                     let old_zone_for_seam = world.zone;
