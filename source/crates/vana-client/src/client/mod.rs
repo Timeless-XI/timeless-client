@@ -18,6 +18,7 @@ mod gm;
 mod gmtell;
 pub mod ground;
 pub mod seamless;
+pub mod seamless_fx;
 mod modern;
 mod moncustom;
 mod monstrosity;
@@ -231,6 +232,7 @@ impl Task {
             Task::LobbyBack(_) => "lobby back",
             Task::ZoneLoaded(..) => "zone loaded",
             Task::ZonePreloaded(..) => "zone preloaded",
+            Task::AcrossFx(..) => "across effects",
             Task::AreaLoaded(..) => "area loaded",
             Task::SubAreaLoaded(..) => "sub-area loaded",
             Task::CharacterLoaded(..) => "model loaded",
@@ -285,6 +287,8 @@ enum Task {
     ZoneLoaded(u16, u16, Result<Box<ZoneData>>),
     /// A zone a zone line leads to, loaded ahead (client/preload.rs).
     ZonePreloaded(u16, u16, Result<Box<ZoneData>>),
+    /// Seamless zoning: a copy of a preloaded zone's effect library (and DAT 0's) for the zone across (seamless_fx.rs).
+    AcrossFx(u16, Option<crate::fx::lib::Library>, Option<crate::fx::lib::Library>),
     AreaLoaded(
         u16,
         Result<(
@@ -8231,6 +8235,8 @@ struct World {
     /// Ours (seamless.rs): the zone just left's ground, walked on inside its drawn gatehouse until its preload is
     /// ready again (no drop onto this zone's hidden floor under it).
     seam_ground: Option<(u16, ground::Ground)>,
+    /// Seamless zoning: the zone across's own effects, run while it is drawn (seamless_fx.rs).
+    across_fx: seamless_fx::Across,
     /// The limited-time RoE record last seen in slot 63 this login (DAT_10487eec), and "New Challenge" waiting to play
     /// (DAT_104807ec bit 3).
     roe_timed: u16,
@@ -11126,6 +11132,7 @@ impl App {
                             preload: None,
                             seam_back: None,
                             seam_ground: None,
+                            across_fx: Default::default(),
                             roe_timed: 0,
                             new_challenge: false,
                             vis_list: Vec::new(),
@@ -11895,6 +11902,16 @@ impl App {
             }
             Task::ZoneLoaded(zone_id, map_no, result) => self.zone_loaded(zone_id, map_no, result.map(|d| *d), None),
             Task::ZonePreloaded(zone_id, map_no, result) => self.preloaded(zone_id, map_no, result.map(|d| *d)),
+            Task::AcrossFx(zone_id, Some(lib), global) => {
+                let (keys, knock) = (self.keys_table.clone(), self.knock_table);
+                if let Phase::World(w) = &mut self.phase
+                    && w.preload.as_ref().is_some_and(|p| p.zone == zone_id)
+                {
+                    let index = w.index.clone();
+                    w.across_fx.libs(index, keys, knock, zone_id, lib, global);
+                }
+            }
+            Task::AcrossFx(..) => {}
             // Op 1 failed (FUN_1023cb60 LAB_1023d116, then FUN_10241200's -1): the popup of the step's code
             // (FUN_1023d440), then the title menu; FFXI-3331 leaves the lobby. The view link is still up after a
             // refusal or the 0x68, and the next run goes on with it.
@@ -12165,6 +12182,7 @@ impl App {
                     // A seamless crossing: the old zone's sky and clouds cross-fade into the new zone's over the light
                     // morph's time, instead of being swapped at once (seamless.rs).
                     if let Some(c) = seamless::crossing_now() {
+                        world.across_fx.crossed(zone_id);
                         // The crossing's turn about up (its x axis: (cos, 0, sin)).
                         let x = c.xf.transform_vector3(Vec3::X);
                         perf::timed(
@@ -14125,6 +14143,31 @@ impl App {
             _ => None,
         };
         if let Some((zone_id, map_no)) = want {
+            // Seamless zoning: a second copy of a border zone's effects for running it across the border.
+            let across_global = match &self.phase {
+                Phase::World(w) if seamless::near(w.zone.unwrap_or(0), w.pos, |b| b.load).is_some() => {
+                    Some(!w.across_fx.has_global())
+                }
+                _ => None,
+            };
+            if let Some(need) = across_global
+                && let Ok((index, keys)) = self.game_data()
+            {
+                self.spawn(move || {
+                    let id = crate::dat::zone::file_id(map_no as u32);
+                    let lib = index
+                        .read(id)
+                        .and_then(|f| crate::fx::lib::Library::load(id, f))
+                        .map(|mut l| {
+                            l.prewarm(&keys);
+                            l
+                        })
+                        .map_err(|e| log::warn!("seamless: zone {zone_id}'s effects: {e:#}"))
+                        .ok();
+                    let global = need.then(|| index.read(0).and_then(|f| crate::fx::lib::Library::load(0, f)).ok()).flatten();
+                    Task::AcrossFx(zone_id, lib, global)
+                });
+            }
             let need_global = matches!(&self.phase, Phase::World(w) if !w.effects.has_global());
             let bump = self.cfg.tool("0017") != 0 && map_no != 182;
             if let Ok((index, keys)) = perf::timed(|| "preload start: game data".into(), || self.game_data()) {
@@ -23018,6 +23061,11 @@ fn draw_effects(
         );
         eg.set_depth(Some((&scene_depth, camera.proj(aspect))));
         perf::timed(|| "effects upload".into(), || eg.update(&gfx.gpu, &mut fg.encoder, &mut w.effects, &f));
+        // Seamless zoning: the zone across's effects too, their lights into its light table (seamless_fx.rs).
+        perf::timed(
+            || "across effects".into(),
+            || w.across_fx.step(w.zone, w.pos, &mut w.preload, &gfx.gpu, &mut fg.encoder, camera, &f, scene_fmt),
+        );
         fg.mark("fx update");
         let (fog_color, fog) =
             r.lighting.as_ref().map_or(([0.0; 3], [150.0, 600.0]), |l| (l.fog.to_array(), [l.fog_start, l.fog_end]));
