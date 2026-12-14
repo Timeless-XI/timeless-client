@@ -1,13 +1,15 @@
 //! Timeless XI: chat pop-ups (owner 2026-12-10, "Chat window ideas" 5): a tell, a line naming us or a party invite
-//! also shows near the top of the screen for about five seconds, fading steadily the whole time until it is gone (the
-//! pointer over one holds it). The invite's has Accept and Decline (prtyjoin's answer).
+//! also shows near the top of the screen; owner 2026-12-14: it stays at full strength for 8 seconds, then fades over
+//! 2, with a drop shadow and a glow in its channel's colour so it stands out (the pointer over one holds it). The
+//! invite's has Accept and Decline (prtyjoin's answer).
 
 use super::super::World;
 use super::Modern;
 use egui::{Color32, FontId, Id, Order, Rect, Sense, pos2, vec2};
 
-/// How long one shows.
-const LIFE: f64 = 5.0;
+/// How long one shows: full for HOLD seconds, then fading for the rest.
+const LIFE: f64 = 10.0;
+const HOLD: f64 = 8.0;
 /// The most shown at once (the newest).
 const MOST: usize = 3;
 
@@ -57,9 +59,9 @@ impl Toasts {
         }
     }
 
-    /// Its opacity at `now`: full when it comes, down to nothing over its life.
+    /// Its opacity at `now`: full for HOLD seconds, then down to nothing by the end of its life.
     pub fn alpha(t: &Toast, now: f64) -> f32 {
-        (1.0 - (now - t.at) / LIFE).clamp(0.0, 1.0) as f32
+        (1.0 - (now - t.at - HOLD) / (LIFE - HOLD)).clamp(0.0, 1.0) as f32
     }
 
     fn prune(&mut self, now: f64) {
@@ -77,9 +79,10 @@ pub fn draw(ctx: &egui::Context, m: &Modern, w: &mut World, now: f64) {
     }
     let dt = ctx.input(|i| i.stable_dt) as f64;
     let screen = ctx.content_rect();
-    let (wd, mut y) = (380.0_f32.min(screen.width() * 0.6), screen.min.y + screen.height() * 0.11);
+    let (wd, mut y) = (440.0_f32.min(screen.width() * 0.6), screen.min.y + screen.height() * 0.11);
     let mut answer = None;
     let n = w.chat_toast_list.list.len();
+    let (fs, fb) = (m.theme.small + 2.0, m.theme.small + 1.0);
     for t in w.chat_toast_list.list.iter_mut().skip(n.saturating_sub(MOST)).rev() {
         let a = Toasts::alpha(t, now);
         let accent = match t.kind {
@@ -88,9 +91,9 @@ pub fn draw(ctx: &egui::Context, m: &Modern, w: &mut World, now: f64) {
             Kind::Invite { .. } => Color32::from_rgb(0x7f, 0xd1, 0xff),
         };
         let invite = matches!(t.kind, Kind::Invite { .. });
-        let h = if invite { 66.0 } else { 44.0 };
+        let h = if invite { 78.0 } else { 54.0 };
         let r = Rect::from_min_size(pos2(screen.center().x - wd / 2.0, y), vec2(wd, h));
-        y += h + 6.0;
+        y += h + 10.0;
         let id = Id::unique(("chat toast", t.who.as_str(), t.at.to_bits()));
         let area = egui::Area::new(id).order(Order::Foreground).fixed_pos(r.min).interactable(true);
         area.show(ctx, |ui| {
@@ -100,11 +103,44 @@ pub fn draw(ctx: &egui::Context, m: &Modern, w: &mut World, now: f64) {
                 t.at = (t.at + dt).min(now);
             }
             let p = ui.painter();
-            p.rect_filled(rr, 8.0, m.theme.color("charcoal").gamma_multiply(0.94 * a));
-            p.rect_stroke(rr, 8.0, egui::Stroke::new(1.0, accent.gamma_multiply(0.7 * a)), egui::StrokeKind::Inside);
+            // A soft drop shadow under it and a glow in its colour round it, so it reads over any scene.
+            p.add(
+                egui::epaint::Shadow {
+                    offset: [0, 4],
+                    blur: 18,
+                    spread: 2,
+                    color: Color32::from_black_alpha((170.0 * a) as u8),
+                }
+                .as_shape(rr, 10.0),
+            );
+            p.add(
+                egui::epaint::Shadow { offset: [0, 0], blur: 14, spread: 0, color: accent.gamma_multiply(0.28 * a) }
+                    .as_shape(rr, 10.0),
+            );
+            p.rect_filled(rr, 10.0, m.theme.color("charcoal").gamma_multiply(0.97 * a));
+            // A faint wash of its colour from the left, under the text.
+            let wash = egui::Mesh {
+                indices: vec![0, 1, 2, 0, 2, 3],
+                vertices: [
+                    (rr.left_top(), 0.16),
+                    (pos2(rr.center().x, rr.min.y), 0.0),
+                    (pos2(rr.center().x, rr.max.y), 0.0),
+                    (rr.left_bottom(), 0.16),
+                ]
+                .into_iter()
+                .map(|(pos, k)| egui::epaint::Vertex {
+                    pos,
+                    uv: egui::epaint::WHITE_UV,
+                    color: accent.gamma_multiply(k * a),
+                })
+                .collect(),
+                ..Default::default()
+            };
+            p.with_clip_rect(rr.shrink(1.0)).add(wash);
+            p.rect_stroke(rr, 10.0, egui::Stroke::new(1.5, accent.gamma_multiply(0.85 * a)), egui::StrokeKind::Inside);
             p.rect_filled(
-                Rect::from_min_max(pos2(rr.min.x + 6.0, rr.min.y + 8.0), pos2(rr.min.x + 9.0, rr.max.y - 8.0)),
-                1.5,
+                Rect::from_min_max(pos2(rr.min.x + 8.0, rr.min.y + 9.0), pos2(rr.min.x + 12.0, rr.max.y - 9.0)),
+                2.0,
                 accent.gamma_multiply(a),
             );
             let label = match t.kind {
@@ -113,20 +149,22 @@ pub fn draw(ctx: &egui::Context, m: &Modern, w: &mut World, now: f64) {
                 Kind::Invite { alliance: true } => "Alliance invite",
                 Kind::Invite { alliance: false } => "Party invite",
             };
-            let x = rr.min.x + 18.0;
-            let top = rr.min.y + 7.0;
-            let head = p.layout_no_wrap(
-                format!("{}  \u{b7}  {label}", t.who),
-                super::chatlook::strong(m.theme.small),
-                accent.gamma_multiply(a),
-            );
+            let x = rr.min.x + 22.0;
+            let top = rr.min.y + 8.0;
+            let shadow = Color32::from_black_alpha((200.0 * a) as u8);
+            let head_text = format!("{}  \u{b7}  {label}", t.who);
+            let head = p.layout_no_wrap(head_text.clone(), super::chatlook::strong(fs), shadow);
+            p.galley(pos2(x + 1.0, top + 1.0), head, shadow);
+            let head = p.layout_no_wrap(head_text, super::chatlook::strong(fs), accent.gamma_multiply(a));
             p.galley(pos2(x, top), head, accent);
-            let body = super::kit::elide(ui, &t.text, &FontId::proportional(m.theme.small), rr.max.x - 12.0 - x);
+            let body = super::kit::elide(ui, &t.text, &FontId::proportional(fb), rr.max.x - 14.0 - x);
+            let by = top + fs + 7.0;
+            p.text(pos2(x + 1.0, by + 1.0), egui::Align2::LEFT_TOP, &body, FontId::proportional(fb), shadow);
             p.text(
-                pos2(x, top + m.theme.small + 5.0),
+                pos2(x, by),
                 egui::Align2::LEFT_TOP,
                 body,
-                FontId::proportional(m.theme.small),
+                FontId::proportional(fb),
                 m.theme.color("text").gamma_multiply(a),
             );
             if let Kind::Invite { .. } = t.kind {
@@ -161,12 +199,14 @@ pub fn draw(ctx: &egui::Context, m: &Modern, w: &mut World, now: f64) {
 mod tests {
     use super::*;
 
+    /// Full for 8 seconds, then fading over 2.
     #[test]
-    fn fades_over_five_seconds() {
+    fn holds_then_fades() {
         let t = Toast { kind: Kind::Tell, who: "Tera".into(), text: "hi".into(), at: 10.0 };
         assert_eq!(Toasts::alpha(&t, 10.0), 1.0);
-        assert!((Toasts::alpha(&t, 12.5) - 0.5).abs() < 1e-6);
-        assert_eq!(Toasts::alpha(&t, 15.0), 0.0);
+        assert_eq!(Toasts::alpha(&t, 17.9), 1.0);
+        assert!((Toasts::alpha(&t, 19.0) - 0.5).abs() < 1e-6);
+        assert_eq!(Toasts::alpha(&t, 20.0), 0.0);
     }
 
     #[test]
