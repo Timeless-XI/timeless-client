@@ -12,6 +12,7 @@
 --
 --   /worldmap          open or close the map (also /wmap)
 --   /worldmap beams    the pillars of light on or off
+--   /worldmap pins     Champions marked on the zone map and minimap on or off
 --   /worldmap alerts   the chat lines on or off
 --   /worldmap update   ask the server for everything again
 
@@ -19,6 +20,7 @@ local action = require("lib.action")
 local protocol = require("lib.protocol")
 local map = require("lib.worldmap")
 local beams = require("lib.beams")
+local pins = require("lib.pins")
 
 local BEAT = 30
 
@@ -64,12 +66,14 @@ end)
 events.on("zone_change", function()
   map.model.here = {}
   beams.clear()
+  pins.clear()
   ask_full_soon(3)
 end)
 events.on("login", function() ask_full_soon(3) end)
 events.on("unload", function()
   pcall(action.send, "wm off")
   beams.clear()
+  pins.clear()
 end)
 
 local function msg(text) print("World map: " .. text) end
@@ -85,13 +89,17 @@ local function worldmap_command(sub)
     p.beams = not p.beams
     msg(p.beams and "pillars of light on." or "pillars of light off.")
     st.beams_dirty = true
+  elseif sub == "pins" then
+    p.pins = not p.pins
+    msg(p.pins and "Champions on the map on." or "Champions on the map off.")
+    st.beams_dirty = true
   elseif sub == "alerts" then
     p.alerts = not p.alerts
     msg(p.alerts and "alerts on." or "alerts off.")
   elseif sub == "update" or sub == "refresh" then
     ask(true)
   else
-    msg("/worldmap | beams | alerts | update")
+    msg("/worldmap | beams | pins | alerts | update")
     return
   end
   storage.save()
@@ -144,5 +152,6 @@ timer.every(0.1, function()
     st.beams_dirty = false
     st.last_beams = t
     beams.update(map.model.here, map.prefs().beams)
+    pins.update(map.model.here, map.prefs().pins)
   end
 end)

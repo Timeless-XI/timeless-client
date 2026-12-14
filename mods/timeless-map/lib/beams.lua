@@ -41,6 +41,8 @@ function B.update(here, enabled)
   local me = game.player()
   if enabled and me and me.pos then
     for i, h in ipairs(here or {}) do
+      -- Pillars for the roaming ones; every other Champion ("c") is on the map only (lib/pins.lua)
+      if h.k == "c" then goto continue end
       local pos = B.position(h)
       local dx, dy, dz = pos.x - me.pos.x, pos.y - me.pos.y, pos.z - me.pos.z
       local dist = math.sqrt(dx * dx + dy * dy + dz * dz)
@@ -55,6 +57,7 @@ function B.update(here, enabled)
           size = 0.95, colour = { 255, 246, 228, 255 }, outline = { 0, 0, 0, 230 } })
         keep[id], keep[id .. "b"], keep[id .. "t"] = true, true, true
       end
+      ::continue::
     end
   end
   for id in pairs(B.drawn) do
