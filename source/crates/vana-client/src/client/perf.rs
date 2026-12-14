@@ -22,6 +22,32 @@ pub fn note(what: impl FnOnce() -> String) {
 }
 
 /// Runs `f`; with FFXI_PERF, notes it when it took 0.5 ms or more.
+/// Whether perf logging is on (FFXI_PERF).
+pub fn on() -> bool {
+    ON.load(Ordering::Relaxed)
+}
+
+/// Notes its own lifetime when it reaches 1 ms (perf logging only): one network event, named by the start of its
+/// debug form.
+pub struct Span(Option<(Instant, String)>);
+
+impl Span {
+    pub fn new(what: impl FnOnce() -> String) -> Self {
+        Self(on().then(|| (Instant::now(), what())))
+    }
+}
+
+impl Drop for Span {
+    fn drop(&mut self) {
+        if let Some((t, what)) = self.0.take() {
+            let ms = t.elapsed().as_secs_f32() * 1000.0;
+            if ms >= 1.0 {
+                note(|| format!("{what} {ms:.1} ms"));
+            }
+        }
+    }
+}
+
 pub fn timed<T>(what: impl FnOnce() -> String, f: impl FnOnce() -> T) -> T {
     if !ON.load(Ordering::Relaxed) {
         return f();
