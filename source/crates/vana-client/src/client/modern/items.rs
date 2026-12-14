@@ -266,6 +266,15 @@ fn list(p: &mut Panels, w: &mut World) {
                     }
                 });
             }
+            // Timeless XI: the action menu's list says where Drop is (right-click), since a click here uses the item.
+            None if direct && sort.is_none() && manual.is_none() => {
+                ui.add_space(4.0);
+                ui.label(
+                    egui::RichText::new("Click to use. Right-click an item to drop it.")
+                        .size(m.theme.small)
+                        .color(m.theme.color("muted")),
+                );
+            }
             None => {}
         }
         if manual.is_some() && sort.is_none() {
