@@ -455,6 +455,18 @@ pub fn draw_neighbour(
         (None, Some((_, r))) => r,
         _ => return false,
     };
+    // Its night as when it was the zone you were in: its lamps on their scenery, each lamp's level (Modern nights),
+    // with the flicker's clock running on (else its walls lit differently until the crossing, then snapped).
+    if let Some((night, scale, lamps)) = zone_night(to) {
+        r.night = [night[0], main.night[1], night[2], night[3]];
+        r.slot_scale = scale;
+        let key = r as *const crate::render::ZoneRenderer as usize;
+        if let Some(l) = lamps.filter(|_| LAMPS_ON.lock().unwrap().replace((to, key)) != Some((to, key))) {
+            r.set_lamps(gpu, &l, true);
+        }
+    } else {
+        r.night = [0.0; 4];
+    }
     (r.lighting, r.light_boost) = (main.lighting, main.light_boost);
     // Its own draw distance (as it is drawn when you stand in it), so none of its scenery comes or goes as you cross.
     r.clip = clip_of(to).unwrap_or(main.clip);
@@ -575,6 +587,38 @@ pub fn clip_of(zone: u16) -> Option<[f32; 2]> {
 pub fn across(zone: Option<u16>, pos: Vec3) -> Option<u16> {
     let zone = zone?;
     near(zone, pos, |b| b.draw)?.from(zone).map(|(to, _)| to)
+}
+
+/// Each zone's night as last drawn while it was the zone you are in: Uniforms::night, the slot levels and the lamps
+/// set on its scenery (ZoneRenderer::set_lamps): the zone across is drawn with its own.
+type Night = ([f32; 4], [f32; crate::render::LIGHTS], Option<Vec<(Vec3, u32)>>);
+static NIGHTS: std::sync::Mutex<Vec<(u16, Night)>> = std::sync::Mutex::new(Vec::new());
+/// The zone and renderer the cached lamps were last set on (set once per renderer).
+static LAMPS_ON: std::sync::Mutex<Option<(u16, usize)>> = std::sync::Mutex::new(None);
+
+pub fn note_night(zone: u16, night: [f32; 4], scale: &[f32; crate::render::LIGHTS], lamps: Option<&[(Vec3, u32)]>) {
+    let mut n = NIGHTS.lock().unwrap();
+    let i = match n.iter().position(|e| e.0 == zone) {
+        Some(i) => i,
+        None => {
+            n.push((zone, ([0.0; 4], [0.0; crate::render::LIGHTS], None)));
+            n.len() - 1
+        }
+    };
+    let e = &mut n[i].1;
+    (e.0, e.1) = (night, *scale);
+    if let Some(l) = lamps {
+        e.2 = Some(l.to_vec());
+    }
+}
+
+/// The slot levels the zone was last drawn with (seamless crossings: kept until its own are worked out).
+pub fn night_scale(zone: u16) -> Option<[f32; crate::render::LIGHTS]> {
+    NIGHTS.lock().unwrap().iter().find(|e| e.0 == zone).map(|e| e.1.1).filter(|s| s.iter().any(|v| *v != 0.0))
+}
+
+fn zone_night(zone: u16) -> Option<Night> {
+    NIGHTS.lock().unwrap().iter().find(|e| e.0 == zone).map(|e| e.1.clone())
 }
 
 /// Whether to log the light this frame: from a crossing's start until 6 s after its zone-in, ten times a second.
