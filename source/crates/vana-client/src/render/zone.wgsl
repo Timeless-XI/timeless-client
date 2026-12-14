@@ -72,6 +72,10 @@ fn seam_cut(w: vec3<f32>) -> bool {
     if (u.keep_c.x > 1.5 && in_keep(w, -0.05)) {
         return true;
     }
+    // Under it, below its floor, this zone stays: the gatehouse stands on it (a gap of sky beside its paving else).
+    if (u.keep_c.x > 1.5 && w.y > u.keep_b.w + 0.05 && in_keep(w, 1.0e6)) {
+        return false;
+    }
     let off = vec2<f32>(w.x, w.z) - u.seam_centre.xy;
     let r2 = u.seam_centre.z * u.seam_centre.z;
     if (dot(u.seam.xz, vec2<f32>(w.x, w.z)) + u.seam.w > 0.0) {
