@@ -15589,6 +15589,29 @@ impl App {
         seamless::set_cam_across(world.zone, world.pos, &world.preload, &world.seam_ground);
         camera::step(world, dt, &cam_in);
         seamless::clear_cam_across();
+        // Every frame from a crossing's start until 1.5 s after its zone-in: the camera, in Lower Jeuno's
+        // coordinates both sides of the border (so a jump shows as one), with the state it keeps between frames.
+        if let Some(z) = world.zone
+            && (seamless::crossing_now().is_some() || seamless::recent(z, 1.5).is_some())
+        {
+            let to_j = if z == 110 { seamless::crossing(Some(110), 245).unwrap_or(glam::Mat4::IDENTITY) } else { glam::Mat4::IDENTITY };
+            let (eye, look, me) = (
+                to_j.transform_point3(world.cam.eye),
+                to_j.transform_point3(world.cam.look),
+                to_j.transform_point3(drawn_pos(world)),
+            );
+            let prev = to_j.transform_point3(camera::trace_prev(&world.camst).eye);
+            log::info!(
+                "seamless cam: zone {z} dt {:.1} prev eye {:.3},{:.3},{:.3} eye {:.3},{:.3},{:.3} look {:.3},{:.3},{:.3} me {:.3},{:.3},{:.3} dist {:.3} dy {:.3} yaw {:.4} {}",
+                dt * 1000.0,
+                prev.x, prev.y, prev.z,
+                eye.x, eye.y, eye.z, look.x, look.y, look.z, me.x, me.y, me.z,
+                (eye - look).length(),
+                eye.y - look.y,
+                world.yaw,
+                camera::trace_state(&world.camst)
+            );
+        }
         let in_event = event::active(world);
         // FUN_100adf70: the "Screen shaking" filter is off while the player is busy, not only in an event.
         world.effects.busy = textcmd::busy(world);
