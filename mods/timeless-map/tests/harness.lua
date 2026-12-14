@@ -207,7 +207,8 @@ draw = {
   remove = function(id) H.draws[id] = nil end,
   to_screen = function(p) return { x = math.floor(800 + p.x * 10), y = math.floor(400 + p.y * 10), on_screen = true } end,
 }
-render = { entity = function(id, look) H.looks[id] = copy(look) end }
+H.pins = {}
+render = { entity = function(id, look) H.looks[id] = copy(look) end, map_pin = function(key, pin) H.pins[key] = copy(pin) end }
 
 H.binds = {}
 binds = { set = function(k, f) H.binds[k] = f end, unset = function(k) H.binds[k] = nil end }

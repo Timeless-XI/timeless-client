@@ -166,9 +166,30 @@ ok(H.draws.beam1 == nil and H.draws.beam2t == nil, "beams off: all gone")
 H.command("/worldmap beams")
 H.run(0.3)
 ok(H.draws.beam1 ~= nil, "back on")
+-- Champions on the map (alpha 2026-12-14): every one in the zone pinned by rank; no pillar for the non-roaming ones
+H.line("WM1|H|n=3")
+H.line("WM1|P|k=C,i=500,x=5,y=-10,z=2,l=34,c=3")
+H.line("WM1|P|k=c,i=700,x=200,y=-10,z=40,l=22,c=2")
+H.line("WM1|P|k=G,i=710,x=-200,y=-10,z=-40,l=18,c=0")
+H.run(0.3)
+ok(H.pins.champ500 and H.pins.champ500.label == "Legendary Champion (Lv. 34)" and H.pins.champ500.colour[2] == 96, "the Legendary, pinned red-orange")
+ok(H.pins.champ700 and H.pins.champ700.label == "Elite Champion (Lv. 22)" and H.pins.champ700.x == 200 and H.pins.champ700.index == 700, "an Elite elsewhere in the zone, where the server says")
+ok(H.pins.champ710 and H.pins.champ710.label == "Gilded Champion (Lv. 18)", "a Gilded one")
+local pillars = {}
+for k, d in pairs(H.draws) do if k:match("^beam%d+t$") then pillars[#pillars + 1] = d.text end end
+local elitePillar = false
+for _, t in ipairs(pillars) do if t:find("Elite", 1, true) then elitePillar = true end end
+ok(not elitePillar, "no pillar for a Champion that isn't roaming")
+H.command("/worldmap pins")
+H.run(0.3)
+ok(next(H.pins) == nil or (H.pins.champ500 == nil and H.pins.champ700 == nil), "pins off: all gone")
+H.command("/worldmap pins")
+H.run(0.3)
+ok(H.pins.champ700 ~= nil, "pins back on")
 H.line("WM1|H|n=0")
 H.run(0.1)
 ok(H.draws.beam1 == nil and H.draws.beam2 == nil, "an empty list takes them down")
+ok(H.pins.champ500 == nil and H.pins.champ700 == nil and H.pins.champ710 == nil, "and the pins")
 
 -- Alerts off
 H.command("/worldmap alerts")

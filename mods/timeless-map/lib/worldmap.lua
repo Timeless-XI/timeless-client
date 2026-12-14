@@ -20,6 +20,7 @@ function M.prefs()
   storage.character.worldmap = storage.character.worldmap or {}
   local p = storage.character.worldmap
   if p.beams == nil then p.beams = true end
+  if p.pins == nil then p.pins = true end
   if p.alerts == nil then p.alerts = true end
   return p
 end

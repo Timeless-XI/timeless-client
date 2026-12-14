@@ -3864,17 +3864,17 @@
       "id": "timeless-map",
       "name": "Timeless Map",
       "kind": "lua",
-      "version": "1.1.1",
+      "version": "1.2.0",
       "authors": [
         "Timeless XI"
       ],
-      "description": "What is happening across Vana'diel right now (/worldmap): conquest owners, open rifts, beastman warbands, Fomor bands and roaming Champions (Gilded ones too) on a map, with pillars of light over the ones in your zone.",
+      "description": "What is happening across Vana'diel right now (/worldmap): conquest owners, open rifts, beastman warbands, Fomor bands and roaming Champions (Gilded ones too) on a map, with pillars of light over the ones in your zone and every Champion in your zone marked on your map by rank.",
       "files": [
         {
           "path": "init.lua",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-map/init.lua",
-          "sha256": "bbea8de8073078aae85f9f280f0d4e7cc48f2676b25571578e7f73f5dafab7a6",
-          "size": 5189
+          "sha256": "39f84ad4eeff09393d72efee54ac7a3cea45e7ada1e77aa9fc6e5303b4888ea6",
+          "size": 5544
         },
         {
           "path": "lib/action.lua",
@@ -3885,14 +3885,20 @@
         {
           "path": "lib/beams.lua",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-map/lib/beams.lua",
-          "sha256": "99f605a5c278986b5752bac3a84c5d26db160a6ff42cffeedf22c434357785d9",
-          "size": 2866
+          "sha256": "edc5e843c170670b77dea42c117cf3ed1cec3430be2a59c012f71f178a1fb707",
+          "size": 3028
         },
         {
           "path": "lib/canvas.lua",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-map/lib/canvas.lua",
           "sha256": "8aefe1988225bedb0703d74ea4519b209f68558626c580c32a8039df1e3d5ee3",
           "size": 10638
+        },
+        {
+          "path": "lib/pins.lua",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-map/lib/pins.lua",
+          "sha256": "5ba6eae365eaceb8e67ba73d3a8157702809ea8df4b622a865f5e04725d70517",
+          "size": 1991
         },
         {
           "path": "lib/protocol.lua",
@@ -3909,14 +3915,14 @@
         {
           "path": "lib/worldmap.lua",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-map/lib/worldmap.lua",
-          "sha256": "03a348e293129a8bf6817e9a4bc9fa4c7c7faa6b24e62d10c5179f38feca95c6",
-          "size": 13941
+          "sha256": "783f6a60511f220e0f53c443b94157a50f122144017cd077b8a01458a0a5fbe7",
+          "size": 13983
         },
         {
           "path": "mod.toml",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-map/mod.toml",
-          "sha256": "be9434f37a70ff6ef181006b4f87f4a374d65749df84c31b21fa5558f5b31c73",
-          "size": 874
+          "sha256": "a72ae735b6bf114aab0f76c8f6696c283c35ea8abda632f7cd246665c912323e",
+          "size": 933
         }
       ],
       "required": true,
