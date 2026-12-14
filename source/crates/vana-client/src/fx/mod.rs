@@ -3329,6 +3329,53 @@ impl Effects {
     /// Ours (the Lamp Lights setting): the zone's lamp glows (meshes textured "light..."), its data lights (kind 0x47
     /// elements with a table slot) by position, and the untextured mesh shells in a glow's folder, which are hidden
     /// while `hide` (the baked lamplight the real lights stand in for).
+    /// Ours (seamless zoning, client/seamless_fx.rs): an Effects that only runs a zone across a border drops what a
+    /// tick asks of the world (sounds, motions, camera and event requests): nothing reads them.
+    pub fn drop_requests(&mut self) {
+        self.action_prints.clear();
+        self.anchor_points.clear();
+        self.base_resets.clear();
+        self.bg_lits.clear();
+        self.camera_rigs.clear();
+        self.death_picks.clear();
+        self.door_moves.clear();
+        self.draw_overrides.clear();
+        self.effect_motions.clear();
+        self.effect_motions_done.clear();
+        self.entity_scales.clear();
+        self.env_ops.clear();
+        self.event_cameras.clear();
+        self.event_crosses.clear();
+        self.event_path_stops.clear();
+        self.fades.clear();
+        self.gens_off.clear();
+        self.guards.clear();
+        self.knocks.clear();
+        self.lift_moves.clear();
+        self.loads.clear();
+        self.locks.clear();
+        self.look_holds.clear();
+        self.model_drops.clear();
+        self.model_places.clear();
+        self.model_spawns.clear();
+        self.motion_files.clear();
+        self.motion_locks.clear();
+        self.motion_sets.clear();
+        self.motions.clear();
+        self.plate_lifts.clear();
+        self.races.clear();
+        self.reacts.clear();
+        self.releases.clear();
+        self.screen_ops.clear();
+        self.self_moves.clear();
+        self.skill_files_done.clear();
+        self.sound_cmds.clear();
+        self.status_restarts.clear();
+        self.step_holds.clear();
+        self.weapon_shows.clear();
+        self.weapons.clear();
+    }
+
     pub fn lamp_scan(&mut self, hide: bool) -> LampScan {
         let mut scan = LampScan::default();
         let mut glow_dirs: HashSet<(usize, usize)> = HashSet::new();
