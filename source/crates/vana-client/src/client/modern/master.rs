@@ -272,6 +272,8 @@ pub struct Line {
     pub ex: bool,
     pub hq: bool,
     pub wearable: Option<bool>,
+    /// Why it can't be worn (race, job, level…), for the row's tip.
+    pub wear_why: Option<String>,
     pub job_line: String,
     pub new: bool,
     pub pinned: bool,
@@ -395,6 +397,7 @@ pub fn lines(w: &World, only: Option<u8>, artisan: &HashMap<u16, u32>, seen: &Ha
             ex: it.flags & 0x4000 != 0,
             hq: it.name.ends_with("+1") || it.name.ends_with("+2") || it.name.ends_with("+3"),
             wearable: gear.then(|| super::super::shop::can_wear(w, &it, id)),
+            wear_why: if gear { super::super::shop::wear_block(w, &it, id) } else { None },
             job_line: job_line(&it),
             new: false,
             pinned: favs::is(w, favs::Fav::Item(id)),
@@ -1699,7 +1702,7 @@ fn row(
         acts.menu = Some(Menu { on: MenuOn::Item(l.id), at, path: Vec::new() });
     }
     if l.wearable == Some(false) {
-        m.tip(ui, r, "", "Your job can't wear this.");
+        m.tip(ui, r, "", l.wear_why.as_deref().unwrap_or("You can't wear this right now."));
     }
 }
 
