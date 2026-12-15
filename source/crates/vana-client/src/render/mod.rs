@@ -2677,7 +2677,12 @@ fn with_lamps(resolved: [u32; 4], own: [u32; 4], patch: Option<[u32; 4]>) -> [u3
 
 /// Each instance's free light places filled with the nearest lamps within LAMP_REACH of its sphere (instance -> slots,
 /// only the instances that take any).
-fn lamp_slots(own: &[[u32; 4]], spheres: &[[f32; 4]], lamps: &[(Vec3, u32)]) -> HashMap<u32, [u32; 4]> {
+fn lamp_slots(
+    own: &[[u32; 4]],
+    spheres: &[[f32; 4]],
+    lamps: &[(Vec3, u32)],
+    prev: &HashMap<u32, [u32; 4]>,
+) -> HashMap<u32, [u32; 4]> {
     let mut next = HashMap::new();
     for (i, (own, s)) in own.iter().zip(spheres).enumerate() {
         let c = Vec3::new(s[0], s[1], s[2]);
@@ -2690,8 +2695,19 @@ fn lamp_slots(own: &[[u32; 4]], spheres: &[[f32; 4]], lamps: &[(Vec3, u32)]) -> 
             continue;
         }
         near.sort_by(|a, b| a.0.total_cmp(&b.0));
+        // Ours: the lamps this instance had stay while still in reach, in the places they had; only the places left
+        // free take the nearest of the rest. Else a moving light (Carry a Light) passing nearer or further than a
+        // lamp swapped them in a full instance's last place every few steps: a wall lit, dark, lit as you walked.
         let mut l = *own;
-        let mut more = near.into_iter();
+        if let Some(p) = prev.get(&(i as u32)) {
+            for (k, was) in l.iter_mut().zip(p) {
+                if *k == 0 && *was != 0 && near.iter().any(|(_, slot)| slot + 1 == *was) {
+                    *k = *was;
+                }
+            }
+        }
+        let kept = l;
+        let mut more = near.into_iter().filter(|(_, slot)| !kept.contains(&(slot + 1)));
         for k in l.iter_mut().filter(|k| **k == 0) {
             if let Some((_, slot)) = more.next() {
                 *k = slot + 1;
@@ -3161,7 +3177,7 @@ impl ZoneRenderer {
     fn apply_lamps(&mut self, gpu: &Gpu) {
         let Some(lamps) = self.lamps_wanted.take() else { return };
         let level = if std::mem::take(&mut self.lamps_quiet) { log::Level::Debug } else { log::Level::Info };
-        let next = lamp_slots(&self.inst_lights, &self.spheres, &lamps);
+        let next = lamp_slots(&self.inst_lights, &self.spheres, &lamps, &self.lamp_patch);
         let full = self
             .inst_lights
             .iter()
@@ -3173,7 +3189,7 @@ impl ZoneRenderer {
             .count();
         // A sub-area's instances (its buffer) take them the same way.
         if let Some(sub) = &mut self.sub {
-            let snext = lamp_slots(&sub.inst_lights, &sub.spheres, &lamps);
+            let snext = lamp_slots(&sub.inst_lights, &sub.spheres, &lamps, &sub.lamp_patch);
             let put = |i: u32, l: &[u32; 4]| {
                 gpu.queue.put(&sub.instances, i as u64 * INSTANCE_BYTES + 64, bytemuck::cast_slice(l))
             };
@@ -5395,6 +5411,23 @@ mod furniture_tests {
         assert_eq!(super::with_lamps([0, 0, 0, 0], [0, 0, 0, 0], Some([4, 5, 0, 0])), [4, 5, 0, 0]);
         assert_eq!(super::with_lamps([4, 0, 0, 0], [0, 3, 0, 0], Some([4, 3, 0, 0])), [4, 0, 0, 0]);
         assert_eq!(super::with_lamps([1, 2, 3, 6], [0, 0, 0, 0], Some([4, 5, 7, 8])), [1, 2, 3, 6]);
+    }
+
+    #[test]
+    fn lamp_slots_keep_their_place() {
+        use super::{lamp_slots, HashMap, Vec3};
+        // One free place; a fixed lamp (slot 5) and a moving light (slot 9) passing nearer and further.
+        let own = [[1u32, 2, 3, 0]];
+        let sphere = [[0.0f32, 0.0, 0.0, 1.0]];
+        let lamp = (Vec3::new(6.0, 0.0, 0.0), 5);
+        let mut prev = HashMap::new();
+        for x in [8.0f32, 3.0, 8.0, 2.0] {
+            prev = lamp_slots(&own, &sphere, &[lamp, (Vec3::new(x, 0.0, 0.0), 9)], &prev);
+            assert_eq!(prev.get(&0), Some(&[1, 2, 3, 6]), "moving light at {x}");
+        }
+        // The lamp gone: the moving light takes the place.
+        prev = lamp_slots(&own, &sphere, &[(Vec3::new(3.0, 0.0, 0.0), 9)], &prev);
+        assert_eq!(prev.get(&0), Some(&[1, 2, 3, 10]));
     }
 
     /// FUN_101844c0: l_01 at table slot 0 is light 1; no l_01, no light.
