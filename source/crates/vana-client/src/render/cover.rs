@@ -798,8 +798,10 @@ fn dapple(p: vec3<f32>) -> f32 {
   let wave = 0.5 + 0.5 * sin(ph * 0.55 - tw * 2.4);
   let swell = 0.5 + 0.5 * sin(ph * 0.21 - tw * 1.05 + vnoise(foot.xz * 0.06) * 5.0);
   let g = gust_at(tw - ph / 6.0);
-  lean = lean + wdir * (g * (0.15 + 0.25 * wave) + u.wind.y * 0.05 * swell);
-  o.sheen = g * wave * 0.2 + u.wind.y * 0.035 * swell;
+  // Gentle (owner, 2026-12-14: a strong wave that bent and brightened the grass made it seem to vanish and come
+  // back): a gust leans the tips a little and lightens them a touch, no more
+  lean = lean + wdir * (g * (0.05 + 0.09 * wave) + u.wind.y * 0.03 * swell);
+  o.sheen = g * wave * 0.06 + u.wind.y * 0.015 * swell;
   // Bent aside by whoever walks through, and springing back behind them
   var flat = 0.0;
   for (var k = 0u; k < 24u; k++) {
@@ -819,7 +821,11 @@ fn dapple(p: vec3<f32>) -> f32 {
   }
   p.y = p.y + flat * 0.35 * c.y * size;
   if (kind != 3u) {
-    p = p + lean * bend * size * 2.0;
+    // Bent, not stretched: the tip comes down as it leans over, so the blade keeps its length
+    let off = lean * bend * size * 2.0;
+    p = p + off;
+    let tall = max(c.y * size, 0.001);
+    p.y = p.y + min(dot(off, off) / (2.0 * tall), tall * 0.6);
   }
   o.clip = u.view_proj * vec4<f32>(p, 1.0);
   o.uv = c;
@@ -973,7 +979,8 @@ fn bayer4(p: vec2<f32>) -> f32 {
   // Lit as the ground is, dappled under the trees, bent grass catching the light, then fogged as the scenery is
   rgb = rgb * u.light.rgb * dapple(i.world);
   if (kind == 0u || (kind >= 4u && kind <= 6u)) {
-    rgb = rgb * (1.0 + i.sheen);
+    // The tips only catch it; the roots stay the ground's colour
+    rgb = rgb * (1.0 + i.sheen * smoothstep(0.3, 1.0, i.uv.y));
   }
   if (u.fog.z > 0.5) {
     let d = distance(i.world, u.eye.xyz);
