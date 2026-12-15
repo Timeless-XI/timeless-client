@@ -333,7 +333,32 @@
           ]
         }
       ],
-      "ground": "fo_sla_st1_m"
+      "ground": "fo_sla_st1_m",
+      "fillets": [
+        {
+          "along": [
+            -48.0,
+            26.0
+          ],
+          "side": [
+            -52.0,
+            52.0
+          ],
+          "step": 0.75,
+          "blur": 2.5,
+          "reach": 4.0,
+          "mesh": "fo_sla_st1_m",
+          "model": 0,
+          "keep_out": [
+            [
+              -15.8,
+              30.0,
+              -17.0,
+              17.0
+            ]
+          ]
+        }
+      ]
     },
     {
       "_comment": "Lower Jeuno at the same border, in the same frame carried into Jeuno's coordinates (along into Jeuno). hide: its long south bridge past the gatehouse (b_low02 x6, the far gatehouse gete02 / gete02a, hasi_low): cut at the border it ended abruptly over the water; without it the bay and the city's backdrop are whole. fences: the gatehouse's mouth on Jeuno's ground (walked on in the drawn gatehouse's footprint), so no stepping out of the door sideways onto the bridge's deck and round beside the gatehouse.",
