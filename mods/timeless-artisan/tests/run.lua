@@ -170,6 +170,11 @@ H.run(0.3)
 v = C.queue_view()
 ok(v.at == 2 and v.total == 3 and C.session.hq == 1, "second synth, an HQ counted")
 ok(canvas_texts("artisan_hud", "hud"):find("2 / 3", 1, true), "HUD shows progress")
+-- bug #12: each synth result asks for storage again, so the counts drop as the server uses stored materials
+sent = H.take_sent()
+local asked = false
+for _, q in ipairs(sent) do if q == "st" then asked = true end end
+ok(asked, "a synth result asks for storage again: " .. table.concat(sent, ","))
 server("Q|run=0,n=0,cur=0,list=")
 H.run(0.3)
 ok(C.queue_view() == nil and C.qpeak == 0, "queue empty")

@@ -453,6 +453,9 @@ function C.on_line(line)
     C.qpeak = size == 0 and 0 or math.max(C.qpeak, size)
   end
   if kind == "R" then
+    -- the server took this synth's materials from your bags or your storage: ask for storage again so the
+    -- "synths you can make" counts drop as you craft (bug #12)
+    C.request("st")
     local r = C.IDX.by_id[info.recipe]
     local name = r and r.name or C.name(info.item)
     if info.res == 0 then
