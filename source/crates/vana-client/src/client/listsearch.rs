@@ -745,6 +745,37 @@ fn key_items(w: &World) -> bool {
     w.keyitems.as_ref().is_some_and(|k| matches!(k.state, 1 | 2) && k.ask.is_none())
 }
 
+/// Timeless XI: this frame's events without the number pad's typing keys (its digits, + - * / and the decimal; not
+/// its Enter). The number pad moves the character, so it never starts a search or types into one (owner 2026-12-15:
+/// browsing a menu while running, a numpad press opened its search and the character stopped). `numpad` is
+/// `App::numpad_presses`: each press of a key both blocks share, and whether it was the number pad's.
+pub fn without_numpad(events: &[egui::Event], numpad: &[(egui::Key, bool)]) -> Vec<egui::Event> {
+    let pad: Vec<egui::Key> =
+        numpad.iter().filter(|(k, is_pad)| *is_pad && *k != egui::Key::Enter).map(|(k, _)| *k).collect();
+    if pad.is_empty() {
+        return events.to_vec();
+    }
+    // the character each key types (egui names its minus with a Unicode sign, not the '-' it types)
+    let ch = |k: &egui::Key| match k {
+        egui::Key::Minus => "-",
+        egui::Key::Plus => "+",
+        egui::Key::Slash => "/",
+        egui::Key::Period => ".",
+        egui::Key::Comma => ",",
+        k => k.symbol_or_name(),
+    };
+    let typed = |t: &str| pad.iter().any(|k| ch(k) == t);
+    events
+        .iter()
+        .filter(|e| match e {
+            egui::Event::Text(t) => !typed(t),
+            egui::Event::Key { key, .. } => !pad.contains(key),
+            _ => true,
+        })
+        .cloned()
+        .collect()
+}
+
 /// The search's keys and typed text this frame. True when it took them (the game then sees none).
 pub fn events(w: &mut World, gu: &GameUi, events: &[egui::Event]) -> bool {
     if !can_run(w) {
@@ -776,6 +807,11 @@ pub fn events(w: &mut World, gu: &GameUi, events: &[egui::Event]) -> bool {
             .iter()
             .any(|e| matches!(e, egui::Event::Text(t) if t.chars().next().is_some_and(|c| c.is_alphanumeric())));
     if w.list_search.is_none() && !starts {
+        return false;
+    }
+    // Timeless XI: a frame with nothing for the search (the number pad's keys are taken out before) leaves the game
+    // its keys, so the character still moves while a search is open.
+    if !events.iter().any(|e| matches!(e, egui::Event::Text(_) | egui::Event::Key { pressed: true, .. })) {
         return false;
     }
     for e in events {
@@ -947,7 +983,29 @@ pub fn pick(w: &mut World, h: &Hit, gu: Option<&GameUi>) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Hit, Kind, boost, key_of, score};
+    use super::{Hit, Kind, boost, key_of, score, without_numpad};
+
+    /// The number pad's digits never reach the search; the main row's do, and so does the number pad's Enter.
+    #[test]
+    fn numpad_stays_out() {
+        use egui::{Event, Key, Modifiers};
+        let key =
+            |k| Event::Key { key: k, physical_key: Some(k), pressed: true, repeat: false, modifiers: Modifiers::NONE };
+        let typed = |t: &str| Event::Text(t.into());
+        let ev = vec![key(Key::Num6), typed("6")];
+        assert!(without_numpad(&ev, &[(Key::Num6, true)]).is_empty());
+        assert_eq!(without_numpad(&ev, &[(Key::Num6, false)]).len(), 2);
+        assert_eq!(without_numpad(&ev, &[]).len(), 2);
+        // a letter typed in the same frame as a numpad step still searches
+        let ev = vec![key(Key::Num8), typed("8"), key(Key::G), typed("g")];
+        let left = without_numpad(&ev, &[(Key::Num8, true)]);
+        assert_eq!(left.len(), 2);
+        assert!(matches!(&left[1], Event::Text(t) if t == "g"));
+        // the number pad's Enter still picks a hit
+        assert_eq!(without_numpad(&[key(Key::Enter)], &[(Key::Enter, true)]).len(), 1);
+        // its minus too stays out
+        assert!(without_numpad(&[key(Key::Minus), typed("-")], &[(Key::Minus, true)]).is_empty());
+    }
 
     /// A swapped pair and a dropped letter still find their item; a word too far off does not.
     #[test]
