@@ -70,6 +70,17 @@ pub struct Bite {
     pub special: u32,
 }
 
+/// The landing line's colour.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Verdict {
+    Gold,
+    Monster,
+    Amber,
+    Warm,
+    Aqua,
+    Soft,
+}
+
 impl Bite {
     pub fn legendary(&self) -> bool {
         self.flags & 1 != 0
@@ -145,6 +156,11 @@ pub struct Round {
     rng: u64,
     /// The 10-seconds-left warning is due (sent by the caller).
     pub warn_now: bool,
+    /// Timeless XI (owner 2026-12-14): how the fight went, for the line shown on landing (`verdict`): the lowest the
+    /// meter fell after the first second, how often the fish slipped out of the zone, and the seconds it was out.
+    pub min_meter: f32,
+    pub slips: u32,
+    pub out_t: f32,
     /// The end report was handed over to be sent.
     pub reported: bool,
 }
@@ -186,6 +202,9 @@ impl Round {
             rng: seed | 1,
             warn_now: false,
             reported: false,
+            min_meter: METER_START,
+            slips: 0,
+            out_t: 0.0,
         }
     }
 
@@ -303,7 +322,14 @@ impl Round {
         }
 
         // The catch meter.
+        let was_inside = self.inside;
         self.inside = (self.fish_x - self.bar_x).abs() <= half;
+        if self.t > 0.5 && was_inside && !self.inside {
+            self.slips += 1;
+        }
+        if !self.inside {
+            self.out_t += dt;
+        }
         if self.inside {
             self.meter += self.bite.fill * dt;
         } else {
@@ -311,6 +337,9 @@ impl Round {
             if self.t > 0.5 {
                 self.perfect = false;
             }
+        }
+        if self.t > 1.0 {
+            self.min_meter = self.min_meter.min(self.meter);
         }
         if self.meter >= 1.0 {
             self.meter = 1.0;
@@ -332,6 +361,35 @@ impl Round {
                 self.finish(Done::Lose);
             }
         }
+    }
+
+    /// Timeless XI (owner 2026-12-14): the line shown in the water when the fish is landed, by how the fight went (the
+    /// first that fits), and its tier for the colour. None until it's won.
+    pub fn verdict(&self) -> Option<(&'static str, Verdict)> {
+        if self.done != Some(Done::Win) {
+            return None;
+        }
+        let limit = self.time_limit();
+        let took = self.done_t;
+        Some(if self.perfect {
+            ("Perfect!", Verdict::Gold)
+        } else if self.bite.legendary() {
+            ("Legendary Catch!", Verdict::Gold)
+        } else if self.bite.monster() {
+            ("Monster Subdued!", Verdict::Monster)
+        } else if !self.practice && limit - took < 10.0 {
+            ("Down to the Wire!", Verdict::Amber)
+        } else if self.min_meter < 0.15 {
+            ("Close One!", Verdict::Amber)
+        } else if self.bite.difficulty > 70 || took > limit * 0.6 {
+            ("Hard-Fought Catch!", Verdict::Warm)
+        } else if took < limit * 0.25 && self.slips <= 1 {
+            ("Quick Catch!", Verdict::Aqua)
+        } else if self.out_t < took * 0.1 {
+            ("Clean Catch!", Verdict::Aqua)
+        } else {
+            ("Good Catch!", Verdict::Soft)
+        })
     }
 
     pub fn time_limit(&self) -> f32 {
@@ -433,6 +491,68 @@ mod tests {
         let mut retail = packet(0, 0, 0, 0, 0, 0, 0, 0);
         retail[4..6].copy_from_slice(&300u16.to_le_bytes()); // a stamina
         assert_eq!(parse(&retail), None);
+    }
+
+    /// The landing line: the first that fits, from how the fight went.
+    #[test]
+    fn verdicts() {
+        let bite = |d: u16, flags: u8| Bite {
+            kind: 0,
+            behaviour: 1,
+            difficulty: d,
+            bar: 0.3,
+            fill: 0.2,
+            drain: 0.1,
+            item: 4401,
+            time_limit: 60,
+            flags,
+            count: 1,
+            special: 0,
+        };
+        let won = |r: &mut Round, at: f32| {
+            r.t = at;
+            r.finish(Done::Win);
+        };
+        let line = |r: &Round| r.verdict().map(|v| v.0);
+        let mut r = Round::new(bite(50, 0), false, 1);
+        assert_eq!(line(&r), None, "not won yet");
+        won(&mut r, 20.0);
+        assert_eq!(line(&r), Some("Perfect!"));
+        let fresh = |d: u16, flags: u8| {
+            let mut r = Round::new(bite(d, flags), false, 1);
+            r.perfect = false;
+            r.min_meter = 0.3;
+            r.out_t = 5.0;
+            r.slips = 3;
+            r
+        };
+        let mut r = fresh(50, 1);
+        won(&mut r, 20.0);
+        assert_eq!(line(&r), Some("Legendary Catch!"));
+        let mut r = fresh(50, 4);
+        won(&mut r, 20.0);
+        assert_eq!(line(&r), Some("Monster Subdued!"));
+        let mut r = fresh(50, 0);
+        won(&mut r, 55.0);
+        assert_eq!(line(&r), Some("Down to the Wire!"));
+        let mut r = fresh(50, 0);
+        r.min_meter = 0.1;
+        won(&mut r, 20.0);
+        assert_eq!(line(&r), Some("Close One!"));
+        let mut r = fresh(80, 0);
+        won(&mut r, 20.0);
+        assert_eq!(line(&r), Some("Hard-Fought Catch!"));
+        let mut r = fresh(50, 0);
+        r.slips = 1;
+        won(&mut r, 12.0);
+        assert_eq!(line(&r), Some("Quick Catch!"));
+        let mut r = fresh(50, 0);
+        r.out_t = 1.5;
+        won(&mut r, 25.0);
+        assert_eq!(line(&r), Some("Clean Catch!"));
+        let mut r = fresh(50, 0);
+        won(&mut r, 25.0);
+        assert_eq!(line(&r), Some("Good Catch!"));
     }
 
     #[test]
