@@ -8587,6 +8587,9 @@ struct World {
     /// Timeless XI (Settings' Fog Glow, client/timeless/daylight.rs): how foggy it is, eased (0 .. 1): the halos
     /// spread and the fog glows round the lamps.
     fog_glow: f32,
+    /// Timeless XI: custom monsters' cues (client/mod.rs `custom_cues`): per actor, its last status and when its
+    /// engage sound and its death leaves are due.
+    tl_cues: HashMap<u32, Cue>,
     /// Timeless XI (Settings' Water Reflections, render/waterfx.rs): the living water pass.
     water_fx: Option<crate::render::waterfx::WaterFx>,
     /// Timeless XI (Settings' Weather Particles, render/drift.rs): this frame's layers and their renderer.
@@ -11310,6 +11313,7 @@ impl App {
                             light_acc: 0.0,
                             daylight: None,
                             fog_glow: 0.0,
+                            tl_cues: HashMap::new(),
                             water_fx: None,
                             drift: Vec::new(),
                             drift_fx: None,
@@ -20779,6 +20783,7 @@ fn world_frame(cx: &mut WorldDraw, gfx: &mut Gfx, g: &mut FrameGpu, w: &mut Worl
     if let Some(mut r) = w.renderer.take() {
         world_uploads(gfx, g, w, &mut r, &wf);
         world_lighting(cx, w, &mut r, &wf);
+        custom_cues(w);
         night_frame(cx, gfx, w, &mut r, &wf);
         cross_capture(cx, gfx, g, w, &mut r, &wf);
         pose_actors(gfx, g, w, &mut r, &mut wf);
@@ -21549,6 +21554,69 @@ fn night_frame(cx: &WorldDraw, gfx: &Gfx, w: &mut World, r: &mut ZoneRenderer, w
             .collect();
         w.lua.set_night((on, w.night.sky.amount, cx.cfg.night_darkness as f32 / 100.0), levels);
     }
+}
+
+/// Timeless XI: a custom monster's cue state (dat/custom_model.rs `engage`, `death_leaves`).
+#[derive(Clone, Copy, Debug, Default)]
+struct Cue {
+    status: u8,
+    /// When the engage motion's sound fires (seconds since the world started).
+    sound_at: Option<f32>,
+    /// When the death's leaves come off.
+    leaves_at: Option<f32>,
+}
+
+/// Timeless XI: custom monsters' own moments. Engaging (status 0 to 1) plays the model's engage motion once (the
+/// Barkback's threat display: the server holds it still meanwhile, modules/barkback) and, a beat in, its base's
+/// sound scheduler (the buffalo's grunt); dying (to 2 or 3) lets a few leaves come off it once the sapling droops,
+/// through the falling leaves (client/timeless/leaves.rs).
+fn custom_cues(w: &mut World) {
+    let now = w.started.elapsed().as_secs_f32();
+    w.leaves.expire(timeless::leaves::Leaves::clock(now));
+    let mut seen = Vec::new();
+    for e in crate::dat::custom_model::MODELS.iter().filter(|e| e.engage.is_some() || e.death_leaves.is_some()) {
+        let key = format!("{:?}", Source::Npc(crate::dat::npc::NpcLook::Model(e.id)));
+        let ids: Vec<u32> = w.actors.iter().filter(|(_, a)| a.key == key && a.character.is_some()).map(|(id, _)| *id).collect();
+        for id in ids {
+            seen.push(id);
+            let Some(status) = w.entities.get(&id).map(|x| x.motion.status) else { continue };
+            let was = w.tl_cues.get(&id).copied();
+            let mut c = was.unwrap_or(Cue { status, ..Default::default() });
+            if was.is_some() && c.status != status {
+                if c.status == 0 && status == 1 {
+                    if let Some((motion, at, _)) = e.engage {
+                        let ch = w.actors.get(&id).and_then(|a| a.character.clone());
+                        if let Some(ch) = ch {
+                            let base = actmotion::status_motion(w, id, &ch);
+                            if w.actors.get_mut(&id).is_some_and(|a| actmotion::start(a, &ch, motion, &base)) {
+                                c.sound_at = Some(now + at);
+                            }
+                        }
+                    }
+                }
+                if matches!(status, 2 | 3) && !matches!(c.status, 2 | 3) {
+                    c.sound_at = None;
+                    c.leaves_at = e.death_leaves.map(|(at, _)| now + at);
+                }
+            }
+            c.status = status;
+            if c.sound_at.is_some_and(|t| now >= t) {
+                c.sound_at = None;
+                if let Some((_, _, sound)) = e.engage {
+                    actmotion::fx_too(&mut w.effects, id, sound);
+                }
+            }
+            if c.leaves_at.is_some_and(|t| now >= t) {
+                c.leaves_at = None;
+                if let (Some((_, h)), Some(p)) = (e.death_leaves, w.entities.get(&id).map(|x| x.pos)) {
+                    let lnow = timeless::leaves::Leaves::clock(now);
+                    w.leaves.drop_from([p.x, p.y, p.z, h], lnow, lnow + 45.0);
+                }
+            }
+            w.tl_cues.insert(id, c);
+        }
+    }
+    w.tl_cues.retain(|id, _| seen.contains(id));
 }
 
 /// Timeless XI: animal eyeshine on the custom monsters that have eyes (dat/custom_model.rs): a small, dim orange

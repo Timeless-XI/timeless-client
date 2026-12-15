@@ -30,6 +30,8 @@ pub struct Leaves {
     last: Option<(Vec3, f32)>,
     /// The zone the slots are for.
     zone: u16,
+    /// Slots borrowed by something that is not a tree (a fallen Barkback's sapling) until this time (0: a tree's).
+    temps: [f32; LEAF_SLOTS],
 }
 
 impl Leaves {
@@ -49,10 +51,11 @@ impl Leaves {
     /// slots take the nearest trees not yet in one.
     pub fn pick(&mut self, spots: &[[f32; 4]], centre: Vec3) {
         let d2 = |s: &[f32; 4]| (s[0] - centre.x).powi(2) + (s[2] - centre.z).powi(2);
-        for (slot, shake) in self.slots.iter_mut().zip(self.shakes.iter_mut()) {
+        for ((slot, shake), temp) in self.slots.iter_mut().zip(self.shakes.iter_mut()).zip(self.temps.iter_mut()) {
             if slot.is_some_and(|s| d2(&s) > KEEP * KEEP) {
                 *slot = None;
                 *shake = 0.0;
+                *temp = 0.0;
             }
         }
         if self.slots.iter().all(|s| s.is_some()) {
@@ -93,6 +96,32 @@ impl Leaves {
             && (self.shakes[i] <= 0.0 || now - self.shakes[i] >= SHAKE_EVERY)
         {
             self.shakes[i] = now.max(0.001);
+        }
+    }
+
+    /// Leaves come off `spot` (x, ground y, z and a height, as a tree's spot) now: it borrows a slot (an empty one,
+    /// else the one whose tree is furthest from it) until `until`, and is shaken.
+    pub fn drop_from(&mut self, spot: [f32; 4], now: f32, until: f32) {
+        let d2 = |s: &Option<[f32; 4]>| s.map_or(f32::MAX, |s| (s[0] - spot[0]).powi(2) + (s[2] - spot[2]).powi(2));
+        let i = self
+            .slots
+            .iter()
+            .position(|s| s.is_none())
+            .or_else(|| (0..LEAF_SLOTS).max_by(|&a, &b| d2(&self.slots[a]).total_cmp(&d2(&self.slots[b]))))
+            .unwrap_or(0);
+        self.slots[i] = Some(spot);
+        self.shakes[i] = now.max(0.001);
+        self.temps[i] = until;
+    }
+
+    /// Borrowed slots whose time is up are given back (a tree takes them again on the next `pick`).
+    pub fn expire(&mut self, now: f32) {
+        for i in 0..LEAF_SLOTS {
+            if self.temps[i] > 0.0 && now >= self.temps[i] {
+                self.slots[i] = None;
+                self.shakes[i] = 0.0;
+                self.temps[i] = 0.0;
+            }
         }
     }
 
@@ -272,5 +301,27 @@ mod tests {
         assert_eq!(f.ground_at[3], GROUND_N as f32);
         assert_eq!(f.ground[0][0], -4.0);
         assert_eq!(f.ground_at[0] % GROUND_SNAP, 0.0);
+    }
+
+    /// A fallen Barkback borrows a slot, is shaken at once, and gives the slot back when its time is up; with every
+    /// slot taken it takes the tree furthest from it.
+    #[test]
+    fn borrowed_slot_comes_back() {
+        let mut l = Leaves::default();
+        let trees: Vec<[f32; 4]> = (0..LEAF_SLOTS).map(|i| [i as f32 * 1.5, 0.0, 0.0, 8.0]).collect();
+        l.pick(&trees, Vec3::ZERO);
+        assert_eq!(l.kept().len(), LEAF_SLOTS);
+        l.drop_from([1.0, 0.0, 0.0, 1.6], 10.0, 55.0);
+        let f = l.frame([0.0; 3]);
+        let i = f.trees.iter().position(|t| *t == [1.0, 0.0, 0.0, 1.6]).unwrap();
+        assert_eq!(f.shakes[i / 4][i % 4], 10.0);
+        // The furthest tree (x = 46.5) gave its slot up.
+        assert!(!l.kept().contains(&[46.5, 0.0, 0.0, 8.0]));
+        l.expire(54.0);
+        assert!(l.kept().contains(&[1.0, 0.0, 0.0, 1.6]));
+        l.expire(55.0);
+        assert!(!l.kept().contains(&[1.0, 0.0, 0.0, 1.6]));
+        l.pick(&trees, Vec3::ZERO);
+        assert_eq!(l.kept().len(), LEAF_SLOTS);
     }
 }

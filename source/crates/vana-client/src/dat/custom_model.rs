@@ -35,6 +35,12 @@ pub struct Entry {
     /// Eyes that catch the light after dark (animal eyeshine): each eye's front and the way it looks, in Blender
     /// coordinates (metres, +Y to the tail, Z up), carried by the head bone.
     pub eyes: &'static [([f32; 3], [f32; 3])],
+    /// A motion played once when it engages (a threat display), the second into it its base's sound scheduler
+    /// fires, and that scheduler (the base's own sounds); client/mod.rs `custom_cues`.
+    pub engage: Option<(&'static str, f32, &'static str)>,
+    /// When it dies: the second into the death leaves come off it, and the height (yalms) they fall from, as a
+    /// tree's (client/timeless/leaves.rs `drop_from`). None: no leaves.
+    pub death_leaves: Option<(f32, f32)>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -75,9 +81,15 @@ pub const MODELS: &[Entry] = &[Entry {
         ("dfm1", "Barkback_hit", Timing::Pose(0.15)),
         ("dbm1", "Barkback_hit", Timing::Pose(0.15)),
         ("gud0", "Barkback_hit", Timing::Pose(0.10)),
+        // The threat display on engaging: head down, two paws at the ground, a snort (TimelessXI's own motion name).
+        ("thr0", "Barkback_threat", Timing::Natural),
     ],
     // From boar_game.blend: each eyeball's front, 4 mm out along the rim's normal.
     eyes: &[([-0.2386, -0.7892, 0.6779], [-0.7984, -0.4831, 0.3595]), ([0.2372, -0.7889, 0.6781], [0.7981, -0.4832, 0.3599])],
+    // The snort on frame 51 of 66 (1.7 s): the buffalo's attack grunt ('vatk' picks one of four).
+    engage: Some(("thr0", 1.7, "vatk")),
+    // The sapling droops about 1.1 s into the death; its leaves come off from a small tree's height.
+    death_leaves: Some((1.1, 1.6)),
 }];
 
 /// One eye of a built custom model: the bone that carries it, its point and the way it looks, both in that bone's
@@ -851,3 +863,5 @@ mod tests {
         }
     }
 }
+
+
