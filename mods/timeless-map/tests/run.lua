@@ -72,10 +72,13 @@ ok(M.model.version == 4 and #M.model.events == 6, "nothing replaced until D")
 
 -- D: a new rift in Qufim: an alert names it
 H.line("WM1|D|v=5")
+ok(#H.printed == 0, "said on the next tick, not inside the chat filter")
+H.run(0.1)
 ok(M.model.version == 5 and #M.model.events == 1, "the new snapshot replaces the old")
 ok(H.printed[1] == "World map: Time Rift in Qufim Island (closes in 20 min) (Qufim Island).", "alert: " .. tostring(H.printed[1]))
 H.printed = {}
 for _, line in ipairs(SNAP) do H.line(line) end
+H.run(0.1)
 local alerts = table.concat(H.printed, "\n")
 ok(alerts:find("Ancient Rift in Valkurm Dunes", 1, true) and alerts:find("warband", 1, true) and alerts:find("Fomor band", 1, true)
   and alerts:find("Legendary Champion (Lv. 52) in West Ronfaure", 1, true), "alerts for rifts, warbands, Fomors, Legendaries")
@@ -86,6 +89,7 @@ H.printed = {}
 H.line("WM1|B|v=6,n=1,o=0000000000000000000")
 H.line("WM1|E|126|r=10,k=G,l=33")
 H.line("WM1|D|v=6")
+H.run(0.1)
 ok(H.printed[1] == "World map: Gilded Champion (Lv. 33) in Qufim Island (Qufim Island).", "Gilded alert: " .. tostring(H.printed[1]))
 ok(M.title(M.model.events[1]) == "Gilded Champion (Lv. 33)" and M.short(M.model.events[1]) == "Gilded", "Gilded titles")
 ok(M.kind_colour(M.model.events[1])[2] == 232, "a gold badge")

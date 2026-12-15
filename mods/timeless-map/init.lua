@@ -24,7 +24,7 @@ local pins = require("lib.pins")
 
 local BEAT = 30
 
-local st = { next_beat = os.clock() + 2, full_at = os.clock() + 1, queue = {}, last_draw = 0, dirty = false }
+local st = { next_beat = os.clock() + 2, full_at = os.clock() + 1, queue = {}, last_draw = 0, dirty = false, alerts = {} }
 
 local function ask(full)
   st.queue[#st.queue + 1] = full and "wm on full" or "wm on"
@@ -40,13 +40,19 @@ map.setup()
 
 local ALERT = { R = true, W = true, F = true, G = true }
 
+-- Chat filters run with no game state (zone names among it), so the news is kept and said on the next tick.
 local function alert(fresh)
   if not map.prefs().alerts then return end
   for _, e in ipairs(fresh or {}) do
-    if ALERT[e.k] or (e.k == "C" and e.c == 3) then
-      print(("World map: %s (%s)."):format(map.describe(e, os.clock()), map.region_name(e.region)))
-    end
+    if ALERT[e.k] or (e.k == "C" and e.c == 3) then st.alerts[#st.alerts + 1] = e end
   end
+end
+
+local function say_alerts()
+  for _, e in ipairs(st.alerts) do
+    print(("World map: %s (%s)."):format(map.describe(e, os.clock()), map.region_name(e.region)))
+  end
+  st.alerts = {}
 end
 
 filters.chat(function(text)
@@ -134,6 +140,7 @@ end)
 
 timer.every(0.1, function()
   local t = os.clock()
+  if #st.alerts > 0 then say_alerts() end
   if st.full_at and t >= st.full_at then
     st.full_at = nil
     ask(true)

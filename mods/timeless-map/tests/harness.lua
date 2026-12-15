@@ -231,14 +231,22 @@ res = {
 }
 
 -- Feeds a chat line through the mod's filters; returns what became of it (false: dropped, a string: rewritten).
+-- As in the client, chat filters run with no game state: res.zone raises there (alpha 2026-12-14: "Time Rift in
+-- Zone 116").
 function H.line(text)
-  local cur = text
-  for _, f in ipairs(H.filters) do
-    local r = f(cur, 3, false)
-    if r == false then return false end
-    if type(r) == "string" then cur = r end
-  end
-  return cur
+  local cur, zone = text, res.zone
+  res.zone = function() error("game state is not available here (in the lobby, or outside the mod phase)") end
+  local ok, out = pcall(function()
+    for _, f in ipairs(H.filters) do
+      local r = f(cur, 3, false)
+      if r == false then return false end
+      if type(r) == "string" then cur = r end
+    end
+    return cur
+  end)
+  res.zone = zone
+  if not ok then error(out, 2) end
+  return out
 end
 
 -- Runs the timers for `seconds` of clock.
