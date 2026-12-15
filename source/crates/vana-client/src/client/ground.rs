@@ -1594,6 +1594,79 @@ mod seam_probe {
     /// The game's own rule from Rolanberry's side: inside the drawn gatehouse's footprint we walk on Lower Jeuno's
     /// ground (seamless::floor_ground), else Rolanberry's; the door's width at the line is the crossing (stop there).
     /// A flood from the funnel over 0.5-yalm cells; reached cells to /tmp/rolreach2.txt (along side up ground).
+    /// Lower Jeuno's low square pieces (platforms like the guidestone's base): name, place, size, each model's texture.
+    /// Lower Jeuno's floor at the gatehouse's mouth: the models of b_low01 / gete02 and their textures and uv spans.
+    /// The dressed scene's slab: its model's texture name, the texture found, written to /tmp/slabtex.png.
+    #[test]
+    #[ignore]
+    fn slab_texture() {
+        let cfg = crate::config::Config::load();
+        let index = crate::dat::DatIndex::open(&cfg.ffxi_dir()).unwrap();
+        let dll = std::fs::read(crate::dat::ffximain(&cfg.ffxi_dir())).unwrap();
+        let keys = crate::dat::zone::Keys::from_ffximain(&dll).unwrap();
+        let mut sc = crate::dat::zone::load_scene(&keys, &index.read(crate::dat::zone::file_id(110)).unwrap()).unwrap();
+        crate::client::seamless::dress(110, &mut sc);
+        let m = sc.meshes.iter().find(|m| m.name == "seam_slab0").unwrap();
+        let md = &m.models[0];
+        println!("slab tex '{}' verts {} idx {} color {:08x} uv0 {:?}", md.texture, md.vertices.len(), md.indices.len(), md.vertices[0].color, md.vertices[0].uv);
+        let t = sc.textures.iter().find(|t| t.name == md.texture).unwrap();
+        println!("found {} {}x{} fmt {}", t.name, t.width, t.height, t.format);
+        let px = t.rgba();
+        std::fs::write("/tmp/slabtex.rgba", px).unwrap();
+        println!("rgba {}x{}", t.width, t.height);
+        let p = sc.placements.iter().find(|p| p.name == "seam_slab0").unwrap();
+        println!("placement id {:x} drawn {}", p.id, p.drawn());
+    }
+
+    #[test]
+    #[ignore]
+    fn jeuno_mouth_textures() {
+        let cfg = crate::config::Config::load();
+        let index = crate::dat::DatIndex::open(&cfg.ffxi_dir()).unwrap();
+        let dll = std::fs::read(crate::dat::ffximain(&cfg.ffxi_dir())).unwrap();
+        let keys = crate::dat::zone::Keys::from_ffximain(&dll).unwrap();
+        let sc = crate::dat::zone::load_scene(&keys, &index.read(crate::dat::zone::file_id(245)).unwrap()).unwrap();
+        for n in ["b_low01", "b_low01a", "gete02", "annai"] {
+            let Some(m) = sc.meshes.iter().find(|x| x.name == n) else { continue };
+            for (k, md) in m.models.iter().enumerate() {
+                let (mut lo, mut hi) = (glam::Vec2::splat(1e9), glam::Vec2::splat(-1e9));
+                let (mut pl, mut ph) = (Vec3::splat(1e9), Vec3::splat(-1e9));
+                let mut flat = 0;
+                for v in &md.vertices { lo = lo.min(v.uv.into()); hi = hi.max(v.uv.into()); pl = pl.min(v.pos.into()); ph = ph.max(v.pos.into()); if v.normal[1] < -0.9 { flat += 1; } }
+                println!("{n} model {k} '{}' blend {} verts {} up-facing {} uv {lo}..{hi} pos {pl}..{ph}", md.texture, md.blending, md.vertices.len(), flat);
+            }
+        }
+        for t in &sc.textures { if t.name.contains("yuka") || t.name.contains("ishi") || t.name.contains("stone") || t.name.contains("road") || t.name.contains("floor") { println!("tex '{}' {}x{} fmt {}", t.name, t.width, t.height, t.format); } }
+    }
+
+    #[test]
+    #[ignore]
+    fn jeuno_platforms() {
+        let cfg = crate::config::Config::load();
+        let index = crate::dat::DatIndex::open(&cfg.ffxi_dir()).unwrap();
+        let dll = std::fs::read(crate::dat::ffximain(&cfg.ffxi_dir())).unwrap();
+        let keys = crate::dat::zone::Keys::from_ffximain(&dll).unwrap();
+        let sc = crate::dat::zone::load_scene(&keys, &index.read(crate::dat::zone::file_id(245)).unwrap()).unwrap();
+        let mut seen = std::collections::HashSet::new();
+        for (i, p) in sc.placements.iter().enumerate() {
+            let Some(m) = sc.meshes.iter().find(|x| x.name == p.name) else { continue };
+            let sz = (Vec3::from(m.max) - Vec3::from(m.min)) * Vec3::from(p.scale).abs();
+            if sz.y < 3.0 && sz.x > 3.0 && sz.z > 3.0 && sz.x < 30.0 && sz.z < 30.0 {
+                let tex: Vec<&str> = m.models.iter().map(|x| x.texture.as_str()).collect();
+                if p.name == "annai" && seen.contains("annai") == false {
+                    for md in &m.models {
+                        println!("annai model {} blend {} verts {} idx {} strip {}", md.texture, md.blending, md.vertices.len(), md.indices.len(), md.strip);
+                        for v in &md.vertices { println!("  v {:?} n {:?} uv {:?} c {:08x}", v.pos, v.normal, v.uv, v.color); }
+                    }
+                    println!("annai rotate {:?} scale {:?}", p.rotate, p.scale);
+                }
+                if seen.insert(p.name.clone()) || std::env::var("ALL").is_ok() {
+                    println!("{i:5} {:14} at {:?} size {:.1},{:.1},{:.1} tex {:?}", p.name, p.translate, sz.x, sz.y, sz.z, tex);
+                }
+            }
+        }
+    }
+
     #[test]
     #[ignore]
     fn rol_gate_reach_both() {

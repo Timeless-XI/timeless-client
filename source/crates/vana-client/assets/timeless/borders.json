@@ -39,7 +39,7 @@
       "b_cut": {
         "radius": 30.0,
         "margin": 1.0,
-        "across_margin": 1.0
+        "across_margin": 0.0
       },
       "door": {
         "zone": 245,
@@ -62,13 +62,15 @@
         "half_side": 13.5,
         "height": 19.0,
         "floor": 0.0,
-        "cut_half_side": 9.0
+        "cut_half_side": 9.0,
+        "wing_side": 9.5,
+        "wing_depth": 0.85
       }
     }
   ],
   "dress": [
     {
-      "_comment": "Rolanberry's own mountains (pl_moa_st1_m, the wall pieces around the old gate's hollow) placed again around Lower Jeuno's drawn gatehouse: walls flush with its sides and back, flaring out from its face into the hollow's hillsides, so the gate is the only way on and the hollow behind (and its stand-in Jeuno walls) is out of sight. Frame: origin at Rolanberry's line, along into Jeuno, side to the left, up. fences: walls not drawn along the funnel's feet and the gatehouse's face beside the door. ramps: a grass bank from Rolanberry's ground up to the gatehouse's paving along its face (the paving's edge stood over the grass with nothing under it).",
+      "_comment": "Rolanberry's own mountains (pl_moa_st1_m, the wall pieces around the old gate's hollow) placed again around Lower Jeuno's drawn gatehouse: walls flush with its sides and back, flaring out from its face into the hollow's hillsides, so the gate is the only way on and the hollow behind (and its stand-in Jeuno walls) is out of sight. Frame: origin at Rolanberry's line, along into Jeuno, side to the left, up. fences: walls not drawn along the funnel's feet and the gatehouse's face beside the door. slabs: a square stone floor in front of the gatehouse in Lower Jeuno's paving, its sides sloping down into the grass like the base of Lower Jeuno's guidestones (Jeuno's own floor is kept only across the door: gate wing_side / wing_depth). clear: grass tufts that stood through the stone.",
       "zone": 110,
       "origin": [
         340.012,
@@ -85,9 +87,9 @@
         {
           "mesh": "pl_moa_st1_m",
           "at": [
-            28,
-            20.5,
-            -1
+            28.0,
+            18.6,
+            -2.5
           ],
           "out": [
             0,
@@ -97,9 +99,9 @@
         {
           "mesh": "pl_moa_st1_m",
           "at": [
-            60,
-            20.5,
-            -1
+            60.0,
+            18.6,
+            -2.5
           ],
           "out": [
             0,
@@ -110,9 +112,9 @@
         {
           "mesh": "pl_moa_st1_m",
           "at": [
-            28,
-            -20.5,
-            -1
+            28.0,
+            -18.6,
+            -2.5
           ],
           "out": [
             0,
@@ -123,9 +125,9 @@
         {
           "mesh": "pl_moa_st1_m",
           "at": [
-            60,
-            -20.5,
-            -1
+            60.0,
+            -18.6,
+            -2.5
           ],
           "out": [
             0,
@@ -135,9 +137,9 @@
         {
           "mesh": "pl_moa_st1_m",
           "at": [
-            -9.06,
-            30.74,
-            -1
+            -10.404,
+            29.396,
+            -2.5
           ],
           "out": [
             0.7071,
@@ -147,9 +149,9 @@
         {
           "mesh": "pl_moa_st1_m",
           "at": [
-            -9.06,
-            -30.74,
-            -1
+            -10.404,
+            -29.396,
+            -2.5
           ],
           "out": [
             0.7071,
@@ -160,9 +162,9 @@
         {
           "mesh": "pl_moa_st1_m",
           "at": [
-            34.5,
-            0,
-            -1
+            32.6,
+            0.0,
+            -2.5
           ],
           "out": [
             1,
@@ -172,9 +174,9 @@
         {
           "mesh": "pl_moa_st1_m",
           "at": [
-            34.5,
-            24,
-            -1
+            32.6,
+            24.0,
+            -2.5
           ],
           "out": [
             1,
@@ -185,9 +187,9 @@
         {
           "mesh": "pl_moa_st1_m",
           "at": [
-            34.5,
-            -24,
-            -1
+            32.6,
+            -24.0,
+            -2.5
           ],
           "out": [
             1,
@@ -249,40 +251,89 @@
           "high": 40
         }
       ],
-      "ramps": [
+      "slabs": [
         {
-          "mesh": "fo_sla_st1_m",
-          "model": 0,
+          "zone": 245,
+          "mesh": "b_low01",
+          "model": 5,
           "along": [
-            -11.5,
+            -13.0,
             -8.0
           ],
           "side": [
-            -15.0,
-            15.0
+            -14.5,
+            14.5
           ],
-          "up": [
-            -1.0,
-            -0.03
-          ]
+          "top": 0.0,
+          "bottom": -1.6,
+          "run": 2.2,
+          "slopes": [
+            "a0",
+            "s0",
+            "s1"
+          ],
+          "per": 0.25,
+          "bright": 1.4
         },
         {
-          "mesh": "fo_sla_st1_m",
-          "model": 0,
+          "zone": 245,
+          "mesh": "b_low01",
+          "model": 5,
           "along": [
             -8.0,
-            -5.0
+            -7.0
           ],
           "side": [
-            -15.0,
-            15.0
+            9.5,
+            14.5
           ],
-          "up": [
-            -0.03,
-            -0.03
+          "top": 0.0,
+          "bottom": -1.6,
+          "run": 2.2,
+          "slopes": [
+            "s1"
+          ],
+          "per": 0.25,
+          "bright": 1.4
+        },
+        {
+          "zone": 245,
+          "mesh": "b_low01",
+          "model": 5,
+          "along": [
+            -8.0,
+            -7.0
+          ],
+          "side": [
+            -14.5,
+            -9.5
+          ],
+          "top": 0.0,
+          "bottom": -1.6,
+          "run": 2.2,
+          "slopes": [
+            "s0"
+          ],
+          "per": 0.25,
+          "bright": 1.4
+        }
+      ],
+      "clear": [
+        {
+          "names": [
+            "_kusa"
+          ],
+          "along": [
+            -16.0,
+            30.0
+          ],
+          "side": [
+            -18.0,
+            18.0
           ]
         }
-      ]
+      ],
+      "ground": "fo_sla_st1_m"
     },
     {
       "_comment": "Lower Jeuno at the same border, in the same frame carried into Jeuno's coordinates (along into Jeuno). hide: its long south bridge past the gatehouse (b_low02 x6, the far gatehouse gete02 / gete02a, hasi_low): cut at the border it ended abruptly over the water; without it the bay and the city's backdrop are whole. fences: the gatehouse's mouth on Jeuno's ground (walked on in the drawn gatehouse's footprint), so no stepping out of the door sideways onto the bridge's deck and round beside the gatehouse.",

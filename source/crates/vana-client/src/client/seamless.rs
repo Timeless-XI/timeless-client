@@ -69,6 +69,12 @@ pub struct Gate {
     /// built up to the gatehouse's sides stays drawn against them (else sky showed where the walls step in).
     #[serde(default)]
     pub cut_half_side: Option<f32>,
+    /// The door zone's floor in front of the gatehouse is kept only within `wing_side` across (default: the other
+    /// zone's footprint radius), for `wing_depth` yalms in from the face (0: none of that strip is cut).
+    #[serde(default)]
+    pub wing_side: Option<f32>,
+    #[serde(default)]
+    pub wing_depth: f32,
     pub height: f32,
     pub floor: f32,
 }
@@ -225,7 +231,10 @@ impl Border {
             top: floor - g.height,
             floor,
             draw,
-            apron: self.cut(if self.door.zone == self.a { self.b } else { self.a }).map_or(g.half_side, |c| c.radius),
+            apron: g.wing_side.unwrap_or_else(|| {
+                self.cut(if self.door.zone == self.a { self.b } else { self.a }).map_or(g.half_side, |c| c.radius)
+            }),
+            wing: g.wing_depth,
         })
     }
 
@@ -486,7 +495,9 @@ pub fn hidden(s: &crate::render::Seam, p: Vec3, eye: Vec3) -> bool {
     // The door zone short of the face: only across the other zone's footprint (zone.wgsl).
     if let Some(k) = s.keep.filter(|k| k.draw) {
         let o = Vec2::new(p.x - k.centre.x, p.z - k.centre.z);
-        if o.dot(Vec2::new(k.inward.x, k.inward.z)) < 0.0 && o.dot(Vec2::new(-k.inward.z, k.inward.x)).abs() > k.apron {
+        let al = o.dot(Vec2::new(k.inward.x, k.inward.z));
+        let low = al < 0.0 || (al < k.wing && p.y > k.floor - 1.0);
+        if low && o.dot(Vec2::new(-k.inward.z, k.inward.x)).abs() > k.apron {
             return true;
         }
     }
@@ -1079,6 +1090,70 @@ pub struct Dress {
     pub hide: Vec<u32>,
     #[serde(default)]
     pub ramps: Vec<Ramp>,
+    /// Raised stone floors made here: a flat top with sloped sides down into the ground (like the base of Lower
+    /// Jeuno's guidestones), drawn with another zone's model's texture and walked on.
+    #[serde(default)]
+    pub slabs: Vec<Slab>,
+    /// Placements by name prefix within an along / side box not drawn (grass tufts through the stone).
+    #[serde(default)]
+    pub clear: Vec<Clear>,
+    /// A mesh of the zone's ground whose grass colour the pieces' feet are shaded toward (they draw from copies).
+    #[serde(default)]
+    pub ground: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct Clear {
+    pub names: Vec<String>,
+    pub along: [f32; 2],
+    pub side: [f32; 2],
+}
+
+/// A raised floor over `along` x `side` at `top` up; each edge named in `slopes` ("a0", "a1", "s0", "s1": the low or
+/// high along / side edge) slopes down `run` yalms outward to `bottom`. Drawn with model `model` of mesh `mesh` of
+/// zone `zone` (its texture, brought over; its colour, darkened on the slopes) at `per` texture units a yalm.
+#[derive(Clone, Debug, Deserialize)]
+pub struct Slab {
+    pub zone: u16,
+    pub mesh: String,
+    pub model: usize,
+    pub along: [f32; 2],
+    pub side: [f32; 2],
+    pub top: f32,
+    pub bottom: f32,
+    pub run: f32,
+    #[serde(default)]
+    pub slopes: Vec<String>,
+    pub per: f32,
+    /// Its top's colour times this (its slopes 0.8 of that): to match the door zone's floor beside it.
+    #[serde(default = "one")]
+    pub bright: f32,
+}
+
+/// Another zone's model's texture, blending and middle colour (for Slab), loaded once per (zone, mesh, model).
+fn borrowed(zone: u16, mesh: &str, model: usize) -> Option<(crate::dat::zone::Texture, u16, u32)> {
+    type Key = (u16, String, usize);
+    type Val = Option<(crate::dat::zone::Texture, u16, u32)>;
+    static CACHE: std::sync::Mutex<Option<std::collections::HashMap<Key, Val>>> = std::sync::Mutex::new(None);
+    let key = (zone, mesh.to_string(), model);
+    if let Some(v) = CACHE.lock().unwrap().as_ref().and_then(|c| c.get(&key)) {
+        return v.clone();
+    }
+    let got = (|| {
+        let cfg = crate::config::Config::load();
+        let index = crate::dat::DatIndex::open(&cfg.ffxi_dir()).ok()?;
+        let keys = crate::dat::zone::Keys::from_ffximain(&std::fs::read(crate::dat::ffximain(&cfg.ffxi_dir())).ok()?).ok()?;
+        let sc = crate::dat::zone::load_scene(&keys, &index.read(crate::dat::zone::file_id(zone as u32)).ok()?).ok()?;
+        let md = sc.meshes.iter().find(|m| m.name == mesh)?.models.get(model)?;
+        let tex = sc.textures.iter().find(|t| t.name == md.texture)?.clone();
+        let color = md.vertices.get(md.vertices.len() / 2).map_or(0x8080_8080, |v| v.color);
+        Some((tex, md.blending, color))
+    })();
+    if got.is_none() {
+        log::warn!("seamless: no model {model} of {mesh} in zone {zone} to borrow");
+    }
+    CACHE.lock().unwrap().get_or_insert_with(Default::default).insert(key, got.clone());
+    got
 }
 
 /// A sloped strip of ground made here, drawn with a model of one of the zone's meshes (its texture, blending, colour
@@ -1167,6 +1242,42 @@ pub fn dress(zone: u16, scene: &mut crate::dat::zone::ZoneScene) {
         }
         let lists: Vec<u32> = scene.camera_lists.iter().filter(|(_, l)| l.contains(&d.like)).map(|(k, _)| *k).collect();
         let mut tris: Vec<[Vec3; 3]> = Vec::new();
+        // The ground's own grass colour (`ground` mesh, its up-facing vertices): the pieces' feet are shaded toward it,
+        // so where a piece meets the old ground there is no hard line of colour.
+        let ground_col = d.ground.as_ref().and_then(|g| scene.meshes.iter().find(|m| &m.name == g)).map(|m| {
+            let (mut acc, mut n) = ([0f32; 4], 0f32);
+            for v in m.models.iter().flat_map(|md| md.vertices.iter()).filter(|v| v.normal[1] < -0.9) {
+                for (i, b) in v.color.to_le_bytes().iter().enumerate() {
+                    acc[i] += *b as f32;
+                }
+                n += 1.0;
+            }
+            acc.map(|a| a / n.max(1.0))
+        });
+        if let Some(gc) = ground_col {
+            let names: std::collections::BTreeSet<String> = d.pieces.iter().map(|p| p.mesh.clone()).collect();
+            for n in names {
+                let Some(src) = scene.meshes.iter().find(|m| m.name == n).cloned() else { continue };
+                let mut m = src;
+                m.name = format!("seam_{n}");
+                for md in &mut m.models {
+                    for v in &mut md.vertices {
+                        // Height above the piece's floor (y down); full blend to 2 yalms up, none from 7.
+                        let h = -v.pos[1];
+                        let t = ((7.0 - h) / 5.0).clamp(0.0, 1.0);
+                        let t = t * t * (3.0 - 2.0 * t) * 0.85;
+                        let mut c = v.color.to_le_bytes();
+                        for i in 0..3 {
+                            c[i] = (c[i] as f32 + (gc[i] - c[i] as f32) * t).round().clamp(0.0, 255.0) as u8;
+                        }
+                        v.color = u32::from_le_bytes(c);
+                        let nn = Vec3::from(v.normal).lerp(Vec3::NEG_Y, t * 0.5).normalize_or_zero();
+                        v.normal = nn.to_array();
+                    }
+                }
+                scene.meshes.push(m);
+            }
+        }
         for piece in &d.pieces {
             let Some(mesh) = scene.meshes.iter().find(|m| m.name == piece.mesh) else {
                 log::warn!("seamless: dress {zone}: no mesh {}", piece.mesh);
@@ -1174,7 +1285,7 @@ pub fn dress(zone: u16, scene: &mut crate::dat::zone::ZoneScene) {
             };
             let o = d.dir(piece.out[0], piece.out[1]);
             let mut p = like.clone();
-            p.name = piece.mesh.clone();
+            p.name = if ground_col.is_some() { format!("seam_{}", piece.mesh) } else { piece.mesh.clone() };
             p.translate = d.point(piece.at[0], piece.at[1], piece.at[2]).to_array();
             p.rotate = [0.0, o.x.atan2(o.z), 0.0];
             p.scale = [if piece.flip { -piece.scale } else { piece.scale }, piece.scale, piece.scale];
@@ -1245,12 +1356,17 @@ pub fn dress(zone: u16, scene: &mut crate::dat::zone::ZoneScene) {
                         // Facing up in the zone's sense (its normal along (c - a) x (b - a), y < 0).
                         let [x, y, z] = t.map(|q| world[q]);
                         let t = if (z - x).cross(y - x).y < 0.0 { t } else { [t[0], t[2], t[1]] };
-                        indices.extend(t.map(|q| q as u16));
+                                                indices.extend(t.map(|q| q as u16));
                         tris.push(t.map(|q| world[q]));
                     }
                 }
             }
             let (lo, hi) = world.iter().fold((Vec3::MAX, Vec3::MIN), |(a, b), v| (a.min(*v), b.max(*v)));
+            let mid = (lo + hi) / 2.0;
+            for v in &mut vertices {
+                v.pos = (Vec3::from(v.pos) - mid).to_array();
+            }
+            let (lo, hi) = (lo - mid, hi - mid);
             let name = format!("seam_ramp{k}");
             scene.meshes.push(crate::dat::zone::Mmb {
                 name: name.clone(),
@@ -1268,7 +1384,135 @@ pub fn dress(zone: u16, scene: &mut crate::dat::zone::ZoneScene) {
             });
             let mut p = like.clone();
             p.name = name;
-            p.translate = [0.0; 3];
+            p.translate = mid.to_array();
+            p.rotate = [0.0; 3];
+            p.scale = [1.0; 3];
+            let i = scene.placements.len() as u32;
+            scene.placements.push(p);
+            for k in &lists {
+                if let Some(l) = scene.camera_lists.get_mut(k) {
+                    l.push(i);
+                }
+            }
+        }
+        for c in &d.clear {
+            let o = Vec3::from(d.origin);
+            let dd = Vec3::from(d.along).normalize();
+            let sv = Vec3::new(-dd.z, 0.0, dd.x);
+            for p in scene.placements.iter_mut() {
+                if !c.names.iter().any(|n| p.name.starts_with(n.as_str())) {
+                    continue;
+                }
+                let w = Vec3::from(p.translate) - o;
+                let (a, sd) = (w.dot(dd), w.dot(sv));
+                if (c.along[0]..=c.along[1]).contains(&a) && (c.side[0]..=c.side[1]).contains(&sd) {
+                    p.id = 0xffff_ff01;
+                }
+            }
+        }
+        for (k, sl) in d.slabs.iter().enumerate() {
+            let Some((mut tex, blending, color)) = borrowed(sl.zone, &sl.mesh, sl.model) else { continue };
+            let tname = format!("seam {} {}", sl.zone, tex.name.trim());
+            if !scene.textures.iter().any(|t| t.name == tname) {
+                tex.name = tname.clone();
+                scene.textures.push(tex);
+            }
+            let dark = |c: u32, f: f32| {
+                let ch = |sh: u32| ((((c >> sh) & 0xff) as f32 * f).min(255.0) as u32) << sh;
+                (c & 0xff00_0000) | ch(16) | ch(8) | ch(0)
+            };
+            let has = |e: &str| sl.slopes.iter().any(|x| x == e);
+            let (a0, a1, s0, s1, r) = (sl.along[0], sl.along[1], sl.side[0], sl.side[1], sl.run);
+            // Quads as frame corners (along, side, up) p00 p10 p11 p01, and a colour.
+            let (ta, tb) = (sl.top, sl.bottom);
+            let ea0 = if has("s0") { s0 - r } else { s0 };
+            let ea1 = if has("s1") { s1 + r } else { s1 };
+            let eb0 = if has("a0") { a0 - r } else { a0 };
+            let eb1 = if has("a1") { a1 + r } else { a1 };
+            let top_col = dark(color, sl.bright);
+            let mut quads: Vec<([[f32; 3]; 4], u32)> = vec![([[a0, s0, ta], [a1, s0, ta], [a1, s1, ta], [a0, s1, ta]], top_col)];
+            let sc_ = dark(color, sl.bright * 0.8);
+            if has("a0") {
+                quads.push(([[a0 - r, ea0, tb], [a0, s0, ta], [a0, s1, ta], [a0 - r, ea1, tb]], sc_));
+            }
+            if has("a1") {
+                quads.push(([[a1, s0, ta], [a1 + r, ea0, tb], [a1 + r, ea1, tb], [a1, s1, ta]], sc_));
+            }
+            if has("s0") {
+                quads.push(([[eb0, s0 - r, tb], [eb1, s0 - r, tb], [a1, s0, ta], [a0, s0, ta]], sc_));
+            }
+            if has("s1") {
+                quads.push(([[a0, s1, ta], [a1, s1, ta], [eb1, s1 + r, tb], [eb0, s1 + r, tb]], sc_));
+            }
+            let mut vertices = Vec::new();
+            let mut indices: Vec<u16> = Vec::new();
+            let mut world_all = Vec::new();
+            for (q, col) in &quads {
+                let at = |u: f32, v: f32| {
+                    let p0 = Vec3::from(q[0]).lerp(Vec3::from(q[1]), u);
+                    let p1 = Vec3::from(q[3]).lerp(Vec3::from(q[2]), u);
+                    let f = p0.lerp(p1, v);
+                    d.point(f.x, f.y, f.z)
+                };
+                let len_u = (Vec3::from(q[1]) - Vec3::from(q[0])).length().max((Vec3::from(q[2]) - Vec3::from(q[3])).length());
+                let len_v = (Vec3::from(q[3]) - Vec3::from(q[0])).length().max((Vec3::from(q[2]) - Vec3::from(q[1])).length());
+                let (nu, nv) = (((len_u / 1.5).ceil() as usize).max(1), ((len_v / 1.5).ceil() as usize).max(1));
+                let base = vertices.len();
+                let mut world = Vec::new();
+                for j in 0..=nv {
+                    for i in 0..=nu {
+                        let p = at(i as f32 / nu as f32, j as f32 / nv as f32);
+                        world.push(p);
+                        vertices.push(crate::dat::zone::Vertex {
+                            pos: p.to_array(),
+                            normal: [0.0, -1.0, 0.0],
+                            color: *col,
+                            uv: [p.x * sl.per, p.z * sl.per],
+                            delta: [0.0; 3],
+                        });
+                    }
+                }
+                let row = nu + 1;
+                for j in 0..nv {
+                    for i in 0..nu {
+                        let (a, b, c, e) = (j * row + i, j * row + i + 1, (j + 1) * row + i + 1, (j + 1) * row + i);
+                        for t in [[a, b, c], [a, c, e]] {
+                            let [x, y, z] = t.map(|q| world[q]);
+                            let t = if (z - x).cross(y - x).y < 0.0 { t } else { [t[0], t[2], t[1]] };
+                                                        indices.extend(t.map(|q| (base + q) as u16));
+                            tris.push(t.map(|q| world[q]));
+                        }
+                    }
+                }
+                // Shading normals: the face's own (up-facing in the zone's sense).
+                if let [x, y, z] = [world[0], world[nu], world[world.len() - 1]] {
+                    let n = (z - x).cross(y - x).normalize_or_zero();
+                    let n = if n.y > 0.0 { -n } else { n };
+                    for v in &mut vertices[base..] {
+                        v.normal = n.to_array();
+                    }
+                }
+                world_all.extend(world);
+            }
+            // Placed at its middle (the culling measures its distance from the placement), drawn relative to it.
+            let (lo, hi) = world_all.iter().fold((Vec3::MAX, Vec3::MIN), |(a, b), v| (a.min(*v), b.max(*v)));
+            let mid = (lo + hi) / 2.0;
+            for v in &mut vertices {
+                v.pos = (Vec3::from(v.pos) - mid).to_array();
+            }
+            let (lo, hi) = (lo - mid, hi - mid);
+            let name = format!("seam_slab{k}");
+            scene.meshes.push(crate::dat::zone::Mmb {
+                name: name.clone(),
+                min: lo.to_array(),
+                max: hi.to_array(),
+                models: vec![crate::dat::zone::Model { texture: tname, blending, vertices, indices, strip: false }],
+                animated: false,
+                mesh_type: 0,
+            });
+            let mut p = like.clone();
+            p.name = name;
+            p.translate = mid.to_array();
             p.rotate = [0.0; 3];
             p.scale = [1.0; 3];
             let i = scene.placements.len() as u32;

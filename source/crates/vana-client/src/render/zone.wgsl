@@ -82,7 +82,9 @@ fn seam_cut(w: vec3<f32>) -> bool {
     // gatehouse), and paving over this zone's grass at the gatehouse's corners (we seemed to sink into it).
     if (u.keep_c.x > 0.5 && u.keep_c.x < 1.5) {
         let ko = vec2<f32>(w.x, w.z) - u.keep_a.xy;
-        if (dot(ko, u.keep_a.zw) < 0.0 && abs(dot(ko, vec2<f32>(-u.keep_a.w, u.keep_a.z))) > u.keep_c.y) {
+        let kal = dot(ko, u.keep_a.zw);
+        let low = kal < 0.0 || (kal < u.keep_c.w && w.y > u.keep_b.w - 1.0);
+        if (low && abs(dot(ko, vec2<f32>(-u.keep_a.w, u.keep_a.z))) > u.keep_c.y) {
             return true;
         }
     }
