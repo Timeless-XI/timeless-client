@@ -11,7 +11,7 @@
 //! time and every change the fight makes is eased, so nothing ever jumps (the canvas's no-skip rules).
 
 use super::super::World;
-use super::super::timeless::fishing::{Done, Round};
+use super::super::timeless::fishing::{Done, Round, Verdict};
 use crate::render::fishwater::{self, Water};
 use egui::epaint::{CubicBezierShape, Vertex};
 use egui::{Align2, Color32, Context, CornerRadius, FontId, Mesh, Pos2, Rect, Shape, Stroke, pos2, vec2};
@@ -677,7 +677,13 @@ fn step(l: &mut Live, fr: &Frame, dt: f32, (hl, hh): (f32, f32)) {
         l.state_t = 0.0;
         if want == State::Landed {
             let x = l.fish * l.w;
-            l.splash(70, x, true);
+            // a monster subdued throws up a bigger one, with a second burst a moment later
+            let big = g.bite.monster();
+            l.splash(if big { 110 } else { 70 }, x, true);
+            if big {
+                let x2 = x + (l.rnd() - 0.5) * 30.0;
+                l.splash(40, x2, false);
+            }
         }
     }
     l.state_t += dt;
@@ -1383,8 +1389,8 @@ impl super::Modern {
             rgba(201, 216, 220, 1.0),
         );
         let status = match g.done {
-            Some(Done::Win) if g.perfect => Some(("Perfect!", rgba(240, 214, 150, 1.0))),
-            Some(Done::Win) => Some(("Landed!", rgba(240, 214, 150, 1.0))),
+            // owner 2026-12-14: the fight's own line is in the water; here just this
+            Some(Done::Win) => Some(("Well done!", rgba(240, 214, 150, 1.0))),
             Some(Done::Lose) => Some(("It got away...", rgba(210, 220, 232, 1.0))),
             Some(Done::GiveUp) => Some(("You let it go.", rgba(210, 220, 232, 1.0))),
             None if g.perfect && g.t > 0.5 => Some(("Perfect so far", rgba(130, 214, 160, 1.0))),
@@ -1701,12 +1707,37 @@ fn draw_over(
     if l.state != State::Fight {
         let a = (l.state_t * 2.0).min(1.0);
         p.rect_filled(track, CornerRadius::same(7), rgba(8, 12, 18, 0.3 * a));
-        let (s, c) = if l.state == State::Landed {
-            ("Landed!", rgba(240, 214, 150, a))
-        } else {
-            ("It got away", rgba(210, 220, 232, a))
+        // owner 2026-12-14: the landing's line says how the fight went (Round::verdict)
+        let (s, c, tier) = match g.verdict() {
+            Some((s, v)) => (s, verdict_colour(v, a), Some(v)),
+            None => ("It got away", rgba(210, 220, 232, a), None),
         };
-        p.text(track.center(), Align2::CENTER_CENTER, s, FontId::new(28.0, super::menu_family()), c);
+        let font = FontId::new(28.0, super::menu_family());
+        p.text(track.center() + vec2(1.5, 1.5), Align2::CENTER_CENTER, s, font.clone(), rgba(0, 0, 0, 0.5 * a));
+        let r = p.text(track.center(), Align2::CENTER_CENTER, s, font, c);
+        // Perfect and Legendary: a gold shimmer of glints rising round the words
+        if tier == Some(Verdict::Gold) {
+            for i in 0..18 {
+                let fi = i as f32;
+                let ph = (l.state_t * (0.5 + (i % 4) as f32 * 0.12) + fi * 0.37).fract();
+                let x = r.min.x - 20.0 + (r.width() + 40.0) * ((fi * 0.618).fract());
+                let y = r.max.y + 6.0 - ph * (r.height() + 22.0);
+                let tw = (1.0 - ph) * ph * 4.0 * a;
+                p.circle_filled(pos2(x, y), 1.2 + 1.3 * (fi * 2.3).sin().abs(), rgba(255, 226, 150, 0.8 * tw));
+            }
+        }
+    }
+}
+
+/// The landing line's colour by its tier.
+fn verdict_colour(v: Verdict, a: f32) -> Color32 {
+    match v {
+        Verdict::Gold => rgba(250, 214, 120, a),
+        Verdict::Monster => rgba(240, 150, 110, a),
+        Verdict::Amber => rgba(240, 186, 96, a),
+        Verdict::Warm => rgba(236, 160, 110, a),
+        Verdict::Aqua => rgba(150, 236, 246, a),
+        Verdict::Soft => rgba(240, 214, 150, a),
     }
 }
 
