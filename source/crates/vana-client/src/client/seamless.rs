@@ -401,7 +401,23 @@ pub fn in_footprint(zone: Option<u16>, pos: Vec3) -> bool {
     // margin (Jeuno's paving runs a yalm past the face over Rolanberry's grass: we walk on it there, not under it).
     let across = b.from(zone).and_then(|(to, _)| b.cut(to)).map_or(0.0, |c| c.across_margin);
     let off = Vec2::new(pos.x - s.centre.x, pos.z - s.centre.z);
-    s.normal.x * pos.x + s.normal.z * pos.z + s.d + across > 0.0 && off.length_squared() < s.radius * s.radius
+    if s.normal.x * pos.x + s.normal.z * pos.z + s.d + across > 0.0 && off.length_squared() < s.radius * s.radius {
+        return true;
+    }
+    // Ours: anywhere in the zone across's gatehouse drawn here, the whole tunnel, not just the disc. Back over the
+    // line after a crossing out of it, the line is ignored until stepped off (the arrival latch), so you can walk
+    // on into the tunnel past the disc: there this zone's own hidden hillside was the floor, and you sank to the
+    // knees in the paving.
+    if zone != b.door.zone
+        && let Some(k) = b.keep(zone, false)
+    {
+        let d = Vec2::new(pos.x - k.centre.x, pos.z - k.centre.z);
+        let inward = Vec2::new(k.inward.x, k.inward.z);
+        let along = d.dot(inward);
+        let side = d.perp_dot(inward).abs();
+        return (0.0..k.depth).contains(&along) && side < k.half_side;
+    }
+    false
 }
 
 /// The zone you are in's cut this frame (main_seam), for the camera: what isn't drawn doesn't stop it.
@@ -637,7 +653,25 @@ pub fn through_door(zone: u16, tag: &str, pos: Vec3) -> bool {
     let Some(b) = borders().iter().find(|b| b.line(zone).is_some_and(|l| tag.starts_with(l))) else { return true };
     let (Some(n), Some(c)) = (b.out_of(zone), b.centre(zone)) else { return true };
     let side = Vec3::new(-n.z, 0.0, n.x).normalize_or_zero();
-    (pos - c).dot(side).abs() <= b.door.half_width + 0.5
+    if (pos - c).dot(side).abs() > b.door.half_width + 0.5 {
+        return false;
+    }
+    // Ours: and only standing on the gatehouse's floor, not under it. Under the floor (fallen through onto this
+    // zone's own ground beneath it) the crossing put you in the other zone off its floor, where the zone you were
+    // drawn as and the zone you stood in no longer agreed, and you stuck.
+    if let Some(g) = b.gate {
+        let dy = if zone == b.door.zone {
+            0.0
+        } else {
+            b.from(b.door.zone).map_or(0.0, |(_, xf)| xf.transform_point3(Vec3::ZERO).y)
+        };
+        // Y is down: deeper than 1.5 under the floor is under it.
+        if pos.y > g.floor + dy + 1.5 {
+            log::warn!("seamless: line {tag} under the gatehouse's floor (y {:.2}); not crossing", pos.y);
+            return false;
+        }
+    }
+    true
 }
 
 /// A seamless crossing under way: the zone line was asked for with the zone across loaded, so the zone change shows
