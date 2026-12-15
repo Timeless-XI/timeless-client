@@ -3095,7 +3095,8 @@ fn world_hud(
         keys.clear();
     }
     // The modern magic and ability windows' search takes the keys and text while it runs.
-    let list_typing = listsearch::events(world, gu, &input.events);
+    // Timeless XI: the number pad (movement) never reaches the search.
+    let list_typing = listsearch::events(world, gu, &listsearch::without_numpad(&input.events, numpad_presses));
     if list_typing {
         keys.clear();
     }
