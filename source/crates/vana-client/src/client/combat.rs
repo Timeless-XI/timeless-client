@@ -1290,6 +1290,8 @@ fn one_action(w: &mut World, a: &Action) {
     }
     let record = a.records().first().map(|(_, r)| (r.kind, r.animation));
     let attack = (a.category == category::BASIC_ATTACK).then(|| start_attack(w, a.actor, first, record)).flatten();
+    // Timeless XI: our custom monsters' swing and hurt sounds (client/mod.rs custom_combat_sounds).
+    super::custom_combat_sounds(w, a, attack.as_ref().map(|x| x.0));
     // The swing's holds (ops 0x59 / 0x20): the attacker's status changes and reactions wait, the target's status too.
     if let Some((_, _, att, tgt)) = &attack {
         let now = Instant::now();

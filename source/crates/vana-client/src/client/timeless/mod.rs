@@ -31,3 +31,4 @@ pub mod mirror;
 pub mod npclook;
 pub mod roemarks;
 pub mod artisanfeed;
+pub mod beast_sounds;

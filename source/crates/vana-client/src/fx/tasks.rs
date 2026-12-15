@@ -1661,6 +1661,12 @@ impl Effects {
                 if self.doll_of(who).id().is_some_and(|id| actors.sound_muted(id)) {
                     return Flow::Next;
                 }
+                // Timeless XI: a custom model's base voice gives way to its own sounds (client beast_sounds).
+                if let (Some(r), Some(id)) = (r, self.doll_of(who).id())
+                    && actors.voice_muted(id, self.reg.libs[r.0].file_id, op.name())
+                {
+                    return Flow::Next;
+                }
                 if let (Some(r), Some((_, m))) = (r, self.who_matrix(who, actors))
                     && let Some((se, loops)) = super::sound::sesep(self.reg.libs[r.0].data(r.1))
                 {

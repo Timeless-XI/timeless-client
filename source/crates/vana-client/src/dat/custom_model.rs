@@ -43,6 +43,9 @@ pub struct Entry {
     pub death_leaves: Option<(f32, f32)>,
     /// Its own TP moves (server modules/barkback): each plays its motion in place of the borrowed effect's.
     pub moves: &'static [Move],
+    /// Its own sounds: the folder `custom_models/sounds/<voice>` (client/timeless/beast_sounds.rs). With one, the
+    /// base model's own voice (its scheduler sounds from its model file) is muted.
+    pub voice: Option<&'static str>,
 }
 
 /// One of a custom model's own TP moves.
@@ -58,6 +61,14 @@ pub struct Move {
     pub seconds: f32,
     /// Leaves come off it this many seconds in, from this height (client/timeless/leaves.rs `drop_from`).
     pub leaves: Option<(f32, f32)>,
+    /// Its sound in the model's `voice` folder, laid out to the motion (played as it starts).
+    pub sound: Option<&'static str>,
+}
+
+/// The custom model entry an actor is drawn from, by its source key (client/mod.rs Actor::key: "Npc(Model(id))").
+pub fn entry_of_key(key: &str) -> Option<&'static Entry> {
+    let id: u16 = key.strip_prefix("Npc(Model(")?.strip_suffix("))")?.parse().ok()?;
+    entry(id)
 }
 
 /// The name of one of our models' own mob skills (the 16 n text code and the battle log's mob skill names).
@@ -118,12 +129,13 @@ pub const MODELS: &[Entry] = &[Entry {
     engage: Some(("thr0", 1.7, "vatk")),
     // The sapling droops about 1.1 s into the death; its leaves come off from a small tree's height.
     death_leaves: Some((1.1, 1.6)),
+    voice: Some("barkback"),
     moves: &[
-        Move { skill: 4081, name: "Bark Shed", anim: 66, motion: "bks0", seconds: 2.0, leaves: None },
-        Move { skill: 4082, name: "Overgrowth", anim: 48, motion: "ovg0", seconds: 2.5, leaves: Some((1.25, 2.2)) },
-        Move { skill: 4083, name: "Wallow", anim: 2, motion: "wal0", seconds: 3.2, leaves: None },
-        Move { skill: 4084, name: "Thornback Charge", anim: 6, motion: "chg0", seconds: 2.0, leaves: None },
-        Move { skill: 4085, name: "Sap Snare", anim: 169, motion: "sap0", seconds: 1.8, leaves: None },
+        Move { skill: 4081, name: "Bark Shed", anim: 66, motion: "bks0", seconds: 2.0, leaves: None, sound: Some("bark_shed") },
+        Move { skill: 4082, name: "Overgrowth", anim: 48, motion: "ovg0", seconds: 2.5, leaves: Some((1.25, 2.2)), sound: Some("overgrowth") },
+        Move { skill: 4083, name: "Wallow", anim: 2, motion: "wal0", seconds: 3.2, leaves: None, sound: Some("wallow") },
+        Move { skill: 4084, name: "Thornback Charge", anim: 6, motion: "chg0", seconds: 2.0, leaves: None, sound: Some("thornback_charge") },
+        Move { skill: 4085, name: "Sap Snare", anim: 169, motion: "sap0", seconds: 1.8, leaves: None, sound: Some("sap_snare") },
     ],
 }];
 
@@ -900,6 +912,14 @@ mod tests {
                 assert!(b.len() == 4 && (b'0'..=b'6').contains(&b[3]), "{}", m.motion);
             }
         }
+    }
+
+    /// The actor key finds its entry; other keys none.
+    #[test]
+    fn entry_from_actor_key() {
+        assert_eq!(entry_of_key("Npc(Model(61441))").map(|e| e.id), Some(0xF001));
+        assert!(entry_of_key("Npc(Model(1357))").is_none() && entry_of_key("Pc(Look { .. })").is_none());
+        assert!(MODELS[0].moves.iter().all(|m| m.sound.is_some()));
     }
 
     /// Blender's axes into model space: -Y (the snout) is +x forward, Z up is -y, X stays across as z.

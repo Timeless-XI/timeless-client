@@ -67,6 +67,10 @@ pub trait Actors {
     fn sound_muted(&self, _id: u32) -> bool {
         false
     }
+    /// Timeless XI: the actor's sound `name` (4cc) from `file` is muted (a custom model's base model's own voice).
+    fn voice_muted(&self, _id: u32, _file: u32, _name: u32) -> bool {
+        false
+    }
     /// The model's files (vtable +0x1e0), without the motion files. None by default: `files` mixes the two, and
     /// a motion file taken for the model's would pass the lookups that only search the model (op 0x2c's any-name
     /// Afb, the equipment schedulers).

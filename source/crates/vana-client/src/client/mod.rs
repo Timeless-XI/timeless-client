@@ -7711,6 +7711,18 @@ impl crate::fx::Actors for FxActors<'_> {
         self.model_hidden.contains(&id) && self.entities.get(&id).is_some_and(|e| e.ev_reserved)
     }
 
+    fn voice_muted(&self, id: u32, file: u32, name: u32) -> bool {
+        // Timeless XI: a custom model with its own sounds mutes its base model's voice (the attack, damage, death and
+        // sway cries: atk? dam? ded? swy?); the swing and impact sounds (skaz, shit) stay (beast_sounds.rs).
+        let n = name.to_le_bytes();
+        matches!(&n[..3], b"atk" | b"dam" | b"ded" | b"swy")
+            && self
+                .actors
+                .get(&id)
+                .and_then(|a| crate::dat::custom_model::entry_of_key(&a.key))
+                .is_some_and(|e| e.voice.is_some() && file == crate::dat::npc::model_file(e.base))
+    }
+
     fn model_files(&self, id: u32) -> Vec<u32> {
         if let Some(f) = self.furniture(id) {
             return vec![f.1];
@@ -8590,6 +8602,8 @@ struct World {
     /// Timeless XI: custom monsters' cues (client/mod.rs `custom_cues`): per actor, its last status and when its
     /// engage sound and its death leaves are due.
     tl_cues: HashMap<u32, Cue>,
+    /// Timeless XI: our custom monsters' own sounds (client/timeless/beast_sounds.rs).
+    beast: timeless::beast_sounds::BeastSounds,
     /// Timeless XI (Settings' Water Reflections, render/waterfx.rs): the living water pass.
     water_fx: Option<crate::render::waterfx::WaterFx>,
     /// Timeless XI (Settings' Weather Particles, render/drift.rs): this frame's layers and their renderer.
@@ -10423,6 +10437,10 @@ impl App {
                 a.play_call(id);
             }
             w.call_heard = a.call_heard();
+            // Timeless XI: our custom monsters' own sounds, positioned (client/timeless/beast_sounds.rs).
+            for (bytes, level, pan) in w.beast.out.drain(..) {
+                a.play_bytes_pan(bytes, level, pan);
+            }
             // The Lua mods' sounds.
             for s in w.lua.sounds.drain(..) {
                 match s {
@@ -11314,6 +11332,7 @@ impl App {
                             daylight: None,
                             fog_glow: 0.0,
                             tl_cues: HashMap::new(),
+                            beast: Default::default(),
                             water_fx: None,
                             drift: Vec::new(),
                             drift_fx: None,
@@ -20787,7 +20806,7 @@ fn world_frame(cx: &mut WorldDraw, gfx: &mut Gfx, g: &mut FrameGpu, w: &mut Worl
     if let Some(mut r) = w.renderer.take() {
         world_uploads(gfx, g, w, &mut r, &wf);
         world_lighting(cx, w, &mut r, &wf);
-        custom_cues(w);
+        custom_cues(w, &wf);
         night_frame(cx, gfx, w, &mut r, &wf);
         cross_capture(cx, gfx, g, w, &mut r, &wf);
         pose_actors(gfx, g, w, &mut r, &mut wf);
@@ -21576,7 +21595,7 @@ struct Cue {
 /// Barkback's threat display: the server holds it still meanwhile, modules/barkback) and, a beat in, its base's
 /// sound scheduler (the buffalo's grunt); dying (to 2 or 3) lets a few leaves come off it once the sapling droops,
 /// through the falling leaves (client/timeless/leaves.rs).
-fn custom_cues(w: &mut World) {
+fn custom_cues(w: &mut World, wf: &WorldFrame) {
     let now = w.started.elapsed().as_secs_f32();
     w.leaves.expire(timeless::leaves::Leaves::clock(now));
     let mut seen = Vec::new();
@@ -21595,7 +21614,11 @@ fn custom_cues(w: &mut World) {
                         if let Some(ch) = ch {
                             let base = actmotion::status_motion(w, id, &ch);
                             if w.actors.get_mut(&id).is_some_and(|a| actmotion::start(a, &ch, motion, &base)) {
-                                c.sound_at = Some(now + at);
+                                // Its own threat sound (laid out to the motion), else the base's scheduler a beat in.
+                                match e.voice {
+                                    Some(v) => w.beast.play(now, id, v, "threat", 0.0, 120),
+                                    None => c.sound_at = Some(now + at),
+                                }
                             }
                         }
                     }
@@ -21604,6 +21627,11 @@ fn custom_cues(w: &mut World) {
                     c.sound_at = None;
                     c.leaves_at = e.death_leaves.map(|(at, h)| (now + at, h));
                     c.own_until = None;
+                    if let Some(v) = e.voice {
+                        w.beast.play(now, id, v, "death", 0.0, 120);
+                        // He lands on his side about 0.85 s into the death.
+                        w.beast.play(now, id, v, "fall", 0.85, 110);
+                    }
                 }
             }
             c.status = status;
@@ -21621,9 +21649,47 @@ fn custom_cues(w: &mut World) {
                 }
             }
             w.tl_cues.insert(id, c);
+            // Steps, rustles, creaks and idle voice.
+            if let Some(v) = e.voice {
+                let ch = w.actors.get(&id).and_then(|a| a.character.clone());
+                let motion = ch.map(|ch| actmotion::status_motion(w, id, &ch)).unwrap_or_default();
+                w.beast.step(now, wf.dt, id, v, &motion, !matches!(status, 2 | 3));
+            }
         }
     }
     w.tl_cues.retain(|id, _| seen.contains(id));
+    w.beast.retain(|id| seen.contains(&id));
+    let ents = &w.entities;
+    w.beast.update(now, &wf.camera, |id| ents.get(&id).map(|e| e.pos));
+}
+
+/// Timeless XI: our custom monsters' combat voices (client/timeless/beast_sounds.rs): a monster's swing brings its
+/// grunt and the tusks' swish on the strike (`swing`: when the hit lands, from combat::start_attack); a blow landing
+/// on one, or a weapon skill or spell taking it, a pained squeal.
+fn custom_combat_sounds(w: &mut World, a: &crate::net::action::Action, swing: Option<std::time::Duration>) {
+    use crate::net::action::category;
+    let now = w.started.elapsed().as_secs_f32();
+    let voice_of = |w: &World, id: u32| {
+        w.actors.get(&id).and_then(|x| crate::dat::custom_model::entry_of_key(&x.key)).and_then(|e| e.voice)
+    };
+    let hit_at = swing.map_or(0.45, |d| d.as_secs_f32());
+    if a.category == category::BASIC_ATTACK
+        && let Some(v) = voice_of(w, a.actor)
+    {
+        w.beast.play(now, a.actor, v, "attack", (hit_at - 0.3).max(0.0), 110);
+        w.beast.play(now, a.actor, v, "swish", (hit_at - 0.1).max(0.0), 90);
+    }
+    let delay = match a.category {
+        category::BASIC_ATTACK => hit_at + 0.05,
+        3 | 4 | 6 | 11 => 0.8,
+        _ => return,
+    };
+    let hits: Vec<u32> = a.records().iter().filter(|(_, r)| r.miss == 0 && r.value > 0).map(|(id, _)| *id).collect();
+    for id in hits {
+        if let Some(v) = voice_of(w, id) {
+            w.beast.hurt(now, id, v, delay);
+        }
+    }
 }
 
 /// Timeless XI: a custom monster used one of its own TP moves (dat/custom_model.rs `moves`, known by the retail effect
@@ -21655,6 +21721,10 @@ fn custom_move(w: &mut World, a: &crate::net::action::Action) {
     c.own_until = Some(now + m.seconds);
     if let Some((at, h)) = m.leaves {
         c.leaves_at = Some((now + at, h));
+    }
+    let voice = crate::dat::custom_model::entry_of_key(&key).and_then(|e| e.voice);
+    if let (Some(v), Some(snd)) = (voice, m.sound) {
+        w.beast.play(now, a.actor, v, snd, 0.0, 120);
     }
 }
 
