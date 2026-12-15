@@ -184,6 +184,7 @@ const PAGES: [(&str, &str, &[Item]); 13] = [
             Ours("Tree Fade-in"),
             Ours("Tree Distance"),
             Ours("Ground Cover"),
+            Ours("3D Grass"),
             Ours("Dappled Sunlight"),
             Head("Atmosphere"),
             Ours("Morning Mist"),

@@ -54,6 +54,33 @@ pub const SPRITES: usize = 24;
 pub const PUSH: usize = 24;
 /// Seconds trodden grass takes to spring back.
 pub const SPRING: f32 = 1.6;
+/// How near the camera (yalms) grass and flowers are 3D (vs_blades), the crossfade to the cards over its last
+/// NEAR_FADE, the most tufts drawn so, and each tuft's vertices (12 strips of 21).
+pub const NEAR: f32 = 9.0;
+pub const NEAR_FADE: f32 = 1.5;
+pub const NEAR_MAX: usize = 8000;
+pub const TUFT_VERTS: u32 = 252;
+
+/// Whether a kind of tuft is 3D near the camera (the shader's solid_kind): the grasses and the flowers.
+pub fn solid_kind(kind: u32) -> bool {
+    matches!(kind, GRASS | FLOWER | WILD | SHORT | DRY)
+}
+
+/// The tufts drawn 3D from `eye`: the grasses and flowers within NEAR (and a little, for the crossfade's far side),
+/// the nearest first when there are more than NEAR_MAX.
+pub fn near_tufts(tufts: &[Inst], eye: Vec3) -> Vec<Inst> {
+    let mut near: Vec<(f32, Inst)> = tufts
+        .iter()
+        .filter(|t| solid_kind(t.look[3].floor() as u32))
+        .map(|t| (Vec3::new(t.at[0], t.at[1], t.at[2]).distance(eye), *t))
+        .filter(|(d, _)| *d <= NEAR + 0.5)
+        .collect();
+    if near.len() > NEAR_MAX {
+        near.select_nth_unstable_by(NEAR_MAX, |a, b| a.0.total_cmp(&b.0));
+        near.truncate(NEAR_MAX);
+    }
+    near.into_iter().map(|(_, t)| t).collect()
+}
 /// The atlas: the paint swatch on the left half, the plant sprites on the right.
 pub const ATLAS_W: u32 = 512;
 pub const ATLAS_H: u32 = 256;
@@ -606,6 +633,8 @@ pub struct Frame {
     pub gust: [f32; 3],
     pub flowers: bool,
     pub dapple: bool,
+    /// Grass and flowers in 3D near the camera (vs_blades); off: cards everywhere.
+    pub solid: bool,
     /// The nearest trees' canopies (x, foot y, z, height; height 0 none).
     pub canopy: [[f32; 4]; CANOPIES],
 }
@@ -636,7 +665,21 @@ struct Uniforms {
     paint: [f32; 4],
     push: [[f32; 4]; PUSH],
     sprites: [[f32; 4]; SPRITES],
+    shadow_vp: [[f32; 4]; 4],
+    shadow: [f32; 4],
+    near: [f32; 4],
 }
+
+/// The shader with `sun_shadow` lit throughout (for GL, which can't load from the shadow's depth map).
+pub fn without_shadows() -> String {
+    let start = WGSL.find("fn sun_shadow(").expect("sun_shadow");
+    let end = start + WGSL[start..].find("\n}\n").expect("its end") + 3;
+    format!("{}fn sun_shadow(world: vec3<f32>) -> f32 {{\n  return 1.0;\n}}\n{}", &WGSL[..start], &WGSL[end..])
+}
+
+/// The real shadows (render/sunshadow.rs) for the grass to take: the map, its feet heights, the light's matrix and
+/// the strength (Renderer::sun_shadow_for).
+pub type ShadowIn<'a> = (&'a wgpu::TextureView, &'a wgpu::TextureView, Mat4, f32);
 
 pub const WGSL: &str = r#"
 struct U {
@@ -654,10 +697,17 @@ struct U {
   paint: vec4<f32>,
   push: array<vec4<f32>, 24>,
   sprites: array<vec4<f32>, 24>,
+  shadow_vp: mat4x4<f32>,
+  // x the real shadows' strength (0 none), z / w the drops below a caster's feet where they start and end fading
+  shadow: vec4<f32>,
+  // x how near the camera the grass and flowers are 3D (0: cards everywhere), y the crossfade's width
+  near: vec4<f32>,
 };
 @group(0) @binding(0) var<uniform> u: U;
 @group(0) @binding(1) var atlas: texture_2d<f32>;
 @group(0) @binding(2) var samp: sampler;
+@group(0) @binding(3) var smap: texture_depth_2d;
+@group(0) @binding(4) var sfeet: texture_2d<f32>;
 
 struct Out {
   @builtin(position) clip: vec4<f32>,
@@ -667,6 +717,8 @@ struct Out {
   @location(3) world: vec3<f32>,
   @location(4) fade: f32,
   @location(5) sheen: f32,
+  // The 3D blades' surface (cards: 0)
+  @location(6) normal: vec3<f32>,
 };
 
 fn hash1(x: f32) -> f32 {
@@ -703,6 +755,85 @@ fn gust_at(t: f32) -> f32 {
     }
   }
   return g;
+}
+
+// How the wind, a gust and whoever walks through bend the tuft standing at `foot`: the tips' lean, how far it's
+// pressed flat, and how much its tips catch the light.
+struct Bend {
+  lean: vec3<f32>,
+  flat: f32,
+  sheen: f32,
+};
+
+fn bend_at(foot: vec3<f32>, seed: f32) -> Bend {
+  var b: Bend;
+  // The tips flutter in the wind
+  let wdir = vec3<f32>(cos(u.wind.x), 0.0, sin(u.wind.x));
+  let flutter = sin(u.eye.w * (1.6 + seed) + foot.x * 0.7 + foot.z * 0.5) * 0.6 + 0.4;
+  var lean = wdir * (0.05 + 0.08 * u.wind.y) * flutter;
+  // Wind across the field: the breeze's slow swells, and a gust (the leaves' own) sweeping through downwind.
+  // Gentle (owner, 2026-12-14: a strong wave that bent and brightened the grass made it seem to vanish and come
+  // back): a gust leans the tips a little and lightens them a touch, no more
+  let tw = u.gust.w;
+  let ph = dot(foot.xz, wdir.xz);
+  let wave = 0.5 + 0.5 * sin(ph * 0.55 - tw * 2.4);
+  let swell = 0.5 + 0.5 * sin(ph * 0.21 - tw * 1.05 + vnoise(foot.xz * 0.06) * 5.0);
+  let g = gust_at(tw - ph / 6.0);
+  lean = lean + wdir * (g * (0.05 + 0.09 * wave) + u.wind.y * 0.03 * swell);
+  b.sheen = g * wave * 0.06 + u.wind.y * 0.015 * swell;
+  // Bent aside by whoever walks through, and springing back behind them
+  var flat = 0.0;
+  for (var k = 0u; k < 24u; k++) {
+    let q = u.push[k];
+    if (q.w <= 0.0) {
+      break;
+    }
+    let rad = floor(q.w) / 10.0;
+    let strength = fract(q.w) / 0.99;
+    let away = foot.xz - q.xz;
+    let near = length(away);
+    if (near < rad && abs(foot.y - q.y) < 2.5) {
+      let push = (1.0 - near / rad) * strength;
+      lean = lean + vec3<f32>(away.x, 0.0, away.y) / max(near, 0.05) * push * 0.55;
+      flat = max(flat, push);
+    }
+  }
+  b.lean = lean;
+  b.flat = flat;
+  return b;
+}
+
+// Grass and flowers, which are 3D near the camera (vs_blades) and cards beyond
+fn solid_kind(kind: u32) -> bool {
+  return kind == 0u || kind == 1u || (kind >= 4u && kind <= 6u);
+}
+
+// The real shadows (render/sunshadow.rs: the characters' from the sun) at `world`, as the scenery takes them, so a
+// character standing in the grass still casts its shadow on it: 1 lit, down to 1 - strength in shadow. One bilinear
+// tap of four texels, each faded by how far below its caster's feet the grass is (y down).
+fn sun_shadow(world: vec3<f32>) -> f32 {
+  if (u.shadow.x <= 0.0) {
+    return 1.0;
+  }
+  let lp = u.shadow_vp * vec4<f32>(world - u.sun.xyz * 0.03, 1.0);
+  if (lp.z <= 0.0 || lp.z >= 1.0 || abs(lp.x) >= 1.0 || abs(lp.y) >= 1.0) {
+    return 1.0;
+  }
+  let dim = vec2<f32>(textureDimensions(smap));
+  let f = vec2<f32>(lp.x * 0.5 + 0.5, 0.5 - lp.y * 0.5) * dim - 0.5;
+  let b = floor(f);
+  let w = f - b;
+  var c = vec4<f32>(0.0);
+  for (var k = 0; k < 4; k++) {
+    let o = vec2<f32>(f32(k & 1), f32(k >> 1u));
+    let t = vec2<i32>(clamp(b + o, vec2<f32>(0.0), dim - 1.0));
+    let caster = textureLoad(smap, t, 0);
+    let drop = world.y - textureLoad(sfeet, t, 0).x;
+    c[k] = select(0.0, 1.0 - smoothstep(u.shadow.z, u.shadow.w, drop), lp.z > caster);
+  }
+  let shade = mix(mix(c.x, c.y, w.x), mix(c.z, c.w, w.x), w.y);
+  let edge = 1.0 - smoothstep(0.8, 1.0, max(abs(lp.x), abs(lp.y)));
+  return 1.0 - u.shadow.x * shade * edge;
 }
 
 // A painted plant's rectangle in the atlas
@@ -757,7 +888,15 @@ fn dapple(p: vec3<f32>) -> f32 {
   }
   // Grows in at the edge of its reach; past 14 yalms every other tuft goes and the rest grow to cover for them,
   // so the distance doesn't shimmer with blades too fine to see
-  let fade = smoothstep(reach - u.player.w, reach, dist);
+  var fade = smoothstep(reach - u.player.w, reach, dist);
+  // Near the camera grass and flowers are 3D (vs_blades): the cards hand over to them across the crossfade
+  if (solid_kind(kind) && u.near.x > 0.0) {
+    let solid = 1.0 - smoothstep(u.near.x - u.near.y, u.near.x, dist);
+    if (solid >= 0.999) {
+      return o;
+    }
+    fade = max(fade, solid);
+  }
   var size = at.w * (1.0 - 0.5 * fade);
   let thin = smoothstep(12.0, 16.0, dist);
   if (kind == 0u && seed < 0.5 * thin) {
@@ -786,40 +925,12 @@ fn dapple(p: vec3<f32>) -> f32 {
     width = (r.z - r.x) * u.info.z / max((r.w - r.y) * u.info.w, 0.001);
   }
   var p = foot + right * c.x * size * width + up * c.y * size;
-  // The tips flutter in the wind
+  // The tips sway in the wind and the gusts, and bend away from whoever walks through
   let bend = c.y * c.y;
-  let wdir = vec3<f32>(cos(u.wind.x), 0.0, sin(u.wind.x));
-  let flutter = sin(u.eye.w * (1.6 + seed) + foot.x * 0.7 + foot.z * 0.5) * 0.6 + 0.4;
-  var lean = wdir * (0.05 + 0.08 * u.wind.y) * flutter;
-  // Wind across the field: the breeze's slow swells, and a gust (the leaves' own) sweeping through downwind as a
-  // rolling wave of bent grass that catches the light
-  let tw = u.gust.w;
-  let ph = dot(foot.xz, wdir.xz);
-  let wave = 0.5 + 0.5 * sin(ph * 0.55 - tw * 2.4);
-  let swell = 0.5 + 0.5 * sin(ph * 0.21 - tw * 1.05 + vnoise(foot.xz * 0.06) * 5.0);
-  let g = gust_at(tw - ph / 6.0);
-  // Gentle (owner, 2026-12-14: a strong wave that bent and brightened the grass made it seem to vanish and come
-  // back): a gust leans the tips a little and lightens them a touch, no more
-  lean = lean + wdir * (g * (0.05 + 0.09 * wave) + u.wind.y * 0.03 * swell);
-  o.sheen = g * wave * 0.06 + u.wind.y * 0.015 * swell;
-  // Bent aside by whoever walks through, and springing back behind them
-  var flat = 0.0;
-  for (var k = 0u; k < 24u; k++) {
-    let q = u.push[k];
-    if (q.w <= 0.0) {
-      break;
-    }
-    let rad = floor(q.w) / 10.0;
-    let strength = fract(q.w) / 0.99;
-    let away = foot.xz - q.xz;
-    let near = length(away);
-    if (near < rad && abs(foot.y - q.y) < 2.5) {
-      let push = (1.0 - near / rad) * strength;
-      lean = lean + vec3<f32>(away.x, 0.0, away.y) / max(near, 0.05) * push * 0.55;
-      flat = max(flat, push);
-    }
-  }
-  p.y = p.y + flat * 0.35 * c.y * size;
+  let bent = bend_at(foot, seed);
+  let lean = bent.lean;
+  o.sheen = bent.sheen;
+  p.y = p.y + bent.flat * 0.35 * c.y * size;
   if (kind != 3u) {
     // Bent, not stretched: the tip comes down as it leans over, so the blade keeps its length
     let off = lean * bend * size * 2.0;
@@ -977,7 +1088,7 @@ fn bayer4(p: vec2<f32>) -> f32 {
     discard;
   }
   // Lit as the ground is, dappled under the trees, bent grass catching the light, then fogged as the scenery is
-  rgb = rgb * u.light.rgb * dapple(i.world);
+  rgb = rgb * u.light.rgb * dapple(i.world) * sun_shadow(i.world);
   if (kind == 0u || (kind >= 4u && kind <= 6u)) {
     // The tips only catch it; the roots stay the ground's colour
     rgb = rgb * (1.0 + i.sheen * smoothstep(0.3, 1.0, i.uv.y));
@@ -993,20 +1104,332 @@ fn bayer4(p: vec2<f32>) -> f32 {
   }
   return vec4<f32>(rgb, 1.0);
 }
+
+// ---- Near the camera: grass and flowers in 3D ----
+// Each tuft within u.near.x of the camera is drawn as real blades (curved strips of three quads and a pointed tip,
+// 21 vertices each, up to 12 to a tuft) standing in fixed directions round its root, instead of a card turned to the
+// camera; a flower as a stem, two leaves, six petals round a centre. They bend with the same wind, gusts and
+// treading as the cards (bend_at) and keep their length as they lean.
+
+const BLADE_VERTS: u32 = 21u;
+
+// The point `t` (0 root .. 1 tip) up a blade rooted at `root`, `height` tall, curving `lean` radians over toward
+// `out` (a unit xz direction), swung by the wind's `bent` and kept its length as it leans.
+fn blade_at(root: vec3<f32>, out: vec2<f32>, height: f32, lean: f32, bent: Bend, t: f32) -> vec3<f32> {
+  let horiz = height * sin(lean) * pow(t, 1.7);
+  let vert = height * t * (1.0 - 0.45 * (1.0 - cos(lean)) * t);
+  var p = root + vec3<f32>(out.x * horiz, -vert, out.y * horiz);
+  let off = bent.lean * t * t * height * 2.0;
+  p = p + off;
+  p.y = p.y + min(dot(off, off) / (2.0 * max(vert, 0.001)), vert * 0.6) + bent.flat * 0.35 * t * height;
+  return p;
+}
+
+struct Blade {
+  root: vec3<f32>,
+  out: vec2<f32>,
+  height: f32,
+  lean: f32,
+  width: f32,
+  // Across the blade: turned a little from square to its lean, so a tuft's blades don't all face one way
+  twist: f32,
+  // What it is (fs_blades): 0 a grass blade, 1 a wild grass stalk going to seed, 3 a stem, 4 a leaf
+  part: u32,
+};
+
+fn grass_blade(foot: vec3<f32>, size: f32, kind: u32, seed: f32, b: u32) -> Blade {
+  var o: Blade;
+  let fb = f32(b);
+  let h1 = hash1(seed * 31.0 + fb * 7.7);
+  let h2 = hash1(seed * 17.0 + fb * 3.1);
+  let h3 = hash1(seed * 5.0 + fb * 11.3);
+  let h4 = hash1(seed * 23.0 + fb * 5.3);
+  let a = (fb + h2 * 0.8) / 12.0 * 6.2832 + seed * 6.2832;
+  o.out = vec2<f32>(cos(a), sin(a));
+  let spread = size * 0.2 * sqrt(h3);
+  o.root = foot + vec3<f32>(o.out.x * spread, 0.0, o.out.y * spread);
+  o.height = size * (0.45 + 0.55 * h1);
+  o.lean = 0.2 + 0.5 * h4 + select(0.0, 0.7, h4 > 0.86);
+  o.width = size * (0.07 + 0.03 * h2);
+  o.twist = (h3 - 0.5) * 1.1;
+  o.part = 0u;
+  if (kind == 5u) {
+    // Turf: short, close and broad
+    o.height = size * (0.6 + 0.4 * h1);
+    o.width = size * 0.085;
+    o.lean = 0.15 + 0.35 * h4;
+  } else if (kind == 4u) {
+    if (b < 3u) {
+      // Wild grass's seed stalks: tall, thin, nearly upright, going to seed at the top
+      o.height = size * (0.85 + 0.15 * h1);
+      o.width = size * 0.022;
+      o.lean = 0.05 + 0.2 * h4;
+      o.root = foot + vec3<f32>(o.out.x, 0.0, o.out.y) * size * 0.05;
+      o.part = 1u;
+    } else {
+      // and a little leaf below them
+      o.height = size * (0.25 + 0.2 * h1);
+      o.width = size * 0.05;
+    }
+  }
+  return o;
+}
+
+// How many blades a tuft has
+fn blade_count(kind: u32, seed: f32) -> u32 {
+  if (kind == 4u) {
+    return 7u + u32(seed * 3.0);
+  } else if (kind == 5u) {
+    return 12u;
+  } else if (kind == 1u) {
+    // A flower: stem, two leaves, six petals and its centre
+    return 10u;
+  }
+  return 9u + u32(seed * 4.0);
+}
+
+// A flower's stem
+fn flower_stem(foot: vec3<f32>, size: f32, seed: f32) -> Blade {
+  var o: Blade;
+  let a = seed * 6.2832;
+  o.out = vec2<f32>(cos(a), sin(a));
+  o.root = foot;
+  o.height = size * 0.8;
+  o.lean = 0.12 + 0.15 * hash1(seed * 9.1);
+  o.width = size * 0.045;
+  o.twist = 0.0;
+  o.part = 3u;
+  return o;
+}
+
+@vertex fn vs_blades(@builtin(vertex_index) vi: u32, @location(0) at: vec4<f32>, @location(1) look: vec4<f32>) -> Out {
+  var o: Out;
+  o.clip = vec4<f32>(2.0, 2.0, 2.0, 1.0);
+  let kind = u32(floor(look.w));
+  let seed = fract(look.w);
+  let foot = at.xyz;
+  let size = at.w;
+  let dist = distance(foot, u.eye.xyz);
+  if (u.near.x <= 0.0 || dist > u.near.x || !solid_kind(kind) || (kind == 1u && u.wind.z < 0.5)) {
+    return o;
+  }
+  let b = vi / BLADE_VERTS;
+  let k = vi % BLADE_VERTS;
+  if (b >= blade_count(kind, seed)) {
+    return o;
+  }
+  // Which corner of the strip: across (-1 .. 1) and up (row 0 .. 4)
+  var side = 0.0;
+  var row = 0.0;
+  if (k < 18u) {
+    var sx = array<f32, 6>(-1.0, 1.0, 1.0, -1.0, 1.0, -1.0);
+    var ry = array<f32, 6>(0.0, 0.0, 1.0, 0.0, 1.0, 1.0);
+    side = sx[k % 6u];
+    row = f32(k / 6u) + ry[k % 6u];
+  } else {
+    var sx = array<f32, 3>(-1.0, 1.0, 0.0);
+    side = sx[k - 18u];
+    row = select(3.0, 4.0, k == 20u);
+  }
+  let bent = bend_at(foot, seed);
+  o.sheen = bent.sheen;
+  var p = vec3<f32>(0.0);
+  var n = vec3<f32>(0.0, -1.0, 0.0);
+  var part = 0u;
+  var t = row / 4.0;
+  var hb = hash1(seed * 13.0 + f32(b) * 2.9);
+  if (kind == 1u && b >= 3u) {
+    // The flower's head atop its stem: six petals round a centre, tilted a little its own way
+    let stem = flower_stem(foot, size, seed);
+    let top = blade_at(stem.root, stem.out, stem.height, stem.lean, bent, 1.0);
+    let below = blade_at(stem.root, stem.out, stem.height, stem.lean, bent, 0.92);
+    // Turned well over to one side, as a bloom faces the light, so it's seen face-on from about, not edge-on
+    let tilt = hash1(seed * 7.9) * 6.2832;
+    let axis = normalize(normalize(top - below) + vec3<f32>(cos(tilt), 0.0, sin(tilt)) * 1.1);
+    // Two directions across the head
+    let e1 = normalize(cross(axis, vec3<f32>(0.0, 0.0, 1.0)));
+    let e2 = cross(axis, e1);
+    if (k >= 6u) {
+      return o;
+    }
+    var sx = array<f32, 6>(-1.0, 1.0, 1.0, -1.0, 1.0, -1.0);
+    var ry = array<f32, 6>(0.0, 0.0, 1.0, 0.0, 1.0, 1.0);
+    let cs = sx[k];
+    let cr = ry[k];
+    let r = size * (0.19 + 0.05 * hash1(seed * 4.3));
+    if (b < 9u) {
+      // A petal: from the centre outward, wider at its end, cupped up a little
+      let pa = (f32(b - 3u) + 0.15 * hash1(seed + f32(b))) / 6.0 * 6.2832 + seed * 3.0;
+      let dir = e1 * cos(pa) + e2 * sin(pa);
+      let acr = e1 * -sin(pa) + e2 * cos(pa);
+      let along = mix(0.15, 1.0, cr) * r;
+      let half = mix(0.18, 0.42, cr) * r;
+      p = top + dir * along + acr * cs * half - axis * cr * r * 0.25;
+      n = axis;
+      part = 5u;
+      t = cr;
+    } else {
+      // The centre: a small square across the head, just above the petals
+      var c2 = array<vec2<f32>, 6>(vec2(-1.0, -1.0), vec2(1.0, -1.0), vec2(1.0, 1.0), vec2(-1.0, -1.0), vec2(1.0, 1.0), vec2(-1.0, 1.0));
+      let q = c2[k] * r * 0.3;
+      p = top + e1 * q.x + e2 * q.y + axis * r * 0.06;
+      n = axis;
+      part = 6u;
+      t = 1.0;
+    }
+  } else {
+    var bl: Blade;
+    if (kind == 1u) {
+      if (b == 0u) {
+        bl = flower_stem(foot, size, seed);
+      } else {
+        // Two leaves low on the stem
+        bl = grass_blade(foot, size, 0u, seed, b * 5u);
+        bl.height = size * 0.32;
+        bl.width = size * 0.11;
+        bl.lean = 0.75;
+        bl.part = 4u;
+      }
+    } else {
+      bl = grass_blade(foot, size, kind, seed, b);
+    }
+    part = bl.part;
+    let at_t = blade_at(bl.root, bl.out, bl.height, bl.lean, bent, t);
+    let ahead = blade_at(bl.root, bl.out, bl.height, bl.lean, bent, min(t + 0.05, 1.0));
+    let behind = blade_at(bl.root, bl.out, bl.height, bl.lean, bent, max(t - 0.05, 0.0));
+    let along = normalize(ahead - behind + vec3<f32>(0.0, -1e-4, 0.0));
+    let square = vec3<f32>(-bl.out.y, 0.0, bl.out.x);
+    let across = normalize(square * cos(bl.twist) + vec3<f32>(bl.out.x, 0.0, bl.out.y) * sin(bl.twist));
+    // Tapering to its point; a leaf widest in the middle; a stalk's seed head a slim spike along its top third
+    var w = bl.width * pow(1.0 - t, 0.7);
+    if (part == 4u) {
+      w = bl.width * sin(min(t, 0.999) * 3.14159) * 0.9;
+    } else if (part == 1u && t > 0.66) {
+      w = size * 0.05 * sin((t - 0.66) / 0.34 * 3.14159) + bl.width * 0.5;
+    }
+    p = at_t + across * side * w * 0.5;
+    n = normalize(cross(across, along));
+  }
+  o.clip = u.view_proj * vec4<f32>(p, 1.0);
+  o.uv = vec2<f32>(hb, t);
+  o.colour = look.xyz;
+  o.look = vec2<f32>(f32(kind) + f32(part) * 16.0, seed);
+  o.world = p;
+  o.normal = n;
+  // Hands over to the cards across the crossfade's width
+  o.fade = smoothstep(u.near.x - u.near.y, u.near.x, dist);
+  return o;
+}
+
+// A blade's light: shaded by which way it faces the sun, the sun glowing through it when it's behind, darker at the
+// root where the clump crowds out the light.
+fn blade_light(base: vec3<f32>, n_in: vec3<f32>, world: vec3<f32>, glow: f32) -> vec3<f32> {
+  var n = normalize(n_in);
+  let v = normalize(world - u.eye.xyz);
+  n = select(n, -n, dot(n, v) > 0.0);
+  let sunw = clamp(u.sun.w, 0.0, 1.0);
+  let lam = max(dot(n, -u.sun.xyz), 0.0);
+  var c = base * (0.8 + 0.32 * lam * sunw + 0.12 * (1.0 - sunw));
+  let through = pow(max(dot(u.sun.xyz, -v), 0.0), 3.0) * sunw * glow;
+  return c + base * vec3<f32>(0.55, 0.7, 0.25) * through;
+}
+
+@fragment fn fs_blades(i: Out) -> @location(0) vec4<f32> {
+  if (i.fade > bayer4(i.clip.xy)) {
+    discard;
+  }
+  let kind = u32(i.look.x) % 16u;
+  let part = u32(i.look.x) / 16u;
+  let seed = i.look.y;
+  let hb = i.uv.x;
+  let t = i.uv.y;
+  let ground = i.colour;
+  var rgb = ground;
+  var glow = 0.6;
+  if (part == 5u) {
+    // A petal: a soft colour with a little of the meadow's green, lighter toward its end
+    var colours = array<vec3<f32>, 4>(vec3<f32>(0.88, 0.86, 0.78), vec3<f32>(0.9, 0.8, 0.45), vec3<f32>(0.7, 0.63, 0.8), vec3<f32>(0.84, 0.68, 0.7));
+    rgb = mix(colours[u32(seed * 4.0) % 4u], ground * 1.6, 0.25) * (0.85 + 0.2 * t);
+    glow = 0.8;
+  } else if (part == 6u) {
+    rgb = vec3<f32>(0.95, 0.75, 0.3);
+    glow = 0.2;
+  } else if (part == 3u) {
+    rgb = mix(ground * 0.8, ground * 1.1, t);
+  } else if (part == 4u) {
+    rgb = ground * 1.05;
+  } else if (part == 1u && t > 0.66) {
+    // A seed head
+    rgb = vec3<f32>(0.7, 0.64, 0.44) * (0.5 + ground.g) * (0.85 + 0.25 * hb);
+    glow = 0.3;
+  } else {
+    // A blade, coloured as the cards' are: the ground's green at the root to a lighter tip, each tuft and blade its
+    // own shade, brushed with the zone's grass texture; a dry tuft straw
+    let warm = hash1(seed * 3.7);
+    var tint = mix(vec3<f32>(0.93, 1.0, 1.06), vec3<f32>(1.08, 1.03, 0.86), warm);
+    var tipc = mix(ground * 1.32, vec3<f32>(0.58, 0.62, 0.38) * (0.6 + ground.g), 0.25);
+    if (kind == 6u) {
+      tint = vec3<f32>(1.0);
+      tipc = vec3<f32>(0.66, 0.6, 0.38) * (0.55 + ground.g);
+    }
+    var brush = vec3<f32>(1.0);
+    if (u.info.y > 0.5) {
+      let pu = clamp(fract(hb * 7.3 + seed * 3.1) * 0.5, 0.004, 0.496);
+      let pv = fract(t * 0.45 + hb * 0.61 + seed);
+      let paint = textureSampleLevel(atlas, samp, vec2<f32>(pu, pv), 0.0);
+      if (paint.a > 0.5) {
+        let ratio = paint.rgb / max(u.paint.rgb, vec3<f32>(0.02));
+        let lum = dot(ratio, vec3<f32>(0.3, 0.55, 0.15));
+        brush = clamp(mix(vec3<f32>(lum), ratio, 0.35), vec3<f32>(0.8), vec3<f32>(1.22));
+      }
+    }
+    var c = mix(ground * 0.95, tipc, t * t) * tint;
+    if (part == 1u) {
+      c = mix(ground * 0.9, vec3<f32>(0.62, 0.6, 0.4) * (0.6 + ground.g), t);
+    }
+    rgb = c * brush * (0.9 + 0.2 * hb);
+  }
+  if (part <= 1u || part == 4u) {
+    // The clump's own shade at its root
+    rgb = rgb * mix(0.72, 1.0, smoothstep(0.0, 0.45, t));
+  }
+  rgb = blade_light(rgb, i.normal, i.world, glow);
+  rgb = rgb * u.light.rgb * dapple(i.world) * sun_shadow(i.world);
+  if (part <= 1u) {
+    rgb = rgb * (1.0 + i.sheen * smoothstep(0.3, 1.0, t));
+  }
+  if (u.fog.z > 0.5) {
+    let d = distance(i.world, u.eye.xyz);
+    let f = clamp((d - u.fog.x) / max(u.fog.y - u.fog.x, 0.001), 0.0, 1.0);
+    rgb = mix(rgb, u.fog_color.rgb, f);
+  }
+  rgb = clamp(rgb, vec3<f32>(0.0), vec3<f32>(1.0));
+  if (u.light.w > 0.5) {
+    rgb = pow(rgb, vec3<f32>(2.2));
+  }
+  return vec4<f32>(rgb, 1.0);
+}
 "#;
 
-/// The GPU side: one pipeline, the tufts' instance buffer and the uniform.
+/// The GPU side: the cards' pipeline and the 3D blades', the tufts' instance buffer, the near tufts' and the uniform.
 pub struct CoverGpu {
     format: wgpu::TextureFormat,
     pipeline: wgpu::RenderPipeline,
+    blades: wgpu::RenderPipeline,
     uniform: wgpu::Buffer,
     layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
     group: wgpu::BindGroup,
     instances: Option<(wgpu::Buffer, usize)>,
     version: u64,
-    /// The atlas the bind group holds (its address; 0 the blank one).
+    /// The tufts drawn 3D, and the eye and version they were picked for.
+    near: Option<(wgpu::Buffer, usize)>,
+    near_for: (Vec3, u64),
+    /// The atlas the bind group holds (its address; 0 the blank one), and the shadow map (None: the blank ones).
     atlas_key: usize,
+    shadow_key: Option<(wgpu::TextureView, wgpu::TextureView)>,
+    /// A blank shadow map and feet, for when there are no real shadows.
+    blank: (wgpu::TextureView, wgpu::TextureView),
 }
 
 impl CoverGpu {
@@ -1041,6 +1464,26 @@ impl CoverGpu {
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                     count: None,
                 },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Depth,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 4,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
             ],
         });
         let pl = d.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -1048,17 +1491,20 @@ impl CoverGpu {
             bind_group_layouts: &[Some(&layout)],
             immediate_size: 0,
         });
+        // GL can't load from a depth texture: there the grass goes without the real shadows
+        let gl = gpu.adapter.get_info().backend == wgpu::Backend::Gl;
+        let source = if gl { without_shadows() } else { WGSL.to_string() };
         let module = d.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("cover"),
-            source: wgpu::ShaderSource::Wgsl(WGSL.into()),
+            source: wgpu::ShaderSource::Wgsl(source.into()),
         });
         let attrs = wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4];
-        let pipeline = d.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("cover"),
+        let make = |label: &str, vs: &str, fs: &str| d.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some(label),
             layout: Some(&pl),
             vertex: wgpu::VertexState {
                 module: &module,
-                entry_point: Some("vs"),
+                entry_point: Some(vs),
                 compilation_options: Default::default(),
                 buffers: &[Some(wgpu::VertexBufferLayout {
                     array_stride: std::mem::size_of::<Inst>() as u64,
@@ -1077,13 +1523,32 @@ impl CoverGpu {
             multisample: Default::default(),
             fragment: Some(wgpu::FragmentState {
                 module: &module,
-                entry_point: Some("fs"),
+                entry_point: Some(fs),
                 compilation_options: Default::default(),
                 targets: &[Some(wgpu::ColorTargetState { format, blend: None, write_mask: wgpu::ColorWrites::ALL })],
             }),
             multiview_mask: None,
             cache: None,
         });
+        let pipeline = make("cover", "vs", "fs");
+        let blades = make("cover blades", "vs_blades", "fs_blades");
+        let blank_tex = |format, label| {
+            d.create_texture(&wgpu::TextureDescriptor {
+                label: Some(label),
+                size: wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            })
+            .create_view(&Default::default())
+        };
+        let blank = (
+            blank_tex(wgpu::TextureFormat::Depth32Float, "cover no shadow"),
+            blank_tex(wgpu::TextureFormat::R32Float, "cover no feet"),
+        );
         let uniform = d.create_buffer(&wgpu::BufferDescriptor {
             label: Some("cover"),
             size: std::mem::size_of::<Uniforms>() as u64,
@@ -1097,8 +1562,23 @@ impl CoverGpu {
             address_mode_v: wgpu::AddressMode::ClampToEdge,
             ..Default::default()
         });
-        let group = Self::bind(gpu, &layout, &uniform, &sampler, None);
-        Self { format, pipeline, uniform, layout, sampler, group, instances: None, version: u64::MAX, atlas_key: 0 }
+        let group = Self::bind(gpu, &layout, &uniform, &sampler, None, (&blank.0, &blank.1));
+        Self {
+            format,
+            pipeline,
+            blades,
+            uniform,
+            layout,
+            sampler,
+            group,
+            instances: None,
+            version: u64::MAX,
+            near: None,
+            near_for: (Vec3::splat(f32::MAX), u64::MAX),
+            atlas_key: 0,
+            shadow_key: None,
+            blank,
+        }
     }
 
     /// The bind group with `atlas` on the GPU (a blank 1 x 1 without one).
@@ -1108,6 +1588,7 @@ impl CoverGpu {
         uniform: &wgpu::Buffer,
         sampler: &wgpu::Sampler,
         atlas: Option<&Atlas>,
+        shadow: (&wgpu::TextureView, &wgpu::TextureView),
     ) -> wgpu::BindGroup {
         let (w, h, blank) = match atlas {
             Some(_) => (ATLAS_W, ATLAS_H, Vec::new()),
@@ -1143,6 +1624,8 @@ impl CoverGpu {
                 wgpu::BindGroupEntry { binding: 0, resource: uniform.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&view) },
                 wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(sampler) },
+                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(shadow.0) },
+                wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(shadow.1) },
             ],
         })
     }
@@ -1160,6 +1643,7 @@ impl CoverGpu {
         depth: &wgpu::TextureView,
         cover: &Cover,
         f: &Frame,
+        shadow: Option<ShadowIn>,
     ) {
         if cover.tufts.is_empty() {
             return;
@@ -1182,10 +1666,34 @@ impl CoverGpu {
             }
             self.version = cover.version;
         }
+        // The tufts drawn 3D: picked again as the camera moves a step or the cover changes
+        if self.near_for.1 != cover.version || self.near_for.0.distance(f.eye) > 0.3 {
+            let near = near_tufts(&cover.tufts, f.eye);
+            let bytes: &[u8] = bytemuck::cast_slice(&near);
+            if !self.near.as_ref().is_some_and(|(b, _)| b.size() >= bytes.len() as u64) {
+                let b = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("cover near tufts"),
+                    size: (bytes.len() as u64).next_power_of_two().max(1024),
+                    usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                });
+                self.near = Some((b, 0));
+            }
+            if let Some((b, n)) = self.near.as_mut() {
+                if !bytes.is_empty() {
+                    super::Put::put(&gpu.queue, b, 0, bytes);
+                }
+                *n = near.len();
+            }
+            self.near_for = (f.eye, cover.version);
+        }
         let key = cover.atlas.as_ref().map_or(0, |a| Arc::as_ptr(a) as usize);
-        if key != self.atlas_key {
-            self.group = Self::bind(gpu, &self.layout, &self.uniform, &self.sampler, cover.atlas.as_deref());
+        let shadow_views = shadow.map(|s| (s.0.clone(), s.1.clone()));
+        if key != self.atlas_key || shadow_views != self.shadow_key {
+            let views = shadow.map_or((&self.blank.0, &self.blank.1), |s| (s.0, s.1));
+            self.group = Self::bind(gpu, &self.layout, &self.uniform, &self.sampler, cover.atlas.as_deref(), views);
             self.atlas_key = key;
+            self.shadow_key = shadow_views;
         }
         let Some((buf, n)) = self.instances.as_ref() else { return };
         let mut sprites = [[0.0; 4]; SPRITES];
@@ -1210,6 +1718,14 @@ impl CoverGpu {
             paint,
             push: f.push,
             sprites,
+            shadow_vp: shadow.map_or(Mat4::IDENTITY, |s| s.2).to_cols_array_2d(),
+            shadow: [
+                shadow.map_or(0.0, |s| s.3),
+                0.0,
+                super::sunshadow::FADE_START,
+                super::sunshadow::FADE_END,
+            ],
+            near: [if f.solid { NEAR } else { 0.0 }, NEAR_FADE, 0.0, 0.0],
         };
         super::Put::put(&gpu.queue, &self.uniform, 0, bytemuck::bytes_of(&u));
         let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -1233,6 +1749,13 @@ impl CoverGpu {
         pass.set_bind_group(0, &self.group, &[]);
         pass.set_vertex_buffer(0, buf.slice(..));
         pass.draw(0..6, 0..*n as u32);
+        if f.solid
+            && let Some((b, n)) = self.near.as_ref().filter(|(_, n)| *n > 0)
+        {
+            pass.set_pipeline(&self.blades);
+            pass.set_vertex_buffer(0, b.slice(..));
+            pass.draw(0..TUFT_VERTS, 0..*n as u32);
+        }
     }
 }
 
@@ -1246,11 +1769,31 @@ mod tests {
         wgpu::naga::valid::Validator::new(Default::default(), wgpu::naga::valid::Capabilities::all())
             .validate(&m)
             .expect("cover.wgsl validates");
+        let m = wgpu::naga::front::wgsl::parse_str(&without_shadows()).expect("the GL cover.wgsl parses");
+        wgpu::naga::valid::Validator::new(Default::default(), wgpu::naga::valid::Capabilities::all())
+            .validate(&m)
+            .expect("the GL cover.wgsl validates");
+        assert!(without_shadows().contains("fn sun_shadow(world: vec3<f32>) -> f32 {\n  return 1.0;\n}\n\n// A painted plant"));
+    }
+
+    /// The tufts drawn 3D: only grasses and flowers, only near, the nearest kept when there are too many.
+    #[test]
+    fn near_tufts_are_near_grass_and_flowers() {
+        let t = |x: f32, kind: u32| Inst { at: [x, 0.0, 0.0, 0.2], look: [0.3, 0.4, 0.2, kind as f32 + 0.5] };
+        let all = vec![t(1.0, GRASS), t(2.0, MUSHROOM), t(3.0, FLOWER), t(4.0, SPRIG), t(20.0, GRASS), t(5.0, DRY)];
+        let near = near_tufts(&all, Vec3::ZERO);
+        let xs: Vec<f32> = near.iter().map(|t| t.at[0]).collect();
+        assert_eq!(xs, [1.0, 3.0, 5.0]);
+        let many: Vec<Inst> = (0..NEAR_MAX + 500).map(|k| t(k as f32 / (NEAR_MAX + 500) as f32 * 9.0, GRASS)).collect();
+        let near = near_tufts(&many, Vec3::ZERO);
+        assert_eq!(near.len(), NEAR_MAX);
+        assert!(near.iter().all(|t| t.at[0] < 9.0 * NEAR_MAX as f32 / (NEAR_MAX + 500) as f32 + 0.01));
+        assert!(solid_kind(WILD) && solid_kind(SHORT) && !solid_kind(SPRIG) && !solid_kind(MUSHROOM));
     }
 
     #[test]
     fn uniforms_layout() {
-        assert_eq!(std::mem::size_of::<Uniforms>(), 64 + 16 * 7 + 16 * CANOPIES + 16 * 3 + 16 * PUSH + 16 * SPRITES);
+        assert_eq!(std::mem::size_of::<Uniforms>(), 64 + 16 * 7 + 16 * CANOPIES + 16 * 3 + 16 * PUSH + 16 * SPRITES + 64 + 16 * 2);
         assert_eq!(std::mem::size_of::<Inst>(), 32);
     }
 
@@ -1447,6 +1990,7 @@ mod tests {
             gust: [0.95, 1.0, 0.0],
             flowers: true,
             dapple: false,
+            solid: std::env::var("COVER_FLAT").is_err(),
             canopy: [[0.0; 4]; CANOPIES],
         };
         let mut enc = gpu.device.create_command_encoder(&Default::default());
@@ -1472,7 +2016,7 @@ mod tests {
                 multiview_mask: None,
             });
         }
-        fx.draw(&gpu, &mut enc, &cv, &depth, &cover, &frame);
+        fx.draw(&gpu, &mut enc, &cv, &depth, &cover, &frame, None);
         gpu.queue.submit([enc.finish()]);
         let px = read(&gpu, &color, w, h);
         if let Ok(path) = std::env::var("COVER_PREVIEW") {

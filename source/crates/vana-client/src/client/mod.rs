@@ -22676,10 +22676,12 @@ fn draw_effects(
             gust: w.cover.gust,
             flowers: cx.cfg.ground_cover >= 2,
             dapple: cx.cfg.dapple,
+            solid: cx.cfg.solid_grass,
             canopy: r.canopy,
         };
         if let Some(c) = w.cover_fx.as_mut() {
-            c.draw(&gfx.gpu, &mut fg.encoder, &scene_raw, &scene_depth, &w.cover, &frame);
+            let shadow = r.sun_shadow_for(camera.target);
+            c.draw(&gfx.gpu, &mut fg.encoder, &scene_raw, &scene_depth, &w.cover, &frame, shadow);
         }
     }
     let eg = cx.effects_gpu.get_or_insert_with(|| crate::render::effects::EffectsGpu::new(&gfx.gpu, scene_fmt));

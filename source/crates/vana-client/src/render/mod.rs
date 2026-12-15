@@ -4918,6 +4918,14 @@ impl ZoneRenderer {
         Some((sunshadow::light_matrix(l.dir, target, s.size)?, sunshadow::sun_direction(l.dir)?, st))
     }
 
+    /// The real shadows for the ground cover to take (render/cover.rs): the map, its feet heights, the light's matrix
+    /// round `target` and the strength. None when they're off this frame.
+    pub fn sun_shadow_for(&self, target: Vec3) -> Option<cover::ShadowIn<'_>> {
+        let s = self.sun_shadow.as_ref()?;
+        let (m, _, st) = self.sun_shadow_light(target)?;
+        Some((&s.map, &s.feet, m, st))
+    }
+
     /// Why the real shadows are off this frame, or how `actor` stands in their map (diagnostics, log target
     /// "sunshadow"): the light's state, then the actor's (mips pending, too faded, not posed).
     pub fn sun_shadow_state(&self, gpu: &Gpu, target: Vec3, actor: Option<&ActorGpu>) -> String {

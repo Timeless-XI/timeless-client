@@ -52,6 +52,7 @@ pub struct Settings {
     pub tree_fade: bool,
     pub tree_far: bool,
     pub ground_cover: u32,
+    pub solid_grass: bool,
     pub dapple: bool,
     pub morning_mist: bool,
     pub haze: bool,
@@ -132,6 +133,7 @@ impl Settings {
             tree_fade: c.tree_fade,
             tree_far: c.tree_far,
             ground_cover: c.ground_cover,
+            solid_grass: c.solid_grass,
             dapple: c.dapple,
             morning_mist: c.morning_mist,
             haze: c.haze,
@@ -208,6 +210,7 @@ impl Settings {
         c.tree_fade = self.tree_fade;
         c.tree_far = self.tree_far;
         c.ground_cover = self.ground_cover;
+        c.solid_grass = self.solid_grass;
         c.dapple = self.dapple;
         c.morning_mist = self.morning_mist;
         c.haze = self.haze;
@@ -294,6 +297,7 @@ enum Val {
     TreeFade,
     TreeFar,
     GroundCover,
+    SolidGrass,
     Dapple,
     MorningMist,
     Haze,
@@ -476,7 +480,7 @@ const TABS: [&str; 11] = [
 /// The DAT Packs and Mods pages (client/modsui.rs): their rows come from the mods folder, not a table.
 const PACKS: usize = 9;
 const MODS: usize = 10;
-const EXTRA_TABS: [&str; 7] = ["Maps", "Timers", "Battle", "Misc.", "Daylight", "Trees", "Air"];
+const EXTRA_TABS: [&str; 7] = ["Maps", "Timers", "Battle", "Misc.", "Daylight", "Trees", "Ground & Air"];
 
 /// `in_game`: the volumes are the Gameplay page's there, so the Sound page leaves them out. `modern`: the minimap's and
 /// the Timers' place and size are set by dragging them there, so those rows are left out.
@@ -1044,11 +1048,21 @@ fn rows(kind: Kind, tab: usize, in_game: bool, modern: bool) -> &'static [SRow] 
             &[(0, "Normal"), (1, "Far")],
             Now,
         ),
+    ];
+    // Timeless XI: the ground (render/cover.rs, zone.wgsl dapple) and the air (render/atmos.rs).
+    const EXTRA_AIR: &[SRow] = &[
         row(
             "Ground Cover",
             "Grass on the zone's grassy ground, painted in its own colours, swaying and parting as you walk through; with Flowers, wildflowers in the meadows and ferns and mushrooms under the trees (not retail).",
             GroundCover,
             &[(0, "Off"), (1, "Grass"), (2, "Flowers")],
+            Now,
+        ),
+        row(
+            "3D Grass",
+            "Near you the grass and flowers are real blades and petals that catch the light and glow when the sun is behind them; off, flat painted tufts everywhere, which costs less (not retail).",
+            SolidGrass,
+            OFF_ON,
             Now,
         ),
         row(
@@ -1058,9 +1072,6 @@ fn rows(kind: Kind, tab: usize, in_game: bool, modern: bool) -> &'static [SRow] 
             OFF_ON,
             Now,
         ),
-    ];
-    // Timeless XI: the air (render/atmos.rs).
-    const EXTRA_AIR: &[SRow] = &[
         row(
             "Morning Mist",
             "A low mist lies in the hollows at dawn, after rain and in fog, and burns off as the morning goes on (not retail).",
@@ -1406,6 +1417,7 @@ impl SettingsUi {
             Val::TreeFade => self.s.tree_fade as u32,
             Val::TreeFar => self.s.tree_far as u32,
             Val::GroundCover => self.s.ground_cover,
+            Val::SolidGrass => self.s.solid_grass as u32,
             Val::Dapple => self.s.dapple as u32,
             Val::MorningMist => self.s.morning_mist as u32,
             Val::Haze => self.s.haze as u32,
@@ -1479,6 +1491,7 @@ impl SettingsUi {
             Val::TreeFade => self.s.tree_fade = x != 0,
             Val::TreeFar => self.s.tree_far = x != 0,
             Val::GroundCover => self.s.ground_cover = x.min(2),
+            Val::SolidGrass => self.s.solid_grass = x != 0,
             Val::Dapple => self.s.dapple = x != 0,
             Val::MorningMist => self.s.morning_mist = x != 0,
             Val::Haze => self.s.haze = x != 0,

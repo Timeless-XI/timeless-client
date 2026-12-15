@@ -30,8 +30,8 @@ pub const INDOOR_STRENGTH: f32 = STRENGTH;
 /// How far below its caster's feet (world units, straight down) a shadow stays full, and where it has faded out: a
 /// character atop a wall casts nothing onto the ground far below. Measured from the feet rather than along the light,
 /// so a low sun or a small step in the ground (a seam between terrain pieces) does not cut a shadow off.
-const FADE_START: f32 = 3.0;
-const FADE_END: f32 = 7.0;
+pub const FADE_START: f32 = 3.0;
+pub const FADE_END: f32 = 7.0;
 
 /// The format of the map's companion target: per texel, the feet height (world y) of the caster nearest the sun.
 pub const FEET_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R32Float;

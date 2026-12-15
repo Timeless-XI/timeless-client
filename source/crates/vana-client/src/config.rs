@@ -181,6 +181,7 @@ pub struct HdLook {
     pub tree_fade: bool,
     pub tree_far: bool,
     pub ground_cover: u32,
+    pub solid_grass: bool,
     pub dapple: bool,
     pub morning_mist: bool,
     pub haze: bool,
@@ -210,6 +211,7 @@ macro_rules! hd_fields {
             tree_fade,
             tree_far,
             ground_cover,
+            solid_grass,
             dapple,
             morning_mist,
             haze,
@@ -241,6 +243,7 @@ impl HdLook {
         tree_fade: false,
         tree_far: false,
         ground_cover: 0,
+        solid_grass: false,
         dapple: false,
         morning_mist: false,
         haze: false,
@@ -423,6 +426,9 @@ pub struct Config {
     pub tree_far: bool,
     /// Timeless XI (Trees: Ground Cover, render/cover.rs): 0 off, 1 grass, 2 grass, flowers, ferns and mushrooms.
     pub ground_cover: u32,
+    /// Timeless XI (Trees: 3D Grass, render/cover.rs vs_blades): near the camera the grass and flowers are real
+    /// blades and petals rather than cards.
+    pub solid_grass: bool,
     /// Timeless XI (Trees: Dappled Sunlight, zone.wgsl dapple): the sun through the trees on the ground.
     pub dapple: bool,
     /// Timeless XI (Air: Morning Mist, render/atmos.rs): low mist at dawn, after rain and in fog.
@@ -835,6 +841,7 @@ impl Default for Config {
             tree_fade: true,
             tree_far: true,
             ground_cover: 2,
+            solid_grass: true,
             dapple: true,
             morning_mist: true,
             haze: true,
