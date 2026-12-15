@@ -23013,6 +23013,8 @@ fn world_overlays(
             mist_thin: 2.5,
             haze,
             haze_color,
+            // The water spots round the camera (as the water pass takes them), a wider reach: the level holds
+            water: r.water.iter().filter(|s| s[3] > 0.0).map(|s| [s[0], s[1], s[2], 30.0]).collect(),
         };
         if let Some(p) = w.atmos_fx.as_mut() {
             p.draw(&gfx.gpu, &mut fg.encoder, &scene_tex, &scene_raw, &scene_depth, &frame);

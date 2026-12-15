@@ -12,7 +12,7 @@ use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3};
 
 /// What the pass takes each frame.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct Frame {
     pub view_proj: Mat4,
     pub eye: Vec3,
@@ -30,6 +30,9 @@ pub struct Frame {
     /// The haze: how much at the far end (0 none) and its colour (gamma 0..1).
     pub haze: f32,
     pub haze_color: Vec3,
+    /// The water surfaces round the camera (x, z, the level, how far round it reaches: render/waterfx.rs's spots):
+    /// the mist lies on them and stops there, it doesn't sink through to the bed.
+    pub water: Vec<[f32; 4]>,
 }
 
 #[repr(C)]
@@ -47,7 +50,13 @@ struct Uniforms {
     mist: [f32; 4],
     /// The haze's colour, w its amount.
     haze: [f32; 4],
+    /// x how many water spots.
+    wcount: [f32; 4],
+    water: [[f32; 4]; WATER],
 }
+
+/// The most water surfaces the mist stops on.
+pub const WATER: usize = 8;
 
 pub const WGSL: &str = r#"
 struct U {
@@ -58,6 +67,8 @@ struct U {
   sun_color: vec4<f32>,
   mist: vec4<f32>,
   haze: vec4<f32>,
+  wcount: vec4<f32>,
+  water: array<vec4<f32>, 8>,
 };
 @group(0) @binding(0) var scene: texture_2d<f32>;
 @group(0) @binding(1) var samp: sampler;
@@ -133,9 +144,23 @@ fn mist_depth(ray: vec3<f32>, len: f32) -> f32 {
     rgb = mix(rgb, to_linear(tint), h);
   }
 
-  // Morning mist: thicker where the ray runs low through the hollows, patchy as it drifts
+  // Morning mist: thicker where the ray runs low through the hollows, patchy as it drifts. It lies on water and
+  // stops at its surface (the depth buffer holds the bed under see-through water, and mist summed down to it sank
+  // into the stream: owner, 2026-12-14), so over a stream or pond it floats above the water.
   if (u.mist.x > 0.0) {
-    let len = min(dist, 300.0);
+    var len = min(dist, 300.0);
+    let count = u32(u.wcount.x);
+    for (var i = 0u; i < 8u; i = i + 1u) {
+      if (i >= count) { break; }
+      let s = u.water[i];
+      if (eye.y >= s.z || ray.y <= 0.0) { continue; }
+      let t = (s.z - eye.y) / ray.y;
+      if (t <= 0.0 || t >= len) { continue; }
+      let q = eye + ray * t;
+      if (length(q.xz - s.xy) <= s.w) {
+        len = t;
+      }
+    }
     let mid = eye + ray * min(len * 0.5, 30.0);
     let drift = vec2<f32>(u.eye.w * 0.04, u.eye.w * 0.015);
     let patchy = 0.55 + 0.9 * noise2(mid.xz * 0.06 + drift) * noise2(mid.xz * 0.17 - drift * 1.7);
@@ -328,6 +353,14 @@ fn uniforms(f: &Frame, srgb: bool) -> Uniforms {
         sun_color: [f.sun_color.x, f.sun_color.y, f.sun_color.z, f.night],
         mist: [f.mist.clamp(0.0, 1.0), f.mist_floor, f.mist_thin, srgb as u32 as f32],
         haze: [f.haze_color.x, f.haze_color.y, f.haze_color.z, f.haze.clamp(0.0, 1.0)],
+        wcount: [f.water.len().min(WATER) as f32, 0.0, 0.0, 0.0],
+        water: {
+            let mut w = [[0.0; 4]; WATER];
+            for (slot, s) in w.iter_mut().zip(&f.water) {
+                *slot = *s;
+            }
+            w
+        },
     }
 }
 
@@ -345,7 +378,7 @@ mod tests {
 
     #[test]
     fn uniforms_layout() {
-        assert_eq!(std::mem::size_of::<Uniforms>(), 64 * 2 + 16 * 5);
+        assert_eq!(std::mem::size_of::<Uniforms>(), 64 * 2 + 16 * 6 + 16 * WATER);
     }
 
     /// The shader's mist sum, in Rust: thick looking down into a hollow below the floor, thin looking out above it,
@@ -388,10 +421,14 @@ mod tests {
             mist_thin: 2.5,
             haze: 0.3,
             haze_color: Vec3::new(0.6, 0.7, 0.8),
+            water: (0..10).map(|k| [k as f32, 0.0, 5.0, 30.0]).collect(),
         };
         let u = uniforms(&f, true);
         assert_eq!(u.mist, [1.0, 4.0, 2.5, 1.0]);
         assert!(u.eye[3] < 3600.0);
         assert_eq!(u.haze[3], 0.3);
+        // The water spots, as many as fit
+        assert_eq!(u.wcount[0], WATER as f32);
+        assert_eq!(u.water[3], [3.0, 0.0, 5.0, 30.0]);
     }
 }
