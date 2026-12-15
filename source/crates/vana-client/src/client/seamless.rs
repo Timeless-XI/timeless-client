@@ -65,6 +65,10 @@ pub fn stand_ins(zone: u16, placements: &[crate::dat::zone::Placement]) -> Vec<u
 pub struct Gate {
     pub depth: f32,
     pub half_side: f32,
+    /// The other zone's scenery is hidden inside only this half width (the tunnel and the walls' inside): its rock
+    /// built up to the gatehouse's sides stays drawn against them (else sky showed where the walls step in).
+    #[serde(default)]
+    pub cut_half_side: Option<f32>,
     pub height: f32,
     pub floor: f32,
 }
@@ -216,7 +220,8 @@ impl Border {
             centre: c,
             inward,
             depth: g.depth,
-            half_side: g.half_side,
+            half_side: if draw { g.half_side } else { g.cut_half_side.unwrap_or(g.half_side) },
+            outer: g.half_side,
             top: floor - g.height,
             floor,
             draw,
@@ -503,6 +508,16 @@ pub fn hidden(s: &crate::render::Seam, p: Vec3, eye: Vec3) -> bool {
         let inside = lat.abs() <= q.half_width && x.y >= q.top && x.y <= q.bottom;
         if !inside && !q.hide_inside && s.keep.is_some_and(|k| k.draw && in_keep(&k, 1.0)) {
             return false;
+        }
+        // Beside the gatehouse (zone.wgsl): not hidden through the opening.
+        if inside && q.hide_inside {
+            if let Some(k) = s.keep.filter(|k| !k.draw) {
+                let o = Vec2::new(p.x - k.centre.x, p.z - k.centre.z);
+                let along = o.dot(Vec2::new(k.inward.x, k.inward.z));
+                if (0.0..=k.depth).contains(&along) && o.dot(Vec2::new(-k.inward.z, k.inward.x)).abs() > k.half_side {
+                    return false;
+                }
+            }
         }
         return if q.hide_inside { inside } else { !inside };
     }
@@ -1062,6 +1077,20 @@ pub struct Dress {
     /// Placements not drawn (their collision stays).
     #[serde(default)]
     pub hide: Vec<u32>,
+    #[serde(default)]
+    pub ramps: Vec<Ramp>,
+}
+
+/// A sloped strip of ground made here, drawn with a model of one of the zone's meshes (its texture, blending, colour
+/// and texture scale) and walked on: from `along[0]` at `up[0]` to `along[1]` at `up[1]`, across `side`.
+#[derive(Clone, Debug, Deserialize)]
+pub struct Ramp {
+    pub mesh: String,
+    #[serde(default)]
+    pub model: usize,
+    pub along: [f32; 2],
+    pub side: [f32; 2],
+    pub up: [f32; 2],
 }
 
 /// One of the zone's meshes at `at` (along, side, up; its centre and base) turned so its +z faces `out` (along,
@@ -1174,6 +1203,82 @@ pub fn dress(zone: u16, scene: &mut crate::dat::zone::ZoneScene) {
             }
         }
         let mut walls: Vec<[Vec3; 3]> = Vec::new();
+        for (k, r) in d.ramps.iter().enumerate() {
+            let Some(src) = scene.meshes.iter().find(|m| m.name == r.mesh).and_then(|m| m.models.get(r.model)) else {
+                log::warn!("seamless: dress {zone}: no mesh {} model {}", r.mesh, r.model);
+                continue;
+            };
+            // Its texture scale: texture units per yalm across the source model.
+            let (mut du, mut dp) = (0.0f32, 0.0f32);
+            for w in src.vertices.windows(2) {
+                du += (Vec2::from(w[1].uv) - Vec2::from(w[0].uv)).length();
+                dp += (Vec3::from(w[1].pos) - Vec3::from(w[0].pos)).length();
+            }
+            let per = if dp > 0.0 { du / dp } else { 0.25 };
+            let color = src.vertices.get(src.vertices.len() / 2).map_or(0x8080_8080, |v| v.color);
+            let (na, ns) = (((r.along[1] - r.along[0]).abs().ceil() as usize).max(1), ((r.side[1] - r.side[0]).abs().ceil() as usize).max(1));
+            let mut vertices = Vec::new();
+            let mut world = Vec::new();
+            for i in 0..=na {
+                let t = i as f32 / na as f32;
+                let a = r.along[0] + (r.along[1] - r.along[0]) * t;
+                let up = r.up[0] + (r.up[1] - r.up[0]) * t;
+                for j in 0..=ns {
+                    let sd = r.side[0] + (r.side[1] - r.side[0]) * j as f32 / ns as f32;
+                    let p = d.point(a, sd, up);
+                    world.push(p);
+                    vertices.push(crate::dat::zone::Vertex {
+                        pos: p.to_array(),
+                        normal: [0.0, -1.0, 0.0],
+                        color,
+                        uv: [p.x * per, p.z * per],
+                        delta: [0.0; 3],
+                    });
+                }
+            }
+            let mut indices = Vec::new();
+            let row = ns + 1;
+            for i in 0..na {
+                for j in 0..ns {
+                    let (a0, a1, b0, b1) = (i * row + j, i * row + j + 1, (i + 1) * row + j, (i + 1) * row + j + 1);
+                    for t in [[a0, b0, b1], [a0, b1, a1]] {
+                        // Facing up in the zone's sense (its normal along (c - a) x (b - a), y < 0).
+                        let [x, y, z] = t.map(|q| world[q]);
+                        let t = if (z - x).cross(y - x).y < 0.0 { t } else { [t[0], t[2], t[1]] };
+                        indices.extend(t.map(|q| q as u16));
+                        tris.push(t.map(|q| world[q]));
+                    }
+                }
+            }
+            let (lo, hi) = world.iter().fold((Vec3::MAX, Vec3::MIN), |(a, b), v| (a.min(*v), b.max(*v)));
+            let name = format!("seam_ramp{k}");
+            scene.meshes.push(crate::dat::zone::Mmb {
+                name: name.clone(),
+                min: lo.to_array(),
+                max: hi.to_array(),
+                models: vec![crate::dat::zone::Model {
+                    texture: src.texture.clone(),
+                    blending: src.blending,
+                    vertices,
+                    indices,
+                    strip: false,
+                }],
+                animated: false,
+                mesh_type: 0,
+            });
+            let mut p = like.clone();
+            p.name = name;
+            p.translate = [0.0; 3];
+            p.rotate = [0.0; 3];
+            p.scale = [1.0; 3];
+            let i = scene.placements.len() as u32;
+            scene.placements.push(p);
+            for k in &lists {
+                if let Some(l) = scene.camera_lists.get_mut(k) {
+                    l.push(i);
+                }
+            }
+        }
         for f in &d.fences {
             for w in f.points.windows(2) {
                 let (a0, a1) = (d.point(w[0][0], w[0][1], f.low), d.point(w[1][0], w[1][1], f.low));

@@ -1591,6 +1591,91 @@ mod seam_probe {
     /// /tmp/rolreach.txt.
 
     /// Lower Jeuno's ground at the gatehouse's mouth with its dressing: no stepping out of the door sideways.
+    /// The game's own rule from Rolanberry's side: inside the drawn gatehouse's footprint we walk on Lower Jeuno's
+    /// ground (seamless::floor_ground), else Rolanberry's; the door's width at the line is the crossing (stop there).
+    /// A flood from the funnel over 0.5-yalm cells; reached cells to /tmp/rolreach2.txt (along side up ground).
+    #[test]
+    #[ignore]
+    fn rol_gate_reach_both() {
+        let cfg = crate::config::Config::load();
+        let index = crate::dat::DatIndex::open(&cfg.ffxi_dir()).unwrap();
+        let dll = std::fs::read(crate::dat::ffximain(&cfg.ffxi_dir())).unwrap();
+        let keys = crate::dat::zone::Keys::from_ffximain(&dll).unwrap();
+        let mut r = crate::dat::zone::load_scene(&keys, &index.read(crate::dat::zone::file_id(110)).unwrap()).unwrap();
+        let mut j = crate::dat::zone::load_scene(&keys, &index.read(crate::dat::zone::file_id(245)).unwrap()).unwrap();
+        crate::client::seamless::dress(110, &mut r);
+        crate::client::seamless::dress(245, &mut j);
+        let (gr, gj) = (Ground::build(&r), Ground::build(&j));
+        let xf = crate::client::seamless::crossing(Some(110), 245).unwrap();
+        let ix = xf.inverse();
+        let d = crate::client::seamless::dressings()[0].clone();
+        let o = Vec3::from(d.origin);
+        let dd = Vec3::from(d.along).normalize();
+        let sv = Vec3::new(-dd.z, 0.0, dd.x);
+        let frame = |p: Vec3| ((p - o).dot(dd), (p - o).dot(sv));
+        let step = |from: Vec3, to: Vec3| -> Vec3 {
+            if crate::client::seamless::in_footprint(Some(110), from) {
+                let (a, b) = (xf.transform_point3(from), xf.transform_point3(to));
+                let p = crate::client::seamless::onto_floor(&gj, gj.walk_player(a, b, STEP_TICKS, None));
+                ix.transform_point3(p)
+            } else {
+                gr.walk_player(from, to, STEP_TICKS, None)
+            }
+        };
+        let h = 0.5f32;
+        let mut seen: HashMap<(i32, i32), Vec3> = HashMap::new();
+        let st = d.point(-30.0, 0.0, 0.0);
+        let st = Vec3::new(st.x, gr.settle(st.x, st.z, st.y - 3.0).unwrap(), st.z);
+        let key = |p: Vec3| { let (a, s) = frame(p); ((a / h).round() as i32, (s / h).round() as i32) };
+        let mut q = std::collections::VecDeque::new();
+        let mut parent: HashMap<(i32, i32), (i32, i32)> = HashMap::new();
+        seen.insert(key(st), st);
+        q.push_back(st);
+        let mut n = 0;
+        while let Some(p) = q.pop_front() {
+            n += 1;
+            if n > 400000 { break; }
+            let (a, s) = frame(p);
+            if a >= -0.5 && s.abs() <= 7.0 { continue; } // the crossing
+            for (da, ds) in [(h, 0.0), (-h, 0.0), (0.0, h), (0.0, -h)] {
+                let (na, ns) = (((a + da) / h).round() * h, ((s + ds) / h).round() * h);
+                if na < -140.0 || na > 100.0 || ns.abs() > 100.0 { continue; }
+                let k = ((na / h).round() as i32, (ns / h).round() as i32);
+                if seen.contains_key(&k) { continue; }
+                let t = d.point(na, ns, 0.0);
+                let mut c = p;
+                for i in 1..=4 {
+                    let u = p + (Vec3::new(t.x, p.y, t.z) - p) * (i as f32 / 4.0);
+                    c = step(c, Vec3::new(u.x, c.y, u.z));
+                }
+                let (ca, cs) = frame(c);
+                if (ca - na).abs() < 0.2 && (cs - ns).abs() < 0.2 {
+                    seen.insert(k, c);
+                    parent.insert(k, key(p));
+                    q.push_back(c);
+                }
+            }
+        }
+        let mut out = String::new();
+        for p in seen.values() {
+            let (a, s) = frame(*p);
+            out += &format!("{a:.1} {s:.1} {:.2} {}\n", o.y - p.y, crate::client::seamless::in_footprint(Some(110), *p) as u8);
+        }
+        std::fs::write("/tmp/rolreach2.txt", out).unwrap();
+        let beside: Vec<_> = seen.values().map(|p| frame(*p)).filter(|(a, s)| *a > -8.0 && s.abs() > 7.0).collect();
+        println!("reached {}, beside the gatehouse {}", seen.len(), beside.len());
+        for (a, s) in beside.iter().take(5) { println!("  {a:.1} {s:.1}"); }
+        // The path to the first cell beside it, from the funnel, by the cells' keys.
+        if let Some(&(a, s)) = beside.iter().min_by(|x, y| (x.0 - 0.0).abs().total_cmp(&(y.0 - 0.0).abs())) {
+            let mut k = ((a / h).round() as i32, (s / h).round() as i32);
+            let mut path = vec![k];
+            while let Some(&pk) = parent.get(&k) { path.push(pk); k = pk; if path.len() > 200000 { break; } }
+            path.reverse();
+            let pts: Vec<String> = path.iter().map(|(x, y)| format!("({:.1},{:.1}{})", *x as f32 * h, *y as f32 * h, if crate::client::seamless::in_footprint(Some(110), seen[&(*x, *y)]) { "F" } else { "" })).collect();
+            println!("path: {}", pts.iter().step_by(6).cloned().collect::<Vec<_>>().join(" "));
+        }
+    }
+
     #[test]
     #[ignore]
     fn jeuno_mouth_walls() {
@@ -1627,6 +1712,9 @@ mod seam_probe {
         walk(&[(0.0, 0.0), (-7.6, 0.0), (-7.6, 14.0), (5.0, 14.0)]);
         walk(&[(0.0, 0.0), (-7.6, 0.0), (-7.6, -14.0), (5.0, -14.0)]);
         walk(&[(0.0, 0.0), (-12.0, 0.0)]);
+        walk(&[(0.0, 0.0), (-8.7, 5.0), (-8.7, 8.0), (-4.0, 8.0)]);
+        walk(&[(0.0, 0.0), (-8.5, 7.5), (-8.0, 7.5), (-4.0, 7.5)]);
+        walk(&[(0.0, 0.0), (-8.5, -7.5), (-8.0, -7.5), (-4.0, -7.5)]);
     }
 
     #[test]
