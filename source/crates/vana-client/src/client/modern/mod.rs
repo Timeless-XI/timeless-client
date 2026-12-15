@@ -82,6 +82,7 @@ mod tlselect;
 mod tlbook;
 // Timeless XI: the Timeless Fishing bar game on screen (every interface).
 mod tlfish;
+mod tlwater;
 mod tlfriends;
 // Timeless XI: Timeless Angler's HUD and school banner (every interface).
 mod tlangler;

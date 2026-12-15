@@ -9472,6 +9472,8 @@ pub struct App {
     post_fx: Option<crate::render::postfx::PostFx>,
     /// The Lua HUD's portrait targets (client/portrait.rs).
     portraits: portrait::Portraits,
+    /// Timeless XI: the fishing bar game's living water (render/fishwater.rs, modern/tlfish.rs).
+    fish_water: Option<crate::render::fishwater::FishWater>,
     /// Frames per second, 0 = unlimited (config frame_limit), and the present mode must be picked again.
     frame_limit: u32,
     present_dirty: bool,
@@ -9822,6 +9824,7 @@ impl App {
             recorder: None,
             post_fx: None,
             portraits: Default::default(),
+            fish_water: None,
             frame_limit,
             present_dirty: false,
             window_dirty: false,
@@ -20537,6 +20540,12 @@ impl App {
             for delta in deltas {
                 gfx.egui_renderer.update_texture(&gfx.gpu.device, &gfx.gpu.queue, *id, delta);
             }
+        }
+        // Timeless XI: the fishing bar game's water, drawn into its own target before egui shows it.
+        if let Some(req) = crate::render::fishwater::take() {
+            self.fish_water
+                .get_or_insert_with(|| crate::render::fishwater::FishWater::new(&gfx.gpu))
+                .run(&gfx.gpu, &mut gfx.egui_renderer, encoder, &req);
         }
         let extra = gfx.egui_renderer.update_buffers(&gfx.gpu.device, &gfx.gpu.queue, encoder, jobs, &screen);
         {

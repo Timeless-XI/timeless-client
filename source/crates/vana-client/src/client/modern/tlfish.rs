@@ -131,7 +131,8 @@ impl super::Modern {
         let painter = ctx.layer_painter(LayerId::new(Order::Foreground, Id::unique("tl fishing")));
         let screen = ctx.content_rect();
         match play {
-            Play::Bar(r) => self.tl_fish_bar(ctx, w, &painter, screen, r),
+            // Owner 2026-12-14: the Living water window in every interface.
+            Play::Bar(r) => self.tl_living_bar(ctx, w, &painter, screen, r),
             Play::Item(p) => {
                 let left = (p.time_limit() - p.t).max(0.0);
                 self.tl_fish_item(
@@ -154,6 +155,8 @@ impl super::Modern {
         (id != 0 && id != 0xffff).then(|| self.item_icon(ctx, info, id)).flatten()
     }
 
+    /// The earlier "Tide Ledger" bar game (before Living water), kept for a quick way back.
+    #[allow(dead_code)]
     fn tl_fish_bar(&self, ctx: &Context, w: &World, gp: &egui::Painter, screen: Rect, g: &Round) {
         let (pw, ph) = (600.0, 164.0);
         let panel = Rect::from_center_size(screen.center(), vec2(pw, ph));
@@ -321,6 +324,21 @@ impl super::Modern {
         }
     }
 
+    /// The catch's inventory icon (tlwater's header).
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn tl_catch_icon(
+        &self,
+        ctx: &Context,
+        w: &World,
+        gp: &egui::Painter,
+        item: u16,
+        c: Pos2,
+        size: f32,
+        t: f32,
+    ) {
+        self.catch_icon(ctx, w, gp, item, c, size, t);
+    }
+
     /// The catch's inventory icon centred on `c`, or the Timeless hourglass when it has none.
     #[allow(clippy::too_many_arguments)]
     fn catch_icon(&self, ctx: &Context, w: &World, gp: &egui::Painter, item: u16, c: Pos2, size: f32, t: f32) {
@@ -408,6 +426,19 @@ impl super::Modern {
         let x = pill(gp, pos2(tx, panel.min.y + 84.0), "ENTER", "Reel in", true);
         pill(gp, pos2(x + 8.0, panel.min.y + 84.0), "ESC", "Release", false);
     }
+}
+
+pub(super) fn swimmer_label(b: u8) -> &'static str {
+    swimmer(b)
+}
+pub(super) fn difficulty_pub(d: u16) -> (&'static str, Color32) {
+    difficulty(d)
+}
+pub(super) fn mmss_pub(secs: f32) -> String {
+    mmss(secs)
+}
+pub(super) fn alert_at(gp: &egui::Painter, c: Pos2, size: f32, t: f32) {
+    alert(gp, c, size, t)
 }
 
 /// How the fish swims (the 0x115's behaviour byte).

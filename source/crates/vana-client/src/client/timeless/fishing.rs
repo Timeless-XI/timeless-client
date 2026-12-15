@@ -223,6 +223,11 @@ impl Round {
         }
     }
 
+    /// How fast the fish moves along the track now (shares of the track a second; the living water's swimming).
+    pub fn fish_speed(&self) -> f32 {
+        self.fish_v
+    }
+
     /// The end report's para for a finished round.
     pub fn end_para(&self) -> Option<i32> {
         Some(match self.done? {
