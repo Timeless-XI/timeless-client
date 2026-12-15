@@ -21567,6 +21567,9 @@ fn eyeshine(w: &World, wf: &WorldFrame) -> Vec<crate::render::halo::Halo> {
         models.iter().map(|(id, e)| (format!("{:?}", Source::Npc(crate::dat::npc::NpcLook::Model(*id))), e)).collect();
     let spread = 1.0 + 2.4 * w.fog_glow.clamp(0.0, 1.0);
     let cam = wf.camera.eye;
+    // The halo shader draws every halo PULL yalms toward the camera along the view (for the lamps); on an eye that
+    // slides it off the eye as the camera moves, so it is set back by as much here and only lifted off the surface.
+    let back = (wf.camera.eye - wf.camera.target).normalize_or_zero();
     let mut out = Vec::new();
     for (id, a) in &w.actors {
         let Some((_, eyes)) = keys.iter().find(|k| k.0 == a.key) else { continue };
@@ -21597,7 +21600,7 @@ fn eyeshine(w: &World, wf: &WorldFrame) -> Vec<crate::render::halo::Halo> {
                 continue;
             }
             out.push(crate::render::halo::Halo {
-                pos,
+                pos: pos + to_cam * 0.03 - back * crate::render::halo::PULL,
                 slot: None,
                 colour: COLOUR,
                 size: SIZE / spread,

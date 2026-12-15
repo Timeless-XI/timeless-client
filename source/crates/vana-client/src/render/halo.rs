@@ -42,6 +42,9 @@ struct Instance {
 /// Halos drawn at most at once.
 const MAX: usize = 512;
 
+/// How far every halo is drawn toward the camera along the view (yalms), so a lamp's glow clears its own wall.
+pub const PULL: f32 = 0.6;
+
 pub struct Halos {
     pipeline: wgpu::RenderPipeline,
     layout: wgpu::BindGroupLayout,
@@ -252,7 +255,7 @@ impl Halos {
             view_proj: view_proj.to_cols_array_2d(),
             right: [right.x, right.y, right.z, 0.0],
             up: [up.x, up.y, up.z, 0.0],
-            back: [back.x, back.y, back.z, 0.6],
+            back: [back.x, back.y, back.z, PULL],
             params: [strength, seconds, self.format.is_srgb() as u32 as f32, fog.clamp(0.0, 1.0)],
         };
         gpu.queue.put(&self.uniforms, 0, bytemuck::bytes_of(&u));
