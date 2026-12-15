@@ -162,6 +162,10 @@ pub fn init_scheduler(file: &[u8]) -> InitScheduler {
 }
 
 pub fn load_model(index: &DatIndex, model: u16) -> Result<Character> {
+    // Timeless XI: our own models (dat/custom_model.rs).
+    if super::custom_model::is_custom(model) {
+        return super::custom_model::load(index, model);
+    }
     let mut ch = load_model_depth(index, model, 0)?;
     ch.hide_covered();
     Ok(ch)
@@ -508,3 +512,4 @@ mod tests {
         assert_eq!(model_file(3500), 101739);
     }
 }
+
