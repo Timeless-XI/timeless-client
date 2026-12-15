@@ -685,8 +685,8 @@ pub(super) fn run_unfiltered(w: &mut World, line: &str, mode: Mode) {
         w.uimodes_open = !w.uimodes_open;
         return;
     }
-    // Timeless XI: /tfish practice [0-100] [mixed|smooth|sinker|floater|dart] [monster] plays a practice round of the
-    // Timeless Fishing bar game (no fish, nothing sent).
+    // Timeless XI: /tfish practice [0-100] [mixed|smooth|sinker|floater|dart] [monster] [elder [0-7]] plays a practice
+    // round of the Timeless Fishing bar game (no fish, nothing sent).
     // Timeless XI: /angler [hud | banner | auto [on|off] | school end | spot reset | session reset].
     if first.eq_ignore_ascii_case("/angler")
         || first.eq_ignore_ascii_case("/fishhud")

@@ -45,6 +45,149 @@ pub(super) struct Fish {
 
 include!("tlfish_table.rs");
 
+/// Timeless XI: the eight Elder fish (owner-approved on the canvas 2026-12-15), in the Timeless Aquarium's order
+/// (server modules/timeless_aquarium: bit n). A bite on item 9000 + n is Elder n: it has no item of its own (the catch
+/// goes to the aquarium). It swims shrouded and is named only once it is landed.
+pub const ELDER_ITEM: u16 = 9000;
+pub(super) const ELDER_NAMES: [&str; 8] = [
+    "Ser Barbel the Unbowed",
+    "The Ore-Eater",
+    "Whiskerwise",
+    "The Crimson Admiral",
+    "Moonfin",
+    "Rimecoil",
+    "Herald of Tavnazia",
+    "Siren's Lantern",
+];
+const ELDERS: [Fish; 8] = [
+    Fish {
+        id: 9000,
+        style: Style::Tail,
+        head: [30.0, 6.0],
+        tail: [4.0, 22.0],
+        len: 80.0,
+        rot: -31.6,
+        mirror: false,
+        vflip: false,
+        image: "elder_0",
+    },
+    Fish {
+        id: 9001,
+        style: Style::Tail,
+        head: [30.0, 6.0],
+        tail: [3.0, 26.0],
+        len: 78.0,
+        rot: -36.5,
+        mirror: false,
+        vflip: false,
+        image: "elder_1",
+    },
+    Fish {
+        id: 9002,
+        style: Style::Tail,
+        head: [30.0, 5.0],
+        tail: [3.0, 26.0],
+        len: 80.0,
+        rot: -37.9,
+        mirror: false,
+        vflip: false,
+        image: "elder_2",
+    },
+    Fish {
+        id: 9003,
+        style: Style::Tail,
+        head: [30.0, 7.0],
+        tail: [2.0, 28.0],
+        len: 80.0,
+        rot: -36.9,
+        mirror: false,
+        vflip: false,
+        image: "elder_3",
+    },
+    Fish {
+        id: 9004,
+        style: Style::Tail,
+        head: [30.0, 5.0],
+        tail: [3.0, 27.0],
+        len: 80.0,
+        rot: -39.2,
+        mirror: false,
+        vflip: false,
+        image: "elder_4",
+    },
+    // Rimecoil, unrolled straight: it swims like an eel
+    Fish {
+        id: 9005,
+        style: Style::Whole,
+        head: [2.0, 28.0],
+        tail: [339.0, 28.0],
+        len: 104.0,
+        rot: 0.0,
+        mirror: true,
+        vflip: false,
+        image: "elder_5",
+    },
+    Fish {
+        id: 9006,
+        style: Style::Tail,
+        head: [30.0, 5.0],
+        tail: [4.0, 27.0],
+        len: 84.0,
+        rot: -40.2,
+        mirror: false,
+        vflip: false,
+        image: "elder_6",
+    },
+    Fish {
+        id: 9007,
+        style: Style::Tail,
+        head: [29.0, 13.0],
+        tail: [4.0, 30.0],
+        len: 78.0,
+        rot: -34.2,
+        mirror: false,
+        vflip: false,
+        image: "elder_7",
+    },
+];
+
+/// Which Elder a bite's item is (0..7), if any.
+pub(super) fn elder_of(item: u16) -> Option<usize> {
+    item.checked_sub(ELDER_ITEM).map(usize::from).filter(|&n| n < ELDERS.len())
+}
+
+/// An Elder's icon for the header (Rimecoil's curled one: its swimming image is unrolled).
+fn elder_icon_png(n: usize) -> &'static [u8] {
+    match n {
+        0 => include_bytes!("../../../assets/modern/fish/elder_0.png"),
+        1 => include_bytes!("../../../assets/modern/fish/elder_1.png"),
+        2 => include_bytes!("../../../assets/modern/fish/elder_2.png"),
+        3 => include_bytes!("../../../assets/modern/fish/elder_3.png"),
+        4 => include_bytes!("../../../assets/modern/fish/elder_4.png"),
+        5 => include_bytes!("../../../assets/modern/fish/elder_5_icon.png"),
+        6 => include_bytes!("../../../assets/modern/fish/elder_6.png"),
+        _ => include_bytes!("../../../assets/modern/fish/elder_7.png"),
+    }
+}
+
+/// The header's texture for Elder `n` (made once).
+fn elder_icon(ctx: &Context, n: usize) -> Option<egui::TextureId> {
+    thread_local! {
+        static ICONS: RefCell<std::collections::HashMap<usize, Option<egui::TextureHandle>>> = RefCell::default();
+    }
+    ICONS.with(|c| {
+        c.borrow_mut()
+            .entry(n)
+            .or_insert_with(|| {
+                let (w, h, rgba) = decode_png(elder_icon_png(n))?;
+                let img = egui::ColorImage::from_rgba_unmultiplied([w, h], &rgba);
+                Some(ctx.load_texture(format!("tl elder icon {n}"), img, egui::TextureOptions::LINEAR))
+            })
+            .as_ref()
+            .map(|t| t.id())
+    })
+}
+
 /// The straightened eels and pieced-back tails (owner-approved on the canvas).
 fn embedded(name: &str) -> Option<&'static [u8]> {
     Some(match name {
@@ -59,6 +202,14 @@ fn embedded(name: &str) -> Option<&'static [u8]> {
         "4476_fixed" => include_bytes!("../../../assets/modern/fish/4476_fixed.png"),
         "5470_fixed" => include_bytes!("../../../assets/modern/fish/5470_fixed.png"),
         "4469_fixed" => include_bytes!("../../../assets/modern/fish/4469_fixed.png"),
+        "elder_0" => include_bytes!("../../../assets/modern/fish/elder_0.png"),
+        "elder_1" => include_bytes!("../../../assets/modern/fish/elder_1.png"),
+        "elder_2" => include_bytes!("../../../assets/modern/fish/elder_2.png"),
+        "elder_3" => include_bytes!("../../../assets/modern/fish/elder_3.png"),
+        "elder_4" => include_bytes!("../../../assets/modern/fish/elder_4.png"),
+        "elder_5" => include_bytes!("../../../assets/modern/fish/elder_5.png"),
+        "elder_6" => include_bytes!("../../../assets/modern/fish/elder_6.png"),
+        "elder_7" => include_bytes!("../../../assets/modern/fish/elder_7.png"),
         _ => return None,
     })
 }
@@ -637,7 +788,7 @@ fn sprite(ctx: &Context, icon: Option<&[u8]>, f: &Fish) -> Option<(egui::Texture
 }
 
 fn fish_of(id: u16) -> Option<&'static Fish> {
-    FISH.iter().find(|f| f.id == id)
+    FISH.iter().chain(ELDERS.iter()).find(|f| f.id == id)
 }
 
 /// The catch's drawn size: half its length and half its height.
@@ -658,6 +809,8 @@ struct Frame<'a> {
     night: bool,
     dusk: bool,
     rain: bool,
+    /// An Elder on the line: deep violet water, gold motes, a gilded edge, the catch shrouded.
+    elder: bool,
 }
 
 fn step(l: &mut Live, fr: &Frame, dt: f32, (hl, hh): (f32, f32)) {
@@ -809,7 +962,10 @@ fn advance(l: &mut Live, fr: &Frame, lk: &Look, dt: f32, turb: f32) {
     let flow_spd = (30.0 + 140.0 * lk.flow) * (0.6 + turb);
     let fx = l.fish * w;
     let fight = l.state == State::Fight;
-    let rate = if lk.glow > 0.0 { 7.0 } else { 4.5 } + if l.swim == 2 { 10.0 } else { 0.0 } + lk.silt * 6.0;
+    let rate = if lk.glow > 0.0 { 7.0 } else { 4.5 }
+        + if l.swim == 2 { 10.0 } else { 0.0 }
+        + lk.silt * 6.0
+        + if fr.elder { 8.0 } else { 0.0 };
     l.stream_t -= dt;
     if l.stream_t <= 0.0 && lk.silt < 0.5 {
         let (x, n, d) = (30.0 + l.rnd() * (w - 60.0), 5 + (l.rnd() * 7.0) as u32, 3.0 + l.rnd() * 5.0);
@@ -830,7 +986,18 @@ fn advance(l: &mut Live, fr: &Frame, lk: &Look, dt: f32, turb: f32) {
     }
     if l.rnd() < rate * dt {
         let (a, b, dz) = (l.rnd(), l.rnd(), l.rnd());
-        if lk.glow > 0.0 && a < 0.6 {
+        if fr.elder && a < 0.5 {
+            // an Elder's slow gold motes, drifting up
+            let (x, y, r, vy, vx, life) = (
+                b * w,
+                l.under_y(0.15 + dz * 0.8),
+                1.0 + l.rnd() * 1.6,
+                -4.0 - l.rnd() * 6.0,
+                (l.rnd() - 0.5) * 8.0,
+                4.0 + l.rnd() * 3.0,
+            );
+            l.part(PK::Mote, x, y, r, vx, vy, 0.0, life, 0.0);
+        } else if lk.glow > 0.0 && a < 0.6 {
             let (x, y, r, vy, vx, life) = (
                 b * w,
                 l.under_y(0.15 + dz * 0.8),
@@ -1137,6 +1304,8 @@ impl super::Modern {
         let panel = Rect::from_center_size(screen.center() + vec2(0.0, 30.0), vec2(pw, ph));
 
         // The fight's motion and the catch's sprite.
+        let elder = elder_of(g.bite.item).filter(|_| !g.bite.monster());
+        let landed = g.done == Some(Done::Win);
         let fish = fish_of(g.bite.item).filter(|_| !g.bite.monster());
         let spr = fish.and_then(|f| sprite(ctx, inp.icon.as_deref(), f));
         let zone_name = inp.place.clone();
@@ -1149,6 +1318,7 @@ impl super::Modern {
             night: !(6..20).contains(&hour),
             dusk: matches!(hour, 17..=19 | 6),
             rain: matches!(wx, 6 | 7 | 14 | 15),
+            elder: elder.is_some(),
         };
         let bx = fish_box(fish, spr.map(|s| s.1));
         let (lv, req) = LIVE.with(|c| {
@@ -1225,6 +1395,14 @@ impl super::Modern {
         );
         if g.bite.monster() {
             super::tlfish::alert_at(gp, slot.center(), 11.0, g.t);
+        } else if let Some(t) = elder.and_then(|n| elder_icon(ctx, n)) {
+            // an Elder: its icon darkened under a violet light until it is landed
+            let r = Rect::from_center_size(slot.center(), vec2(34.0, 34.0));
+            if !landed {
+                glow_rect(gp, r.shrink(6.0), 8.0, rgba(176, 146, 255, 0.55 + 0.12 * (g.t * 1.1).sin()), 8.0);
+            }
+            let tint = if landed { Color32::WHITE } else { Color32::from_rgb(58, 50, 72) };
+            gp.image(t, r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), tint);
         } else if let Some(t) = inp.header {
             gp.image(
                 t,
@@ -1235,7 +1413,12 @@ impl super::Modern {
         } else {
             super::tlbar::hourglass(gp, self, Rect::from_center_size(slot.center(), vec2(30.0, 30.0)), 0.6, 1.0, g.t);
         }
-        let name = inp.name.clone();
+        // An Elder is named only once it is landed.
+        let name = match elder {
+            Some(n) if landed => ELDER_NAMES[n].to_string(),
+            Some(_) => "???".to_string(),
+            None => inp.name.clone(),
+        };
         let nx = slot.max.x + 14.0;
         let name_font = FontId::new(26.0, super::menu_family());
         gp.text(pos2(nx + 1.0, top + 2.0), Align2::LEFT_TOP, &name, name_font.clone(), rgba(0, 0, 0, 0.45));
@@ -1248,6 +1431,8 @@ impl super::Modern {
         );
         let mut sub = if g.bite.monster() {
             "Something big is fighting back".to_string()
+        } else if elder.is_some() {
+            "Something ancient stirs".to_string()
         } else {
             super::tlfish::swimmer_label(g.bite.behaviour).to_string()
         };
@@ -1273,7 +1458,11 @@ impl super::Modern {
             FontId::proportional(18.0),
             rgba(240, 245, 246, 1.0),
         );
-        let (label, dc) = super::tlfish::difficulty_pub(g.bite.difficulty);
+        let (label, dc) = if elder.is_some() {
+            ("Elder", rgba(240, 212, 150, 1.0))
+        } else {
+            super::tlfish::difficulty_pub(g.bite.difficulty)
+        };
         let dg = gp.layout_no_wrap(label.to_string(), FontId::proportional(15.0), dc);
         let pill = Rect::from_min_max(
             pos2(timer.min.x - 18.0 - dg.size().x - 32.0, top + head_h / 2.0 - 15.0),
@@ -1301,12 +1490,9 @@ impl super::Modern {
                 draw_over(gp, l, &fr, track, g, fish, spr);
             }
         });
-        gp.rect_stroke(
-            track,
-            CornerRadius::same(7),
-            Stroke::new(1.4, rgba(150, 222, 234, 0.8)),
-            egui::StrokeKind::Inside,
-        );
+        // an Elder's channel is edged in gold
+        let edge = if elder.is_some() { rgba(232, 196, 110, 0.85) } else { rgba(150, 222, 234, 0.8) };
+        gp.rect_stroke(track, CornerRadius::same(7), Stroke::new(1.4, edge), egui::StrokeKind::Inside);
 
         // The catch meter: "Catch", a gold bar with quarter ticks, the percentage.
         let my = strip.max.y + 14.0;
@@ -1444,6 +1630,9 @@ fn palette(l: &Live, fr: &Frame) -> ([f32; 3], [f32; 3], [f32; 3], [f32; 3]) {
     }
     if fr.rain {
         top = mix3(top, c(110, 120, 130), 0.25);
+    }
+    if fr.elder {
+        deep = mix3(deep, c(10, 6, 24), 0.45);
     }
     let lift = l.lift.unwrap_or(0.0);
     if lift > 0.0 {
@@ -1621,8 +1810,30 @@ fn draw_over(
         let fx = l.fish * l.w;
         let fy = l.fy_px;
         let a = l.shown;
-        p.add(Shape::ellipse_filled(at(fx, fy), vec2(39.0, 26.0), rgba(255, 255, 240, 0.06 * a)));
-        p.add(Shape::ellipse_filled(at(fx, fy), vec2(24.0, 16.0), rgba(255, 255, 240, 0.06 * a)));
+        if fr.elder {
+            // an Elder: smoke curling slowly round it and a violet light about it
+            let len = fish.map_or(40.0, |f| f.len / 2.0);
+            for i in 0..5 {
+                let fi = i as f32;
+                let ang = t * 0.35 + fi * 1.26;
+                p.add(Shape::ellipse_filled(
+                    at(fx + ang.cos() * 8.0, fy + ang.sin() * 4.0),
+                    vec2(len * (1.1 + fi * 0.1), 16.0 + fi * 2.5),
+                    rgba(40, 24, 70, (0.16 - fi * 0.02) * a),
+                ));
+            }
+            let pulse = 0.7 + 0.15 * (t * 1.1).sin();
+            for (k, s) in [(1.0, 1.0), (0.6, 0.8), (0.35, 0.62)] {
+                p.add(Shape::ellipse_filled(
+                    at(fx, fy),
+                    vec2(len * s + 6.0, 22.0 * s + 4.0),
+                    rgba(176, 146, 255, 0.07 * k * pulse * a),
+                ));
+            }
+        } else {
+            p.add(Shape::ellipse_filled(at(fx, fy), vec2(39.0, 26.0), rgba(255, 255, 240, 0.06 * a)));
+            p.add(Shape::ellipse_filled(at(fx, fy), vec2(24.0, 16.0), rgba(255, 255, 240, 0.06 * a)));
+        }
         let tilt =
             (l.fyv / ((l.fv * l.w).abs() + 50.0)).clamp(-0.4, 0.4) * if l.face >= 0.0 { 1.0 } else { -1.0 } * 0.8;
         if g.bite.monster() {
@@ -1636,8 +1847,13 @@ fn draw_over(
             for sh in under {
                 p.add(Shape::ellipse_filled(place(sh.0), sh.1, rgba(4, 18, 26, 0.16 * a)));
             }
+            // an Elder swims darkened over its own shape (its outline and motion still show), until it is landed
+            let shroud = fr.elder && g.done != Some(Done::Win);
             for v in mesh.vertices.iter_mut() {
                 v.pos = place(v.pos);
+                if shroud {
+                    v.color = v.color * Color32::from_rgb(62, 52, 84);
+                }
             }
             p.add(Shape::mesh(mesh));
         } else {
@@ -1686,7 +1902,7 @@ fn draw_over(
         }
     }
     // the edges: a soft vignette, and a cold red one while the fish slips
-    vignette(&p, track, rgba(0, 0, 0, 0.12));
+    vignette(&p, track, if fr.elder { rgba(20, 6, 40, 0.5) } else { rgba(0, 0, 0, 0.12) });
     if l.slip > 0.01 {
         vignette(&p, track, rgba(120, 20, 30, l.slip * (0.24 + 0.05 * (t * 2.5).sin())));
     }
@@ -1703,6 +1919,15 @@ fn draw_over(
         CornerRadius::ZERO,
         rgba(8, 24, 32, 0.35),
     );
+    // an Elder's gilded edge
+    if fr.elder {
+        p.rect_stroke(
+            track.shrink(1.0),
+            CornerRadius::same(7),
+            Stroke::new(2.0, rgba(232, 196, 110, 0.4 + 0.08 * (t * 0.6).sin())),
+            egui::StrokeKind::Inside,
+        );
+    }
     // landed / got away
     if l.state != State::Fight {
         let a = (l.state_t * 2.0).min(1.0);
@@ -2089,6 +2314,25 @@ mod tests {
 
     /// Every table entry's embedded image exists, and the table has every regular catch once.
     #[test]
+    fn elders_are_whole() {
+        for (n, name) in ELDER_NAMES.iter().enumerate() {
+            let id = ELDER_ITEM + n as u16;
+            assert_eq!(elder_of(id), Some(n), "{name}");
+            let f = fish_of(id).expect(name);
+            assert!(embedded(f.image).and_then(decode_png).is_some(), "{name}'s image");
+            assert!(decode_png(elder_icon_png(n)).is_some(), "{name}'s icon");
+        }
+        assert_eq!(elder_of(ELDER_ITEM - 1), None);
+        assert_eq!(elder_of(ELDER_ITEM + 8), None);
+        // every Elder's swimming image straightens to something the water can hold
+        for f in &ELDERS {
+            let (w, h, rgba) = embedded(f.image).and_then(decode_png).unwrap();
+            let (sw, sh, _) = straighten(&rgba, w, h, f.rot, f.mirror, f.vflip).expect(f.image);
+            assert!(sw > sh && sh > 4, "{}: {sw} x {sh}", f.image);
+        }
+    }
+
+    #[test]
     fn table_is_whole() {
         assert_eq!(FISH.len(), 112);
         let mut ids: Vec<u16> = FISH.iter().map(|f| f.id).collect();
@@ -2140,7 +2384,7 @@ mod tests {
         let mut worst = f32::MIN;
         for i in 0..1200 {
             g.advance(1.0 / 60.0, if (i / 90) % 2 == 0 { 1.0 } else { -1.0 });
-            let fr = Frame { g: &g, kind: Kind::Sea, night: false, dusk: false, rain: true };
+            let fr = Frame { g: &g, kind: Kind::Sea, night: false, dusk: false, rain: true, elder: false };
             step(&mut l, &fr, 1.0 / 60.0, bx);
             let fx = l.fish * l.w;
             let mut c = f32::MIN;

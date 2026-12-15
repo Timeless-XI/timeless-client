@@ -446,6 +446,8 @@ pub struct TlFish {
     /// The rod pose last sent, and when (the round's clock).
     pub pose: i32,
     pub pose_at: f32,
+    /// Timeless XI: seconds toward the reel's next click (fishsfx.rs) while the zone holds the fish.
+    pub click_t: f32,
 }
 
 impl TlFish {
