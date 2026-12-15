@@ -158,18 +158,34 @@ fn waves(p: vec2<f32>, t: f32) -> vec2<f32> {
   let rn = normalize(vec3<f32>(slope.x * 0.33, -1.0, slope.y * 0.33));
   let rr = reflect(ray, rn);
   let cosv = clamp(dot(-ray, n), 0.0, 1.0);
-  let fres = 0.04 + 0.96 * pow(1.0 - cosv, 5.0);
 
-  // The reflection: march across the screen
+  // The reflection: march across the screen. A hit is homed in on (six halvings) so mirrored trunks and banks keep
+  // clean edges; a ray that leaves the top of the screen (up into the canopy and sky over a stream, most of them)
+  // takes the colour at the top of the screen where it left, as the trees and sky above are there.
   var refl = c.rgb;
   var found = 0.0;
   var p = q + rr * 0.3;
+  var prev = p;
   var stride = 0.6;
+  var last = to_screen(p);
   for (var k = 0; k < 40; k = k + 1) {
+    prev = p;
     p = p + rr * stride;
     stride = stride * 1.12;
     let s = to_screen(p);
-    if (s.x < 0.0 || s.x > 1.0 || s.y < 0.0 || s.y > 1.0 || s.z <= 0.0 || s.z >= 1.0) { break; }
+    if (s.x < 0.0 || s.x > 1.0 || s.y < 0.0 || s.y > 1.0 || s.z <= 0.0 || s.z >= 1.0) {
+      if (s.y < 0.0 && rr.y < 0.0 && s.z > 0.0 && k > 1) {
+        // Off the top: carried on to the edge along the ray's way across the screen
+        let way = s.xy - last.xy;
+        let along = clamp(last.y / max(last.y - s.y, 1e-4), 0.0, 1.0);
+        let at = clamp(last.xy + way * along, vec2<f32>(0.002), vec2<f32>(0.998));
+        refl = textureSampleLevel(scene, samp, at, 0.0).rgb;
+        let side = min(at.x, 1.0 - at.x);
+        found = 0.6 * smoothstep(0.0, 0.1, side);
+      }
+      break;
+    }
+    last = s;
     let sd = textureLoad(depth, vec2<i32>(s.xy * u.size.xy), 0);
     if (sd >= 1.0) {
       // Open sky along the ray: the sky's colour there
@@ -184,8 +200,19 @@ fn waves(p: vec2<f32>, t: f32) -> vec2<f32> {
       // Behind what's drawn there: a hit, if not too far behind (a thin object, not a wall far in front)
       let wp = world_at(s.xy, sd);
       if (length(wp - p) < stride * 2.5 + 0.5) {
-        refl = textureSampleLevel(scene, samp, s.xy, 0.0).rgb;
-        let edge = min(min(s.x, 1.0 - s.x), min(s.y, 1.0 - s.y));
+        // Homed in on between the last step in front and this one behind
+        var a = prev;
+        var b = p;
+        for (var j = 0; j < 6; j = j + 1) {
+          let m = (a + b) * 0.5;
+          let ms = to_screen(m);
+          let md = textureLoad(depth, vec2<i32>(clamp(ms.xy, vec2<f32>(0.0), vec2<f32>(0.9999)) * u.size.xy), 0);
+          if (ms.z > md) { b = m; } else { a = m; }
+        }
+        let hs = to_screen(b);
+        let at = clamp(hs.xy, vec2<f32>(0.0), vec2<f32>(1.0));
+        refl = textureSampleLevel(scene, samp, at, 0.0).rgb;
+        let edge = min(min(at.x, 1.0 - at.x), min(at.y, 1.0 - at.y));
         found = smoothstep(0.0, 0.08, edge);
         break;
       }
@@ -205,7 +232,12 @@ fn waves(p: vec2<f32>, t: f32) -> vec2<f32> {
   // The shore: where what's drawn is the water mesh itself (deep about 0) the water is whole; over the bed it fades
   // in over its first 0.3 yalms of depth; on the bank (drawn above the surface) there is none, so no hard line
   let shore = select(smoothstep(0.02, 0.3, deep), 1.0, abs(deep) < 0.02 || d0 >= 1.0);
-  var rgb = mix(under, refl, clamp(fres * 0.9 + 0.12, 0.0, 1.0) * found);
+  // Still, dark water mirrors well: about a third looking straight down, nearly all at a low angle (owner,
+  // 2026-12-14: at the old fresnel's 18% the reflections were hardly seen); what it mirrors a shade darker and
+  // greener, as through the water's own colour
+  let mirror = clamp(0.3 + 0.7 * pow(1.0 - cosv, 3.0), 0.0, 0.9);
+  let seen = mix(refl, refl * vec3<f32>(0.82, 0.9, 0.86), 0.6);
+  var rgb = mix(under, seen, mirror * found);
   // Where nothing was found on screen, a little of the water's colour so it still reads as water
   rgb = mix(rgb, mix(rgb, tint, 0.25), (1.0 - found) * 0.4);
 
