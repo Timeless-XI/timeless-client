@@ -3355,7 +3355,10 @@ fn world_hud(
                     _ = maze::key(world, *key)
                 }
                 // An event takes the keys: Enter advances or picks, arrows move, Escape cancels.
-                _ if event::active(world) => event::key(world, *key),
+                // A close X's Escape (synth_escape_now) passes on to the window it closes.
+                _ if event::active(world) && !(*key == egui::Key::Escape && world.synth_escape_now) => {
+                    event::key(world, *key)
+                }
                 // An s2c 0x03B line waiting for a key outside an event: Enter pages it (FUN_10126840).
                 egui::Key::Enter if event::loose_waits(world) => event::loose_key(world),
                 _ if gmtell::open(world) => gmtell::key(world, *key),
@@ -8744,6 +8747,9 @@ struct World {
     uimodes_open: bool,
     /// Timeless XI: an Escape press for the next frame, as if typed (a window's close X, modern/mod.rs `close_x`).
     synth_escape: bool,
+    /// Timeless XI: this frame's Escape is a close X's (synth_escape): it goes to the windows, never to an event under
+    /// them (Nokfyre 2026-12-14: the Journal's X did nothing during a cutscene).
+    synth_escape_now: bool,
     /// Favourites (favs.rs keys, the strip's order), whether the strip shows, and whether either changed since the save.
     favourites: Vec<String>,
     fav_strip: bool,
@@ -11473,6 +11479,7 @@ impl App {
                             recent_save: false,
                             uimodes_open: false,
                             synth_escape: false,
+                            synth_escape_now: false,
                             favourites: self.cfg.modern_favourites.get(&login.name).cloned().unwrap_or_default(),
                             fav_strip: self.cfg.modern_fav_strip,
                             fav_save: false,
@@ -18445,7 +18452,8 @@ impl App {
                     gu.modern_scale = ctx.pixels_per_point() * self.ui_k.1;
                     gu.set_style(world.game.get(0x12) as usize);
                     // Timeless XI: a window's close X presses Escape for it (modern/mod.rs close_x).
-                    if std::mem::take(&mut world.synth_escape) {
+                    world.synth_escape_now = std::mem::take(&mut world.synth_escape);
+                    if world.synth_escape_now {
                         input.events.push(egui::Event::Key {
                             key: egui::Key::Escape,
                             physical_key: Some(egui::Key::Escape),
@@ -18465,6 +18473,7 @@ impl App {
                         self.numpad_minus,
                         &mut self.numpad_presses,
                     );
+                    world.synth_escape_now = false;
                 }
                 // The modern UI's setup follows the character and main job (client/uiconf.rs).
                 if let Some(want) = uiconf::wanted(world) {
