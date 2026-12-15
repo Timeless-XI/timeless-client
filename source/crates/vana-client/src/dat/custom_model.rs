@@ -32,6 +32,9 @@ pub struct Entry {
     pub tag: &'static str,
     /// Our actions by game motion name: (motion chunk, action, how it is timed).
     pub motions: &'static [(&'static str, &'static str, Timing)],
+    /// Eyes that catch the light after dark (animal eyeshine): each eye's front and the way it looks, in Blender
+    /// coordinates (metres, +Y to the tail, Z up), carried by the head bone.
+    pub eyes: &'static [([f32; 3], [f32; 3])],
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -73,7 +76,37 @@ pub const MODELS: &[Entry] = &[Entry {
         ("dbm1", "Barkback_hit", Timing::Pose(0.15)),
         ("gud0", "Barkback_hit", Timing::Pose(0.10)),
     ],
+    // From boar_game.blend: each eyeball's front, 4 mm out along the rim's normal.
+    eyes: &[([-0.2386, -0.7892, 0.6779], [-0.7984, -0.4831, 0.3595]), ([0.2372, -0.7889, 0.6781], [0.7981, -0.4832, 0.3599])],
 }];
+
+/// One eye of a built custom model: the bone that carries it, its point and the way it looks, both in that bone's
+/// rest frame (model units).
+#[derive(Clone, Copy, Debug)]
+pub struct Eye {
+    pub bone: u16,
+    pub at: Vec3,
+    pub dir: Vec3,
+}
+
+/// The eyes of the custom models built so far, by model id.
+static EYES: std::sync::Mutex<Vec<(u16, Vec<Eye>)>> = std::sync::Mutex::new(Vec::new());
+
+/// The eyes of custom model `model`, once it has been built.
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn eyes(model: u16) -> Vec<Eye> {
+    EYES.lock().ok().and_then(|e| e.iter().find(|x| x.0 == model).map(|x| x.1.clone())).unwrap_or_default()
+}
+
+/// Every built custom model that has eyes.
+pub fn with_eyes() -> Vec<(u16, Vec<Eye>)> {
+    EYES.lock().map(|e| e.clone()).unwrap_or_default()
+}
+
+/// Blender coordinates (Z up, -Y forward) to model space, before the scale: glTF's (x, z, -y) through [`AXES`].
+fn blender_dir(v: [f32; 3]) -> Vec3 {
+    AXES * Vec3::new(v[0], v[2], -v[1])
+}
 
 pub fn is_custom(model: u16) -> bool {
     model >= CUSTOM_BASE
@@ -514,6 +547,23 @@ fn build(e: &Entry, bytes: &[u8], base: Character) -> Result<Character> {
     if let Some(p) = skeleton.points.get_mut(2) {
         *p = (0, Vec3::new(0.0, ours.0.y - 0.35, 0.0));
     }
+    // The eyes, on the head bone's rest frame.
+    if let Some(head) = named("head") {
+        let x = rest_world[head];
+        let list: Vec<Eye> = e
+            .eyes
+            .iter()
+            .map(|(p, d)| Eye {
+                bone: head as u16,
+                at: x.q.inverse() * (blender_dir(*p) * e.scale - x.t),
+                dir: (x.q.inverse() * blender_dir(*d)).normalize_or_zero(),
+            })
+            .collect();
+        if let Ok(mut all) = EYES.lock() {
+            all.retain(|m| m.0 != e.id);
+            all.push((e.id, list));
+        }
+    }
     skeleton.point_rots = base.skeleton.point_rots.clone();
     skeleton.look_limits = base.skeleton.look_limits;
     let r = (ours.1 - ours.0) / (theirs.1 - theirs.0).max(Vec3::splat(1e-3));
@@ -776,6 +826,28 @@ mod tests {
         let _ = joints;
         for (i, p) in ch.skeleton.points.iter().enumerate().take(16) { println!("point {i}: bone {} {}", p.0, ch.skeleton.name_of(p.0 as usize)); }
         println!("boxes {:?}", ch.skeleton.boxes);
+        // Both eyes on the head, back where Blender has them, looking out to their own sides and forward.
+        let eyes = eyes(MODELS[0].id);
+        assert_eq!(eyes.len(), 2);
+        for (e, (p, _)) in eyes.iter().zip(MODELS[0].eyes) {
+            let at = w[e.bone as usize].at(e.at);
+            assert!(at.distance(blender_dir(*p) * MODELS[0].scale) < 1e-3, "eye at {at:?}");
+            let d = w[e.bone as usize].q * e.dir;
+            assert!(d.x > 0.3 && d.z.signum() == p[0].signum(), "eye looks {d:?}");
+        }
         ch.prepare();
+    }
+
+    /// Blender's axes into model space: -Y (the snout) is +x forward, Z up is -y, X stays across as z.
+    #[test]
+    fn blender_axes() {
+        assert!(blender_dir([0.0, -1.0, 0.0]).distance(Vec3::X) < 1e-6);
+        assert!(blender_dir([0.0, 0.0, 1.0]).distance(-Vec3::Y) < 1e-6);
+        assert!(blender_dir([1.0, 0.0, 0.0]).distance(Vec3::Z) < 1e-6);
+        // The eyes sit forward on the head and above the middle, one each side.
+        for (p, d) in MODELS[0].eyes {
+            let (p, d) = (blender_dir(*p), blender_dir(*d));
+            assert!(p.x > 0.7 && p.y < -0.6 && d.x > 0.4 && d.y < 0.0);
+        }
     }
 }

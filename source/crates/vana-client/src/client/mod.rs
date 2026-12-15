@@ -21530,6 +21530,11 @@ fn night_frame(cx: &WorldDraw, gfx: &Gfx, w: &mut World, r: &mut ZoneRenderer, w
     if let Some((all, quiet)) = scenery {
         r.set_lamps(&gfx.gpu, &all, quiet);
     }
+    // Timeless XI: our custom monsters' eyeshine after dark (night.rs rebuilt its halos just now).
+    if on && w.night.sky.amount > 0.02 {
+        let shine = eyeshine(w, wf);
+        w.night.halos.extend(shine);
+    }
     r.night = w.night.uniform(on);
     for (k, v) in w.night.scale.iter().enumerate().take(crate::render::LIGHTS) {
         r.slot_scale[k] = *v;
@@ -21544,6 +21549,68 @@ fn night_frame(cx: &WorldDraw, gfx: &Gfx, w: &mut World, r: &mut ZoneRenderer, w
             .collect();
         w.lua.set_night((on, w.night.sky.amount, cx.cfg.night_darkness as f32 / 100.0), levels);
     }
+}
+
+/// Timeless XI: animal eyeshine on the custom monsters that have eyes (dat/custom_model.rs): a small, dim orange
+/// glint at each eye after dark, not a lantern. Only an eye looking about toward the camera catches it (as an animal's
+/// eyes do in a torch beam), it dips out for a blink now and then, and a dead or hidden monster has none.
+fn eyeshine(w: &World, wf: &WorldFrame) -> Vec<crate::render::halo::Halo> {
+    // Orange, a little amber; size in yalms before the fog's spread (night.rs halos grow 3.4x in thick fog).
+    const COLOUR: [f32; 3] = [0.95, 0.42, 0.10];
+    const SIZE: f32 = 0.075;
+    const LEVEL: f32 = 0.55;
+    let models = crate::dat::custom_model::with_eyes();
+    if models.is_empty() {
+        return Vec::new();
+    }
+    let keys: Vec<(String, &Vec<crate::dat::custom_model::Eye>)> =
+        models.iter().map(|(id, e)| (format!("{:?}", Source::Npc(crate::dat::npc::NpcLook::Model(*id))), e)).collect();
+    let spread = 1.0 + 2.4 * w.fog_glow.clamp(0.0, 1.0);
+    let cam = wf.camera.eye;
+    let mut out = Vec::new();
+    for (id, a) in &w.actors {
+        let Some((_, eyes)) = keys.iter().find(|k| k.0 == a.key) else { continue };
+        if a.character.is_none() || wf.hidden.contains(id) || wf.model_hidden.contains(id) {
+            continue;
+        }
+        let Some(p) = wf.places.get(id) else { continue };
+        // Statuses 2 and 3: dead, a corpse.
+        if matches!(p.status, 2 | 3) {
+            continue;
+        }
+        // A blink: about 0.15 s out of every 4 to 7 s, each monster on its own beat.
+        let beat = 4.0 + (id.wrapping_mul(2654435761) >> 28) as f32 * 0.2;
+        let phase = (w.night.clock + (*id % 97) as f32 * 0.37) / beat;
+        if phase.fract() < 0.15 / beat {
+            continue;
+        }
+        let model = actor_frame(p, a) * glam::Mat4::from_scale(a.axes.unwrap_or(Vec3::splat(a.scale)));
+        let bones = if a.bones.is_empty() { &a.rest } else { &a.bones };
+        for e in eyes.iter() {
+            let Some(b) = bones.get(e.bone as usize) else { continue };
+            let pos = model.transform_point3(b.at(e.at));
+            let dir = model.transform_vector3(b.q * e.dir).normalize_or_zero();
+            let to_cam = (cam - pos).normalize_or_zero();
+            // Seen side on or from in front; nothing from behind.
+            let facing = smoothstep_f(0.05, 0.65, dir.dot(to_cam));
+            if facing <= 0.01 {
+                continue;
+            }
+            out.push(crate::render::halo::Halo {
+                pos,
+                slot: None,
+                colour: COLOUR,
+                size: SIZE / spread,
+                level: LEVEL * facing,
+            });
+        }
+    }
+    out
+}
+
+fn smoothstep_f(a: f32, b: f32, x: f32) -> f32 {
+    let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
 }
 
 /// Op 0x10: the frame before the cut, drawn once offscreen from the camera it had, for the crossfade.
