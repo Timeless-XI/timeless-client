@@ -3,7 +3,7 @@
 //! its settings (the font size) behind the button at the tabs' right. It grows and shrinks by the retail log's rule
 //! (logwin::LogAnim) on its rows.
 
-use super::super::combat::is_battle;
+use super::super::combat::{is_battle, is_quiet};
 use super::super::{World, cfgapply, event, fep};
 use super::{Modern, Panels, Show, chatlook, chatsel, paint};
 use crate::dat::font::{CODE_BASE, code_table};
@@ -61,7 +61,7 @@ fn fitting(tabs: &[(usize, f32)], open: usize, room: f32) -> Vec<(usize, f32)> {
 /// A line of this mode shows on tab `tab`; All leaves the battle lines out when `battle_in_all` is off.
 fn shows(tab: u8, mode: u16, battle_in_all: bool) -> bool {
     match tab {
-        0 => battle_in_all || !is_battle(mode),
+        0 => (battle_in_all || !is_battle(mode)) && !is_quiet(mode),
         BATTLE_TAB => is_battle(mode),
         _ => TABS.get(tab as usize).is_some_and(|t| mode < 0x100 && t.1.contains(&(mode as u8))),
     }
@@ -1727,6 +1727,15 @@ mod tests {
         assert_eq!(hold_alpha(8.9), 1.0);
         assert!((hold_alpha(9.5) - 0.5).abs() < 1e-6);
         assert_eq!(hold_alpha(10.0), 0.0);
+    }
+
+    /// All leaves out the quiet battle lines (food, items, buffs); the Battle tab keeps them.
+    #[test]
+    fn quiet_lines_battle_tab_only() {
+        use super::super::super::combat::{BATTLE, QUIET};
+        let q = BATTLE | QUIET | 7;
+        assert!(!super::shows(0, q, true) && super::shows(super::BATTLE_TAB, q, true));
+        assert!(super::shows(0, BATTLE | 7, true) && !super::shows(0, BATTLE | 7, false));
     }
 
     #[test]

@@ -1,7 +1,8 @@
 //! Timeless XI: speech bubbles (owner 2026-12-10, "Chat window ideas" 7): what a party member (and, set so, someone
 //! using Say) says floats over them for a few seconds. The chat window notes the lines (chat.rs panel); the name
 //! plates note where each speaker's plate stands this frame (client/mod.rs name_plates); the bubbles draw under the
-//! windows.
+//! windows. Owner 2026-12-14: food, items and buffs float over whoever used them too (combat.rs quiet lines), in
+//! their battle colour, several in a row stacking up to three lines.
 
 use super::Modern;
 use egui::{Color32, FontId, Id, LayerId, Order, Rect, pos2, vec2};
@@ -15,8 +16,15 @@ struct Said {
     name: String,
     text: String,
     colour: Color32,
+    /// When it came (the UI clock); NaN until the next draw for one added from the battle messages.
     at: f64,
+    /// A food / item / buff line (combat.rs), not speech: its text in its own colour.
+    effect: bool,
+    born: std::time::Instant,
 }
+
+/// Effect lines from one person this close together (seconds) stack in one bubble.
+const STACK: f64 = 2.5;
 
 #[derive(Default)]
 struct Inner {
@@ -38,7 +46,47 @@ impl Bubbles {
     pub fn say(&self, name: &str, text: &str, colour: Color32, now: f64) {
         let mut s = self.0.lock().unwrap();
         s.said.retain(|b| b.name != name);
-        s.said.push(Said { name: name.into(), text: text.into(), colour, at: now });
+        s.said.push(Said {
+            name: name.into(),
+            text: text.into(),
+            colour,
+            at: now,
+            effect: false,
+            born: std::time::Instant::now(),
+        });
+        if s.said.len() > MOST {
+            s.said.remove(0);
+        }
+    }
+
+    /// A food, item or buff line over `name` (combat.rs, which has no UI clock: it starts at the next draw). One
+    /// close after another from the same person stacks (the newest three lines).
+    pub fn add_line(&self, name: &str, text: &str, colour: Color32) {
+        if text.is_empty() {
+            return;
+        }
+        let mut s = self.0.lock().unwrap();
+        if let Some(b) =
+            s.said.iter_mut().find(|b| b.name == name && b.effect && b.born.elapsed().as_secs_f64() < STACK)
+        {
+            let mut lines: Vec<&str> = b.text.lines().collect();
+            lines.push(text);
+            let keep = lines.len().saturating_sub(3);
+            b.text = lines[keep..].join("\n");
+            b.colour = colour;
+            b.at = f64::NAN;
+            b.born = std::time::Instant::now();
+            return;
+        }
+        s.said.retain(|b| b.name != name);
+        s.said.push(Said {
+            name: name.into(),
+            text: text.into(),
+            colour,
+            at: f64::NAN,
+            effect: true,
+            born: std::time::Instant::now(),
+        });
         if s.said.len() > MOST {
             s.said.remove(0);
         }
@@ -63,6 +111,9 @@ impl Bubbles {
     /// The bubbles over their speakers, under the windows; `size` the chat font's.
     pub fn draw(&self, ctx: &egui::Context, m: &Modern, now: f64, size: f32) {
         let mut s = self.0.lock().unwrap();
+        for b in s.said.iter_mut().filter(|b| b.at.is_nan()) {
+            b.at = now;
+        }
         s.said.retain(|b| now - b.at < life(&b.text));
         if s.said.is_empty() {
             return;
@@ -76,7 +127,12 @@ impl Bubbles {
             // In over a fifth of a second, out over the last second.
             let a = ((age / 0.2).min(1.0) * ((life(&b.text) - age) / 1.0).min(1.0)).clamp(0.0, 1.0) as f32;
             let rise = (1.0 - (age / 0.2).min(1.0) as f32) * 6.0;
-            let g = painter.layout(b.text.clone(), font.clone(), m.theme.color("text").gamma_multiply(a), 240.0);
+            let (f, c) = if b.effect {
+                (FontId::proportional((size * 0.85).max(10.0)), b.colour.gamma_multiply(a))
+            } else {
+                (font.clone(), m.theme.color("text").gamma_multiply(a))
+            };
+            let g = painter.layout(b.text.clone(), f, c, 240.0);
             let pad = vec2(9.0, 6.0);
             let (cx, bottom) = (x / ppp, top / ppp - 10.0 + rise);
             let r = Rect::from_min_size(
@@ -109,5 +165,24 @@ mod tests {
         assert!(b.wants("Koru") && !b.wants("Raven"));
         assert_eq!(b.0.lock().unwrap().said.len(), 1);
         assert!(life("hi") < life(&"x".repeat(60)));
+    }
+
+    /// Food and buff lines start at the next draw, and stack (three at most) when close together.
+    #[test]
+    fn effect_lines_stack() {
+        let b = Bubbles::default();
+        b.add_line("Lucan", "Lucan uses a Sole Sushi.", Color32::WHITE);
+        b.add_line("Lucan", "Lucan gains the effect of Food.", Color32::WHITE);
+        b.add_line("Lucan", "Ulgrim gains the effect of Protect.", Color32::WHITE);
+        b.add_line("Lucan", "Ehima gains the effect of Protect.", Color32::WHITE);
+        {
+            let s = b.0.lock().unwrap();
+            assert_eq!(s.said.len(), 1);
+            assert_eq!(s.said[0].text.lines().count(), 3);
+            assert!(s.said[0].at.is_nan() && s.said[0].text.starts_with("Lucan gains"));
+        }
+        // Speech replaces it.
+        b.say("Lucan", "thanks", Color32::WHITE, 5.0);
+        assert!(!b.0.lock().unwrap().said[0].effect);
     }
 }
