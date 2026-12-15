@@ -124,6 +124,8 @@ pub use status::key as status_key;
 pub use storage::key as storage_key;
 use theme::{Art, LABEL, NAME, SERIF, STRONG};
 pub use theme::{Theme, frame_image, sprite_pixels};
+/// Timeless XI: the zone title's faces (client/zonetitle.rs).
+pub use theme::{SERIF as TITLE_SERIF, ZONE_CAPS};
 
 pub use crate::config::{ModernDock as Dock, ModernLayout as Layout, ModernPlace as Place};
 use std::collections::HashMap;

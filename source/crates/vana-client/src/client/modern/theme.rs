@@ -20,6 +20,8 @@ const PEWTER_PNG: &[u8] = include_bytes!("../../../assets/timeless/pewter/pewter
 const PEWTER_JSON: &str = include_str!("../../../assets/timeless/pewter/pewter.json");
 /// Timeless XI: Timeless View's serif (Cormorant Garamond SemiBold, OFL) for window titles and menu rows.
 const SERIF_TTF: &[u8] = include_bytes!("../../../assets/fonts/CormorantGaramond-SemiBold.ttf");
+/// Timeless XI: the zone title's region capitals (Marcellus SC, OFL), client/zonetitle.rs.
+const ZONE_CAPS_TTF: &[u8] = include_bytes!("../../../assets/fonts/MarcellusSC-Regular.ttf");
 const ATLASES: [(&str, &[u8]); 13] = [
     ("atlases/frames_0@2x.png", include_bytes!("../../../assets/modern/atlases/frames_0@2x.png")),
     ("atlases/controls_0@2x.png", include_bytes!("../../../assets/modern/atlases/controls_0@2x.png")),
@@ -55,6 +57,8 @@ pub const LABEL: &str = "label";
 pub const NAME: &str = "name";
 /// Timeless XI: Timeless View's titles and menu rows (Cormorant Garamond, Fira Sans behind it); STRONG elsewhere.
 pub const SERIF: &str = "serif";
+/// Timeless XI: the zone title's region line (Marcellus SC).
+pub const ZONE_CAPS: &str = "zone caps";
 
 #[derive(Deserialize, Default)]
 #[serde(default)]
@@ -652,6 +656,15 @@ fn install_fonts_inner(ctx: &Context, body: Option<(Vec<u8>, Vec<u8>)>, timeless
     defs.families.insert(
         FontFamily::Name(SERIF.into()),
         std::iter::once("CormorantGaramond-SemiBold".to_string()).chain(with(strong)).collect(),
+    );
+    // Timeless XI: the zone title's region line (client/zonetitle.rs), Cormorant behind it for what it lacks.
+    defs.font_data.insert("MarcellusSC-Regular".into(), Arc::new(FontData::from_static(ZONE_CAPS_TTF)));
+    defs.families.insert(
+        FontFamily::Name(ZONE_CAPS.into()),
+        ["MarcellusSC-Regular".to_string(), "CormorantGaramond-SemiBold".to_string()]
+            .into_iter()
+            .chain(with(strong))
+            .collect(),
     );
     // Timeless XI: Timeless View's names are retail's font redrawn in HD (timeless::hdname, owner 2026-12-09); this
     // face stands in until the game's menus load.

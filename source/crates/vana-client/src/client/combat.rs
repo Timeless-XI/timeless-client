@@ -1015,7 +1015,11 @@ pub(super) fn area_line(w: &mut World) {
         super::net::AreaLine::Zone(z) => {
             match crate::dat::names::NameSource::place(&*names, z as u32).filter(|n| !n.is_empty()) {
                 // Group 10 0x62 "=== Area: %s ===" (0x10356a44 "=== Area: %d ===" without a name).
-                Some(n) => format!("=== Area: {n} ==="),
+                Some(n) => {
+                    // Timeless XI: the zone title (client/zonetitle.rs), with the same name.
+                    w.zone_title.show(z, &crate::dat::font::plain(&n));
+                    format!("=== Area: {n} ===")
+                }
                 None => {
                     log::error!("no place name (group 5) for zone {z}");
                     format!("=== Area: {z} ===")
