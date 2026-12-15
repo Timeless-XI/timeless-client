@@ -1,0 +1,9 @@
+name = "Timeless Rift"
+version = "1.0.0"
+authors = ["Timeless XI"]
+description = "Inside a Time Rift, a panel with its twist and what it does, the echoes left and the time left (/riftpanel)."
+permissions = ["packets.write"]
+
+[commands.riftpanel]
+help = "Shows or hides the rift panel."
+args = ""
