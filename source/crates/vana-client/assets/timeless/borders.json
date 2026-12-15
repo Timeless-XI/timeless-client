@@ -61,13 +61,14 @@
         "depth": 31.0,
         "half_side": 13.5,
         "height": 19.0,
-        "floor": 0.0
+        "floor": 0.0,
+        "cut_half_side": 9.0
       }
     }
   ],
   "dress": [
     {
-      "_comment": "Rolanberry's own mountains (pl_moa_st1_m, the wall pieces around the old gate's hollow) placed again around Lower Jeuno's drawn gatehouse: walls flush with its sides and back, flaring out from its face into the hollow's hillsides, so the gate is the only way on and the hollow behind (and its stand-in Jeuno walls) is out of sight. Frame: origin at Rolanberry's line, along into Jeuno, side to the left, up. fences: walls not drawn along the funnel's feet and the gatehouse's face beside the door.",
+      "_comment": "Rolanberry's own mountains (pl_moa_st1_m, the wall pieces around the old gate's hollow) placed again around Lower Jeuno's drawn gatehouse: walls flush with its sides and back, flaring out from its face into the hollow's hillsides, so the gate is the only way on and the hollow behind (and its stand-in Jeuno walls) is out of sight. Frame: origin at Rolanberry's line, along into Jeuno, side to the left, up. fences: walls not drawn along the funnel's feet and the gatehouse's face beside the door. ramps: a grass bank from Rolanberry's ground up to the gatehouse's paving along its face (the paving's edge stood over the grass with nothing under it).",
       "zone": 110,
       "origin": [
         340.012,
@@ -198,8 +199,12 @@
         {
           "points": [
             [
-              -31.5,
-              37.0
+              -24.5,
+              44.0
+            ],
+            [
+              -34.0,
+              39.5
             ],
             [
               -8.3,
@@ -210,18 +215,22 @@
               6.6
             ],
             [
-              -5.0,
+              2.0,
               6.6
             ]
           ],
           "low": -3,
-          "high": 30
+          "high": 40
         },
         {
           "points": [
             [
-              -31.5,
-              -37.0
+              -24.5,
+              -44.0
+            ],
+            [
+              -34.0,
+              -39.5
             ],
             [
               -8.3,
@@ -232,12 +241,46 @@
               -6.6
             ],
             [
-              -5.0,
+              2.0,
               -6.6
             ]
           ],
           "low": -3,
-          "high": 30
+          "high": 40
+        }
+      ],
+      "ramps": [
+        {
+          "mesh": "fo_sla_st1_m",
+          "model": 0,
+          "along": [
+            -11.5,
+            -8.0
+          ],
+          "side": [
+            -15.0,
+            15.0
+          ],
+          "up": [
+            -1.0,
+            -0.03
+          ]
+        },
+        {
+          "mesh": "fo_sla_st1_m",
+          "model": 0,
+          "along": [
+            -8.0,
+            -5.0
+          ],
+          "side": [
+            -15.0,
+            15.0
+          ],
+          "up": [
+            -0.03,
+            -0.03
+          ]
         }
       ]
     },
@@ -278,7 +321,7 @@
               6.6
             ],
             [
-              -5.0,
+              2.0,
               6.6
             ]
           ],
@@ -296,7 +339,7 @@
               -6.6
             ],
             [
-              -5.0,
+              2.0,
               -6.6
             ]
           ],

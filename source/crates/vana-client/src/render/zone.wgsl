@@ -108,6 +108,16 @@ fn seam_cut(w: vec3<f32>) -> bool {
             if (!inside && u.portal.w < 1.5 && u.keep_c.x > 0.5 && u.keep_c.x < 1.5 && in_keep(w, 1.0)) {
                 return false;
             }
+            // Beside the tunnel (outside the cut box: in the gatehouse's walls, under its floor, beside it), past the face
+            // and short of its back: the zone you are in is not hidden through the opening (the tunnel's walls are
+            // nearer; hiding it there showed gaps that moved as the camera turned).
+            if (inside && u.portal.w > 1.5 && u.keep_c.x > 1.5) {
+                let ko = vec2<f32>(w.x, w.z) - u.keep_a.xy;
+                let kal = dot(ko, u.keep_a.zw);
+                if (kal >= 0.0 && kal <= u.keep_b.x && abs(dot(ko, vec2<f32>(-u.keep_a.w, u.keep_a.z))) > u.keep_b.y) {
+                    return false;
+                }
+            }
             // portal.w 1: the zone across, drawn only through the opening; 2: the zone you are in, hidden there.
             return select(!inside, inside, u.portal.w > 1.5);
         }
