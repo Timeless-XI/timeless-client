@@ -159,22 +159,23 @@ fn hash(x: f32) -> f32 {
 }
 
 /// The gusts' settings (render/drift.rs `gust_at`): x the chance a 40-second window holds a gust, y how strong they
-/// are, z the zone's seed. A breeze brings one every minute and a half or so, a gale one most windows; rain (wet
-/// leaves stay on) and the early morning (05:00..09:00) far fewer; and about a third of the eight-minute spells
-/// (`seconds`, the leaves' clock) are calm throughout, so some visits see none at all.
+/// are, z the zone's seed. A breeze brings one about every minute (owner, 2026-12-14: one every three minutes or so
+/// was never seen), a gale one most windows; rain (wet leaves stay on) far fewer and the early morning (05:00..09:00)
+/// somewhat fewer; and about one eight-minute spell in seven (`seconds`, the leaves' clock) is calm throughout.
+/// Between gusts a leaf still lets go now and then (the shader's trickle).
 pub fn gust(zone: u16, weather: u16, wind: f32, minute: f32, seconds: f32) -> [f32; 3] {
     let seed = zone as f32 * 0.173;
     let spell = (seconds / 480.0).floor();
-    if hash(spell * 1.37 + seed) < 0.3 {
+    if hash(spell * 1.37 + seed) < 0.15 {
         return [0.0, 0.0, seed];
     }
     let breeze = (wind / 1.3).clamp(0.6, 3.0);
-    let mut rate = 0.35 * breeze;
+    let mut rate = 0.6 * breeze;
     if matches!(weather, 6 | 7 | 14 | 15) {
         rate *= 0.35;
     }
     if (300.0..540.0).contains(&minute) {
-        rate *= 0.5;
+        rate *= 0.7;
     }
     [rate.min(0.95), 0.7 + 0.3 * (wind / 4.0).min(1.0), seed]
 }
@@ -245,10 +246,11 @@ mod tests {
     #[test]
     fn gusts_follow_the_weather() {
         let calm = (0..200).filter(|k| gust(100, 1, 1.3, 720.0, *k as f32 * 480.0)[0] == 0.0).count();
-        assert!((30..100).contains(&calm), "{calm} of 200 spells calm");
+        assert!((12..50).contains(&calm), "{calm} of 200 spells calm");
         let t = (0..50).map(|k| k as f32 * 480.0).find(|t| gust(100, 1, 1.3, 720.0, *t)[0] > 0.0).unwrap();
         let fair = gust(100, 1, 1.3, 720.0, t)[0];
-        assert!(gust(100, 11, 5.5, 720.0, t)[0] > fair * 2.0);
+        assert!(fair >= 0.5, "a breeze: a gust most minutes ({fair})");
+        assert!(gust(100, 11, 5.5, 720.0, t)[0] > fair * 1.5);
         assert!(gust(100, 6, 1.3, 720.0, t)[0] < fair * 0.5);
         assert!(gust(100, 1, 1.3, 400.0, t)[0] < fair);
     }

@@ -215,7 +215,8 @@ fn leaf_vs(vi: u32, ii: u32) -> Out {
   for (var d = 1; d >= 0; d--) {
     let kk = k - f32(d);
     let r = kk * turn - off + hash(seed + kk * 3.7) * turn * 0.8;
-    if (t >= r && hash(seed * 1.9 + kk * 5.3) < gust_at(r) * u.gust.w) {
+    // Most leaves go in a gust; between them one now and then (about one a few seconds round the camera)
+    if (t >= r && hash(seed * 1.9 + kk * 5.3) < max(gust_at(r), 0.04) * u.gust.w) {
       rel = r;
     }
   }
