@@ -692,7 +692,7 @@ pub fn arrive(zone: u16) -> Option<Crossing> {
     match c.as_mut() {
         Some(x) if x.to == zone => {
             x.arrived = true;
-            start_morph();
+            start_morph(zone);
             *LAST.lock().unwrap() = Some((*x, std::time::Instant::now()));
             Some(*x)
         }
@@ -821,9 +821,11 @@ pub const MORPH_SECS: f32 = 4.0;
 struct Light {
     last: Option<crate::dat::weather::Env>,
     from: Option<(crate::dat::weather::Env, std::time::Instant)>,
+    /// The new zone's scenery light as drawn from across the border.
+    from_scene: Option<crate::dat::weather::Env>,
 }
 
-static LIGHT: std::sync::Mutex<Light> = std::sync::Mutex::new(Light { last: None, from: None });
+static LIGHT: std::sync::Mutex<Light> = std::sync::Mutex::new(Light { last: None, from: None, from_scene: None });
 
 /// Smoothstep: eases in and out, so the turn has no visible start or end.
 fn smooth(t: f32) -> f32 {
@@ -834,6 +836,14 @@ fn smooth(t: f32) -> f32 {
 /// Each frame, the zone's light (its weather's env at this minute): over the 4 s after a seamless crossing, the old
 /// zone's light turning into it (sun and ambient colours, fog colour and distances, sky, the characters' light, and so
 /// the shadows with the sun). Otherwise as it is.
+/// The zone across's environment as last drawn (before easing): a crossing into it turns its scenery's light from
+/// this, not from the old zone's.
+static ACROSS_ENV: std::sync::Mutex<Option<(u16, crate::dat::weather::Env)>> = std::sync::Mutex::new(None);
+
+pub fn set_across_env(e: Option<(u16, crate::dat::weather::Env)>) {
+    *ACROSS_ENV.lock().unwrap() = e;
+}
+
 pub fn morph(env: Option<crate::dat::weather::Env>) -> Option<crate::dat::weather::Env> {
     let mut l = LIGHT.lock().unwrap();
     let out = match (env, l.from) {
@@ -847,6 +857,9 @@ pub fn morph(env: Option<crate::dat::weather::Env>) -> Option<crate::dat::weathe
                 // Only the sky, the clear colour and the fog turn: the new zone was drawn under its own light from
                 // across the border, so its scenery keeps it (a whole-light morph lit it with the old zone's for a moment).
                 let m = crate::dat::weather::Env::lerp(&from, &e, smooth(t));
+                // The scenery's own light: from the light it was drawn with from across the border (its weather
+                // there was the old zone's) to its own, over the same 4 s; at once only if it was never drawn across.
+                let scene = l.from_scene.map_or(e, |f| crate::dat::weather::Env::lerp(&f, &e, smooth(t)));
                 let fog = |g: crate::dat::weather::Group, n: crate::dat::weather::Group| crate::dat::weather::Group {
                     fog: n.fog,
                     fog_start: n.fog_start,
@@ -857,9 +870,10 @@ pub fn morph(env: Option<crate::dat::weather::Env>) -> Option<crate::dat::weathe
                     clear: m.clear,
                     sky: m.sky,
                     stops: m.stops,
-                    bg: fog(e.bg, m.bg),
-                    actor: fog(e.actor, m.actor),
-                    ..e
+                    bg: fog(scene.bg, m.bg),
+                    actor: fog(scene.actor, m.actor),
+                    draw_dist: e.draw_dist,
+                    ..scene
                 })
             }
         }
@@ -870,9 +884,11 @@ pub fn morph(env: Option<crate::dat::weather::Env>) -> Option<crate::dat::weathe
 }
 
 /// A crossing's zone-in: the light turns from the one drawn last.
-fn start_morph() {
+fn start_morph(to: u16) {
+    let scene = ACROSS_ENV.lock().unwrap().filter(|(z, _)| *z == to).map(|(_, e)| e);
     let mut l = LIGHT.lock().unwrap();
     l.from = l.last.map(|e| (e, std::time::Instant::now()));
+    l.from_scene = scene;
 }
 
 /// We stand in the new zone: the crossing is over.
@@ -1100,6 +1116,71 @@ pub struct Dress {
     /// A mesh of the zone's ground whose grass colour the pieces' feet are shaded toward (they draw from copies).
     #[serde(default)]
     pub ground: Option<String>,
+    /// Smooth grass laid over where the pieces meet the old ground (rounding the creases), walked on.
+    #[serde(default)]
+    pub fillets: Vec<Fillet>,
+}
+
+/// Over `along` x `side` every `step` yalms: where the pieces stand at most `reach` above the old ground, a surface
+/// that is the top of both blurred over `blur` yalms (a crease becomes a curve), drawn with model `model` of `mesh`
+/// (its texture and scale, the dress's ground colour) and fading under the old ground and into the pieces at its
+/// edges; not in the `keep_out` boxes ([along0, along1, side0, side1]).
+#[derive(Clone, Debug, Deserialize)]
+pub struct Fillet {
+    pub along: [f32; 2],
+    pub side: [f32; 2],
+    pub step: f32,
+    pub blur: f32,
+    pub reach: f32,
+    pub mesh: String,
+    #[serde(default)]
+    pub model: usize,
+    #[serde(default)]
+    pub keep_out: Vec<[f32; 4]>,
+}
+
+/// The top of `tris` over a frame grid (`up` per cell; NaN where none): cells (along, side) from a0, s0 by `step`.
+fn top_grid(d: &Dress, tris: &[[Vec3; 3]], a0: f32, s0: f32, step: f32, na: usize, ns: usize) -> Vec<f32> {
+    let o = Vec3::from(d.origin);
+    let dd = Vec3::from(d.along).normalize();
+    let sv = Vec3::new(-dd.z, 0.0, dd.x);
+    let mut g = vec![f32::NAN; na * ns];
+    let (a1, s1) = (a0 + step * (na - 1) as f32, s0 + step * (ns - 1) as f32);
+    for t in tris {
+        let l = t.map(|v| {
+            let w = v - o;
+            Vec3::new(w.dot(dd), -w.y, w.dot(sv))
+        });
+        let lo = l[0].min(l[1]).min(l[2]);
+        let hi = l[0].max(l[1]).max(l[2]);
+        if hi.x < a0 || lo.x > a1 || hi.z < s0 || lo.z > s1 {
+            continue;
+        }
+        let den = (l[1].z - l[2].z) * (l[0].x - l[2].x) + (l[2].x - l[1].x) * (l[0].z - l[2].z);
+        if den.abs() < 1e-6 {
+            continue;
+        }
+        let ia0 = (((lo.x - a0) / step).ceil().max(0.0)) as usize;
+        let ia1 = (((hi.x - a0) / step).floor().min((na - 1) as f32)) as isize;
+        let is0 = (((lo.z - s0) / step).ceil().max(0.0)) as usize;
+        let is1 = (((hi.z - s0) / step).floor().min((ns - 1) as f32)) as isize;
+        for ia in ia0 as isize..=ia1 {
+            for is in is0 as isize..=is1 {
+                let (pa, ps) = (a0 + ia as f32 * step, s0 + is as f32 * step);
+                let u = ((l[1].z - l[2].z) * (pa - l[2].x) + (l[2].x - l[1].x) * (ps - l[2].z)) / den;
+                let v = ((l[2].z - l[0].z) * (pa - l[2].x) + (l[0].x - l[2].x) * (ps - l[2].z)) / den;
+                if u < -1e-4 || v < -1e-4 || u + v > 1.0001 {
+                    continue;
+                }
+                let h = u * l[0].y + v * l[1].y + (1.0 - u - v) * l[2].y;
+                let k = ia as usize * ns + is as usize;
+                if g[k].is_nan() || h > g[k] {
+                    g[k] = h;
+                }
+            }
+        }
+    }
+    g
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -1529,6 +1610,169 @@ pub fn dress(zone: u16, scene: &mut crate::dat::zone::ZoneScene) {
                 let (b0, b1) = (d.point(w[0][0], w[0][1], f.high), d.point(w[1][0], w[1][1], f.high));
                 // Both faces: blocks from either side.
                 walls.extend([[a0, a1, b1], [a0, b1, b0], [a0, b1, a1], [a0, b0, b1]]);
+            }
+        }
+        for (k, f) in d.fillets.iter().enumerate() {
+            let Some(src) = scene.meshes.iter().find(|m| m.name == f.mesh).and_then(|m| m.models.get(f.model)).cloned() else {
+                log::warn!("seamless: dress {zone}: no mesh {} model {}", f.mesh, f.model);
+                continue;
+            };
+            let Some(old_tris) = scene.collision.as_ref().map(|c| c.tris.clone()) else { continue };
+            let (na, ns) = (((f.along[1] - f.along[0]) / f.step) as usize + 1, ((f.side[1] - f.side[0]) / f.step) as usize + 1);
+            let old = top_grid(d, &old_tris, f.along[0], f.side[0], f.step, na, ns);
+            let new = top_grid(d, &tris, f.along[0], f.side[0], f.step, na, ns);
+            // The top of both; and how far the pieces stand over the old ground.
+            let top: Vec<f32> = old.iter().zip(&new).map(|(o, n)| if n.is_nan() { *o } else if o.is_nan() { *n } else { o.max(*n) }).collect();
+            let over: Vec<f32> = old.iter().zip(&new).map(|(o, n)| if n.is_nan() || o.is_nan() { -9.0 } else { n - o }).collect();
+            let r = (f.blur / f.step).ceil() as isize;
+            let sig2 = 2.0 * (f.blur / 2.0).powi(2);
+            let at = |ia: isize, is: isize| -> Option<usize> {
+                (ia >= 0 && is >= 0 && (ia as usize) < na && (is as usize) < ns).then(|| ia as usize * ns + is as usize)
+            };
+            let out = |a: f32, sd: f32| f.keep_out.iter().any(|b| a >= b[0] && a <= b[1] && sd >= b[2] && sd <= b[3]);
+            // Height and weight (0: tucked under the old ground and into the pieces; 1: the smooth surface) per cell.
+            let mut hgt = vec![f32::NAN; na * ns];
+            let mut smooth_of = vec![f32::NAN; na * ns];
+            let mut wraw = vec![0f32; na * ns];
+            for ia in 0..na as isize {
+                for is in 0..ns as isize {
+                    let k = at(ia, is).unwrap();
+                    let (a, sd) = (f.along[0] + ia as f32 * f.step, f.side[0] + is as f32 * f.step);
+                    if old[k].is_nan() || out(a, sd) {
+                        continue;
+                    }
+                    let (mut acc, mut wsum, mut near) = (0.0, 0.0, -9.0f32);
+                    for da in -r..=r {
+                        for ds in -r..=r {
+                            let Some(q) = at(ia + da, is + ds) else { continue };
+                            if top[q].is_nan() {
+                                continue;
+                            }
+                            let w = (-(((da * da + ds * ds) as f32) * f.step * f.step) / sig2).exp();
+                            acc += top[q] * w;
+                            wsum += w;
+                            near = near.max(over[q].min(f.reach));
+                        }
+                    }
+                    if wsum == 0.0 {
+                        continue;
+                    }
+                    let smooth = acc / wsum;
+                    // Only near a crease (a piece within the blur standing up to `reach` over the old ground).
+                    let crease = (near / 0.5).clamp(0.0, 1.0);
+                    // Into the pieces where they stand high here.
+                    let steep = 1.0 - ((over[k] - f.reach * 0.6) / (f.reach * 0.4)).clamp(0.0, 1.0);
+                    wraw[k] = crease * steep;
+                    smooth_of[k] = smooth.max(top[k]) + 0.04;
+                }
+            }
+            // The weights blurred too (no lip where the surface starts), then each cell between tucked under the top
+            // (0.4 below it: hidden) and the smooth surface.
+            for ia in 0..na as isize {
+                for is in 0..ns as isize {
+                    let k = at(ia, is).unwrap();
+                    if smooth_of[k].is_nan() {
+                        continue;
+                    }
+                    let (mut acc, mut wsum) = (0.0, 0.0);
+                    for da in -r..=r {
+                        for ds in -r..=r {
+                            let Some(q) = at(ia + da, is + ds) else { continue };
+                            let w = (-(((da * da + ds * ds) as f32) * f.step * f.step) / sig2).exp();
+                            acc += wraw[q] * w;
+                            wsum += w;
+                        }
+                    }
+                    let w = (acc / wsum).min(wraw[k].max(acc / wsum * 0.999));
+                    let w = w * w * (3.0 - 2.0 * w);
+                    let under = top[k] - 0.4;
+                    hgt[k] = under + (smooth_of[k] - under) * w;
+                }
+            }
+            // The grid as quads where all four corners have a height.
+            let gc = ground_col.unwrap_or([128.0; 4]);
+            let color = u32::from_le_bytes(gc.map(|c| c.round().clamp(0.0, 255.0) as u8));
+            let (mut du, mut dp) = (0.0f32, 0.0f32);
+            for w in src.vertices.windows(2) {
+                du += (Vec2::from(w[1].uv) - Vec2::from(w[0].uv)).length();
+                dp += (Vec3::from(w[1].pos) - Vec3::from(w[0].pos)).length();
+            }
+            let per = if dp > 0.0 { du / dp } else { 0.25 };
+            let mut vertices = Vec::new();
+            let mut index_of = vec![u32::MAX; na * ns];
+            let mut world = Vec::new();
+            for ia in 0..na {
+                for is in 0..ns {
+                    let k = ia * ns + is;
+                    if hgt[k].is_nan() {
+                        continue;
+                    }
+                    let (a, sd) = (f.along[0] + ia as f32 * f.step, f.side[0] + is as f32 * f.step);
+                    let p = d.point(a, sd, hgt[k]);
+                    // Normal from the neighbours' heights (y down).
+                    let hh = |da: isize, ds: isize| at(ia as isize + da, is as isize + ds).map(|q| hgt[q]).filter(|h| !h.is_nan()).unwrap_or(hgt[k]);
+                    let ga = (hh(1, 0) - hh(-1, 0)) / (2.0 * f.step);
+                    let gs = (hh(0, 1) - hh(0, -1)) / (2.0 * f.step);
+                    let dd = Vec3::from(d.along).normalize();
+                    let sv = Vec3::new(-dd.z, 0.0, dd.x);
+                    let n = (Vec3::NEG_Y - dd * ga - sv * gs).normalize();
+                    index_of[k] = vertices.len() as u32;
+                    world.push(p);
+                    vertices.push(crate::dat::zone::Vertex {
+                        pos: p.to_array(),
+                        normal: n.to_array(),
+                        color,
+                        uv: [p.x * per, p.z * per],
+                        delta: [0.0; 3],
+                    });
+                }
+            }
+            let mut indices: Vec<u16> = Vec::new();
+            if vertices.len() < 0xffff {
+                for ia in 0..na.saturating_sub(1) {
+                    for is in 0..ns.saturating_sub(1) {
+                        let c = [ia * ns + is, ia * ns + is + 1, (ia + 1) * ns + is + 1, (ia + 1) * ns + is];
+                        if c.iter().any(|&q| index_of[q] == u32::MAX) {
+                            continue;
+                        }
+                        let v = c.map(|q| index_of[q] as usize);
+                        for t in [[v[0], v[1], v[2]], [v[0], v[2], v[3]]] {
+                            let [x, y, z] = t.map(|q| world[q]);
+                            let t = if (z - x).cross(y - x).y < 0.0 { t } else { [t[0], t[2], t[1]] };
+                            indices.extend(t.map(|q| q as u16));
+                            tris.push(t.map(|q| world[q]));
+                        }
+                    }
+                }
+            }
+            if indices.is_empty() {
+                continue;
+            }
+            let (lo, hi) = world.iter().fold((Vec3::MAX, Vec3::MIN), |(a, b), v| (a.min(*v), b.max(*v)));
+            let mid = (lo + hi) / 2.0;
+            for v in &mut vertices {
+                v.pos = (Vec3::from(v.pos) - mid).to_array();
+            }
+            let name = format!("seam_fillet{k}");
+            scene.meshes.push(crate::dat::zone::Mmb {
+                name: name.clone(),
+                min: (lo - mid).to_array(),
+                max: (hi - mid).to_array(),
+                models: vec![crate::dat::zone::Model { texture: src.texture.clone(), blending: src.blending, vertices, indices, strip: false }],
+                animated: false,
+                mesh_type: 0,
+            });
+            let mut p = like.clone();
+            p.name = name;
+            p.translate = mid.to_array();
+            p.rotate = [0.0; 3];
+            p.scale = [1.0; 3];
+            let i = scene.placements.len() as u32;
+            scene.placements.push(p);
+            for l in &lists {
+                if let Some(l) = scene.camera_lists.get_mut(l) {
+                    l.push(i);
+                }
             }
         }
         if let Some(c) = scene.collision.as_mut() {
