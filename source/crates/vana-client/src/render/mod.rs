@@ -6,6 +6,7 @@ pub mod cloth;
 pub mod cull;
 pub mod dancer;
 pub mod effects;
+pub mod fishwater;
 pub mod gputime;
 pub mod halo;
 pub mod invwin;

@@ -757,6 +757,10 @@ enum Cmd {
         /// 5 name, 7 confirm); `VANA_CREATE=race,style,size,job,nation` picks.
         #[arg(long)]
         create: Option<u8>,
+        /// Timeless XI: the Living water fishing window: "item,place,hour,weather,seconds,difficulty,behaviour[,icon.png]"
+        /// (a practice round played for `seconds`).
+        #[arg(long)]
+        fishing: Option<String>,
     },
     /// Disassemble a zone's event scripts (event DAT), with dialogue text inlined.
     EventDump {
@@ -1538,6 +1542,7 @@ fn main() -> Result<()> {
             select,
             setup,
             create,
+            fishing,
         } => {
             let list = font.is_some();
             client::modern_shot(
@@ -1569,6 +1574,7 @@ fn main() -> Result<()> {
                     select,
                     setup,
                     create,
+                    fishing,
                 },
             )
         }
