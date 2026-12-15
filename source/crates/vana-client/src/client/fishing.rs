@@ -9,6 +9,7 @@ use super::net::NetCommand;
 use crate::fx::sched::Who;
 
 use super::timeless::fishing::{self as tl, Done, Pending, Play, Round};
+use super::timeless::fishsfx::{self, Sfx};
 
 /// NewFishingStart (0x38) .. NewFishingStop (0x3e).
 pub fn fishing_status(s: u8) -> bool {
@@ -212,6 +213,8 @@ pub fn on_timeless(w: &mut World, b: tl::Bite) {
     w.tl_fish.end_due = None;
     w.tl_fish.pose = tl::POSE_CENTER;
     w.tl_fish.pose_at = 0.0;
+    w.tl_fish.click_t = 0.0;
+    sfx(w, if b.kind == 1 { Sfx::Nibble } else { Sfx::Hook });
     w.tl_fish.play = Some(if b.kind == 1 {
         Play::Item(Pending { bite: b, t: 0.0, warned: false })
     } else {
@@ -220,8 +223,8 @@ pub fn on_timeless(w: &mut World, b: tl::Bite) {
     });
 }
 
-/// Timeless XI: `/tfish practice [0-100] [mixed|smooth|sinker|floater|dart] [monster]`: a practice round (no fish, no
-/// packets) at that difficulty; ESC ends it.
+/// Timeless XI: `/tfish practice [0-100] [mixed|smooth|sinker|floater|dart] [monster] [elder [0-7]]`: a practice
+/// round (no fish, no packets) at that difficulty, against an Elder's look with `elder`; ESC ends it.
 pub fn practice(w: &mut World, args: &[&str]) {
     if w.tl_fish.active() || fishing_status(w.my_motion.status) {
         return;
@@ -229,8 +232,37 @@ pub fn practice(w: &mut World, args: &[&str]) {
     let d = args.first().and_then(|a| a.parse::<u16>().ok()).unwrap_or(40);
     let beh = args.iter().find_map(|a| tl::BEHAVIOURS.iter().position(|b| a.eq_ignore_ascii_case(b))).unwrap_or(0);
     let monster = args.iter().any(|a| a.eq_ignore_ascii_case("monster"));
+    // Timeless XI: "elder [0-7]" practises against an Elder (its look; the number after it picks which).
+    let elder = args
+        .iter()
+        .position(|a| a.eq_ignore_ascii_case("elder"))
+        .map(|k| args.get(k + 1).and_then(|n| n.parse::<u16>().ok()).unwrap_or(0).min(7));
     let seed = w.started.elapsed().as_nanos() as u64 | 1;
-    w.tl_fish.play = Some(Play::Bar(Round::practice(d, beh as u8, monster, seed)));
+    w.tl_fish.click_t = 0.0;
+    sfx(w, Sfx::Hook);
+    let mut r = Round::practice(d, beh as u8, monster, seed);
+    if let Some(n) = elder {
+        r.bite.item = super::modern::ELDER_ITEM + n;
+    }
+    w.tl_fish.play = Some(Play::Bar(r));
+}
+
+/// Timeless XI: one of the bar game's sounds (timeless/fishsfx.rs), played as a mod's sound is.
+fn sfx(w: &mut World, s: Sfx) {
+    w.lua.sounds.push(super::lua::audio::Sound::File(s.bytes(), s.level()));
+}
+
+/// Timeless XI: the sound for a round that just ended (the landing by how the fight went).
+fn end_sfx(r: &Round) -> Sfx {
+    match r.done {
+        Some(Done::Win) => match r.verdict().map(|v| v.1) {
+            Some(tl::Verdict::Gold) => Sfx::Gold,
+            Some(tl::Verdict::Monster) => Sfx::Monster,
+            _ => Sfx::Land,
+        },
+        Some(Done::GiveUp) => Sfx::Release,
+        _ => Sfx::Lost,
+    }
 }
 
 /// Timeless XI: one frame of the bar game or item box (the native game's frames don't run meanwhile). Steering is
@@ -242,11 +274,15 @@ fn timeless_frame(w: &mut World, enter: bool, escape: bool, dir: f32, dt: f32) {
     let mut out: Vec<(i32, u8, u32)> = Vec::new();
     let mut end: Option<(i32, u32)> = None;
     let mut clear = false;
+    let mut sounds: Vec<Sfx> = Vec::new();
+    let mut click_t = w.tl_fish.click_t;
     match play {
         Play::Bar(r) => {
+            let (was_done, was_inside) = (r.done.is_some(), r.inside);
             if r.done.is_none() && escape {
                 if r.practice {
                     clear = true;
+                    sounds.push(Sfx::Release);
                 } else {
                     r.finish(Done::GiveUp);
                 }
@@ -255,6 +291,24 @@ fn timeless_frame(w: &mut World, enter: bool, escape: bool, dir: f32, dt: f32) {
             r.advance(dt, steer);
             if std::mem::take(&mut r.warn_now) {
                 out.push((tl::WARN, 5, 0));
+                sounds.push(Sfx::Warn);
+            }
+            if !was_done && r.done.is_some() {
+                sounds.push(end_sfx(r));
+            } else if r.done.is_none() {
+                if was_inside && !r.inside && r.t > 0.5 {
+                    sounds.push(Sfx::Slip);
+                }
+                // The reel clicks while the zone holds the fish (the meter filling).
+                if r.inside {
+                    click_t += dt;
+                    if click_t >= fishsfx::CLICK_EVERY {
+                        click_t -= fishsfx::CLICK_EVERY;
+                        sounds.push(Sfx::Click);
+                    }
+                } else {
+                    click_t = 0.0;
+                }
             }
             if r.practice {
                 clear |= r.done.is_some() && r.t - r.done_t > tl::SHOW_AFTER;
@@ -271,18 +325,26 @@ fn timeless_frame(w: &mut World, enter: bool, escape: bool, dir: f32, dt: f32) {
             let left = p.time_limit() - p.t;
             if enter {
                 end = Some((tl::END_WIN, p.bite.special));
+                sounds.push(Sfx::Land);
             } else if escape {
                 end = Some((tl::END_GIVE_UP, p.bite.special));
+                sounds.push(Sfx::Release);
             } else if left <= 0.0 {
                 end = Some((tl::END_LOST, p.bite.special));
+                sounds.push(Sfx::Lost);
             } else if left <= 10.0 && !p.warned {
                 p.warned = true;
                 out.push((tl::WARN, 5, 0));
+                sounds.push(Sfx::Warn);
             }
             if end.is_some() {
                 clear = true;
             }
         }
+    }
+    w.tl_fish.click_t = click_t;
+    for s in sounds {
+        sfx(w, s);
     }
     if clear {
         w.tl_fish.play = None;
