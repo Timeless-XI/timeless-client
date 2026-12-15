@@ -155,7 +155,8 @@ fn waves(p: vec2<f32>, t: f32) -> vec2<f32> {
   let r = reflect(ray, n);
   // The reflection takes the ripples at a third: full-strength ripples smear what's mirrored into streaks that seem to
   // pour away from the walls and posts standing in the water
-  let rn = normalize(vec3<f32>(slope.x * 0.33, -1.0, slope.y * 0.33));
+  // (A fifth since Dec 14: at a third, the bright gaps in the reflected leaves wriggled into lines like crinkled foil)
+  let rn = normalize(vec3<f32>(slope.x * 0.2, -1.0, slope.y * 0.2));
   let rr = reflect(ray, rn);
   let cosv = clamp(dot(-ray, n), 0.0, 1.0);
 
@@ -176,12 +177,19 @@ fn waves(p: vec2<f32>, t: f32) -> vec2<f32> {
     if (s.x < 0.0 || s.x > 1.0 || s.y < 0.0 || s.y > 1.0 || s.z <= 0.0 || s.z >= 1.0) {
       if (s.y < 0.0 && rr.y < 0.0 && s.z > 0.0 && k > 1) {
         // Off the top: carried on to the edge along the ray's way across the screen
+        // A soft patch of it, not the one pixel (owner, 2026-12-14: every ray in a column took the same few pixels
+        // and the water filled with streaks)
         let way = s.xy - last.xy;
         let along = clamp(last.y / max(last.y - s.y, 1e-4), 0.0, 1.0);
         let at = clamp(last.xy + way * along, vec2<f32>(0.002), vec2<f32>(0.998));
-        refl = textureSampleLevel(scene, samp, at, 0.0).rgb;
+        var sum = vec3<f32>(0.0);
+        for (var j = 0; j < 9; j = j + 1) {
+          let o = vec2<f32>(f32(j % 3) - 1.0, f32(j / 3)) * vec2<f32>(0.05, 0.045);
+          sum = sum + textureSampleLevel(scene, samp, clamp(at + o + vec2<f32>(0.0, 0.01), vec2<f32>(0.002), vec2<f32>(0.998)), 0.0).rgb;
+        }
+        refl = sum / 9.0;
         let side = min(at.x, 1.0 - at.x);
-        found = 0.6 * smoothstep(0.0, 0.1, side);
+        found = 0.4 * smoothstep(0.0, 0.1, side);
       }
       break;
     }
@@ -211,7 +219,14 @@ fn waves(p: vec2<f32>, t: f32) -> vec2<f32> {
         }
         let hs = to_screen(b);
         let at = clamp(hs.xy, vec2<f32>(0.0), vec2<f32>(1.0));
-        refl = textureSampleLevel(scene, samp, at, 0.0).rgb;
+        // Softer the further the reflection travels, as rippled water blurs what it mirrors
+        let blur = min(0.0015 + length(b - q) * 0.00025, 0.008);
+        var sum = textureSampleLevel(scene, samp, at, 0.0).rgb * 2.0;
+        for (var j = 0; j < 4; j = j + 1) {
+          let a2 = f32(j) * 1.5708 + 0.785;
+          sum = sum + textureSampleLevel(scene, samp, clamp(at + vec2<f32>(cos(a2), sin(a2)) * blur, vec2<f32>(0.0), vec2<f32>(1.0)), 0.0).rgb;
+        }
+        refl = sum / 6.0;
         let edge = min(min(at.x, 1.0 - at.x), min(at.y, 1.0 - at.y));
         found = smoothstep(0.0, 0.08, edge);
         break;
