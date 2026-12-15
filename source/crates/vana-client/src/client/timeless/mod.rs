@@ -6,7 +6,6 @@ pub mod aquarium;
 pub mod book;
 pub mod director;
 pub mod fishing;
-pub mod fishsfx;
 pub mod friends;
 pub mod hdicon;
 pub mod hdname;
