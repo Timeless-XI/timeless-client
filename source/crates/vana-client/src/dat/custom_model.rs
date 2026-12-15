@@ -41,6 +41,28 @@ pub struct Entry {
     /// When it dies: the second into the death leaves come off it, and the height (yalms) they fall from, as a
     /// tree's (client/timeless/leaves.rs `drop_from`). None: no leaves.
     pub death_leaves: Option<(f32, f32)>,
+    /// Its own TP moves (server modules/barkback): each plays its motion in place of the borrowed effect's.
+    pub moves: &'static [Move],
+}
+
+/// One of a custom model's own TP moves.
+#[derive(Clone, Copy, Debug)]
+pub struct Move {
+    /// The server's mob skill id (named here: the retail name table stops short of it).
+    pub skill: u16,
+    pub name: &'static str,
+    /// The retail effect it borrows for its particles and sound (mob_skills mob_anim_id); how the move is known.
+    pub anim: u16,
+    /// Our motion for it, played whole; the effect's own caster motions are dropped meanwhile.
+    pub motion: &'static str,
+    pub seconds: f32,
+    /// Leaves come off it this many seconds in, from this height (client/timeless/leaves.rs `drop_from`).
+    pub leaves: Option<(f32, f32)>,
+}
+
+/// The name of one of our models' own mob skills (the 16 n text code and the battle log's mob skill names).
+pub fn move_name(skill: u16) -> Option<&'static str> {
+    MODELS.iter().flat_map(|e| e.moves.iter()).find(|m| m.skill == skill).map(|m| m.name)
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -83,6 +105,12 @@ pub const MODELS: &[Entry] = &[Entry {
         ("gud0", "Barkback_hit", Timing::Pose(0.10)),
         // The threat display on engaging: head down, two paws at the ground, a snort (TimelessXI's own motion name).
         ("thr0", "Barkback_threat", Timing::Natural),
+        // Its own TP moves (`moves` below; TimelessXI motion names: three letters and the region digit).
+        ("bks0", "Barkback_bark_shed", Timing::Natural),
+        ("ovg0", "Barkback_overgrowth", Timing::Natural),
+        ("wal0", "Barkback_wallow", Timing::Natural),
+        ("chg0", "Barkback_thornback_charge", Timing::Natural),
+        ("sap0", "Barkback_sap_snare", Timing::Natural),
     ],
     // From boar_game.blend: each eyeball's front, 4 mm out along the rim's normal.
     eyes: &[([-0.2386, -0.7892, 0.6779], [-0.7984, -0.4831, 0.3595]), ([0.2372, -0.7889, 0.6781], [0.7981, -0.4832, 0.3599])],
@@ -90,6 +118,13 @@ pub const MODELS: &[Entry] = &[Entry {
     engage: Some(("thr0", 1.7, "vatk")),
     // The sapling droops about 1.1 s into the death; its leaves come off from a small tree's height.
     death_leaves: Some((1.1, 1.6)),
+    moves: &[
+        Move { skill: 4081, name: "Bark Shed", anim: 66, motion: "bks0", seconds: 2.0, leaves: None },
+        Move { skill: 4082, name: "Overgrowth", anim: 48, motion: "ovg0", seconds: 2.5, leaves: Some((1.25, 2.2)) },
+        Move { skill: 4083, name: "Wallow", anim: 2, motion: "wal0", seconds: 3.2, leaves: None },
+        Move { skill: 4084, name: "Thornback Charge", anim: 6, motion: "chg0", seconds: 2.0, leaves: None },
+        Move { skill: 4085, name: "Sap Snare", anim: 169, motion: "sap0", seconds: 1.8, leaves: None },
+    ],
 }];
 
 /// One eye of a built custom model: the bone that carries it, its point and the way it looks, both in that bone's
@@ -850,6 +885,23 @@ mod tests {
         ch.prepare();
     }
 
+    /// Our moves are named, and each is known by its own borrowed effect (two moves sharing one could not be told
+    /// apart), and plays a motion the model maps.
+    #[test]
+    fn moves_are_named_and_distinct() {
+        assert_eq!(move_name(4084), Some("Thornback Charge"));
+        assert_eq!(move_name(495), None);
+        for e in MODELS {
+            for (i, m) in e.moves.iter().enumerate() {
+                assert!(e.moves[i + 1..].iter().all(|n| n.anim != m.anim && n.skill != m.skill), "{}", m.name);
+                assert!(e.motions.iter().any(|x| x.0 == m.motion), "{}", m.motion);
+                // Motions are found by three letters and a region digit (Character::find_animations).
+                let b = m.motion.as_bytes();
+                assert!(b.len() == 4 && (b'0'..=b'6').contains(&b[3]), "{}", m.motion);
+            }
+        }
+    }
+
     /// Blender's axes into model space: -Y (the snout) is +x forward, Z up is -y, X stays across as z.
     #[test]
     fn blender_axes() {
@@ -863,5 +915,6 @@ mod tests {
         }
     }
 }
+
 
 

@@ -14392,6 +14392,10 @@ impl App {
             combat::print_record(world, &a, k, which);
         }
         for (id, m) in std::mem::take(&mut world.effects.motions) {
+            // Timeless XI: a custom monster's own TP move plays its own motion (custom_move).
+            if own_move_motion(world, id) {
+                continue;
+            }
             actmotion::play_op(world, id, m);
         }
         ride::update(world, dt);
@@ -21562,8 +21566,10 @@ struct Cue {
     status: u8,
     /// When the engage motion's sound fires (seconds since the world started).
     sound_at: Option<f32>,
-    /// When the death's leaves come off.
-    leaves_at: Option<f32>,
+    /// When the death's leaves come off, and from what height.
+    leaves_at: Option<(f32, f32)>,
+    /// One of its own TP moves plays until then: the borrowed effect's caster motions are dropped.
+    own_until: Option<f32>,
 }
 
 /// Timeless XI: custom monsters' own moments. Engaging (status 0 to 1) plays the model's engage motion once (the
@@ -21596,7 +21602,8 @@ fn custom_cues(w: &mut World) {
                 }
                 if matches!(status, 2 | 3) && !matches!(c.status, 2 | 3) {
                     c.sound_at = None;
-                    c.leaves_at = e.death_leaves.map(|(at, _)| now + at);
+                    c.leaves_at = e.death_leaves.map(|(at, h)| (now + at, h));
+                    c.own_until = None;
                 }
             }
             c.status = status;
@@ -21606,9 +21613,9 @@ fn custom_cues(w: &mut World) {
                     actmotion::fx_too(&mut w.effects, id, sound);
                 }
             }
-            if c.leaves_at.is_some_and(|t| now >= t) {
+            if let Some((_, h)) = c.leaves_at.filter(|(t, _)| now >= *t) {
                 c.leaves_at = None;
-                if let (Some((_, h)), Some(p)) = (e.death_leaves, w.entities.get(&id).map(|x| x.pos)) {
+                if let Some(p) = w.entities.get(&id).map(|x| x.pos) {
                     let lnow = timeless::leaves::Leaves::clock(now);
                     w.leaves.drop_from([p.x, p.y, p.z, h], lnow, lnow + 45.0);
                 }
@@ -21617,6 +21624,44 @@ fn custom_cues(w: &mut World) {
         }
     }
     w.tl_cues.retain(|id, _| seen.contains(id));
+}
+
+/// Timeless XI: a custom monster used one of its own TP moves (dat/custom_model.rs `moves`, known by the retail effect
+/// it borrows): its motion plays now in place of the effect's, which still brings the particles, sound and messages;
+/// the effect's own caster motions are dropped while ours plays (`own_move_motion`). Overgrowth's leaves come off.
+fn custom_move(w: &mut World, a: &crate::net::action::Action) {
+    if a.category != crate::net::action::category::MOB_SKILL_FINISH {
+        return;
+    }
+    let anim = a.targets.first().and_then(|t| t.results.first()).map_or(0, |r| r.animation);
+    let Some(key) = w.actors.get(&a.actor).map(|x| x.key.clone()) else { return };
+    let Some(m) = crate::dat::custom_model::MODELS
+        .iter()
+        .filter(|e| key == format!("{:?}", Source::Npc(crate::dat::npc::NpcLook::Model(e.id))))
+        .flat_map(|e| e.moves.iter())
+        .find(|m| m.anim == anim)
+        .copied()
+    else {
+        return;
+    };
+    let Some(ch) = w.actors.get(&a.actor).and_then(|x| x.character.clone()) else { return };
+    let base = actmotion::status_motion(w, a.actor, &ch);
+    if !w.actors.get_mut(&a.actor).is_some_and(|x| actmotion::start(x, &ch, m.motion, &base)) {
+        return;
+    }
+    let now = w.started.elapsed().as_secs_f32();
+    let status = w.entities.get(&a.actor).map_or(1, |x| x.motion.status);
+    let c = w.tl_cues.entry(a.actor).or_insert(Cue { status, ..Default::default() });
+    c.own_until = Some(now + m.seconds);
+    if let Some((at, h)) = m.leaves {
+        c.leaves_at = Some((now + at, h));
+    }
+}
+
+/// Whether an effect's caster motion for `id` gives way to one of its own TP moves playing now (`custom_move`).
+fn own_move_motion(w: &World, id: u32) -> bool {
+    let now = w.started.elapsed().as_secs_f32();
+    w.tl_cues.get(&id).and_then(|c| c.own_until).is_some_and(|t| now < t)
 }
 
 /// Timeless XI: animal eyeshine on the custom monsters that have eyes (dat/custom_model.rs): a small, dim orange
