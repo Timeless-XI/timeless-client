@@ -3520,11 +3520,8 @@ impl Host {
                         Some(mlua::Value::String(t)) => {
                             text = t.to_string_lossy();
                             if let Some(m) = v.get(1).and_then(|m| m.as_integer()) {
-                                mode = if is_battle(mode) {
-                                    super::combat::BATTLE | (m as u16 & 0xff)
-                                } else {
-                                    m as u16 & 0xff
-                                };
+                                mode =
+                                    if is_battle(mode) { (mode & 0xff00) | (m as u16 & 0xff) } else { m as u16 & 0xff };
                             }
                             changed = true;
                         }

@@ -69,10 +69,36 @@ const DROP: usize = 1000;
 pub const BATTLE_MODE: u16 = 0xfffe;
 /// A battle message's mode is stored as BATTLE + its mode.
 pub const BATTLE: u16 = 0x100;
+/// Timeless XI (owner 2026-12-14): a battle line for the Battle tab only, never All (food, items and buffs on our side:
+/// they show as a bubble over whoever used them instead). Stored as BATTLE | QUIET | its mode.
+pub const QUIET: u16 = 0x200;
 
 /// A battle message's line (the modern chat's Battle tab).
 pub fn is_battle(mode: u16) -> bool {
-    mode == BATTLE_MODE || mode & 0xff00 == BATTLE
+    mode == BATTLE_MODE || mode & 0xff00 & !QUIET == BATTLE
+}
+
+/// A battle line kept off All (Battle tab only).
+pub fn is_quiet(mode: u16) -> bool {
+    mode != NO_MODE && mode != BATTLE_MODE && mode & 0xff00 == BATTLE | QUIET
+}
+
+/// Timeless XI (owner 2026-12-14: "all food and buffs go to the battle tab ... Abilities and Weapon skills still stay
+/// in All"): an item used (food, potions: action category 5), or an effect gained or worn off by someone who isn't a
+/// monster. Their lines go to the Battle tab only and float over the one who used them.
+pub fn quiet_kind(category: u8, lines: &[String], target_is_mob: bool) -> bool {
+    if category == 5 {
+        return true;
+    }
+    if target_is_mob {
+        return false;
+    }
+    lines.iter().any(|l| {
+        let l = crate::dat::font::strip_codes(l);
+        ["gains the effect of", "receives the effect of", "effect wears off", "'s effect wears off"]
+            .iter()
+            .any(|k| l.contains(k))
+    })
 }
 
 /// The mode a line was printed with (the log windows' masks test it); none for NO_MODE. An old save's battle line
@@ -97,6 +123,11 @@ impl ChatLog {
     /// A battle message's line and its mode.
     pub fn push_battle(&mut self, s: String, colour: [u8; 4], mode: u8) {
         self.push_line(s, colour, false, false, BATTLE | mode as u16);
+    }
+
+    /// A battle message's line for the Battle tab only (QUIET).
+    pub fn push_battle_quiet(&mut self, s: String, colour: [u8; 4], mode: u8) {
+        self.push_line(s, colour, false, false, BATTLE | QUIET | mode as u16);
     }
 
     /// A line printed with a mode but no timestamp (event text).
@@ -872,8 +903,26 @@ fn print(w: &mut World, m: Msg) {
         return;
     }
     let mode = line_mode(&bt, m.id, relation(w, m.actor, m.target), &ctx);
+    // Timeless XI: food, items and buffs on our side: the Battle tab only, and a bubble over whoever used them.
+    let target_is_mob = w.entities.get(&m.target).is_some_and(|e| e.mob);
+    let texts: Vec<String> = lines.iter().map(|l| l.0.clone()).collect();
+    let quiet = w.modern && quiet_kind(m.category.unwrap_or(0), &texts, target_is_mob);
+    if quiet
+        && w.chat_bubbles > 0
+        && let Some(a) = ctx.actor.as_ref().filter(|a| !a.name.is_empty())
+    {
+        for (l, c) in &lines {
+            let text = crate::dat::font::strip_codes(l);
+            let colour = egui::Color32::from_rgba_unmultiplied(c[0], c[1], c[2], 255);
+            w.bubbles.add_line(&a.name, text.trim(), colour);
+        }
+    }
     for (l, c) in lines {
-        w.chat.push_battle(l, c, mode);
+        if quiet {
+            w.chat.push_battle_quiet(l, c, mode);
+        } else {
+            w.chat.push_battle(l, c, mode);
+        }
     }
 }
 
@@ -2501,6 +2550,25 @@ mod tests {
         assert_eq!([first(0), first(1), first(2), first(3), first(4)], ["atf?", "atf?", "atr?", "atb?", "atl?"]);
         assert_eq!(swing_patterns(false, 0, 2), ("ati?".to_string(), "atr?".to_string()));
         assert_eq!(swing_patterns(true, 1, 4).0, "a1l?");
+    }
+
+    /// Food, items and buffs on our side are Battle-tab-only lines; abilities, weapon skills and a monster's own
+    /// effects are not.
+    #[test]
+    fn quiet_lines() {
+        let l = |s: &str| vec![s.to_string()];
+        assert!(quiet_kind(5, &l("Lucan uses a Sole Sushi."), false));
+        assert!(quiet_kind(4, &l("Lucan casts Protect. Ulgrim gains the effect of Protect."), false));
+        assert!(quiet_kind(0, &l("Ulgrim's Protect effect wears off."), false));
+        assert!(!quiet_kind(3, &l("Ulgrim uses Savage Blade. The Goblin takes 412 points of damage."), true));
+        assert!(!quiet_kind(6, &l("Lucan uses Provoke."), true));
+        assert!(!quiet_kind(4, &l("The Goblin gains the effect of Haste."), true));
+        let mut c = ChatLog::default();
+        c.push_battle_quiet("x".into(), [0; 4], 7);
+        c.push_battle("y".into(), [0; 4], 7);
+        let (q, b) = (c.mode(0).unwrap(), c.mode(1).unwrap());
+        assert!(is_battle(q) && is_quiet(q) && is_battle(b) && !is_quiet(b) && !is_quiet(NO_MODE) && !is_quiet(9));
+        assert_eq!(log_mode(q), Some(7));
     }
 
     /// The log holds KEPT lines (the oldest DROP go at once past KEPT + DROP); a line keeps its number while held, and
