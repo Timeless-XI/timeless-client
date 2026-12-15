@@ -1697,7 +1697,7 @@ pub fn dress(zone: u16, scene: &mut crate::dat::zone::ZoneScene) {
                     // Into the pieces where they stand high here.
                     let steep = 1.0 - ((over[k] - f.reach * 0.6) / (f.reach * 0.4)).clamp(0.0, 1.0);
                     wraw[k] = crease * steep;
-                    smooth_of[k] = smooth.max(top[k]) + 0.04;
+                    smooth_of[k] = smooth.max(top[k]) + 0.08;
                 }
             }
             // The weights blurred too (no lip where the surface starts), then each cell between tucked under the top
@@ -1767,6 +1767,11 @@ pub fn dress(zone: u16, scene: &mut crate::dat::zone::ZoneScene) {
                     for is in 0..ns.saturating_sub(1) {
                         let c = [ia * ns + is, ia * ns + is + 1, (ia + 1) * ns + is + 1, (ia + 1) * ns + is];
                         if c.iter().any(|&q| index_of[q] == u32::MAX) {
+                            continue;
+                        }
+                        // Only where it fills a crease: a quad lying on (or under) the ground already there adds
+                        // nothing and fought it for depth further off (the mountains' shimmer).
+                        if c.iter().all(|&q| hgt[q] < top[q] + 0.15) {
                             continue;
                         }
                         let v = c.map(|q| index_of[q] as usize);

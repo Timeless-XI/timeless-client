@@ -346,7 +346,11 @@ fn ff_points(lights: vec4<u32>, p: vec3<f32>, nt: vec3<f32>) -> vec3<f32> {
         let l = a.xyz - p;
         let d2 = max(dot(l, l), 1e-12);
         if (d2 > a.w * a.w) { continue; }
-        sum = sum + boost(c.rgb) * lw(s, c) * max(dot(nt, l) * inverseSqrt(d2), 0.0) / d2;
+        // Ours: faded out over the last quarter of the range instead of retail's hard cut. Per vertex, the cut lit a
+        // whole wall triangle at once as a corner came in range, so a moving light (Carry a Light) switched big
+        // triangles on and off as you walked.
+        let edge = 1.0 - smoothstep(0.75, 1.0, sqrt(d2) / max(a.w, 1e-3));
+        sum = sum + boost(c.rgb) * lw(s, c) * max(dot(nt, l) * inverseSqrt(d2), 0.0) / d2 * edge;
     }
     return sum;
 }
@@ -376,7 +380,9 @@ fn bump_points(lights: vec4<u32>, v: vec3<f32>, n: vec3<f32>, inv: mat3x3<f32>, 
         let r = (a.xyz - t) * inv - v;
         let d2 = max(dot(r, r), 1e-12);
         if (d2 > a.w * a.w) { continue; }
-        sum = sum + boost(c.rgb) * lw(s, c) * max(dot(r, n) * inverseSqrt(d2) / d2, 0.0);
+        // Ours: faded over the last quarter of the range (see ff_points).
+        let edge = 1.0 - smoothstep(0.75, 1.0, sqrt(d2) / max(a.w, 1e-3));
+        sum = sum + boost(c.rgb) * lw(s, c) * max(dot(r, n) * inverseSqrt(d2) / d2, 0.0) * edge;
     }
     return sum;
 }

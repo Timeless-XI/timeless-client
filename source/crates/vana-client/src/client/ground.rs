@@ -2066,6 +2066,12 @@ mod seam_probe {
                     amin = amin.min(l);
                     amax = amax.max(l);
                 }
+                if zone == 245 && std::env::var("PROBE_SLIVER").is_ok() {
+                    if amin.x < -7.0 && amax.x > -12.0 && amax.z.abs().max(amin.z.abs()) > 10.0 && amin.z.abs().min(amax.z.abs()).min(if amin.z < 0.0 && amax.z > 0.0 { 0.0 } else { 99.0 }) < 17.0 && amin.y < 2.0 && amax.y > -2.0 {
+                        println!("{i:5} {:16} along {:7.1}..{:7.1} side {:7.1}..{:7.1} up {:6.1}..{:6.1}", p.name, amin.x, amax.x, amin.z, amax.z, amin.y, amax.y);
+                    }
+                    continue;
+                }
                 if zone == 245 && std::env::var("PROBE_PAST").is_ok() {
                     if amin.x < -9.0 && (amax - amin).max_element() > 8.0 {
                         println!("{i:5} {:16} along {:7.1}..{:7.1} side {:7.1}..{:7.1} up {:6.1}..{:6.1}", p.name, amin.x, amax.x, amin.z, amax.z, amin.y, amax.y);

@@ -59,12 +59,12 @@
       ],
       "gate": {
         "depth": 31.0,
-        "half_side": 13.5,
+        "half_side": 13.1,
         "height": 19.0,
         "floor": 0.0,
         "cut_half_side": 9.0,
         "wing_side": 9.5,
-        "wing_depth": 0.85
+        "wing_depth": 1.0
       }
     }
   ],
@@ -281,7 +281,7 @@
           "model": 5,
           "along": [
             -8.0,
-            -7.0
+            -6.8
           ],
           "side": [
             9.5,
@@ -302,7 +302,7 @@
           "model": 5,
           "along": [
             -8.0,
-            -7.0
+            -6.8
           ],
           "side": [
             -14.5,
@@ -311,6 +311,48 @@
           "top": 0.0,
           "bottom": -1.6,
           "run": 2.2,
+          "slopes": [
+            "s0"
+          ],
+          "per": 0.25,
+          "bright": 1.4
+        },
+        {
+          "zone": 245,
+          "mesh": "b_low01",
+          "model": 5,
+          "along": [
+            -7.0,
+            23.0
+          ],
+          "side": [
+            13.0,
+            16.5
+          ],
+          "top": 0.0,
+          "bottom": -3.0,
+          "run": 2.5,
+          "slopes": [
+            "s1"
+          ],
+          "per": 0.25,
+          "bright": 1.4
+        },
+        {
+          "zone": 245,
+          "mesh": "b_low01",
+          "model": 5,
+          "along": [
+            -7.0,
+            23.0
+          ],
+          "side": [
+            -16.5,
+            -13.0
+          ],
+          "top": 0.0,
+          "bottom": -3.0,
+          "run": 2.5,
           "slopes": [
             "s0"
           ],
