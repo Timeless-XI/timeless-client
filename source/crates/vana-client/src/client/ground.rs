@@ -1954,6 +1954,82 @@ mod seam_probe {
         }
     }
 
+    /// Windurst Woods (241) vs East Sarutabaruta (116) across their line: floor heights and wall sides along x.
+    #[test]
+    #[ignore]
+    fn woods_saruta_profile() {
+        let cfg = crate::config::Config::load();
+        let index = crate::dat::DatIndex::open(&cfg.ffxi_dir()).unwrap();
+        let dll = std::fs::read(crate::dat::ffximain(&cfg.ffxi_dir())).unwrap();
+        let keys = crate::dat::zone::Keys::from_ffximain(&dll).unwrap();
+        let load = |z: u32| {
+            Ground::build(&crate::dat::zone::load_scene(&keys, &index.read(crate::dat::zone::file_id(z)).unwrap()).unwrap())
+        };
+        let (w, s) = (load(241), load(116));
+        let off = Vec3::new(-254.818, 0.0, -480.037);
+        let wl = Vec3::new(126.748, -9.457, -39.977);
+        println!(" along   woods_y   saruta_y   diff   | woods walls z-/z+   saruta walls z-/z+");
+        let walls = |g: &Ground, x: f32, z0: f32, y: f32| {
+            // first z either side where the floor is gone or jumps by more than 1.5 (a wall)
+            let mut lo = f32::NAN;
+            let mut hi = f32::NAN;
+            for k in 1..60 {
+                let d = k as f32 * 0.25;
+                let a = g.nearest(x, z0 - d, y, 1.5);
+                if lo.is_nan() && a.is_none() { lo = -d; }
+                let b = g.nearest(x, z0 + d, y, 1.5);
+                if hi.is_nan() && b.is_none() { hi = d; }
+            }
+            (lo, hi)
+        };
+        for k in (-24..=24).step_by(4) {
+            let a = k as f32;
+            let pw = Vec3::new(wl.x + a, -12.5, wl.z);
+            let ps = pw + off + Vec3::new(0.0, 1.0, 0.0);
+            let up = |g: &Ground, p: Vec3| g.cam_ray(p, p + Vec3::new(0.0, -40.0, 0.0)).map_or(f32::NAN, |h| p.y - h.y);
+            let side = |g: &Ground, p: Vec3, s: f32| g.cam_ray(p, p + Vec3::new(0.0, 0.0, s * 20.0)).map_or(f32::NAN, |h| h.z - p.z);
+            println!(
+                "ceil along {a:5.1}: woods {:6.2} saruta {:6.2}  side woods {:6.2}/{:6.2} saruta {:6.2}/{:6.2}",
+                up(&w, pw), up(&s, ps), side(&w, pw, -1.0), side(&w, pw, 1.0), side(&s, ps, -1.0), side(&s, ps, 1.0)
+            );
+        }
+        for k in -30..=30 {
+            let a = k as f32;
+            let pw = wl + Vec3::new(a, 0.0, 0.0);
+            let ps = pw + off;
+            let yw = w.nearest(pw.x, pw.z, wl.y + 5.0, 3.0);
+            let ys = s.nearest(ps.x, ps.z, -7.903 + 5.0, 3.0);
+            let (wa, wb) = yw.map_or((f32::NAN, f32::NAN), |y| walls(&w, pw.x, pw.z, y));
+            let (sa, sb) = ys.map_or((f32::NAN, f32::NAN), |y| walls(&s, ps.x, ps.z, y));
+            println!(
+                "{a:6.1} {:9.3} {:9.3} {:7.3} | {wa:6.2} {wb:6.2}   {sa:6.2} {sb:6.2}",
+                yw.unwrap_or(f32::NAN),
+                ys.unwrap_or(f32::NAN),
+                ys.zip(yw).map_or(f32::NAN, |(a, b)| a - b)
+            );
+        }
+    }
+
+    /// The zone lines of zones PROBE_ZONES (comma list): name, centre, rotation, scale (by hand).
+    #[test]
+    #[ignore]
+    fn zone_line_list() {
+        let cfg = crate::config::Config::load();
+        let index = crate::dat::DatIndex::open(&cfg.ffxi_dir()).unwrap();
+        let dll = std::fs::read(crate::dat::ffximain(&cfg.ffxi_dir())).unwrap();
+        let keys = crate::dat::zone::Keys::from_ffximain(&dll).unwrap();
+        let zones = std::env::var("PROBE_ZONES").unwrap_or_else(|_| "241,116".into());
+        for z in zones.split(',').filter_map(|z| z.trim().parse::<u32>().ok()) {
+            let sc = crate::dat::zone::load_scene(&keys, &index.read(crate::dat::zone::file_id(z)).unwrap()).unwrap();
+            for r in sc.regions.iter().filter(|r| r.name.starts_with('z')) {
+                println!(
+                    "zone {z} {} pos {:.3},{:.3},{:.3} rot {:.4},{:.4},{:.4} scale {:.2},{:.2},{:.2}",
+                    r.name, r.pos[0], r.pos[1], r.pos[2], r.rot[0], r.rot[1], r.rot[2], r.scale[0], r.scale[1], r.scale[2]
+                );
+            }
+        }
+    }
+
     #[test]
     #[ignore]
     fn rol_gate_map() {

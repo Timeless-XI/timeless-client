@@ -111,7 +111,9 @@ struct File {
 
 pub fn borders() -> &'static [Border] {
     static T: OnceLock<Vec<Border>> = OnceLock::new();
-    T.get_or_init(|| match serde_json::from_str::<File>(TABLE) {
+    // FFXI_BORDERS=<path>: a borders.json read at start instead of the built-in one (for working on a border).
+    let text = std::env::var("FFXI_BORDERS").ok().and_then(|p| std::fs::read_to_string(p).ok());
+    T.get_or_init(|| match serde_json::from_str::<File>(text.as_deref().unwrap_or(TABLE)) {
         Ok(f) => f.borders,
         Err(e) => {
             log::warn!("seamless: borders.json: {e}");
@@ -1009,9 +1011,29 @@ mod tests {
     #[test]
     fn line_centres_meet() {
         // The lines' centres are the same place (lateral and height aside).
-        let b = &borders()[0];
-        let p = b.a_to_b().transform_point3(Vec3::from(b.a_centre));
-        assert!(ground_dist(p, Vec3::from(b.b_centre)) < 0.5, "{p}");
+        for b in borders() {
+            let p = b.a_to_b().transform_point3(Vec3::from(b.a_centre));
+            assert!(ground_dist(p, Vec3::from(b.b_centre)) < 0.5, "{}: {p}", b.name);
+        }
+    }
+
+    /// By hand: which side the Woods/Saruta cuts hide (`-- --ignored --nocapture`).
+    #[test]
+    #[ignore]
+    fn woods_saruta_portal_probe() {
+        let b = borders().iter().find(|b| b.a == 241).unwrap();
+        let across = b.seam_across(116).unwrap();
+        let here = b.seam_here(241).unwrap();
+        // The Woods eye in Woods, 25 back from the line, 2 up; carried into Saruta.
+        let eye_w = Vec3::new(126.748 - 25.0, -14.995, -39.977);
+        let xf = b.a_to_b();
+        let eye_s = xf.transform_point3(eye_w);
+        for a in [-4.0f32, 2.0, 6.0, 20.0] {
+            let ps = Vec3::new(-128.07 + a, -13.0, -520.014);
+            let pw = Vec3::new(126.748 + a, -14.0, -39.977);
+            println!("along {a}: saruta hidden as across {} | woods hidden as main {}", hidden(&across, ps, eye_s), hidden(&here, pw, eye_w));
+        }
+        println!("{:?}", across.portal);
     }
 
     #[test]
@@ -1316,7 +1338,8 @@ struct DressFile {
 
 pub fn dressings() -> &'static [Dress] {
     static T: OnceLock<Vec<Dress>> = OnceLock::new();
-    T.get_or_init(|| match serde_json::from_str::<DressFile>(TABLE) {
+    let text = std::env::var("FFXI_BORDERS").ok().and_then(|p| std::fs::read_to_string(p).ok());
+    T.get_or_init(|| match serde_json::from_str::<DressFile>(text.as_deref().unwrap_or(TABLE)) {
         Ok(f) => f.dress,
         Err(e) => {
             log::warn!("seamless: borders.json dress: {e}");

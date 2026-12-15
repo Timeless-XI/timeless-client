@@ -66,6 +66,56 @@
         "wing_side": 9.5,
         "wing_depth": 1.0
       }
+    },
+    {
+      "name": "Windurst Woods <-> East Sarutabaruta",
+      "_comment": "The same tunnel in both zones (7.2 wide; floors y -5 in Woods, -4 in Saruta): Woods' runs on 24 past its line toward Saruta, Saruta's 23 back toward Windurst. Seam at the lines (face 0): Woods drawn before it, Saruta past it. Boxes both yaw 0, walk-out +x; transform from the line centres, height from the tunnel floors.",
+      "a": 241,
+      "a_line": "z6p0",
+      "a_centre": [
+        126.748,
+        -9.457,
+        -39.977
+      ],
+      "b": 116,
+      "b_line": "z380",
+      "b_centre": [
+        -128.07,
+        -7.903,
+        -520.014
+      ],
+      "a_out": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "yaw": 0.0,
+      "offset": [
+        -254.818,
+        1.0,
+        -480.037
+      ],
+      "draw": 150.0,
+      "load": 200.0,
+      "radius": 12.0,
+      "a_cut": {
+        "radius": 4.5,
+        "margin": 0.0,
+        "across_margin": 1.0
+      },
+      "b_cut": {
+        "radius": 4.5,
+        "margin": 0.0,
+        "across_margin": 1.0
+      },
+      "door": {
+        "zone": 116,
+        "half_width": 3.0,
+        "top": -10.5,
+        "bottom": -1.0,
+        "face": 0.0,
+        "open_half_width": 4.2
+      }
     }
   ],
   "dress": [
