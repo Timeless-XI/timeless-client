@@ -1,6 +1,7 @@
 //! The windowed client: login and character select (in place of PlayOnline), then the world.
 
 mod actmotion;
+mod zonetitle;
 mod border;
 mod chair;
 mod charlnk;
@@ -8452,6 +8453,8 @@ struct World {
     sounds: Vec<u32>,
     /// The zone-in "=== Area: ... ===" line, waiting for the name tables (FUN_100f8730 / FUN_100f87c0).
     area_line: Option<net::AreaLine>,
+    /// Timeless XI: the zone title shown at each zone-in (client/zonetitle.rs).
+    zone_title: zonetitle::ZoneTitle,
     /// The zone our position belongs to, and whether it still has to be put on the ground.
     pos_zone: u16,
     unsettled: bool,
@@ -11275,6 +11278,7 @@ impl App {
                             cam_turn: (0.0, 0.0),
                             sounds: Vec::new(),
                             area_line: None,
+                            zone_title: Default::default(),
                             pos_zone: 0,
                             unsettled: false,
                             inv_loaded: 0,
@@ -18746,6 +18750,9 @@ impl App {
                             );
                         });
                 }
+                // Timeless XI: the zone title (client/zonetitle.rs), under every window.
+                let title_hidden = world.ui_hidden || event::cinema(world);
+                world.zone_title.draw(ctx, title_hidden);
                 // Voice chat: its window opens or closes, the engine follows its settings.
                 if std::mem::take(&mut self.voice_key) {
                     voicechat::toggle(world);
