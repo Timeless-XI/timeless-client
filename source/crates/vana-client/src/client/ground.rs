@@ -2411,8 +2411,22 @@ mod seam_fit {
             };
             let (at_a, at_b) = (v3(f[4]), v3(f[5]));
             let flat = |v: Vec3| Vec3::new(v.x, 0.0, v.z).normalize_or_zero();
-            let a_out = -flat(at_a - ca);
-            let b_in = flat(at_b - cb);
+            // The line's plane from its box (the thin axis), its sign from the arrival point: the arrival points sit off
+            // to the side often enough to turn the estimate by 0.1-0.4 (East / West Sarutabaruta).
+            let box_normal = |r: &crate::dat::zone::Region, hint: Vec3| -> Vec3 {
+                let (sn, cs) = r.rot[1].sin_cos();
+                let (lx, lz) = (Vec3::new(cs, 0.0, -sn), Vec3::new(sn, 0.0, cs));
+                let n = if (r.scale[0] - r.scale[2]).abs() < 0.25 {
+                    return hint;
+                } else if r.scale[0] < r.scale[2] {
+                    lx
+                } else {
+                    lz
+                };
+                if n.dot(hint) < 0.0 { -n } else { n }
+            };
+            let a_out = box_normal(ra, -flat(at_a - ca));
+            let b_in = box_normal(rb, flat(at_b - cb));
             let ang = |v: Vec3| v.z.atan2(v.x);
             let yaw = wrap(ang(b_in) - ang(a_out));
             let off0 = cb - rot(yaw, ca);
@@ -2420,6 +2434,19 @@ mod seam_fit {
                 "\n{za} {ta} <-> {zb} {tb} {}: A line {:.1},{:.1},{:.1} out {:.2},{:.2} width {:.1} | B line {:.1},{:.1},{:.1} in {:.2},{:.2} width {:.1} | yaw {yaw:.4}",
                 f.get(7).copied().unwrap_or(""), ca.x, ca.y, ca.z, a_out.x, a_out.z, ra.scale[2], cb.x, cb.y, cb.z, b_in.x, b_in.z, rb.scale[2]
             );
+            // SEAM_TRY=yaw,ox,oy,oz: score one given transform on this pair's band and print it
+            if let Ok(t) = std::env::var("SEAM_TRY") {
+                let v: Vec<f32> = t.split(',').filter_map(|x| x.parse().ok()).collect();
+                if v.len() == 4 {
+                    let sc = band_score(&a, &b, ra, a_out, v[0], Vec3::new(v[1], v[2], v[3]));
+                    let land = rot(v[0], ca) + Vec3::new(v[1], v[2], v[3]);
+                    println!(
+                        "  TRY yaw {} off {},{},{}: floors {} med {:.2} in {:.0}% dy {:.2} walls {}/{:.2}; A's line lands {:+.1} along B's way in",
+                        v[0], v[1], v[2], v[3], sc.0, sc.1, sc.2 * 100.0, sc.3, sc.4, sc.5, (land - cb).dot(b_in)
+                    );
+                    continue;
+                }
+            }
             // floors' height difference at the line itself, then a scan along the passage
             let at0 = band_score(&a, &b, ra, a_out, yaw, off0);
             let mut off = off0;
@@ -2519,6 +2546,32 @@ mod seam_fit {
             }
             if rank(&ident) >= rank(&tuned.2) - 0.02 && tuned.0.abs() < 0.05 && glam::Vec2::new(tuned.1.x, tuned.1.z).length() < 6.0 {
                 tuned = (0.0, Vec3::ZERO, ident);
+            }
+            // Snap to the clean numbers the game's builders used (East / West Ronfaure: identity; North / South
+            // Gustaberg: (0, 0, 160); Rolanberry / Jeuno: -30 degrees): yaw to a multiple of 15 degrees, the offset
+            // to whole yalms (y to 0.5), kept when it scores no worse.
+            {
+                let step = std::f32::consts::PI / 12.0;
+                let y = (tuned.0 / step).round() * step;
+                if (y - tuned.0).abs() < 0.03 {
+                    let o0 = tuned.1;
+                    let mut best_snap: Option<(f32, Vec3, (usize, f32, f32, f32, usize, f32))> = None;
+                    for dx in [-1.0f32, 0.0, 1.0] {
+                        for dz in [-1.0f32, 0.0, 1.0] {
+                            let o = Vec3::new((o0.x).round() + dx, (o0.y * 2.0).round() / 2.0, (o0.z).round() + dz);
+                            let sc = band_score(&a, &b, ra, a_out, y, o);
+                            if best_snap.as_ref().map_or(true, |b| rank(&sc) > rank(&b.2)) {
+                                best_snap = Some((y, o, sc));
+                            }
+                        }
+                    }
+                    if let Some(bs) = best_snap {
+                        if rank(&bs.2) >= rank(&tuned.2) - 0.01 {
+                            println!("  snapped yaw {:.4} off {:.1},{:.1},{:.1}", bs.0, bs.1.x, bs.1.y, bs.1.z);
+                            tuned = bs;
+                        }
+                    }
+                }
             }
             // the shift implied by the tuned fit: where A's line lands, along B's way in, from B's line
             let shift_t = (rot(tuned.0, ca) + tuned.1 - cb).dot(b_in);

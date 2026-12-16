@@ -53,6 +53,11 @@ pub struct Border {
     /// the handover is one place both ways whatever order the two lines come in, a step past it each way.
     #[serde(default)]
     pub cross_at_face: bool,
+    /// Ours (2026-12-16): the zone you are in is not cut at the face at all; the zone across, drawn first and pushed
+    /// back in depth, only shows where this zone has nothing. For borders over shared ground whose two copies differ
+    /// by a fraction of a yalm (La Theine / West Ronfaure): a cut there left a crack of sky along the face.
+    #[serde(default)]
+    pub union: bool,
 }
 
 /// How far past a `cross_at_line` border's line (yalms) the crossing happens: each side's crossing lands you this far
@@ -374,6 +379,11 @@ impl Border {
         });
         // The other zone's gatehouse stands here: this zone's scenery inside it, above its floor, isn't drawn.
         s.keep = (zone != self.door.zone).then(|| self.keep(zone, false)).flatten();
+        if self.union {
+            s.portal = None;
+            s.keep = None;
+            s.radius = 0.0;
+        }
         Some(s)
     }
 
