@@ -23045,6 +23045,7 @@ fn draw_scene(
     timeless::mirror::reflect(&gfx.gpu, w, r, camera, aspect, &actors, scene_fmt, [scene_tex.width(), scene_tex.height()], &mut fg.encoder);
     // Seamless zoning: this zone's scenery past a border is cut (client/seamless.rs).
     r.seam = seamless::main_seam(w.zone, draw_pos);
+    r.light_blend = seamless::main_light_blend(w.zone, draw_pos);
     seamless::set_cam_seam(r.seam);
     // Seamless zoning: what the light is, ten times a second around a crossing, to find what still jumps.
     if seamless::trace_due(w.zone) {

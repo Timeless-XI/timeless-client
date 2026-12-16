@@ -1800,8 +1800,18 @@ fn main() -> Result<()> {
             });
             let hide_main: Vec<u32> =
                 if with.is_some() { client::seamless::stand_ins(zone as u16, &scene.placements) } else { Vec::new() };
+            // Seamless: the other zone's light for the blend near the face (as the client does).
+            let blend_main = with.and_then(|other| {
+                let b = client::seamless::borders().iter().find(|b| b.from(zone as u16).is_some_and(|(to, _)| to == other as u16))?;
+                let ofile = index.read(dat::zone::file_id(other)).ok()?;
+                let h = hour?;
+                let w = dat::weather::ZoneWeather::parse(&ofile).ok().filter(|w| w.at(&weather, h * 60.0).is_some()).unwrap_or_else(dat::weather::ZoneWeather::retail_default);
+                let ol = w.at(&weather, h * 60.0).map(|e| dat::weather::Lighting::from_env(&e, h * 60.0))?;
+                Some(render::LightBlend { plane: b.light_plane(zone as u16)?, other: ol })
+            });
             let setup = |gpu: &render::Gpu, r: &mut render::ZoneRenderer| {
                 r.seam = seam_main;
+                r.light_blend = blend_main;
                 r.set_seam_hidden(gpu, &hide_main);
                 // Config 0011 at this weather; one frame, so the instances stand at their random start.
                 // FFXI_SWAY_TICKS=N: the environment animation that many ticks on.
@@ -1906,6 +1916,7 @@ fn main() -> Result<()> {
                             r.set_camera_list(gpu, 0, None);
                             (r.clear_color, r.clear_depth) = (false, false);
                             r.seam = border.seam_across(other as u16);
+                            r.light_blend = border.light_plane(other as u16).zip(lighting).map(|(plane, o)| render::LightBlend { plane, other: o });
                             r.set_seam_hidden(gpu, &client::seamless::stand_ins(other as u16, &oscene.placements));
                             r
                         });

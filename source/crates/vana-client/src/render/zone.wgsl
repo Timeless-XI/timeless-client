@@ -67,7 +67,24 @@ struct Uniforms {
     own_grid: vec4<f32>,
     own_dims: vec4<f32>,
     own_bits: array<vec4<u32>, 256>,
+    // Ours (LightBlend): plane (nx, nz, d, width; 0 off) and the other zone's light.
+    lb_plane: vec4<f32>,
+    lb_sun: vec4<f32>,
+    lb_sun_color: vec4<f32>,
+    lb_ambient: vec4<f32>,
+    lb_fog_color: vec4<f32>,
+    lb_fog: vec4<f32>,
+    lb_two: array<vec4<f32>, 4>,
 };
+
+// Ours (LightBlend): how much of the other zone's light at w: 0 `width` short of the face, half at it, all past.
+fn lb_w(w: vec3<f32>) -> f32 {
+    if (u.lb_plane.w <= 0.0) {
+        return 0.0;
+    }
+    let s = dot(u.lb_plane.xy, w.xz) + u.lb_plane.z;
+    return smoothstep(-u.lb_plane.w, u.lb_plane.w, s);
+}
 
 // Seamless zoning (client/seamless.rs): this point of the scenery lies past the border.
 // Within the gatehouse box (keep_*), to `top_pad` above its top and `floor_pad` below its floor.
@@ -1025,6 +1042,14 @@ fn lit_zone(in: VertexOut, t: vec4<f32>) -> vec4<f32> {
         fog_color = a.fog_color.rgb;
         fog = select(a.fog.xy, u.fog.xy, (in.area & 0x8000u) != 0u);
     }
+    let lw = lb_w(in.world);
+    if (lw > 0.0) {
+        sun = normalize(mix(sun, u.lb_sun.xyz, lw));
+        sun_color = mix(sun_color, u.lb_sun_color.rgb, lw);
+        ambient = mix(ambient, u.lb_ambient.rgb, lw);
+        fog_color = mix(fog_color, u.lb_fog_color.rgb, lw);
+        fog = mix(fog, u.lb_fog.xy, lw);
+    }
     let n = normalize(in.normal);
     // Config 0017 (FUN_10174610): on, the one eased light and vertex fog over the eye range; off, the sun and the
     // moon as two lights (the zone's, or the area's) and table fog over the view depth.
@@ -1034,6 +1059,11 @@ fn lit_zone(in: VertexOut, t: vec4<f32>) -> vec4<f32> {
         var two = u.two;
         if (slot != 0u && areas[slot].sun.w > 0.5) {
             two = areas[slot].two;
+        }
+        if (lw > 0.0) {
+            for (var k = 0; k < 4; k++) {
+                two[k] = mix(two[k], u.lb_two[k], lw);
+            }
         }
         direct = boost(two[1].rgb) * max(dot(n, -two[0].xyz), 0.0) + boost(two[3].rgb) * max(dot(n, -two[2].xyz), 0.0);
         d = in.depth;
@@ -1113,6 +1143,13 @@ fn fs_bump(in: VertexOut) -> @location(0) vec4<f32> {
         ambient = a.ambient.rgb;
         fog_color = a.fog_color.rgb;
         fog = select(a.fog.xy, u.fog.xy, (in.area & 0x8000u) != 0u);
+    }
+    let lw = lb_w(in.world);
+    if (lw > 0.0) {
+        sun_color = mix(sun_color, u.lb_sun_color.rgb, lw);
+        ambient = mix(ambient, u.lb_ambient.rgb, lw);
+        fog_color = mix(fog_color, u.lb_fog_color.rgb, lw);
+        fog = mix(fog, u.lb_fog.xy, lw);
     }
     let r1 = clamp(dot(t1 * 2.0 - 1.0, in.tsl * 2.0 - 1.0), 0.0, 1.0);
     let n = normalize(in.normal);

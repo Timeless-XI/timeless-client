@@ -324,6 +324,15 @@ pub struct Uniforms {
     own_grid: [f32; 4],
     own_dims: [f32; 4],
     own_bits: [[u32; 4]; OWN_WORDS],
+    /// Ours (LightBlend): plane (nx, nz, d, width; width 0 off), the other zone's sun, sun colour, ambient, fog colour,
+    /// fog (start, end), two lights.
+    lb_plane: [f32; 4],
+    lb_sun: [f32; 4],
+    lb_sun_color: [f32; 4],
+    lb_ambient: [f32; 4],
+    lb_fog_color: [f32; 4],
+    lb_fog: [f32; 4],
+    lb_two: [[f32; 4]; 4],
 }
 
 /// Ours: the most lights one border's shared light holds.
@@ -358,6 +367,16 @@ pub struct Seam {
     pub keep: Option<Keep>,
     /// Ours (2026-12-16): who draws where near the border, by column (seamless.rs Own).
     pub own: Option<OwnCut>,
+}
+
+/// Ours (seamless, 2026-12-16): near a border the scenery's light is blended per pixel with the other zone's: by the
+/// distance past the face plane (nx, nz, d: past where nx x + nz z + d > 0) over `width` each side, half at the face.
+/// The other zone does the same from its side, so at any point both zones' scenery is lit alike (each zone lit by
+/// its own light met at the face as a hard edge of colour on a mountain).
+#[derive(Clone, Copy, Debug)]
+pub struct LightBlend {
+    pub plane: [f32; 4],
+    pub other: crate::dat::weather::Lighting,
 }
 
 /// Most cells an ownership mask holds (OWN_WORDS x 128 bits, one vec4<u32> each).
@@ -737,6 +756,8 @@ pub struct ZoneRenderer {
     pub seam: Option<Seam>,
     /// Retail D3D8 lighting from the zone's weather keys; None keeps the placeholder shading.
     pub lighting: Option<crate::dat::weather::Lighting>,
+    /// Ours: the other zone's light blended in near a seamless border (LightBlend).
+    pub light_blend: Option<LightBlend>,
     /// Posed actor points read back (footsteps).
     pub points: points::Points,
     /// The actors' occlusion test (FUN_1006c280), for the target keys.
@@ -2989,6 +3010,7 @@ impl ZoneRenderer {
             bump_mode: true,
             smooth_lights: false,
             border_lights: None,
+            light_blend: None,
             own_light: None,
             two_sided_actors: false,
             debug_pieces: false,
@@ -4312,7 +4334,24 @@ impl ZoneRenderer {
             own_grid: [0.0; 4],
             own_dims: [0.0; 4],
             own_bits: [[0; 4]; OWN_WORDS],
+            lb_plane: [0.0; 4],
+            lb_sun: [0.0; 4],
+            lb_sun_color: [0.0; 4],
+            lb_ambient: [0.0; 4],
+            lb_fog_color: [0.0; 4],
+            lb_fog: [0.0; 4],
+            lb_two: [[0.0; 4]; 4],
         };
+        if let Some(b) = self.light_blend.filter(|_| self.lighting.is_some()) {
+            let o = b.other;
+            u.lb_plane = b.plane;
+            u.lb_sun = v4(o.dir, 1.0);
+            u.lb_sun_color = v4(o.diffuse, 1.0);
+            u.lb_ambient = v4(o.ambient, 1.0);
+            u.lb_fog_color = v4(o.fog, 1.0);
+            u.lb_fog = [o.fog_start, o.fog_end, 0.0, 0.0];
+            u.lb_two = o.two.map(|v| v4(v, 1.0));
+        }
         if let Some(o) = self.seam.and_then(|c| c.own).filter(|o| o.bits.len() <= OWN_WORDS * 4) {
             u.own_frame = [o.origin.x, o.origin.y, o.along.x, o.along.y];
             u.own_grid = [o.start[0], o.start[1], o.step, 1.0];

@@ -55,6 +55,12 @@ pub struct Common {
     pub tex_zone: u16,
     pub tex: String,
     pub per: f32,
+    /// One colour each for ground and rock (BGRA): both zones' edge colours mixed half and half; used in place of the
+    /// grid when present (the grid, measured from above, made blocks on cliffs).
+    #[serde(default)]
+    pub floor_c: Option<u32>,
+    #[serde(default)]
+    pub rock_c: Option<u32>,
 }
 
 impl Common {
@@ -401,11 +407,10 @@ pub fn morph(zone: u16, scene: &mut ZoneScene) {
                 continue;
             }
             let names = p.lod_names(|x| by_name.contains_key(x));
-            let levels: Vec<(char, String)> = if names[0] == names[2] && names[1] == names[2] {
-                vec![(' ', names[2].to_string())]
-            } else {
-                vec![('l', names[0].to_string()), ('m', names[1].to_string()), ('h', names[2].to_string())]
-            };
+            // The detailed level only: the renderer picks a level by its own bounds, which a skin's differ from its
+            // source's, so per-level skins chose the coarse level up close (flat slabs). Far off the coarse ground
+            // under a detailed skin differs by little.
+            let levels: Vec<(char, String)> = vec![(' ', names[2].to_string())];
             let m = Mat4::from_cols_array_2d(&p.matrix());
             let mut any = false;
             let mut per_level: Vec<(char, Vec<(Vertex, Vec3)>, u16)> = Vec::new();
@@ -432,6 +437,9 @@ pub fn morph(zone: u16, scene: &mut ZoneScene) {
                         let e = if fl { &of } else { &or };
                         let rt = if fl { rf } else { rr };
                         blend = e.blending;
+                        // Drawn as its source is: one-sided unless the source is two-sided (a skin of both faces
+                        // showed the backs of rock through the ground: dark slabs).
+                        let two = if model.blending & 0x2000 != 0 { 1.0f32 } else { 0.0 };
                         let col = v.map(|x| x.color.to_le_bytes().map(|q| q as f32));
                         let mut stack = vec![[(wt[0], col[0]), (wt[1], col[1]), (wt[2], col[2])]];
                         let mut pieces = Vec::new();
@@ -473,22 +481,37 @@ pub fn morph(zone: u16, scene: &mut ZoneScene) {
                                 let dd = Vec3::from(cm.along).normalize();
                                 let sv = Vec3::new(-dd.z, 0.0, dd.x);
                                 let nf_ = to_frame.transform_vector3(nn);
-                                for (q, cc) in t.iter() {
-                                    let qf = to_frame.transform_point3(*q);
-                                    let (fa, fs) = ((qf - o).dot(dd), (qf - o).dot(sv));
-                                    let a = smooth(1.0 - ((*q - pf).dot(n)).abs() / w);
-                                    let uv = if up(nf_) {
-                                        [fa * cm.per, fs * cm.per]
-                                    } else if nf_.dot(dd).abs() > nf_.dot(sv).abs() {
-                                        [fs * cm.per, qf.y * cm.per]
-                                    } else {
-                                        [fa * cm.per, qf.y * cm.per]
-                                    };
-                                    let c4 = cm.colour(fa, fs).unwrap_or(*cc);
-                                    let ch = |k: usize| (c4[k].round().clamp(0.0, 255.0)) as u32;
-                                    let al = ((a * 0.5) * 255.0).round().clamp(0.0, 255.0) as u32;
-                                    let color = (al << 24) | (ch(2) << 16) | (ch(1) << 8) | ch(0);
-                                    out.push((Vertex { pos: q.to_array(), normal: nn.to_array(), color, uv, delta: [1.0, 0.0, 0.0] }, *q));
+                                // Triplanar: the texture laid from above, along and across, each weighted by how
+                                // much the surface faces that way (^4), three layers over each other, so no surface
+                                // flips from one mapping to another (streaks where it did).
+                                let wts = {
+                                    let v = [nf_.y.abs(), nf_.dot(dd).abs(), nf_.dot(sv).abs()].map(|x| x.powi(4));
+                                    let sum = v.iter().sum::<f32>().max(1e-6);
+                                    v.map(|x| x / sum)
+                                };
+                                for (pi_, wk) in wts.iter().enumerate() {
+                                    if *wk < 0.02 {
+                                        continue;
+                                    }
+                                    for (q, cc) in t.iter() {
+                                        let qf = to_frame.transform_point3(*q);
+                                        let (fa, fs) = ((qf - o).dot(dd), (qf - o).dot(sv));
+                                        let a = smooth(1.0 - ((*q - pf).dot(n)).abs() / w) * wk;
+                                        let uv = match pi_ {
+                                            0 => [fa * cm.per, fs * cm.per],
+                                            1 => [fs * cm.per, qf.y * cm.per],
+                                            _ => [fa * cm.per, qf.y * cm.per],
+                                        };
+                                        let kind_c = if up(nf_) { cm.floor_c } else { cm.rock_c };
+                                        let c4 = match kind_c {
+                                            Some(k) => k.to_le_bytes().map(|x| x as f32),
+                                            None => cm.colour(fa, fs).unwrap_or(*cc),
+                                        };
+                                        let ch = |k: usize| (c4[k].round().clamp(0.0, 255.0)) as u32;
+                                        let al = ((a * 0.5) * 255.0).round().clamp(0.0, 255.0) as u32;
+                                        let color = (al << 24) | (ch(2) << 16) | (ch(1) << 8) | ch(0);
+                                        out.push((Vertex { pos: q.to_array(), normal: nn.to_array(), color, uv, delta: [1.0, two, pi_ as f32] }, *q));
+                                    }
                                 }
                                 continue;
                             }
@@ -499,7 +522,7 @@ pub fn morph(zone: u16, scene: &mut ZoneScene) {
                                 let color = (al << 24) | (r << 16) | (g << 8) | bb;
                                 // Texture by kind: floors and rock are separate meshes below (fl in the uv's w).
                                 let _ = fl;
-                                out.push((Vertex { pos: q.to_array(), normal: nn.to_array(), color, uv: tex_uv(*q), delta: [if fl { 1.0 } else { 0.0 }, 0.0, 0.0] }, *q));
+                                out.push((Vertex { pos: q.to_array(), normal: nn.to_array(), color, uv: tex_uv(*q), delta: [if fl { 1.0 } else { 0.0 }, two, 0.0] }, *q));
                             }
                         }
                     }
@@ -514,7 +537,9 @@ pub fn morph(zone: u16, scene: &mut ZoneScene) {
             }
             // Same level set for every level the placement has (a level with no skin gets an empty mesh).
             let (lo, hi) = per_level.iter().flat_map(|(_, o, _)| o.iter()).fold((Vec3::MAX, Vec3::MIN), |(a, c), (_, q)| (a.min(*q), c.max(*q)));
-            let mid = (lo + hi) * 0.5;
+            // Placed where the source is (its level of detail is chosen by its distance from there: a skin placed at
+            // its own middle chose a coarser level than the ground under it, a flat slab over the trees).
+            let mid = Vec3::from(p.translate);
             let base = format!("seam_mk{bi}_{pi}_");
             for (lc, out, blend) in &per_level {
                 let name = if *lc == ' ' { format!("{base}0") } else { format!("{base}{lc}") };
@@ -523,10 +548,10 @@ pub fn morph(zone: u16, scene: &mut ZoneScene) {
                     Some((_, nm, _, _)) => (nm.clone(), nm.clone()),
                     None => (nf.clone(), nr.clone()),
                 };
-                for (k, tn) in [(true, &cf), (false, &cr)] {
+                for (k, two, layer, tn) in [false, true].into_iter().flat_map(|two| (0..3).flat_map(move |l| [(true, two, l), (false, two, l)])).map(|(k, two, l)| (k, two, l, if k { &cf } else { &cr })) {
                     let vs: Vec<Vertex> = out
                         .iter()
-                        .filter(|(v, _)| (v.delta[0] > 0.5) == k)
+                        .filter(|(v, _)| (v.delta[0] > 0.5) == k && (v.delta[1] > 0.5) == two && v.delta[2].round() as usize == layer)
                         .map(|(v, q)| Vertex { pos: (*q - mid).to_array(), delta: [0.0; 3], ..*v })
                         .take(65_535 - 65_535 % 3)
                         .collect();
@@ -536,7 +561,7 @@ pub fn morph(zone: u16, scene: &mut ZoneScene) {
                     made += vs.len() / 3;
                     let indices: Vec<u16> = (0..vs.len() as u16).collect();
                     let bl = common.as_ref().map_or(*blend, |(_, _, bl, _)| *bl);
-                    models.push(Model { texture: tn.to_string(), blending: (bl & 0x0fff) | 0x8000 | 0x2000, vertices: vs, indices, strip: false });
+                    models.push(Model { texture: tn.to_string(), blending: (bl & 0x0fff) | 0x8000 | if two { 0x2000 } else { 0 }, vertices: vs, indices, strip: false });
                 }
                 new_meshes.push(Mmb { name, min: (lo - mid).to_array(), max: (hi - mid).to_array(), models, animated: false, mesh_type: 0 });
             }
@@ -546,6 +571,7 @@ pub fn morph(zone: u16, scene: &mut ZoneScene) {
             np.rotate = [0.0; 3];
             np.scale = [1.0; 3];
             np.id = 0;
+            np.lod = [f32::MAX, f32::MAX];
             new_places.push((np, lists_of.get(pi).cloned().unwrap_or_default()));
         }
         scene.meshes.extend(new_meshes);
@@ -1164,13 +1190,29 @@ mod veil_survey {
                 _ => 0,
             })
             .collect();
+        let so = load_other(other).unwrap();
         let mut map = edge_map(b, d, &sdz, 10.0, 0.0);
+        let omap = edge_map(b, other, &so, 10.0, 0.0);
+        // Each kind's mean colour over all its textures, by area, each zone; then the two mixed.
+        let mean = |m: &[EdgeTex], fl: bool| -> [f32; 4] {
+            let (mut acc, mut ar) = ([0f32; 4], 0f32);
+            for e in m.iter().filter(|e| e.floor == fl) {
+                for k in 0..4 {
+                    acc[k] += e.color[k] * e.area;
+                }
+                ar += e.area;
+            }
+            acc.map(|x| x / ar.max(1e-6))
+        };
+        let mix = |fl: bool| pack(std::array::from_fn(|k| (mean(&map, fl)[k] + mean(&omap, fl)[k]) * 0.5));
+        let (floor_c, rock_c) = (mix(true), mix(false));
+        println!("  colours: zone {d} floor {:?} rock {:?}, zone {other} floor {:?} rock {:?}", mean(&map, true), mean(&map, false), mean(&omap, true), mean(&omap, false));
         map.retain(|e| e.floor);
         let top = map.first().expect("a floor texture");
         println!("common {}: {na}x{ns}, {} cells with a colour; texture {} of {d} at {:.3}/yalm", b.name, c.iter().filter(|x| **x != 0).count(), top.name.trim(), top.per);
         let json = serde_json::json!({
             "zone": d, "origin": pf.to_array(), "along": n.to_array(), "step": step, "start": start, "na": na, "ns": ns,
-            "c": c, "tex_zone": d, "tex": top.name.trim(), "per": top.per,
+            "c": c, "tex_zone": d, "tex": top.name.trim(), "per": top.per, "floor_c": floor_c, "rock_c": rock_c,
         });
         std::fs::write("/tmp/common.json", serde_json::to_string(&json).unwrap()).unwrap();
     }

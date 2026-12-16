@@ -94,6 +94,19 @@ pub struct Own {
 /// past the other side's line, so a step or two back is needed to go back (no bouncing on the line).
 pub const CROSS_PAST: f32 = 0.35;
 
+/// Yalms each side of the face over which the two zones' light is blended per pixel (render::LightBlend).
+pub const LIGHT_BLEND: f32 = 15.0;
+
+/// The zone you are in's light blend this frame: the zone across's own light (set_across_light) past the face.
+pub fn main_light_blend(zone: Option<u16>, pos: Vec3) -> Option<crate::render::LightBlend> {
+    let zone = zone?;
+    let b = near(zone, pos, |b| b.draw)?;
+    let (to, _) = b.from(zone)?;
+    let plane = b.light_plane(zone)?;
+    let (z, other) = (*ACROSS_LIGHT.lock().unwrap())?;
+    (z == to).then_some(crate::render::LightBlend { plane, other })
+}
+
 /// Ours: each zone's lamp glows near a `cross_at_line` border (its own coordinates, BGRA colour), shared so the other
 /// zone's walls are lit by them too: each zone's lamps light only its own scenery, so the wall just past a lamp on the
 /// other side of the handover was lit differently (a patch that switched as you moved).
@@ -405,6 +418,15 @@ impl Border {
 
     /// `zone`'s cut as the zone you are in: within its radius, and past its line wherever the door shows the zone
     /// across (that is drawn there instead).
+    /// The light blend's plane in `zone`'s coordinates (render::LightBlend), on borders with a morph or ownership.
+    pub fn light_plane(&self, zone: u16) -> Option<[f32; 4]> {
+        if self.morph.is_none() && self.own.is_none() {
+            return None;
+        }
+        let (n, c) = self.face(zone)?;
+        Some([n.x, n.z, -(n.x * c.x + n.z * c.z), LIGHT_BLEND])
+    }
+
     /// The ownership mask in `zone`'s coordinates.
     pub fn own_cut(&self, zone: u16) -> Option<crate::render::OwnCut> {
         let o = self.own.as_ref()?;
@@ -901,6 +923,8 @@ pub fn draw_neighbour(
         (main.bump_mode, main.smooth_lights, main.mod_clear, main.mod_ambient);
     // The zone across draws only on its own side of the line, all of it; not its stand-ins for this zone.
     r.seam = border.seam_across(to);
+    // Its light blended with ours near the face; ours, next frame, with its light as drawn now.
+    r.light_blend = border.light_plane(to).zip(main.lighting).map(|(plane, other)| crate::render::LightBlend { plane, other });
     if let Some(h) = stand_in_of(to) {
         r.set_seam_hidden(gpu, &h);
     }
