@@ -282,10 +282,10 @@ fn dapple(p: vec3<f32>, sun: vec3<f32>) -> f32 {
     return shade;
 }
 
-// Timeless XI (Ronfaure looks): the shadows of clouds passing over, on the sun at `p` (1 in sunlight .. 0.4 under a
-// cloud). Clouds some 70 yalms up, big soft shapes, drifting with the wind's heading (trees.w), faster in a stronger
-// wind; land.x how much of the sky they cover. The same as render/cover.rs's, so the grass darkens with the ground.
-fn cloud_shade(p: vec3<f32>, sun: vec3<f32>) -> f32 {
+// Timeless XI (Ronfaure looks): the shadow of a cloud passing over `p` (0 in sunlight .. 1 under a cloud). Clouds some
+// 70 yalms up, big soft shapes, drifting with the wind's heading (trees.w), faster in a stronger wind; land.x how
+// much of the sky they cover. The same as render/cover.rs's, so the grass darkens with the ground.
+fn cloud_cover(p: vec3<f32>, sun: vec3<f32>) -> f32 {
     let cov = u.land.x;
     if (cov <= 0.001 || sun.y < 0.05) {
         return 1.0;
@@ -293,9 +293,11 @@ fn cloud_shade(p: vec3<f32>, sun: vec3<f32>) -> f32 {
     let q = p.xz - sun.xz * (70.0 / sun.y);
     let dir = vec2<f32>(cos(u.trees.w), sin(u.trees.w));
     let s = (q - dir * u.land.w * (1.2 + 1.5 * u.trees.z)) / 110.0;
-    let n = dnoise(s) * 0.6 + dnoise(s * 2.3 + vec2<f32>(17.0, 5.0)) * 0.3 + dnoise(s * 5.1 + vec2<f32>(3.0, 9.0)) * 0.1;
+    let n0 = dnoise(s) * 0.6 + dnoise(s * 2.3 + vec2<f32>(17.0, 5.0)) * 0.3 + dnoise(s * 5.1 + vec2<f32>(3.0, 9.0)) * 0.1;
+    // Summed noise bunches round a half; spread it back out so the cover reads as a share of the sky
+    let n = clamp((n0 - 0.5) * 2.4 + 0.5, 0.0, 1.0);
     let edge = 1.0 - cov;
-    return 1.0 - 0.6 * smoothstep(edge - 0.08, edge + 0.12, n);
+    return smoothstep(edge - 0.08, edge + 0.08, n);
 }
 
 // Timeless XI (Ronfaure looks): the wind seen across a meadow, bright silvery bands rolling along the wind's heading
@@ -1094,9 +1096,12 @@ fn lit_zone(in: VertexOut, t: vec4<f32>) -> vec4<f32> {
     if (n.y < -0.6 && slot == 0u) {
         direct = direct * dapple(in.world, sun);
     }
-    // Timeless XI (Ronfaure looks): clouds' shadows passing over everything outdoors
+    // Timeless XI (Ronfaure looks): clouds' shadows passing over everything outdoors: the sun mostly gone, the sky's
+    // light a little dimmer
+    var cloud = 0.0;
     if (slot == 0u) {
-        direct = direct * cloud_shade(in.world, sun);
+        cloud = cloud_cover(in.world, sun);
+        direct = direct * (1.0 - 0.65 * cloud);
     }
     // Every N.L takes the normal's length (NORMALIZENORMALS off).
     var lit = clamp(in.color.rgb * (ambient_rs(ambient) / 255.0 + in.nscale * (direct + point_lights(in.lights, in.world, n))) + in.point, vec3<f32>(0.0), vec3<f32>(1.0));
@@ -1110,7 +1115,8 @@ fn lit_zone(in: VertexOut, t: vec4<f32>) -> vec4<f32> {
         let toward = pow(clamp(dot(normalize(in.world - u.eye.xyz), -sun), 0.0, 1.0), 3.0);
         glow = to_gamma(t.rgb) * boost(sun_color) * vec3<f32>(1.15, 1.25, 0.7) * toward * leaf * (0.35 + 0.65 * inner) * 0.9;
     }
-    var rgb = clamp(to_gamma(t.rgb) * lit * 2.0 + glow, vec3<f32>(0.0), vec3<f32>(1.0));
+    lit = lit * (1.0 - 0.2 * cloud);
+    var rgb = clamp(to_gamma(t.rgb) * lit * 2.0 + glow * (1.0 - 0.65 * cloud), vec3<f32>(0.0), vec3<f32>(1.0));
     // Timeless XI (Ronfaure looks): the grassy ground a meadow to the horizon
     if (slot == 0u && n.y < -0.6 && fol_kind(in) == 0u) {
         rgb = meadow(rgb, t, in.world);
@@ -1466,8 +1472,10 @@ fn lit_actor(in: VertexOut, t: vec4<f32>, ff: bool) -> vec4<f32> {
     let s = soft_skin(in, t);
     var ndl = wrap_ndl(actor_ndl(in, ff, -sun, fill_of(in, t)), s);
     // Timeless XI (Ronfaure looks): a cloud's shadow passes over people and monsters too
+    var cloud = 0.0;
     if (slot == 0u) {
-        ndl = ndl * cloud_shade(in.world, sun);
+        cloud = cloud_cover(in.world, sun);
+        ndl = ndl * (1.0 - 0.65 * cloud);
     }
     // D3DRS_AMBIENT (ambient_rs); the target flash mixes those bytes toward 220 and scales the fog colour
     // (FUN_100c94a0).

@@ -177,17 +177,18 @@ impl Wildlife {
         let t = s.now;
         let fair = fair(s.weather);
         let day = if fair { daytime(s.minute) } else { 0.0 };
-        // Butterflies: up to 8, each round a flower picked by its place.
+        // Butterflies: up to 12, each round a flower picked by its place, drawn as wings (render/mud.rs Wing).
         if day > 0.01 {
             let mut homes: Vec<[f32; 3]> = s
                 .tufts
                 .iter()
-                .filter(|(p, k)| *k == 1 && place_hash(*p) % 23 == 0 && Vec3::from(*p).distance(s.eye) < 28.0)
+                .filter(|(p, k)| *k == 1 && place_hash(*p) % 13 == 0 && Vec3::from(*p).distance(s.eye) < 28.0)
                 .map(|(p, _)| *p)
                 .collect();
             homes.sort_by(|a, b| Vec3::from(*a).distance(s.eye).total_cmp(&Vec3::from(*b).distance(s.eye)));
-            const COLOURS: [[f32; 3]; 4] = [[0.95, 0.95, 0.9], [0.98, 0.9, 0.45], [0.7, 0.82, 1.0], [1.0, 0.62, 0.25]];
-            for home in homes.iter().take(8) {
+            // Sulphur yellow, orange, sky blue, a cream white now and then
+            const COLOURS: [[f32; 3]; 4] = [[1.0, 0.84, 0.22], [1.0, 0.52, 0.12], [0.42, 0.62, 1.0], [0.97, 0.95, 0.82]];
+            for home in homes.iter().take(12) {
                 let h = place_hash(*home);
                 let r = hash(h);
                 let ph = r * 50.0;
@@ -200,8 +201,8 @@ impl Wildlife {
                 let vel = Vec3::new((t * 0.7 + ph).cos() * 0.7, 0.0, -(t * 0.55 + ph).sin() * 0.55);
                 let flap = if settle > 0.5 { 0.35 + 0.25 * (t * 3.0 + ph).sin().abs() } else { (t * (18.0 + 6.0 * r) + ph).sin().abs() };
                 let heading = vel.z.atan2(vel.x) + std::f32::consts::FRAC_PI_2;
-                let c = COLOURS[(h >> 3) as usize % 4];
-                out.push(bit(Kind::Leaf, pos, 0.07, c, day, Vec3::new(heading, 0.15 + 0.85 * flap, 0.0), 1.0));
+                let c = COLOURS[[0, 1, 2, 0, 1, 2, 3][(h >> 3) as usize % 7]];
+                out.push(bit(Kind::Wing, pos, 0.1, c, day, Vec3::new(heading.sin() * 0.5, 0.12 + 0.88 * flap, 0.0), 1.0));
             }
         }
         // Dragonflies over the water: three to a surface, hovering and darting.
@@ -275,7 +276,7 @@ impl Wildlife {
             let flap = (a * (26.0 + 8.0 * b.seed)).sin().abs();
             let fade = 1.0 - smooth(2.5, 3.2, a);
             let heading = b.dir.z.atan2(b.dir.x) + std::f32::consts::FRAC_PI_2;
-            out.push(bit(Kind::Leaf, pos, 0.09, [0.32, 0.24, 0.16], fade, Vec3::new(heading, 0.2 + 0.8 * flap, 0.0), 1.0));
+            out.push(bit(Kind::Wing, pos, 0.12, [0.3, 0.22, 0.15], fade, Vec3::new(heading.sin() * 0.4, 0.25 + 0.75 * flap, 0.0), 2.0));
         }
         // The flock: a loose V, flapping and gliding by turns.
         if let Some(f) = &self.flock {
@@ -292,7 +293,7 @@ impl Wildlife {
                 let flap = if glide > 0.5 { 0.9 } else { (a * 9.0 + k as f32).sin().abs() };
                 let fade = smooth(0.0, 3.0, a) * (1.0 - smooth(34.0, 40.0, a));
                 let heading = f.dir.z.atan2(f.dir.x) + std::f32::consts::FRAC_PI_2;
-                out.push(bit(Kind::Leaf, pos, 0.28, [0.12, 0.11, 0.1], fade, Vec3::new(heading, 0.15 + 0.85 * flap, 0.0), 1.0));
+                out.push(bit(Kind::Wing, pos, 0.35, [0.12, 0.11, 0.1], fade, Vec3::new((heading * 0.3).sin() * 0.15, 0.35 + 0.65 * flap, 0.0), 2.0));
             }
         }
         out
@@ -326,12 +327,13 @@ mod tests {
         let scene = |minute: f32, weather: u16| Scene { now: 100.0, minute, weather, eye: Vec3::new(0.0, -2.0, 0.0), player: Vec3::ZERO, tufts: &tufts, water: &water };
         let w = Wildlife::default();
         let noon = w.bits(&scene(12.0 * 60.0, 1));
-        assert!(count(&noon, Kind::Leaf) >= 4, "butterflies and dragonfly wings");
+        assert!(count(&noon, Kind::Wing) >= 2, "butterflies");
+        assert_eq!(count(&noon, Kind::Leaf), 3, "dragonfly wings");
         assert_eq!(count(&noon, Kind::Drop), 3, "three dragonflies");
         assert_eq!(count(&noon, Kind::Glow), 0);
         let night = w.bits(&scene(22.0 * 60.0, 1));
         assert!(count(&night, Kind::Glow) >= 5, "fireflies");
-        assert_eq!(count(&night, Kind::Leaf), 0);
+        assert_eq!(count(&night, Kind::Leaf) + count(&night, Kind::Wing), 0);
         assert!(w.bits(&scene(12.0 * 60.0, 6)).is_empty(), "rain");
         for b in noon.iter().chain(night.iter()) {
             assert!(b.pos.y < 0.21, "{b:?}");

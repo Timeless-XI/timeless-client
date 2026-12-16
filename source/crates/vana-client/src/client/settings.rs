@@ -1096,7 +1096,7 @@ fn rows(kind: Kind, tab: usize, in_game: bool, modern: bool) -> &'static [SRow] 
         ),
         row(
             "Cloud Shadows",
-            "The shadows of passing clouds drift across the hills, the grass and the roads with the wind, more on a cloudy day, none on a clear one (not retail). For now only in West and East Ronfaure.",
+            "The shadows of passing clouds drift across the hills, the grass and the roads with the wind, a few on a clear day, more on a sunny one, most when it's cloudy, none in rain or fog (not retail). For now only in West and East Ronfaure.",
             CloudShadows,
             OFF_ON,
             Now,
