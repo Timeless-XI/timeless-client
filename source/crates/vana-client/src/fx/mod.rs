@@ -78,6 +78,12 @@ pub trait Actors {
     fn own_fx(&self, _id: u32) -> bool {
         false
     }
+
+    /// Timeless XI: `id` is a custom monster with its own sounds, its fall among them: its effects' body-hitting-the-
+    /// floor sounds (op 0x78) stay quiet.
+    fn own_fall(&self, _id: u32) -> bool {
+        false
+    }
     /// The model's files (vtable +0x1e0), without the motion files. None by default: `files` mixes the two, and
     /// a motion file taken for the model's would pass the lookups that only search the model (op 0x2c's any-name
     /// Afb, the equipment schedulers).
