@@ -61,6 +61,12 @@ struct Uniforms {
     // Ours: the player's own light, lit per pixel everywhere (pos, range), (rgb, intensity; 0 off).
     own_a: vec4<f32>,
     own_b: vec4<f32>,
+    // Ours (seamless OwnCut): frame (origin x, z, along x, z), grid (start along, start side, step, 1 on),
+    // dims (cells along, across, 1 when a set bit is this zone's), bits.
+    own_frame: vec4<f32>,
+    own_grid: vec4<f32>,
+    own_dims: vec4<f32>,
+    own_bits: array<vec4<u32>, 256>,
 };
 
 // Seamless zoning (client/seamless.rs): this point of the scenery lies past the border.
@@ -72,9 +78,32 @@ fn in_keep(w: vec3<f32>, floor_pad: f32) -> bool {
     return along >= 0.0 && along <= u.keep_b.x && abs(side) <= u.keep_b.y && w.y >= u.keep_b.z && w.y <= u.keep_b.w + floor_pad;
 }
 
+// -1 outside the ownership grid, 1 this zone draws the column, 0 the other zone does.
+fn own_cell(w: vec3<f32>) -> i32 {
+    if (u.own_grid.w < 0.5) {
+        return -1;
+    }
+    let o = vec2<f32>(w.x, w.z) - u.own_frame.xy;
+    let a = dot(o, u.own_frame.zw);
+    let sd = dot(o, vec2<f32>(-u.own_frame.w, u.own_frame.z));
+    let i = round((a - u.own_grid.x) / u.own_grid.z);
+    let j = round((sd - u.own_grid.y) / u.own_grid.z);
+    if (i < 0.0 || j < 0.0 || i >= u.own_dims.x || j >= u.own_dims.y) {
+        return -1;
+    }
+    let k = u32(i) * u32(u.own_dims.y) + u32(j);
+    let word = u.own_bits[k / 128u][(k / 32u) % 4u];
+    let bit = (word >> (k % 32u)) & 1u;
+    return select(0, 1, (bit == 1u) == (u.own_dims.z > 0.5));
+}
+
 fn seam_cut(w: vec3<f32>) -> bool {
     if (u.seam_centre.w < 0.5) {
         return false;
+    }
+    let oc = own_cell(w);
+    if (oc >= 0) {
+        return oc == 0;
     }
     // The other zone's gatehouse stands here: none of this zone inside it above its floor.
     if (u.keep_c.x > 1.5 && in_keep(w, -0.05)) {

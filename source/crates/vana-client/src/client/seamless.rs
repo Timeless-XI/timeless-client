@@ -64,6 +64,30 @@ pub struct Border {
     /// Ours (2026-12-16): a threshold skin over the line, the same in both zones (seam_morph::Veil).
     #[serde(default)]
     pub veil: Option<super::seam_morph::Veil>,
+    /// Ours (2026-12-16): who draws (and is walked on) where near the line, by column (Own).
+    #[serde(default)]
+    pub own: Option<Own>,
+}
+
+/// A border's ownership mask (owner 2026-12-16, Batallia / Jugner: two zones' mountains meet at the line in different
+/// shapes): a grid laid in `zone`'s frame at the face, each cell drawn by one zone only. Measured offline
+/// (seam_morph `own_survey`): where the two zones' ground agrees the cell goes to the side of the face it is on;
+/// where they differ (a mountain modelled differently on each side) the whole patch goes to one zone, so the switch
+/// from one zone's scenery to the other's always runs through ground both model alike. Inside a cell drawn by the
+/// zone across you walk on its ground and its walls stop you (floor_ground / in_footprint).
+#[derive(Clone, Debug, Deserialize)]
+pub struct Own {
+    pub zone: u16,
+    pub origin: [f32; 3],
+    pub along: [f32; 3],
+    pub step: f32,
+    pub start: [f32; 2],
+    pub na: u32,
+    pub ns: u32,
+    /// Row-major (along, then across), a set bit: `zone` draws the cell.
+    pub bits: Vec<u32>,
+    #[serde(skip)]
+    leaked: std::sync::OnceLock<&'static [u32]>,
 }
 
 /// How far past a `cross_at_line` border's line (yalms) the crossing happens: each side's crossing lands you this far
@@ -376,11 +400,30 @@ impl Border {
     pub fn seam(&self, zone: u16, radius: f32, margin: f32) -> Option<crate::render::Seam> {
         let (n, c) = self.face(zone)?;
         // Cut where n.p - n.c - margin > 0 (radius 0: nothing by the disc; a portal may still cut).
-        Some(crate::render::Seam { normal: n, d: -n.dot(c) - margin, centre: c, radius: radius.max(0.0), portal: None, keep: None })
+        Some(crate::render::Seam { normal: n, d: -n.dot(c) - margin, centre: c, radius: radius.max(0.0), portal: None, keep: None, own: None })
     }
 
     /// `zone`'s cut as the zone you are in: within its radius, and past its line wherever the door shows the zone
     /// across (that is drawn there instead).
+    /// The ownership mask in `zone`'s coordinates.
+    pub fn own_cut(&self, zone: u16) -> Option<crate::render::OwnCut> {
+        let o = self.own.as_ref()?;
+        let m = if zone == o.zone { Mat4::IDENTITY } else { self.from(o.zone)?.1 };
+        let p = m.transform_point3(Vec3::from(o.origin));
+        let a = m.transform_vector3(Vec3::from(o.along));
+        let bits: &'static [u32] = o.leaked.get_or_init(|| Box::leak(o.bits.clone().into_boxed_slice()));
+        Some(crate::render::OwnCut {
+            origin: Vec2::new(p.x, p.z),
+            along: Vec2::new(a.x, a.z).normalize_or_zero(),
+            start: o.start,
+            step: o.step,
+            na: o.na,
+            ns: o.ns,
+            mine: zone == o.zone,
+            bits,
+        })
+    }
+
     pub fn seam_here(&self, zone: u16) -> Option<crate::render::Seam> {
         let c = self.cut(zone)?;
         let mut s = self.seam(zone, c.radius, c.margin)?;
@@ -393,11 +436,17 @@ impl Border {
         });
         // The other zone's gatehouse stands here: this zone's scenery inside it, above its floor, isn't drawn.
         s.keep = (zone != self.door.zone).then(|| self.keep(zone, false)).flatten();
-        if self.union {
+        if self.union || self.own.is_some() {
             s.portal = None;
             s.keep = None;
             s.radius = 0.0;
         }
+        // Outside an ownership grid each zone stops at the face (else both drew their stand-ins there: a shard of
+        // the other zone's far mountain over ours).
+        if self.own.is_some() {
+            s.radius = 1.0e4;
+        }
+        s.own = self.own_cut(zone);
         Some(s)
     }
 
@@ -433,6 +482,11 @@ impl Border {
         s.portal = self.portal(zone);
         // Its gatehouse, seen from the other zone, is drawn whole.
         s.keep = (zone == self.door.zone).then(|| self.keep(zone, true)).flatten();
+        if self.own.is_some() {
+            s.portal = None;
+            s.keep = None;
+            s.own = self.own_cut(zone);
+        }
         Some(s)
     }
 
@@ -585,6 +639,10 @@ fn past_face(zone: u16, pos: Vec3) -> bool {
 pub fn in_footprint(zone: Option<u16>, pos: Vec3) -> bool {
     let Some(zone) = zone else { return false };
     let Some(b) = near(zone, pos, |b| b.draw) else { return false };
+    // An ownership mask: we stand on the zone across's ground wherever it draws the column.
+    if let Some(o) = b.own_cut(zone) {
+        return o.mine_at(pos) == Some(false);
+    }
     let Some(s) = b.seam_here(zone) else { return false };
     // Out to where the zone across's floor is drawn: from our cut (the face plus our margin) back by its across
     // margin (Jeuno's paving runs a yalm past the face over Rolanberry's grass: we walk on it there, not under it).
@@ -688,6 +746,9 @@ pub fn cam_hidden(p: Vec3, eye: Vec3) -> bool {
 
 /// zone.wgsl `seam_cut` on the CPU.
 pub fn hidden(s: &crate::render::Seam, p: Vec3, eye: Vec3) -> bool {
+    if let Some(mine) = s.own.and_then(|o| o.mine_at(p)) {
+        return !mine;
+    }
     let in_keep = |k: &crate::render::Keep, floor_pad: f32| {
         let o = Vec2::new(p.x - k.centre.x, p.z - k.centre.z);
         let along = o.dot(Vec2::new(k.inward.x, k.inward.z));

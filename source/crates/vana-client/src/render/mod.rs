@@ -318,6 +318,12 @@ pub struct Uniforms {
     border: [[f32; 4]; 2 * BORDER_LIGHTS],
     own_a: [f32; 4],
     own_b: [f32; 4],
+    /// Ours (seamless OwnCut): frame (origin x, z, along x, z), grid (start along, start side, step, 1 on), dims (cells
+    /// along, across, 1 when a set bit is this zone's, 0), bits.
+    own_frame: [f32; 4],
+    own_grid: [f32; 4],
+    own_dims: [f32; 4],
+    own_bits: [[u32; 4]; OWN_WORDS],
 }
 
 /// Ours: the most lights one border's shared light holds.
@@ -350,6 +356,44 @@ pub struct Seam {
     pub portal: Option<Portal>,
     /// The door zone's gatehouse (seamless.rs Gate).
     pub keep: Option<Keep>,
+    /// Ours (2026-12-16): who draws where near the border, by column (seamless.rs Own).
+    pub own: Option<OwnCut>,
+}
+
+/// Most cells an ownership mask holds (OWN_WORDS x 128 bits, one vec4<u32> each).
+pub const OWN_WORDS: usize = 256;
+
+/// A border's ownership mask in one zone's coordinates (seamless.rs Own): a grid of cells laid along `along` from
+/// `origin` (columns: x / z only), each drawn by one zone. Inside it this zone's scenery is drawn only in its own
+/// cells (both as the zone you are in and as the zone across); outside it the other cuts apply.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct OwnCut {
+    pub origin: glam::Vec2,
+    pub along: glam::Vec2,
+    pub start: [f32; 2],
+    pub step: f32,
+    pub na: u32,
+    pub ns: u32,
+    /// A set bit means the frame zone draws the cell; `mine` is whether this zone is the frame zone.
+    pub mine: bool,
+    pub bits: &'static [u32],
+}
+
+impl OwnCut {
+    /// Whether this zone draws the column at `p` (None outside the grid): zone.wgsl seam_cut on the CPU.
+    pub fn mine_at(&self, p: Vec3) -> Option<bool> {
+        let o = glam::Vec2::new(p.x, p.z) - self.origin;
+        let a = o.dot(self.along);
+        let sd = o.dot(glam::Vec2::new(-self.along.y, self.along.x));
+        let i = ((a - self.start[0]) / self.step).round();
+        let j = ((sd - self.start[1]) / self.step).round();
+        if i < 0.0 || j < 0.0 || i >= self.na as f32 || j >= self.ns as f32 {
+            return None;
+        }
+        let k = i as usize * self.ns as usize + j as usize;
+        let bit = self.bits.get(k / 32).is_some_and(|w| w >> (k % 32) & 1 == 1);
+        Some(bit == self.mine)
+    }
 }
 
 /// A seamless border's gatehouse as a box from the door's face into the door zone, `half_side` across the face's
@@ -4262,7 +4306,19 @@ impl ZoneRenderer {
             border: [[0.0; 4]; 2 * BORDER_LIGHTS],
             own_a: self.own_light.map_or([0.0; 4], |(p, r, _, _)| [p.x, p.y, p.z, r]),
             own_b: self.own_light.map_or([0.0; 4], |(_, _, c, i)| [c[0], c[1], c[2], i]),
+            own_frame: [0.0; 4],
+            own_grid: [0.0; 4],
+            own_dims: [0.0; 4],
+            own_bits: [[0; 4]; OWN_WORDS],
         };
+        if let Some(o) = self.seam.and_then(|c| c.own).filter(|o| o.bits.len() <= OWN_WORDS * 4) {
+            u.own_frame = [o.origin.x, o.origin.y, o.along.x, o.along.y];
+            u.own_grid = [o.start[0], o.start[1], o.step, 1.0];
+            u.own_dims = [o.na as f32, o.ns as f32, o.mine as u32 as f32, 0.0];
+            for (k, w) in o.bits.iter().enumerate() {
+                u.own_bits[k / 4][k % 4] = *w;
+            }
+        }
         if let Some(b) = self.border_lights.as_ref().filter(|b| !b.lights.is_empty()) {
             u.border_face = [b.normal.x, b.normal.y, b.normal.z, -b.normal.dot(b.point)];
             u.border_c = [b.point.x, b.point.y, b.point.z, b.reach];
