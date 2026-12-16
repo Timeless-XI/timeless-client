@@ -509,7 +509,7 @@ impl Field {
                     GRASS | DRY => 0.13 + 0.11 * hash(s ^ 5),
                     WILD => 0.28 + 0.14 * hash(s ^ 5),
                     SHORT => 0.07 + 0.05 * hash(s ^ 5),
-                    FLOWER => 0.2 + 0.1 * hash(s ^ 5),
+                    FLOWER => 0.16 + 0.08 * hash(s ^ 5),
                     WEED => 0.14 + 0.08 * hash(s ^ 5),
                     _ => 0.08 + 0.06 * hash(s ^ 5),
                 };
@@ -520,9 +520,61 @@ impl Field {
                     at: [p.x, p.y, p.z, size],
                     look: [colour[0], colour[1], colour[2], kind as f32 + hash(s ^ 6) * 0.98],
                 });
+                // Grass grows in clumps, not as lone tufts dotted over a lawn (owner 2026-12-16, "grass needs work"):
+                // a meadow tuft has a few short ones crowded round its foot, a little lighter and yellower, on the
+                // ground's own slope
+                if matches!(kind, GRASS | WILD) && hash(s ^ 12) < 0.4 + 0.4 * lush {
+                    let n = (t.p[1] - t.p[0]).cross(t.p[2] - t.p[0]);
+                    for j in 0..(1 + (hash(s ^ 13) * 3.0) as u32) {
+                        let a = (hash(s ^ (20 + j)) + j as f32 / 3.0) * std::f32::consts::TAU;
+                        let r = 0.12 + 0.22 * hash(s ^ (30 + j));
+                        let (dx, dz) = (a.cos() * r, a.sin() * r);
+                        let dy = if n.y.abs() > 1e-4 { -(n.x * dx + n.z * dz) / n.y } else { 0.0 };
+                        let lift = 1.03 + 0.06 * hash(s ^ (40 + j));
+                        out.push(Inst {
+                            at: [p.x + dx, p.y + dy, p.z + dz, (0.06 + 0.05 * hash(s ^ (50 + j))) * (0.7 + 0.3 * green.min(1.0))],
+                            look: [
+                                (colour[0] * lift * 1.02).min(1.0),
+                                (colour[1] * lift).min(1.0),
+                                (colour[2] * lift * 0.96).min(1.0),
+                                SHORT as f32 + hash(s ^ (60 + j)) * 0.98,
+                            ],
+                        });
+                    }
+                }
             }
         }
+        lift_dark(&mut out);
         out
+    }
+}
+
+/// The tufts' colour comes from the ground under each as the scenery paints it (texel x vertex light x 2), but some
+/// spots sit on a hidden or under-layer piece of ground whose light is near black, so a few tufts drew as black
+/// silhouettes on a bright lawn (owner's shots 2026-12-16). Lifts any tuft much darker than its cell's typical tuft up
+/// toward it (a real shade, under a tree, darkens its whole neighbourhood, so it stays).
+pub fn lift_dark(tufts: &mut [Inst]) {
+    let lum = |l: &[f32; 4]| 0.3 * l[0] + 0.55 * l[1] + 0.15 * l[2];
+    if tufts.len() < 8 {
+        return;
+    }
+    let mut order: Vec<usize> = (0..tufts.len()).collect();
+    order.sort_by(|&a, &b| lum(&tufts[a].look).total_cmp(&lum(&tufts[b].look)));
+    let mid = tufts[order[order.len() / 2]].look;
+    let median = lum(&mid);
+    if median <= 0.02 {
+        return;
+    }
+    for t in tufts.iter_mut() {
+        let l = lum(&t.look);
+        if l < 0.72 * median {
+            // Near black has no hue worth keeping: take the typical tuft's colour; a dim one keeps its own
+            let k = 0.82 * median / l.max(1e-3);
+            let own = (l / (0.5 * median)).clamp(0.0, 1.0);
+            for j in 0..3 {
+                t.look[j] = ((t.look[j] * k).min(1.0) * own + mid[j] * 0.82 * (1.0 - own)).min(1.0);
+            }
+        }
     }
 }
 
@@ -1191,6 +1243,8 @@ fn bayer4(p: vec2<f32>) -> f32 {
     // A wildflower far off: a thin stem and a small bloom of its type (as the 3D one near), a warm eye
     let ft = flower_type(seed);
     let stem = abs(x - sin(y * 3.0 + seed * 6.0) * 0.05) < 0.03 && y < 0.74;
+    // A few leaves at its foot, so it grows out of the grass instead of standing on the lawn like a pin
+    let leafy = y < 0.3 && abs(x - (hash1(seed * 13.0 + floor((x + 1.0) * 3.0)) - 0.5) * 0.6) < 0.1 * (1.0 - y / 0.3) + 0.02;
     let bloom = vec2<f32>(x - sin(0.74 * 3.0 + seed * 6.0) * 0.05, (y - 0.8) * 1.3);
     let r = length(bloom);
     let a = atan2(bloom.y, bloom.x) + seed * 6.28;
@@ -1206,6 +1260,9 @@ fn bayer4(p: vec2<f32>) -> f32 {
     } else if (stem) {
       hit = true;
       rgb = ground * 0.9;
+    } else if (leafy) {
+      hit = true;
+      rgb = ground * (0.95 + 0.4 * y);
     }
   } else if (kind == 7u) {
     // A weed far off: a few broad leaves fanning low from its root, each with a pale midrib
@@ -2044,9 +2101,11 @@ mod tests {
         let grass = f.scatter((0, 0));
         assert!(grass.len() > 200 && grass.len() < 1050, "{} tufts on 100 square yalms", grass.len());
         for t in &grass {
-            assert!((0.5..=10.5).contains(&t.at[0]) && (0.5..=10.5).contains(&t.at[2]));
-            // texel 70,110,50 x light 0.5 x 2, give or take the meadow's drifts of colour (a few percent)
-            assert!((t.look[1] / (110.0 / 255.0) - 1.0).abs() < 0.1, "{:?}", t.look);
+            // (the short tufts crowded round a meadow tuft's foot may stand a little past its triangle)
+            assert!((0.1..=10.9).contains(&t.at[0]) && (0.1..=10.9).contains(&t.at[2]));
+            // texel 70,110,50 x light 0.5 x 2, give or take the meadow's drifts of colour (a few percent) and the
+            // crowding short tufts' lighter green
+            assert!((t.look[1] / (110.0 / 255.0) - 1.0).abs() < 0.17, "{:?}", t.look);
         }
         assert!(f.scatter((1, 0)).is_empty(), "the path stays bare");
         assert_eq!(f.scatter((0, 0)), grass, "the same every time");
@@ -2318,6 +2377,19 @@ mod tests {
         // Gone: after SPRING seconds the grass is straight again
         let later = c.pushers(1.0 + SPRING + 0.1, &[]);
         assert!(later.iter().all(|q| q[3] == 0.0));
+    }
+
+    #[test]
+    fn lone_black_tufts_lifted() {
+        let mut t: Vec<Inst> = (0..20).map(|k| Inst { at: [k as f32, 0.0, 0.0, 0.1], look: [0.3, 0.45, 0.2, 0.5] }).collect();
+        t[3].look = [0.02, 0.03, 0.01, 0.5];
+        t[7].look = [0.27, 0.4, 0.18, 0.5];
+        lift_dark(&mut t);
+        assert!(t[3].look[1] > 0.3, "{:?}", t[3].look);
+        assert_eq!(t[7].look, [0.27, 0.4, 0.18, 0.5], "a little darker is left alone");
+        let mut shade: Vec<Inst> = (0..20).map(|k| Inst { at: [k as f32, 0.0, 0.0, 0.1], look: [0.1, 0.15, 0.07, 0.5] }).collect();
+        lift_dark(&mut shade);
+        assert_eq!(shade[0].look, [0.1, 0.15, 0.07, 0.5], "a shaded neighbourhood stays shaded");
     }
 
     #[test]
