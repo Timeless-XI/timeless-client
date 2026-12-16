@@ -8734,7 +8734,7 @@ struct World {
     cover_fx: Option<crate::render::cover::CoverGpu>,
     /// Timeless XI (Morning Mist, Distance Haze, render/atmos.rs): this frame's air (mist, its floor, haze, haze
     /// colour), and the pass.
-    air: Option<(f32, f32, f32, Vec3)>,
+    air: Option<(f32, f32, f32, Vec3, f32)>,
     atmos_fx: Option<crate::render::atmos::Atmos>,
     /// Typing a chat line (game keys go to the input line instead).
     typing: bool,
@@ -21670,16 +21670,22 @@ fn world_lighting(cx: &WorldDraw, w: &mut World, r: &mut ZoneRenderer, wf: &Worl
         } else {
             w.cover.set_field(None);
         }
-        // Timeless XI (Morning Mist, Distance Haze): the air, its mist floor the ground under the camera
-        let (mist, haze, haze_color) = timeless::daylight::atmosphere(
+        // Timeless XI (Morning Mist, Distance Haze): the air, its mist floor the ground under the camera. Each
+        // Vana'diel day's morning is clear, a ground mist or the full mist (Director Mode can pick one).
+        let day = vana_now(w) / 3456;
+        let morning = timeless::director::morning(w).unwrap_or_else(|| timeless::daylight::morning(day));
+        let wet = if w.storm.raining > 0.0 { 0.0 } else { w.storm.wet };
+        let (mist, haze, haze_color, thin) = timeless::daylight::atmosphere(
             minute,
             ev_weather.unwrap_or(w.weather),
-            if w.storm.raining > 0.0 { 0.0 } else { w.storm.wet },
+            wet,
             outdoor && !fixed,
             r.lighting.map_or(0.0, |l| l.dir.y),
             r.lighting.map_or(Vec3::splat(0.6), |l| l.fog),
             k,
+            morning,
         );
+        w.cover.dew = timeless::daylight::dew(minute, morning, wet, outdoor && !fixed);
         let t = wf.camera.target;
         let floor = w.ground.as_ref().and_then(|g| g.settle(t.x, t.z, t.y)).unwrap_or(t.y);
         w.air = Some((
@@ -21687,6 +21693,7 @@ fn world_lighting(cx: &WorldDraw, w: &mut World, r: &mut ZoneRenderer, wf: &Worl
             floor,
             if cx.cfg.haze { haze } else { 0.0 },
             haze_color,
+            thin,
         ));
         r.set_area_lights(lights);
     } else {
@@ -23372,6 +23379,7 @@ fn draw_effects(
             dapple: cx.cfg.dapple,
             solid: cx.cfg.solid_grass,
             canopy: r.canopy,
+            dew: w.cover.dew,
         };
         if let Some(c) = w.cover_fx.as_mut() {
             let shadow = r.sun_shadow_for(camera.target);
@@ -23766,7 +23774,7 @@ fn world_overlays(
     }
     // Timeless XI (Morning Mist, Distance Haze, render/atmos.rs): the air over the scene, before the light shafts and
     // bloom
-    if let Some((mist, floor, haze, haze_color)) = w.air.filter(|a| a.0 > 0.0 || a.2 > 0.0) {
+    if let Some((mist, floor, haze, haze_color, thin)) = w.air.filter(|a| a.0 > 0.0 || a.2 > 0.0) {
         if w.atmos_fx.as_ref().is_none_or(|p| p.format() != scene_fmt) {
             w.atmos_fx = Some(crate::render::atmos::Atmos::new(&gfx.gpu, scene_fmt));
         }
@@ -23782,7 +23790,7 @@ fn world_overlays(
             night: w.night.sky.amount,
             mist,
             mist_floor: floor,
-            mist_thin: 2.5,
+            mist_thin: thin,
             haze,
             haze_color,
             // The water spots round the camera (as the water pass takes them), a wider reach: the level holds
