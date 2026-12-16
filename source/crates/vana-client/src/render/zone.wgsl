@@ -1337,6 +1337,46 @@ fn grain(p: vec2<f32>) -> f32 {
     return fract(sin(dot(p, vec2<f32>(12.9898, 78.233))) * 43758.547);
 }
 
+// Smooth value noise over the texture's coordinates (grain at whole-number corners, eased between), so the effects on
+// a monster's hide have soft, uneven shapes instead of the square cells of grain(floor(uv * n)) (owner 2026-12-16:
+// the mud and the shed bark "can look blocky and patchy").
+fn soft(p: vec2<f32>) -> f32 {
+    let i = floor(p);
+    let f = fract(p);
+    let w = f * f * (3.0 - 2.0 * f);
+    return mix(mix(grain(i), grain(i + vec2<f32>(1.0, 0.0)), w.x), mix(grain(i + vec2<f32>(0.0, 1.0)), grain(i + vec2<f32>(1.0, 1.0)), w.x), w.y);
+}
+
+// Three octaves of it: blotches with ragged edges.
+fn blotch(p: vec2<f32>) -> f32 {
+    return soft(p) * 0.55 + soft(p * 2.07 + vec2<f32>(5.3, 1.7)) * 0.3 + soft(p * 4.31 + vec2<f32>(2.1, 8.9)) * 0.15;
+}
+
+// Cracked plates (as drying mud splits): x how near a crack (0 on it, rising across the plate), y the plate's own
+// random number (the same over the whole plate).
+fn plates(p: vec2<f32>) -> vec2<f32> {
+    let i = floor(p);
+    let f = fract(p);
+    var d1 = 9.0;
+    var d2 = 9.0;
+    var id = 0.0;
+    for (var y = -1; y <= 1; y++) {
+        for (var x = -1; x <= 1; x++) {
+            let c = vec2<f32>(f32(x), f32(y));
+            let h = vec2<f32>(grain(i + c), grain(i + c + vec2<f32>(31.0, 17.0)));
+            let d = length(c + 0.15 + 0.7 * h - f);
+            if (d < d1) {
+                d2 = d1;
+                d1 = d;
+                id = grain(i + c + vec2<f32>(7.0, 3.0));
+            } else if (d < d2) {
+                d2 = d;
+            }
+        }
+    }
+    return vec2<f32>(d2 - d1, id);
+}
+
 // Timeless XI (client/timeless/mud.rs): wet mud over a monster that has wallowed, `m` its amount here (0..1). Clots of
 // it follow the mesh (its texture coordinates) so they stay put as he moves; thickest low down and on the sides, thin
 // on what faces up; dark and a little glossy where the light catches it.
@@ -1348,7 +1388,7 @@ fn vein_glow(base: vec3<f32>, uv: vec2<f32>, g: f32) -> vec3<f32> {
         return vec3<f32>(0.0);
     }
     let green = smoothstep(0.03, 0.12, base.g - max(base.r, base.b) * 0.9) * smoothstep(0.08, 0.2, base.g);
-    let vary = 0.7 + 0.3 * grain(floor(uv * 32.0));
+    let vary = 0.7 + 0.3 * soft(uv * 32.0);
     return vec3<f32>(0.22, 0.55, 0.16) * green * vary * g;
 }
 
@@ -1363,22 +1403,32 @@ fn ready_glow(base: vec3<f32>, uv: vec2<f32>, r: f32) -> vec3<f32> {
     let brown = step(base.b * 0.95, base.g) * step(base.g * 0.95, base.r) * step(base.g, base.r + 0.02);
     let crack = brown * (1.0 - smoothstep(0.08, 0.2, lum));
     let bark = brown * (1.0 - smoothstep(0.2, 0.4, lum));
-    let vary = 0.6 + 0.4 * grain(floor(uv * 40.0) + vec2<f32>(7.0, 3.0));
+    let vary = 0.6 + 0.4 * soft(uv * 40.0 + vec2<f32>(7.0, 3.0));
     return vec3<f32>(0.85, 0.42, 0.10) * (crack * 0.9 + bark * 0.15) * vary * r;
 }
 
 // Timeless XI (client/timeless/bark.rs): a monster that has just shed its bark, `s` how freshly (0..1). What the texture
-// paints as dark bark (brown, not green) shows pale raw wood in patches, the patches closing up as `s` falls.
+// paints as dark bark (brown, not green) shows pale raw wood in torn patches with a darker ragged rim, the wood's
+// fibres running along it, the patches closing up as `s` falls.
 fn bark_shed(rgb: vec3<f32>, base: vec3<f32>, lit: vec3<f32>, uv: vec2<f32>, s: f32) -> vec3<f32> {
     if (s <= 0.002) {
         return rgb;
     }
     let lum = dot(base, vec3<f32>(0.3, 0.55, 0.15));
-    let brown = step(base.b * 0.95, base.g) * step(base.g * 0.95, base.r) * step(base.g, base.r + 0.02);
+    let brown = smoothstep(-0.02, 0.02, base.g - base.b * 0.95) * smoothstep(-0.02, 0.02, base.r - base.g * 0.95)
+        * (1.0 - smoothstep(0.0, 0.04, base.g - base.r - 0.02));
     let bark = brown * (1.0 - smoothstep(0.25, 0.45, lum));
-    let open = 1.0 - smoothstep(s * 0.85 - 0.1, s * 0.85, grain(floor(uv * 26.0) + vec2<f32>(2.0, 5.0)));
-    let wood = clamp(lit * vec3<f32>(0.62, 0.48, 0.32) * (0.85 + 0.3 * grain(floor(uv * 90.0))), vec3<f32>(0.0), vec3<f32>(1.0));
-    return mix(rgb, wood, bark * (1.0 - open) * 0.85);
+    // Torn patches: soft blotches, edges a little ragged
+    let n = blotch(uv * 9.0 + vec2<f32>(2.0, 5.0));
+    // Fresh, most of the bark is off; the patches close up as it heals (`s` falls)
+    let thr = 1.0 - s * 0.75;
+    let bare = smoothstep(thr - 0.02, thr + 0.06, n);
+    let rim = smoothstep(thr - 0.1, thr - 0.02, n) * (1.0 - bare);
+    // Pale wood, streaked with its fibres (long along one way, fine across), a touch lighter at the patch's middle
+    let fibre = soft(vec2<f32>(uv.x * 140.0, uv.y * 9.0)) * 0.6 + soft(vec2<f32>(uv.x * 60.0 + 3.0, uv.y * 4.0)) * 0.4;
+    let wood = clamp(lit * vec3<f32>(0.64, 0.5, 0.33) * (0.8 + 0.3 * fibre), vec3<f32>(0.0), vec3<f32>(1.0));
+    let torn = mix(rgb, rgb * 0.7, rim * 0.8);
+    return mix(torn, wood, bark * bare * 0.88);
 }
 
 fn mud_coat(rgb: vec3<f32>, lit: vec3<f32>, n: vec3<f32>, uv: vec2<f32>, m: f32, dry: f32) -> vec3<f32> {
@@ -1386,15 +1436,20 @@ fn mud_coat(rgb: vec3<f32>, lit: vec3<f32>, n: vec3<f32>, uv: vec2<f32>, m: f32,
         return rgb;
     }
     let up = clamp(-n.y, 0.0, 1.0);
-    let g = grain(floor(uv * 48.0)) * 0.5 + grain(floor(uv * 20.0) + vec2<f32>(5.0, 11.0)) * 0.5;
-    // Drying, it flakes off here and there and cracks into small plates.
+    // Soft clots and smears with ragged edges, thicker in their middles
+    let g = blotch(uv * 11.0 + vec2<f32>(5.0, 11.0)) * 0.75 + soft(uv * 38.0) * 0.25;
     let dens = m * (1.0 - 0.6 * up) * (1.0 - 0.35 * dry);
-    var cover = smoothstep(1.0 - dens * 1.15, 1.08 - dens * 1.15, g) * 0.85 + 0.15 * dens;
-    let crack = step(0.8, grain(floor(uv * 96.0) + vec2<f32>(3.0, 7.0)));
-    cover = cover * (1.0 - 0.8 * dry * crack);
+    let t = 1.0 - dens * 0.98;
+    var cover = smoothstep(t - 0.05, t + 0.05, g) * 0.88 + 0.12 * dens * smoothstep(0.3, 0.6, g);
+    // Drying, it splits into plates along thin cracks, and plate by plate it flakes off (whole plates, not squares)
+    let pl = plates(uv * 18.0 + vec2<f32>(3.0, 7.0));
+    let crack = 1.0 - smoothstep(0.015, 0.05, pl.x);
+    let flaked = smoothstep(0.0, 0.08, dry * 0.55 - pl.y);
+    cover = cover * (1.0 - 0.75 * dry * crack) * (1.0 - flaked);
     // Wet: dark and glossy; dry: pale and dull.
     let tone = mix(vec3<f32>(0.34, 0.25, 0.17), vec3<f32>(0.62, 0.54, 0.44), dry);
-    let mud = clamp(lit * tone, vec3<f32>(0.0), vec3<f32>(1.0));
+    // Thicker clots a shade darker, smears paler; a dried plate each its own shade
+    let mud = clamp(lit * tone * (1.12 - 0.24 * g) * (1.0 - 0.08 * dry * (pl.y - 0.5)), vec3<f32>(0.0), vec3<f32>(1.0));
     let sheen = vec3<f32>(0.06, 0.055, 0.045) * cover * smoothstep(0.6, 1.0, max(max(lit.r, lit.g), lit.b)) * (1.0 - dry);
     return mix(rgb, mud, clamp(cover, 0.0, 1.0)) + sheen;
 }
