@@ -8713,6 +8713,12 @@ struct World {
     bark: timeless::bark::Bark,
     /// Timeless XI: Rooting Frenzy's dirt (client/timeless/rooting.rs), drawn with the mud.
     rooting: timeless::rooting::Rooting,
+    /// Timeless XI: Thornback Charge's dust and dirt (client/timeless/charge.rs), drawn with the mud.
+    charge: timeless::charge::Charge,
+    /// Timeless XI: custom monsters readying their moves (client/timeless/ready.rs), drawn with the mud.
+    tl_ready: timeless::ready::Ready,
+    /// Timeless XI: camera jolts due from our custom monsters' big moments: when, how hard, where (`custom_kicks`).
+    tl_kicks: Vec<(f32, f32, Vec3)>,
     /// Timeless XI (Settings' Water Reflections, render/waterfx.rs): the living water pass.
     water_fx: Option<crate::render::waterfx::WaterFx>,
     /// Timeless XI (Settings' Weather Particles, render/drift.rs): this frame's layers and their renderer.
@@ -11461,6 +11467,9 @@ impl App {
                             overgrowth: Default::default(),
                             bark: Default::default(),
                             rooting: Default::default(),
+                            charge: Default::default(),
+                            tl_ready: Default::default(),
+                            tl_kicks: Vec::new(),
                             mud_fx: None,
                             water_fx: None,
                             drift: Vec::new(),
@@ -15512,6 +15521,8 @@ impl App {
         let in_event = event::active(world);
         // FUN_100adf70: the "Screen shaking" filter is off while the player is busy, not only in an event.
         world.effects.busy = textcmd::busy(world);
+        let me = world.pos;
+        custom_kicks(world, me);
         camera::shake_step(world, dt);
         let heard = world.call_heard;
         if world.call.as_mut().is_some_and(|c| !c.step(dt * 60.0, heard)) {
@@ -21822,6 +21833,7 @@ fn custom_cues(w: &mut World, wf: &WorldFrame) {
                     c.sound_at = None;
                     c.leaves_at = e.death_leaves.map(|(at, h)| (now + at, h));
                     c.own_until = None;
+                    w.tl_ready.end(now, id);
                     if let Some(v) = e.voice {
                         w.beast.play(now, id, v, "death", 0.0, 120);
                         // He lands on his side about 0.85 s into the death.
@@ -21859,6 +21871,8 @@ fn custom_cues(w: &mut World, wf: &WorldFrame) {
     w.overgrowth.expire(now, |id| alive.contains(&id));
     w.bark.expire(now, |id| alive.contains(&id));
     w.rooting.expire(now);
+    w.charge.expire(now);
+    w.tl_ready.expire(now, |id| alive.contains(&id));
     w.beast.retain(|id| seen.contains(&id));
     let ents = &w.entities;
     w.beast.update(now, &wf.camera, |id| ents.get(&id).map(|e| e.pos));
@@ -21893,6 +21907,62 @@ fn custom_combat_sounds(w: &mut World, a: &crate::net::action::Action, swing: Op
     }
 }
 
+/// Timeless XI: a custom monster readies one of its own TP moves (0x028 category 7, its "readies"; dat/custom_model.rs
+/// `Ready`): its wind-up motion, then its tell held looping, the readying aura (client/timeless/ready.rs) and the
+/// readying sounds, until the move goes off (`custom_move`) or is interrupted (category 7 without "ca").
+fn custom_ready(w: &mut World, a: &crate::net::action::Action) {
+    if a.category != crate::net::action::category::SKILL_START {
+        return;
+    }
+    let Some(key) = w.actors.get(&a.actor).map(|x| x.key.clone()) else { return };
+    let Some(e) = crate::dat::custom_model::entry_of_key(&key) else { return };
+    let now = w.started.elapsed().as_secs_f32();
+    let Some(ch) = w.actors.get(&a.actor).and_then(|x| x.character.clone()) else { return };
+    if a.arg & 0xffff != 0x6163 {
+        // Interrupted (stunned, slept...): the tell stops and he goes back to standing.
+        if w.tl_ready.end(now, a.actor)
+            && let Some(x) = w.actors.get_mut(&a.actor)
+        {
+            x.play = None;
+        }
+        return;
+    }
+    let skill = a.targets.first().and_then(|t| t.results.first()).map_or(0, |r| r.value as u16);
+    let Some(m) = e.moves.iter().find(|m| m.skill == skill) else { return };
+    let Some(r) = m.ready else { return };
+    let base = actmotion::status_motion(w, a.actor, &ch);
+    if !w.actors.get_mut(&a.actor).is_some_and(|x| actmotion::start_hold(x, &ch, r.into, r.hold, &base)) {
+        return;
+    }
+    w.tl_ready.start(now, a.actor, m.own_fx);
+    if let Some(v) = e.voice {
+        w.beast.play(now, a.actor, v, "ready", 0.0, 110);
+        w.beast.play(now, a.actor, v, r.sound, 0.0, 115);
+    }
+}
+
+/// Timeless XI: the camera jolts due now from our custom monsters' big moments (custom_move), softer the further the
+/// player is (none past 20 yalms); off with the game's "Screen shaking" (config 0x92 bit 17).
+fn custom_kicks(w: &mut World, eye: Vec3) {
+    if w.tl_kicks.is_empty() {
+        return;
+    }
+    let now = w.started.elapsed().as_secs_f32();
+    let off = w.effects.filter.0 & (1 << 17) != 0;
+    let (due, later): (Vec<_>, Vec<_>) = w.tl_kicks.drain(..).partition(|k| now >= k.0);
+    w.tl_kicks = later;
+    if off {
+        return;
+    }
+    for (_, strength, at) in due {
+        let d = (at - eye).length();
+        let k = 1.0 - ((d - 6.0) / 14.0).clamp(0.0, 1.0);
+        if k > 0.0 {
+            camera::kick(w, strength * k);
+        }
+    }
+}
+
 /// Timeless XI: a custom monster used one of its own TP moves (dat/custom_model.rs `moves`, known by the retail effect
 /// it borrows): its motion plays now in place of the effect's, which still brings the particles, sound and messages;
 /// the effect's own caster motions are dropped while ours plays (`own_move_motion`). Overgrowth's leaves come off.
@@ -21918,11 +21988,23 @@ fn custom_move(w: &mut World, a: &crate::net::action::Action) {
         return;
     }
     let now = w.started.elapsed().as_secs_f32();
+    w.tl_ready.end(now, a.actor);
+    // The big moments jolt the camera a little (custom_kicks): the snap, the flop, the hit, the heave.
+    use crate::dat::custom_model::OwnFx;
+    let kick = match m.own_fx {
+        Some(OwnFx::Shed) => Some((0.88, 0.05)),
+        Some(OwnFx::Mud) => Some((0.92, 0.035)),
+        Some(OwnFx::Charge) => Some((timeless::charge::HIT, 0.075)),
+        Some(OwnFx::Root) => Some((1.874, 0.035)),
+        _ => None,
+    };
+    if let (Some((at, k)), Some(e)) = (kick, w.entities.get(&a.actor)) {
+        w.tl_kicks.push((now + at, k, e.pos));
+    }
     let status = w.entities.get(&a.actor).map_or(1, |x| x.motion.status);
     let c = w.tl_cues.entry(a.actor).or_insert(Cue { status, ..Default::default() });
     c.own_until = Some(now + m.seconds);
     c.own_fx = m.own_fx.is_some();
-    use crate::dat::custom_model::OwnFx;
     // Overgrowth: light into the sapling, its flare, motes while the Regen lasts (client/timeless/overgrowth.rs).
     if m.own_fx == Some(OwnFx::Bloom) {
         w.overgrowth.cast(now, a.actor);
@@ -21966,6 +22048,14 @@ fn custom_move(w: &mut World, a: &crate::net::action::Action) {
     {
         let targets = a.targets.iter().map(|t| t.id).collect();
         w.rooting.cast(now, a.actor, p.feet, p.forward, p.body, targets);
+    }
+    // Thornback Charge: dust off the scrape and the rush, the hit's spray and ring, a burst at everyone hit
+    // (client/timeless/charge.rs).
+    if m.own_fx == Some(OwnFx::Charge)
+        && let Some(p) = mud_seen(w, a.actor)
+    {
+        let targets = a.targets.iter().map(|t| t.id).collect();
+        w.charge.cast(now, a.actor, p.feet, p.forward, p.body, targets);
     }
     let voice = crate::dat::custom_model::entry_of_key(&key).and_then(|e| e.voice);
     if let (Some(v), Some(snd)) = (voice, m.sound) {
@@ -22822,6 +22912,7 @@ fn pose_actors(gfx: &Gfx, fg: &mut FrameGpu, w: &mut World, r: &mut ZoneRenderer
         g.veins = w.overgrowth.veins(*id, w.started.elapsed().as_secs_f32());
         g.mud_dry = w.mud.dryness(*id, w.started.elapsed().as_secs_f32());
         g.bark_shed = w.bark.shed(*id, w.started.elapsed().as_secs_f32());
+        g.ready = w.tl_ready.glow(*id, w.started.elapsed().as_secs_f32());
         // The floor's lights (retail copies them at the ground probe, every 121 updates).
         g.lights = w.ground.as_ref().map_or([0; 4], |gr| gr.lights(pos));
         lamps::offer(&w.night.offer, pos, &mut g.lights);
@@ -23476,7 +23567,14 @@ fn draw_effects(
     }
     // Timeless XI: our custom monsters' own effects: wallowing monsters' mud (client/timeless/mud.rs), Overgrowth's
     // light (client/timeless/overgrowth.rs); render/mud.rs.
-    if !(w.mud.is_empty() && w.overgrowth.is_empty() && w.bark.is_empty() && w.rooting.is_empty()) && r.ready(&gfx.gpu) {
+    if !(w.mud.is_empty()
+        && w.overgrowth.is_empty()
+        && w.bark.is_empty()
+        && w.rooting.is_empty()
+        && w.charge.is_empty()
+        && w.tl_ready.is_empty())
+        && r.ready(&gfx.gpu)
+    {
         let now = w.started.elapsed().as_secs_f32();
         // Where each muddy monster and spattered target is, for the drips, prints and clods.
         let seen: HashMap<u32, timeless::mud::Seen> =
@@ -23491,6 +23589,17 @@ fn draw_effects(
             let at: HashMap<u32, timeless::mud::Seen> =
                 w.rooting.targets().into_iter().filter_map(|id| mud_seen(w, id).map(|s| (id, s))).collect();
             bits.extend(w.rooting.bits(now, |id| at.get(&id).copied()));
+        }
+        if !w.charge.is_empty() {
+            let at: HashMap<u32, timeless::mud::Seen> =
+                w.charge.targets().into_iter().filter_map(|id| mud_seen(w, id).map(|s| (id, s))).collect();
+            bits.extend(w.charge.bits(now, |id| at.get(&id).copied()));
+        }
+        if !w.tl_ready.is_empty() {
+            let ids = w.tl_ready.ids();
+            let at: HashMap<u32, timeless::mud::Seen> = ids.iter().filter_map(|&id| mud_seen(w, id).map(|s| (id, s))).collect();
+            let crowns: HashMap<u32, Vec3> = ids.iter().filter_map(|&id| crown_now(w, wf, id).map(|p| (id, p.crown))).collect();
+            bits.extend(w.tl_ready.bits(now, |id| at.get(&id).copied(), |id| crowns.get(&id).copied()));
         }
         if !w.overgrowth.is_empty() {
             let at: HashMap<u32, timeless::overgrowth::Where> =

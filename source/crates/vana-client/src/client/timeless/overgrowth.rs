@@ -1,6 +1,6 @@
 //! Timeless XI: the Barkback Boar's Overgrowth (dat/custom_model.rs `OwnFx::Bloom`), its own effect in place of the
-//! retail one its mob skill borrows. Timed to the overgrowth motion (ovg0, 2.5 s: he plants himself and draws in, then
-//! heaves up at 1.25 s, the sapling whipping upright):
+//! retail one its mob skill borrows. Timed to the overgrowth motion (ovg0, 3.17 s from the readied pose since
+//! 2026-12-16: he draws in, then heaves up at 1.29 s, the sapling whipping upright, and holds it a beat):
 //! - a few soft motes of pollen-light drift in from around him and up into the sapling, which glows as they gather;
 //! - on the flare the sapling grows (a quarter bigger, then settling an eighth bigger while the Regen lasts), a burst
 //!   of fresh pale leaves flies out of its crown and flutters down to lie round him, a few motes drift up, and grass
@@ -16,9 +16,9 @@ use glam::Vec3;
 use std::collections::HashMap;
 
 /// Seconds into the move: the motes have gathered, the flare, the move's end.
-const GATHERED: f32 = 1.2;
-const FLARE: f32 = 1.25;
-const END: f32 = 2.5;
+const GATHERED: f32 = 1.22;
+const FLARE: f32 = 1.29;
+const END: f32 = 3.12;
 /// Regen from Overgrowth (server modules/barkback mobskills/overgrowth.lua: 90 s, a tick every 3 s).
 const REGEN: f32 = 90.0;
 const TICK: f32 = 3.0;
@@ -428,10 +428,11 @@ mod tests {
         let mut o = Overgrowth::default();
         o.cast(0.0, 5);
         let _ = o.bits(2.0, |_| at());
-        o.expire(3.0, |_| false);
+        let t = END + 0.6;
+        o.expire(t, |_| false);
         assert!(o.regen.is_empty());
-        assert_eq!(o.grow(5, 3.0), 1.0);
-        assert!(o.bits(4.0, |_| None).iter().any(|b| b.kind == Kind::Sprout));
+        assert_eq!(o.grow(5, t), 1.0);
+        assert!(o.bits(t + 1.0, |_| None).iter().any(|b| b.kind == Kind::Sprout));
         let mut q = Overgrowth::default();
         q.cast(0.0, 6);
         q.expire(0.5, |_| false);
