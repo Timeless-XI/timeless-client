@@ -199,7 +199,15 @@ fn past_line(zone: u16, name: &str, pos: Vec3) -> Option<bool> {
     let plane = if b.cross_at_face { b.face(zone) } else { b.out_of(zone).zip(b.centre(zone)) };
     let Some((n, c)) = plane else { return Some(false) };
     let past = Vec2::new(pos.x - c.x, pos.z - c.z).dot(Vec2::new(n.x, n.z).normalize_or_zero());
-    Some((CROSS_PAST..CROSS_PAST + 25.0).contains(&past) && through_door(zone, name, pos))
+    // At the face: in the door zone the ground past the face is hidden and not walked on, so its crossing comes a
+    // step short of the face (Batallia / Jugner: stuck on the face, 0.02 short); the other zone's a step past it.
+    // Each side's arrival (-0.4 / +0.8 carried over) lands short of the other's, so no bouncing.
+    let start = match (b.cross_at_face, zone == b.door.zone) {
+        (true, true) => -0.4,
+        (true, false) => 0.8,
+        _ => CROSS_PAST,
+    };
+    Some((start..start + 25.0).contains(&past) && through_door(zone, name, pos))
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -620,6 +628,11 @@ pub fn set_cam_across(
 ) {
     let across = zone.and_then(|zone| {
         let b = near(zone, pos, |b| b.draw)?;
+        // A union border's two grounds are near copies of each other: the camera keeps to the zone you are in (the one
+        // just left, drawn across, was hit by the camera behind you and pulled it in for a frame: Batallia / Jugner).
+        if b.union {
+            return None;
+        }
         let (to, xf) = b.from(zone)?;
         let g = preload
             .as_ref()

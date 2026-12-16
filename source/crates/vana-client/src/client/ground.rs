@@ -2384,7 +2384,7 @@ mod seam_fit {
         let path = std::env::var("SEAM_PAIRS").unwrap_or_else(|_| "/tmp/seam_pairs.txt".into());
         let out_path = std::env::var("SEAM_FIT_OUT").unwrap_or_else(|_| "/tmp/seam_fit.tsv".into());
         let mut tsv = String::from(
-            "a\ttag_a\tb\ttag_b\tverdict\tyaw\tline_offset\tfloors\tfloor_med\tfloor_in\twall_med\tshift\tshift_offset\tshift_floors\tshift_in\tshift_wall\twidth_a\twidth_b\tnames\tcentre_a\tcentre_b\ta_out\tb_in\n",
+            "a\ttag_a\tb\ttag_b\tverdict\tyaw\tline_offset\tfloors\tfloor_med\tfloor_in\twall_med\tshift\tshift_offset\tshift_floors\tshift_in\tshift_wall\twidth_a\twidth_b\tnames\tcentre_a\tcentre_b\ta_out\tb_in\tface\tface_q\n",
         );
         for l in std::fs::read_to_string(&path).unwrap().lines() {
             let f: Vec<&str> = l.split_whitespace().collect();
@@ -2579,6 +2579,45 @@ mod seam_fit {
                 "  tuned yaw {:.4} off {:.3},{:.3},{:.3} shift {shift_t:+.1} floors {} med {:.2} in {:.0}% walls {}/{:.2}",
                 tuned.0, tuned.1.x, tuned.1.y, tuned.1.z, tuned.2 .0, tuned.2 .1, tuned.2 .2 * 100.0, tuned.2 .4, tuned.2 .5
             );
+            // Where along the overlap the two floors agree best: the face goes there (Batallia / Jugner agree on
+            // average but differ by 3 yalms mid-overlap: the crossing there popped us up 3 yalms). Per yalm along A's
+            // way out (t from A's line), the median |dy| across the line's width; best within the overlap.
+            let (lo, hi) = if shift_t > 2.0 { (-shift_t, 0.0) } else if shift_t < -2.0 { (0.0, -shift_t) } else { (-4.0, 4.0) };
+            let side = Vec3::new(-a_out.z, 0.0, a_out.x);
+            let hw = (ra.scale[2] * 0.5).clamp(3.0, 12.0);
+            let mut face_t = (lo + hi) / 2.0;
+            let mut face_q = f32::MAX;
+            let mut prof = Vec::new();
+            let mut t = lo;
+            while t <= hi + 1e-3 {
+                let mut d = Vec::new();
+                let mut k = -hw;
+                while k <= hw {
+                    let p = ca + a_out * t + side * k;
+                    if let Some(ya) = floor(&a.ground, p.x, p.z, ca.y) {
+                        let pb = rot(tuned.0, Vec3::new(p.x, ya, p.z)) + tuned.1;
+                        if let Some(yb) = floor(&b.ground, pb.x, pb.z, pb.y) {
+                            d.push((yb - pb.y).abs());
+                        }
+                    }
+                    k += 1.0;
+                }
+                if d.len() >= 3 {
+                    d.sort_by(|p, q| p.partial_cmp(q).unwrap());
+                    let q = d[d.len() / 2] + 0.25 * d[d.len() * 9 / 10] + 0.002 * (t - (lo + hi) / 2.0).abs();
+                    prof.push(format!("{t:.0}:{:.2}", d[d.len() / 2]));
+                    if q < face_q {
+                        face_q = q;
+                        face_t = t;
+                    }
+                }
+                t += 1.0;
+            }
+            // the face in B's terms: along B's way out (towards A) from B's line
+            let pf = rot(tuned.0, ca + a_out * face_t) + tuned.1;
+            let face_b = (pf - cb).dot(-b_in);
+            println!("  floor |dy| by t: {}", prof.join(" "));
+            println!("  FACE at t {face_t:+.1} from A's line (median |dy| + tail {face_q:.2}); door face {face_b:+.2} past B's line");
             let fine = (shift_t, tuned.1, tuned.2.clone());
             let yaw_t = tuned.0;
             let good = |sc: &(usize, f32, f32, f32, usize, f32)| sc.0 >= 40 && sc.2 >= 0.7 && sc.5 < 0.75;
@@ -2614,7 +2653,7 @@ mod seam_fit {
             let (wa, wb) = (width(ra, a_out), width(rb, b_in));
             let (fsc, foff) = (fine.2.clone(), fine.1);
             tsv += &format!(
-                "{za}\t{ta}\t{zb}\t{tb}\t{src}\t{byaw:.4}\t{:.3},{:.3},{:.3}\t{}\t{:.2}\t{:.2}\t{:.2}\t{shift:.1}\t{:.3},{:.3},{:.3}\t{}\t{:.2}\t{:.2}\t{:.1}\t{:.1}\t{}\t{:.3},{:.3},{:.3}\t{:.3},{:.3},{:.3}\t{:.4},{:.4}\t{:.4},{:.4}\n",
+                "{za}\t{ta}\t{zb}\t{tb}\t{src}\t{byaw:.4}\t{:.3},{:.3},{:.3}\t{}\t{:.2}\t{:.2}\t{:.2}\t{shift:.1}\t{:.3},{:.3},{:.3}\t{}\t{:.2}\t{:.2}\t{:.1}\t{:.1}\t{}\t{:.3},{:.3},{:.3}\t{:.3},{:.3},{:.3}\t{:.4},{:.4}\t{:.4},{:.4}\t{face_b:.2}\t{face_q:.2}\n",
                 boff.x, boff.y, boff.z, sc.0, sc.1, sc.2, sc.5, foff.x, foff.y, foff.z, fsc.0, fsc.2, fsc.5, wa, wb, f.get(7).copied().unwrap_or(""),
                 ca.x, ca.y, ca.z, cb.x, cb.y, cb.z, a_out.x, a_out.z, b_in.x, b_in.z
             );
