@@ -312,6 +312,9 @@ pub struct Uniforms {
     trees: [f32; 4],
     /// Timeless XI (Dappled Sunlight): the nearest trees' canopies (x, foot y, z, height).
     canopy: [[f32; 4]; 16],
+    /// Timeless XI (Ronfaure looks, client/timeless/daylight.rs `land`): x the clouds' shadows (0 none), y the meadow
+    /// on green ground (0 off), z the wind's waves across it, w seconds.
+    land: [f32; 4],
 }
 
 /// Windowed mode's light boost (FUN_1000be50, the SetLight wrapper FUN_1000bf30's helper; only while config 0034 !=
@@ -506,6 +509,8 @@ pub struct ZoneRenderer {
     pub trees: [f32; 4],
     /// Timeless XI (Dappled Sunlight): Uniforms::canopy, the nearest trees (client/timeless/daylight.rs canopy).
     pub canopy: [[f32; 4]; 16],
+    /// Timeless XI (Ronfaure looks): Uniforms::land (client/timeless/daylight.rs `land`); zero leaves none.
+    pub land: [f32; 4],
     /// The zone's trees for the falling leaves (ZoneGeometry::tree_spots), and their greens.
     pub tree_spots: Vec<[f32; 4]>,
     pub leaf_palette: Option<[[f32; 3]; 2]>,
@@ -3048,6 +3053,7 @@ impl ZoneRenderer {
             trees: [0.0; 4],
             tree_spots: geo.tree_spots.clone(),
             canopy: [[0.0; 4]; 16],
+            land: [0.0; 4],
             leaf_palette: geo.leaf_palette,
             cover: geo.cover.clone(),
             water_scan: None,
@@ -4313,6 +4319,7 @@ impl ZoneRenderer {
             water: self.water,
             trees: self.trees,
             canopy: self.canopy,
+            land: self.land,
         };
         let mut clear = self.fog_color;
         if let Some(l) = &self.lighting {

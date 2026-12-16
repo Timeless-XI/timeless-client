@@ -653,6 +653,9 @@ pub struct Frame {
     pub canopy: [[f32; 4]; CANOPIES],
     /// The morning's dew (0..1): the blades darker and glinting at their tips where the sun catches them.
     pub dew: f32,
+    /// The clouds' shadows (0 none) and the wind's waves (0 none), as the ground's (zone.wgsl `land`).
+    pub clouds: f32,
+    pub waves: f32,
 }
 
 #[repr(C)]
@@ -993,6 +996,47 @@ fn dapple(p: vec3<f32>) -> f32 {
   return o;
 }
 
+// Timeless XI (Ronfaure looks): the clouds' shadows and the wind's silvery waves, as zone.wgsl's `cloud_shade` and
+// `wind_waves` work them out for the ground (u.info.w the clouds' cover, u.info.z the waves, u.wind.x the heading,
+// u.wind.y the wind's strength, u.eye.w seconds), so the tufts darken and shine with the meadow under them.
+fn cloud_shade(p: vec3<f32>) -> f32 {
+  let cov = u.info.w;
+  let sun = u.sun.xyz;
+  if (cov <= 0.001 || sun.y < 0.05) {
+    return 1.0;
+  }
+  let q = p.xz - sun.xz * (70.0 / sun.y);
+  let dir = vec2<f32>(cos(u.wind.x), sin(u.wind.x));
+  let s = (q - dir * u.eye.w * (1.2 + 1.5 * u.wind.y)) / 110.0;
+  let n = vnoise(s) * 0.6 + vnoise(s * 2.3 + vec2<f32>(17.0, 5.0)) * 0.3 + vnoise(s * 5.1 + vec2<f32>(3.0, 9.0)) * 0.1;
+  let edge = 1.0 - cov;
+  return 1.0 - 0.6 * smoothstep(edge - 0.08, edge + 0.12, n);
+}
+
+fn wind_waves(p: vec3<f32>) -> f32 {
+  let w = u.info.z;
+  if (w <= 0.0) {
+    return 0.0;
+  }
+  let dir = vec2<f32>(cos(u.wind.x), sin(u.wind.x));
+  let along = dot(p.xz, dir);
+  let across = dot(p.xz, vec2<f32>(-dir.y, dir.x));
+  let t = u.eye.w;
+  let phase = along * 0.11 - t * 1.6 + vnoise(vec2<f32>(across * 0.03, along * 0.01)) * 3.0;
+  let band = pow(0.5 + 0.5 * sin(phase), 6.0);
+  let gate = smoothstep(0.35, 0.75, vnoise(vec2<f32>(along * 0.012 - t * 0.15, across * 0.02)));
+  return band * gate * w;
+}
+
+// The sky over a tuft: the cloud's shadow on its sunlit part, and the wind's sheen along its upper half (`up` 0 root
+// .. 1 tip).
+fn sky_on(rgb: vec3<f32>, p: vec3<f32>, up: f32) -> vec3<f32> {
+  var c = rgb * mix(1.0, cloud_shade(p), 0.6 * clamp(u.sun.w, 0.0, 1.0));
+  let wave = wind_waves(p) * smoothstep(0.15, 0.9, up);
+  let silver = vec3<f32>(dot(c, vec3<f32>(0.3, 0.55, 0.15))) * vec3<f32>(1.12, 1.2, 1.08) + vec3<f32>(0.05);
+  return mix(c, silver, wave * 0.45);
+}
+
 // Morning dew (u.near.z, client/timeless/daylight.rs `dew`): wet blades a shade darker and a touch cooler, and,
 // toward their tips, tiny beads catching the sun, each winking slowly as the view moves (`key` places a bead: the
 // same blade keeps its beads).
@@ -1167,6 +1211,7 @@ fn bayer4(p: vec2<f32>) -> f32 {
   }
   // Lit as the ground is, dappled under the trees, bent grass catching the light, then fogged as the scenery is
   rgb = rgb * u.light.rgb * dapple(i.world) * sun_shadow(i.world);
+  rgb = sky_on(rgb, i.world, i.uv.y);
   if (kind == 0u || (kind >= 4u && kind <= 6u)) {
     // The tips only catch it; the roots stay the ground's colour
     rgb = rgb * (1.0 + i.sheen * smoothstep(0.3, 1.0, i.uv.y));
@@ -1532,6 +1577,7 @@ fn blade_light(base: vec3<f32>, n_in: vec3<f32>, world: vec3<f32>, glow: f32) ->
   }
   rgb = blade_light(rgb, i.normal, i.world, glow);
   rgb = rgb * u.light.rgb * dapple(i.world) * sun_shadow(i.world);
+  rgb = sky_on(rgb, i.world, t);
   if (part <= 1u) {
     rgb = rgb * (1.0 + i.sheen * smoothstep(0.3, 1.0, t));
     rgb = dew_on(rgb, vec3<f32>(hb * 8.0, t * 14.0, seed * 997.0 + f32(part)), t, i.world);
@@ -1852,7 +1898,8 @@ impl CoverGpu {
             player: [f.player.x, f.player.y, f.player.z, FADE],
             canopy: f.canopy,
             gust: [f.gust[0], f.gust[1], f.gust[2], f.seconds.rem_euclid(36000.0)],
-            info: [count as f32, cover.atlas.is_some() as u32 as f32, ATLAS_W as f32, ATLAS_H as f32],
+            // z / w: the wind's waves and the clouds' shadows (the atlas's size is fixed and not read)
+            info: [count as f32, cover.atlas.is_some() as u32 as f32, f.waves, f.clouds],
             paint,
             push: f.push,
             sprites,
@@ -2132,6 +2179,8 @@ mod tests {
             solid: std::env::var("COVER_FLAT").is_err(),
             canopy: [[0.0; 4]; CANOPIES],
             dew: 0.0,
+            clouds: 0.0,
+            waves: 0.0,
         };
         let mut enc = gpu.device.create_command_encoder(&Default::default());
         {

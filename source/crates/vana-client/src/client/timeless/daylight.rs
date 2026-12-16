@@ -431,6 +431,27 @@ pub fn hd_test_zone(zone: u16) -> bool {
     matches!(zone, 100 | 101)
 }
 
+/// The land's sky (zone.wgsl `land`, render/cover.rs): [the clouds' shadows, the meadow, the wind's waves, seconds].
+/// Clouds by the weather (none on a clear day, a few on a sunny one, many when cloudy, broken in wind; none under rain,
+/// fog or snow, where the sky is all cloud and there's no sun to cast them); the meadow on green ground and its waves
+/// with Ground Cover, the waves stronger in a stronger wind (`wind` the trees' strength, 1 a breeze).
+pub fn land(weather: u16, clouds_on: bool, meadow_on: bool, wind: f32, seconds: f32) -> [f32; 4] {
+    let clouds = if clouds_on {
+        match weather {
+            1 => 0.22,
+            2 => 0.55,
+            10 => 0.35,
+            11 => 0.42,
+            _ => 0.0,
+        }
+    } else {
+        0.0
+    };
+    let meadow = if meadow_on { 1.0 } else { 0.0 };
+    let waves = if meadow_on { 0.55 + 0.45 * (wind - 1.0).clamp(0.0, 1.0) } else { 0.0 };
+    [clouds, meadow, waves, seconds.rem_euclid(3600.0)]
+}
+
 /// What a morning brings (owner 2026-12-16: "instead of mist or fog every morning in ronfaure ... sometimes there
 /// should be no fog, sometimes fog only at ground level and then sometimes fog like it is now"): picked once a
 /// Vana'diel day from the day's number, so everyone in the world sees the same morning.
@@ -566,6 +587,17 @@ mod tests {
         assert!(dew(6.0 * 60.0, Morning::Clear, 0.0, true) > dew(6.0 * 60.0, Morning::Mist, 0.0, true));
         assert_eq!(dew(12.0 * 60.0, Morning::Clear, 0.0, true), 0.0);
         assert_eq!(dew(6.0 * 60.0, Morning::Clear, 0.0, false), 0.0);
+    }
+
+    /// The land's sky: clouds by the weather (none on a clear day or under rain), the meadow and its waves with Ground
+    /// Cover, stronger waves in a gale, nothing with them off.
+    #[test]
+    fn land_by_weather() {
+        assert_eq!(land(0, true, true, 1.0, 5.0)[0], 0.0, "clear");
+        assert!(land(2, true, true, 1.0, 5.0)[0] > land(1, true, true, 1.0, 5.0)[0], "cloudy over sunny");
+        assert_eq!(land(6, true, true, 1.0, 5.0)[0], 0.0, "rain");
+        assert!(land(11, true, true, 2.0, 5.0)[2] > land(1, true, true, 1.0, 5.0)[2]);
+        assert_eq!(land(2, false, false, 1.0, 5.0), [0.0, 0.0, 0.0, 5.0]);
     }
 
     /// The canopies: the nearest sixteen trees, nearest first, none from far off.

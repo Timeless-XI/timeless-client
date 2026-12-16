@@ -8627,6 +8627,10 @@ struct World {
     charge: timeless::charge::Charge,
     /// Timeless XI: custom monsters readying their moves (client/timeless/ready.rs), drawn with the mud.
     tl_ready: timeless::ready::Ready,
+    /// Timeless XI (Wildlife): butterflies, dragonflies, fireflies and birds (client/timeless/wildlife.rs), drawn with
+    /// the mud; and the minute and weather they go by, while they are on here (Ronfaure, outdoors).
+    wildlife: timeless::wildlife::Wildlife,
+    wild_env: Option<(f32, u16)>,
     /// Timeless XI: the Barkback's bark smouldering after a fire spell (client/timeless/smoulder.rs), drawn with the mud.
     smoulder: timeless::smoulder::Smoulder,
     /// Timeless XI: camera jolts due from our custom monsters' big moments: when, how hard, where (`custom_kicks`).
@@ -11368,6 +11372,8 @@ impl App {
                             tl_ready: Default::default(),
                             tl_kicks: Vec::new(),
                             smoulder: Default::default(),
+                            wildlife: Default::default(),
+                            wild_env: None,
                             mud_fx: None,
                             water_fx: None,
                             drift: Vec::new(),
@@ -21486,6 +21492,14 @@ fn world_lighting(cx: &WorldDraw, w: &mut World, r: &mut ZoneRenderer, wf: &Worl
             now,
         );
         // Timeless XI (Dappled Sunlight): the nearest trees' canopies over the ground
+        // Timeless XI (Wildlife): on outdoors in Ronfaure, by the hour and the weather
+        w.wild_env = (cx.cfg.wildlife && hd && outdoor && !fixed).then_some((minute, ev_weather.unwrap_or(w.weather)));
+        // Timeless XI (Ronfaure looks): clouds' shadows, the meadow to the horizon and the wind's waves across it
+        r.land = if hd && outdoor && !fixed {
+            timeless::daylight::land(ev_weather.unwrap_or(w.weather), cx.cfg.cloud_shadows, cx.cfg.ground_cover > 0, r.trees[2].max(1.0), now)
+        } else {
+            [0.0; 4]
+        };
         r.canopy = if cx.cfg.dapple && hd && outdoor && !fixed {
             timeless::daylight::canopy(&r.tree_spots, wf.camera.target)
         } else {
@@ -23213,6 +23227,8 @@ fn draw_effects(
             solid: cx.cfg.solid_grass,
             canopy: r.canopy,
             dew: w.cover.dew,
+            clouds: r.land[0],
+            waves: r.land[2],
         };
         if let Some(c) = w.cover_fx.as_mut() {
             let shadow = r.sun_shadow_for(camera.target);
@@ -23449,7 +23465,8 @@ fn draw_effects(
         && w.rooting.is_empty()
         && w.charge.is_empty()
         && w.tl_ready.is_empty()
-        && w.smoulder.is_empty())
+        && w.smoulder.is_empty()
+        && w.wild_env.is_none())
         && r.ready(&gfx.gpu)
     {
         let now = w.started.elapsed().as_secs_f32();
@@ -23482,6 +23499,21 @@ fn draw_effects(
             let at: HashMap<u32, timeless::mud::Seen> =
                 w.smoulder.ids().into_iter().filter_map(|id| mud_seen(w, id).map(|s| (id, s))).collect();
             bits.extend(w.smoulder.bits(now, |id| at.get(&id).copied()));
+        }
+        // Wildlife: the grass and water round the camera are its places
+        if let Some((minute, weather)) = w.wild_env {
+            let eye = camera.eye;
+            let tufts: Vec<([f32; 3], u32)> = w
+                .cover
+                .tufts
+                .iter()
+                .filter(|t| (t.at[0] - eye.x).powi(2) + (t.at[2] - eye.z).powi(2) < 30.0 * 30.0)
+                .map(|t| ([t.at[0], t.at[1], t.at[2]], t.look[3].floor() as u32))
+                .collect();
+            let water: Vec<[f32; 3]> = r.water.iter().filter(|s| s[3] > 0.0).map(|s| [s[0], s[1], s[2]]).collect();
+            let scene = timeless::wildlife::Scene { now, minute, weather, eye, player: w.pos, tufts: &tufts, water: &water };
+            w.wildlife.step(&scene);
+            bits.extend(w.wildlife.bits(&scene));
         }
         if !w.overgrowth.is_empty() {
             let at: HashMap<u32, timeless::overgrowth::Where> =

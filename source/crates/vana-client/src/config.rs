@@ -185,6 +185,8 @@ pub struct HdLook {
     pub dapple: bool,
     pub morning_mist: bool,
     pub haze: bool,
+    pub cloud_shadows: bool,
+    pub wildlife: bool,
     pub actor_shadows: u32,
     pub ssao: bool,
 }
@@ -215,6 +217,8 @@ macro_rules! hd_fields {
             dapple,
             morning_mist,
             haze,
+            cloud_shadows,
+            wildlife,
             actor_shadows,
             ssao
         )
@@ -247,6 +251,8 @@ impl HdLook {
         dapple: false,
         morning_mist: false,
         haze: false,
+        cloud_shadows: false,
+        wildlife: false,
         actor_shadows: 0,
         ssao: false,
     };
@@ -435,6 +441,10 @@ pub struct Config {
     pub morning_mist: bool,
     /// Timeless XI (Air: Distance Haze, render/atmos.rs): far scenery fades toward the horizon's colour.
     pub haze: bool,
+    /// Timeless XI (Air: Cloud Shadows, zone.wgsl `cloud_shade`): the shadows of passing clouds on the land.
+    pub cloud_shadows: bool,
+    /// Timeless XI (Ground & Air: Wildlife, client/timeless/wildlife.rs): butterflies, dragonflies, fireflies, birds.
+    pub wildlife: bool,
     /// Character shadows: 0 retail's (blob / silhouette), 1 real (a shadow map from the sun, render/sunshadow.rs,
     /// retail's where there is no sun). Not a retail option.
     pub actor_shadows: u32,
@@ -845,6 +855,8 @@ impl Default for Config {
             dapple: true,
             morning_mist: true,
             haze: true,
+            cloud_shadows: true,
+            wildlife: true,
             actor_shadows: 0,
             shadow_map: 2048,
             ssao: false,
