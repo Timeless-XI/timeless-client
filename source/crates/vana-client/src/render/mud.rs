@@ -225,7 +225,13 @@ fn fs(i: Out) -> @location(0) vec4<f32> {
         let half = 0.9 * (1.0 - v) * (0.85 + 0.15 * sin(v * 23.0 + seed * 40.0));
         let x = i.uv.x + 0.25 * v;
         a = (1.0 - smoothstep(half - 0.12, half, abs(x))) * i.colour.a;
-        rgb = rgb * (0.75 + 0.35 * (1.0 - abs(x) / max(half, 0.05))) * (0.85 + 0.3 * hash(vec2<f32>(seed, 3.0)));
+        // Bark on one face, raw pale wood along the torn side, fibres running its length (owner 2026-12-16: the
+        // splinters looked flat and patchy)
+        let across = x / max(half, 0.05);
+        let fibre = 0.85 + 0.15 * noise(vec2<f32>(across * 6.0 + seed * 13.0, v * 1.5));
+        let raw = smoothstep(0.2, 0.75, across) * (0.7 + 0.3 * hash(vec2<f32>(seed, 5.0)));
+        let wood = vec3<f32>(0.62, 0.48, 0.32) * (0.6 + 0.6 * max(max(rgb.r, rgb.g), rgb.b));
+        rgb = mix(rgb * (0.8 + 0.25 * (1.0 - abs(across))), wood, raw * 0.75) * fibre * (0.9 + 0.2 * hash(vec2<f32>(seed, 3.0)));
     } else if (kind == 5u) {
         // A tuft: four blades tapering from the ground, leaning out, some with a small flower at the top.
         let v = i.uv.y * 0.5 + 0.5;
