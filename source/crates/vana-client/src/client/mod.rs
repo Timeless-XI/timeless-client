@@ -6971,13 +6971,19 @@ fn npc_names(index: &DatIndex, zone: u16) -> HashMap<u32, String> {
         .rev()
         .collect::<HashMap<u32, String>>()
         .into_iter()
-        // Timeless XI: the server's name where its era data names the id differently (assets/timeless/npc_names.tsv,
-        // timeless-server tools/timeless/npc_names; 2026-12-13: Survival Guides shown as "Unity Master").
-        .map(|(id, name)| match server_npc_names().get(&id) {
-            Some(n) => (id, n.clone()),
-            None => (id, name),
-        })
+        // Timeless XI: every NPC the server lists is named from assets/timeless/npc_names.tsv (timeless-server
+        // tools/timeless/npc_names --all), these game files only name the rest. Players' game files are not all one
+        // version, and in another a zone's list can be shifted by an id (2026-12-15: Zylynor's Eastern Altepa
+        // Field Manual shown as "Lokpix", its neighbor's name; 2026-12-13: Survival Guides as "Unity Master").
+        .filter(|(id, _)| !server_npc_names().contains_key(id))
+        .chain(server_npc_names().iter().filter(|(id, _)| zone_of(**id) == Some(zone)).map(|(id, n)| (*id, n.clone())))
         .collect()
+}
+
+/// The zone of a server NPC id (0x1000000 | zone << 12 | index; zones from 256 add 0x10000 to the base).
+fn zone_of(id: u32) -> Option<u16> {
+    let rel = id.checked_sub(0x0100_0000)?;
+    u16::try_from(rel >> 12).ok().filter(|z| *z < 0x400)
 }
 
 /// Timeless XI: the server's NPC names that differ from the game files' (id -> name).
@@ -6986,6 +6992,7 @@ pub(crate) fn server_npc_names() -> &'static HashMap<u32, String> {
     NAMES.get_or_init(|| parse_npc_names(include_str!("../../assets/timeless/npc_names.tsv")))
 }
 
+/// An empty name is a nameless NPC (retail shows none).
 fn parse_npc_names(text: &str) -> HashMap<u32, String> {
     text.lines()
         .filter(|l| !l.starts_with('#'))
@@ -6993,7 +7000,6 @@ fn parse_npc_names(text: &str) -> HashMap<u32, String> {
             let (id, name) = l.split_once('\t')?;
             Some((id.trim().parse().ok()?, name.trim().to_string()))
         })
-        .filter(|(_, n): &(u32, String)| !n.is_empty())
         .collect()
 }
 
@@ -23725,8 +23731,18 @@ mod tests {
     fn server_npc_names_read() {
         let m = super::parse_npc_names("# x\n17723825\tSurvival Guide\nbad\n1\t\n");
         assert_eq!(m.get(&17723825).map(String::as_str), Some("Survival Guide"));
-        assert_eq!(m.len(), 1);
-        assert_eq!(super::server_npc_names().get(&17723825).map(String::as_str), Some("Survival Guide"));
+        assert_eq!(m.get(&1).map(String::as_str), Some(""), "an empty name: nameless");
+        assert_eq!(m.len(), 2);
+        let all = super::server_npc_names();
+        assert_eq!(all.get(&17723825).map(String::as_str), Some("Survival Guide"));
+        // every listed NPC, not only the ones our game files name differently (Zylynor's Field Manual, 2026-12-15)
+        assert_eq!(all.get(&17244657).map(String::as_str), Some("Field Manual"));
+        assert_eq!(all.get(&17244656).map(String::as_str), Some("Lokpix"));
+        assert!(all.len() > 20_000);
+        // ids by zone: Eastern Altepa (114), Valkurm (103), and a zone from 256 (Western Adoulin, 256)
+        assert_eq!(super::zone_of(17244657), Some(114));
+        assert_eq!(super::zone_of(17199755), Some(103));
+        assert_eq!(super::zone_of(0x0100_0000 | (256 << 12) | 5), Some(256));
     }
 
     /// Speed 0 (Bind) is 0, not a default; riding doubles, capped at 30.
