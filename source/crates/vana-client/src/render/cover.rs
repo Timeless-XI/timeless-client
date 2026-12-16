@@ -458,12 +458,24 @@ impl Field {
                 if green <= 0.0 || hash(s ^ 3) > green.sqrt() {
                     continue;
                 }
+                // Meadows grow in clumps and thin patches, not evenly (owner 2026-12-16, a pass on the grass): a
+                // broad noise keeps from about half of the tufts where it's sparse to all where it's lush
+                let lush = noise(p.x / 7.0 + 5.1, p.z / 7.0 - 8.3);
+                if hash(s ^ 11) > 0.5 + 0.75 * lush {
+                    continue;
+                }
                 let light = [0, 1, 2].map(|j| t.col[0][j] * c + t.col[1][j] * a + t.col[2][j] * b);
                 // The ground's colour round it as the scenery draws it (texel x vertex light x 2), in gamma, a little
                 // toward the texture's green so a dark speck doesn't grow a black tuft
                 let mean = self.means.get(t.tex as usize).copied().unwrap_or([px[0], px[1], px[2]].map(|v| v as f32 / 255.0));
                 let round = self.ground_colour(t.tex, uv);
                 let mut colour = [0, 1, 2].map(|j| ((round[j] * 0.85 + mean[j] * 0.15) * light[j] * 2.0).min(1.0));
+                // Broad drifts of colour across a meadow, a little yellower here, a little bluer and deeper there, as
+                // grass grows in sun and in damp, so a field isn't one green
+                let hue = noise(p.x / 14.0 + 77.0, p.z / 14.0 + 3.0);
+                let tone = [0.96 + 0.1 * hue, 1.0 + 0.03 * hue, 1.05 - 0.15 * hue];
+                let bright = 0.95 + 0.1 * noise(p.x / 4.0 - 9.0, p.z / 4.0 + 21.0);
+                colour = [0, 1, 2].map(|j| (colour[j] * tone[j] * bright).min(1.0));
                 let under = self.under_tree(p.x, p.z);
                 let roll = hash(s ^ 4);
                 let drift = noise(p.x / 9.0, p.z / 9.0);
@@ -493,6 +505,9 @@ impl Field {
                     WEED => 0.14 + 0.08 * hash(s ^ 5),
                     _ => 0.08 + 0.06 * hash(s ^ 5),
                 };
+                // Worn short toward the paths and bare earth (where the ground's green gives out), fuller in the lush
+                // patches
+                let size = size * (0.6 + 0.4 * green.min(1.0).sqrt()) * (0.9 + 0.2 * lush);
                 out.push(Inst {
                     at: [p.x, p.y, p.z, size],
                     look: [colour[0], colour[1], colour[2], kind as f32 + hash(s ^ 6) * 0.98],
@@ -517,6 +532,8 @@ pub struct Cover {
     pub atlas: Option<Arc<Atlas>>,
     /// The gusts' settings (client/timeless/leaves.rs `gust`), so the grass bends with the leaves' gusts.
     pub gust: [f32; 3],
+    /// The morning's dew on it (client/timeless/daylight.rs `dew`, 0..1).
+    pub dew: f32,
     /// Footprints behind the movers (place, bend radius, when) and where each mover last left one.
     prints: Vec<(Vec3, f32, f32)>,
     last: HashMap<u32, Vec3>,
@@ -634,6 +651,8 @@ pub struct Frame {
     pub solid: bool,
     /// The nearest trees' canopies (x, foot y, z, height; height 0 none).
     pub canopy: [[f32; 4]; CANOPIES],
+    /// The morning's dew (0..1): the blades darker and glinting at their tips where the sun catches them.
+    pub dew: f32,
 }
 
 #[repr(C)]
@@ -974,6 +993,26 @@ fn dapple(p: vec3<f32>) -> f32 {
   return o;
 }
 
+// Morning dew (u.near.z, client/timeless/daylight.rs `dew`): wet blades a shade darker and a touch cooler, and,
+// toward their tips, tiny beads catching the sun, each winking slowly as the view moves (`key` places a bead: the
+// same blade keeps its beads).
+fn dew_on(rgb: vec3<f32>, key: vec3<f32>, tip: f32, world: vec3<f32>) -> vec3<f32> {
+  let dew = u.near.z;
+  if (dew <= 0.001) {
+    return rgb;
+  }
+  var c = rgb * mix(vec3<f32>(1.0), vec3<f32>(0.9, 0.95, 0.97), dew);
+  let bead = hash1(dot(floor(key), vec3<f32>(12.9898, 78.233, 37.719)));
+  if (tip > 0.45 && bead > 1.0 - 0.07 * dew) {
+    let v = normalize(world - u.eye.xyz);
+    // Brightest looking toward the sun, still a glint from other sides; a slow twinkle as the eye moves
+    let toward = pow(max(dot(v, u.sun.xyz), 0.0), 2.0) * 0.7 + 0.3;
+    let wink = 0.5 + 0.5 * sin(bead * 97.0 + dot(u.eye.xyz, vec3<f32>(1.7, 0.0, 1.3)) * 0.9);
+    c = c + vec3<f32>(0.95, 0.97, 1.0) * dew * clamp(u.sun.w, 0.0, 1.0) * toward * wink * 0.9;
+  }
+  return c;
+}
+
 // A 4 x 4 ordered dither for the fade
 fn bayer4(p: vec2<f32>) -> f32 {
   let x = u32(p.x) & 3u;
@@ -1131,6 +1170,7 @@ fn bayer4(p: vec2<f32>) -> f32 {
   if (kind == 0u || (kind >= 4u && kind <= 6u)) {
     // The tips only catch it; the roots stay the ground's colour
     rgb = rgb * (1.0 + i.sheen * smoothstep(0.3, 1.0, i.uv.y));
+    rgb = dew_on(rgb, vec3<f32>(i.uv.x * 60.0, i.uv.y * 24.0, seed * 997.0), i.uv.y, i.world);
   }
   if (u.fog.z > 0.5) {
     let d = distance(i.world, u.eye.xyz);
@@ -1494,6 +1534,7 @@ fn blade_light(base: vec3<f32>, n_in: vec3<f32>, world: vec3<f32>, glow: f32) ->
   rgb = rgb * u.light.rgb * dapple(i.world) * sun_shadow(i.world);
   if (part <= 1u) {
     rgb = rgb * (1.0 + i.sheen * smoothstep(0.3, 1.0, t));
+    rgb = dew_on(rgb, vec3<f32>(hb * 8.0, t * 14.0, seed * 997.0 + f32(part)), t, i.world);
   }
   if (u.fog.z > 0.5) {
     let d = distance(i.world, u.eye.xyz);
@@ -1822,7 +1863,7 @@ impl CoverGpu {
                 super::sunshadow::FADE_START,
                 super::sunshadow::FADE_END,
             ],
-            near: [if f.solid { NEAR } else { 0.0 }, NEAR_FADE, 0.0, 0.0],
+            near: [if f.solid { NEAR } else { 0.0 }, NEAR_FADE, f.dew.clamp(0.0, 1.0), 0.0],
         };
         super::Put::put(&gpu.queue, &self.uniform, 0, bytemuck::bytes_of(&u));
         let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -1922,8 +1963,8 @@ mod tests {
         assert!(grass.len() > 200 && grass.len() < 1050, "{} tufts on 100 square yalms", grass.len());
         for t in &grass {
             assert!((0.5..=10.5).contains(&t.at[0]) && (0.5..=10.5).contains(&t.at[2]));
-            // texel 70,110,50 x light 0.5 x 2
-            assert!((t.look[1] - 110.0 / 255.0).abs() < 1e-4, "{:?}", t.look);
+            // texel 70,110,50 x light 0.5 x 2, give or take the meadow's drifts of colour (a few percent)
+            assert!((t.look[1] / (110.0 / 255.0) - 1.0).abs() < 0.1, "{:?}", t.look);
         }
         assert!(f.scatter((1, 0)).is_empty(), "the path stays bare");
         assert_eq!(f.scatter((0, 0)), grass, "the same every time");
@@ -2090,6 +2131,7 @@ mod tests {
             dapple: false,
             solid: std::env::var("COVER_FLAT").is_err(),
             canopy: [[0.0; 4]; CANOPIES],
+            dew: 0.0,
         };
         let mut enc = gpu.device.create_command_encoder(&Default::default());
         {

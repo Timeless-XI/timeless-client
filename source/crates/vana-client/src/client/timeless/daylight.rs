@@ -424,15 +424,73 @@ pub fn trees_uniform(t: Trees, zone: u16, weather: u16, outdoor: bool, seconds: 
 /// Mist outdoors at dawn (rising from 04:30, thickest 05:30 to 07:00, gone by 09:00), after rain (as the ground is
 /// wet) and in fog; haze outdoors, about a third by day and less at night, the retail fog's colour toward a pale sky
 /// blue, warmer when the sun is low. `sun_y`: the sunlight's way's y (down: above the horizon > 0).
-pub fn atmosphere(minute: f32, weather: u16, wet: f32, outdoor: bool, sun_y: f32, fog: Vec3, night: f32) -> (f32, f32, Vec3) {
-    if !outdoor {
-        return (0.0, 0.0, Vec3::ZERO);
+/// What a morning brings (owner 2026-12-16: "instead of mist or fog every morning in ronfaure ... sometimes there
+/// should be no fog, sometimes fog only at ground level and then sometimes fog like it is now"): picked once a
+/// Vana'diel day from the day's number, so everyone in the world sees the same morning.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Morning {
+    /// A clear morning: no mist (heavy dew on the grass instead, render/cover.rs).
+    Clear,
+    /// A thin mist lying along the ground and in the hollows, the air above it clear.
+    Ground,
+    /// The full morning mist, a few yalms deep.
+    Mist,
+}
+
+/// The morning of Vana'diel day `day` (vana seconds / 86400): about a third each.
+pub fn morning(day: u64) -> Morning {
+    let mut x = (day as u32).wrapping_mul(0x9e37_79b9) ^ ((day >> 32) as u32).wrapping_mul(0x85eb_ca6b) ^ 0x6d2b_79f5;
+    x ^= x >> 15;
+    x = x.wrapping_mul(0x2c1b_3c6d);
+    x ^= x >> 12;
+    x = x.wrapping_mul(0x297a_2d39);
+    x ^= x >> 15;
+    match x % 100 {
+        0..=32 => Morning::Clear,
+        33..=67 => Morning::Ground,
+        _ => Morning::Mist,
     }
+}
+
+/// How dawn-ish it is at `minute` (0 .. 1: rising 04:30-05:30, full to 07:00, gone by 09:00).
+pub fn dawn(minute: f32) -> f32 {
     let h = minute / 60.0;
     let rise = ((h - 4.5) / 1.0).clamp(0.0, 1.0);
     let fall = 1.0 - ((h - 7.0) / 2.0).clamp(0.0, 1.0);
-    let mut mist = 0.85 * rise.min(fall);
-    mist = mist.max(wet.clamp(0.0, 1.0) * 0.6);
+    rise.min(fall)
+}
+
+/// The dew on the grass (0 .. 1, render/cover.rs): heaviest on a clear morning, lighter under mist, a little after
+/// rain; drying off as the morning warms.
+pub fn dew(minute: f32, morning: Morning, wet: f32, outdoor: bool) -> f32 {
+    if !outdoor {
+        return 0.0;
+    }
+    let h = minute / 60.0;
+    let on = ((h - 4.0) / 1.0).clamp(0.0, 1.0) * (1.0 - ((h - 7.5) / 2.0).clamp(0.0, 1.0));
+    let k = match morning {
+        Morning::Clear => 1.0,
+        Morning::Ground => 0.8,
+        Morning::Mist => 0.55,
+    };
+    (on * k).max(wet.clamp(0.0, 1.0) * 0.5)
+}
+
+/// The air: (mist, haze, haze colour, how fast the mist thins upward in yalms). `morning` decides the dawn's mist;
+/// rain's wet and fog weather bring the full mist whatever the morning.
+pub fn atmosphere(minute: f32, weather: u16, wet: f32, outdoor: bool, sun_y: f32, fog: Vec3, night: f32, morning: Morning) -> (f32, f32, Vec3, f32) {
+    if !outdoor {
+        return (0.0, 0.0, Vec3::ZERO, 2.5);
+    }
+    let (dawn_amount, dawn_thin) = match morning {
+        Morning::Clear => (0.0, 2.5),
+        // A thin sheet on the ground: thick where it lies, gone a yalm up
+        Morning::Ground => (1.1, 0.6),
+        Morning::Mist => (0.85, 2.5),
+    };
+    let early = dawn_amount * dawn(minute);
+    let other = (wet.clamp(0.0, 1.0) * 0.6).max(if weather == 3 { 1.0 } else { 0.0 });
+    let (mut mist, thin) = if early > other { (early, dawn_thin) } else { (other, 2.5) };
     if weather == 3 {
         mist = mist.max(1.0);
     }
@@ -442,7 +500,7 @@ pub fn atmosphere(minute: f32, weather: u16, wet: f32, outdoor: bool, sun_y: f32
     if sun_y > 0.0 && sun_y < 0.3 && night < 0.5 {
         colour = colour.lerp(Vec3::new(0.95, 0.76, 0.56), (1.0 - sun_y / 0.3) * 0.5);
     }
-    (mist, haze, colour)
+    (mist, haze, colour, thin)
 }
 
 /// The trees whose canopies dapple the ground round `centre` (zone.wgsl and render/cover.rs `canopy`): the nearest
@@ -466,16 +524,41 @@ mod tests {
     #[test]
     fn atmosphere_by_hour_and_weather() {
         let fog = Vec3::new(0.6, 0.65, 0.7);
-        let at = |h: f32, w: u16, wet: f32| atmosphere(h * 60.0, w, wet, true, 0.5, fog, 0.0);
+        let at = |h: f32, w: u16, wet: f32| atmosphere(h * 60.0, w, wet, true, 0.5, fog, 0.0, Morning::Mist);
         assert!(at(6.0, 1, 0.0).0 > 0.8, "dawn");
         assert_eq!(at(12.0, 1, 0.0).0, 0.0, "noon");
         assert!(at(12.0, 1, 0.5).0 > 0.25, "after rain");
         assert_eq!(at(12.0, 3, 0.0).0, 1.0, "fog");
-        assert_eq!(atmosphere(360.0, 1, 0.0, false, 0.5, fog, 0.0), (0.0, 0.0, Vec3::ZERO), "indoors");
-        let (_, haze, noon) = at(12.0, 1, 0.0);
+        assert_eq!(atmosphere(360.0, 1, 0.0, false, 0.5, fog, 0.0, Morning::Mist), (0.0, 0.0, Vec3::ZERO, 2.5), "indoors");
+        let (_, haze, noon, _) = at(12.0, 1, 0.0);
         assert!(haze > 0.2);
-        let (_, _, dusk) = atmosphere(18.0 * 60.0, 1, 0.0, true, 0.05, fog, 0.0);
+        let (_, _, dusk, _) = atmosphere(18.0 * 60.0, 1, 0.0, true, 0.05, fog, 0.0, Morning::Mist);
         assert!(dusk.x - dusk.z > noon.x - noon.z, "warmer at a low sun");
+    }
+
+    /// The mornings: clear, a ground mist (thin: it thins within a yalm) or the full mist, about a third each and the
+    /// same for everyone on a day; fog weather and rain's wet bring the full mist on any morning; dew heaviest on a
+    /// clear morning and dry by midday.
+    #[test]
+    fn mornings_vary() {
+        let fog = Vec3::new(0.6, 0.65, 0.7);
+        let mut n = [0; 3];
+        for d in 0..3000u64 {
+            n[morning(d) as usize] += 1;
+        }
+        assert!(n.iter().all(|&k| (800..1300).contains(&k)), "{n:?}");
+        assert_eq!(morning(1234), morning(1234));
+        let at = |m: Morning, w: u16, wet: f32| atmosphere(6.0 * 60.0, w, wet, true, 0.5, fog, 0.0, m);
+        assert_eq!(at(Morning::Clear, 1, 0.0).0, 0.0);
+        let (g, _, _, thin) = at(Morning::Ground, 1, 0.0);
+        assert!(g > 0.9 && thin < 1.0);
+        let (m, _, _, thin) = at(Morning::Mist, 1, 0.0);
+        assert!(m > 0.8 && thin > 2.0);
+        assert_eq!(at(Morning::Clear, 3, 0.0).0, 1.0, "fog weather all the same");
+        assert!(at(Morning::Clear, 1, 0.6).0 > 0.3 && at(Morning::Clear, 1, 0.6).3 > 2.0, "after rain");
+        assert!(dew(6.0 * 60.0, Morning::Clear, 0.0, true) > dew(6.0 * 60.0, Morning::Mist, 0.0, true));
+        assert_eq!(dew(12.0 * 60.0, Morning::Clear, 0.0, true), 0.0);
+        assert_eq!(dew(6.0 * 60.0, Morning::Clear, 0.0, false), 0.0);
     }
 
     /// The canopies: the nearest sixteen trees, nearest first, none from far off.
