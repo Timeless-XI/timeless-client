@@ -948,6 +948,8 @@ pub struct ActorGpu {
     pub snow: f32,
     /// Timeless XI: mud on its lower body and sides (client/timeless/mud.rs, 0..1): zone.wgsl's mud_coat.
     pub mud: f32,
+    /// Timeless XI: the vines and moss on its body glowing (client/timeless/overgrowth.rs, 0..1): zone.wgsl's vein_glow.
+    pub veins: f32,
     /// The floor's four point lights (table slot + 1, 0 none): FUN_100c94a0 picks the strongest.
     pub lights: [u8; 4],
     /// The area 4cc it stands in (vtable +0x188, the floor's +0xb0): its environment lights it (0 = the zone's).
@@ -1329,7 +1331,7 @@ struct Skinned {
 /// Bones a pose region holds; influences on later bones read the identity slot after them.
 const MAX_BONES: usize = 255;
 /// Pose region in vec4s: model matrix columns, (alpha, flash ambient, flash fog, lights), (area + snow, tint), (mud,
-/// 0, 0, 0), then (quat, translation, scale) per bone, the identity slot, then two per cloth particle (position, normal).
+/// veins, 0, 0), then (quat, translation, scale) per bone, the identity slot, then two per cloth particle (position, normal).
 const POSE_HEAD: usize = 7;
 pub const POSE_PER_BONE: usize = 3;
 const POSE_BINDING: u64 = ((POSE_HEAD + POSE_PER_BONE * (MAX_BONES + 1) + 2 * MAX_CLOTH) * 16) as u64;
@@ -4014,6 +4016,7 @@ impl ZoneRenderer {
                 flash: [0.0, 1.0],
                 snow: 0.0,
                 mud: 0.0,
+                veins: 0.0,
                 lights: [0; 4],
                 area: 0,
                 bg_lit: false,
@@ -4049,6 +4052,7 @@ impl ZoneRenderer {
         model: Mat4,
         look: Option<anim::HeadLook>,
         grips: &[(u16, u16)],
+        grow: Option<(u16, f32)>,
     ) {
         if actor.skin.is_none() {
             return;
@@ -4056,7 +4060,7 @@ impl ZoneRenderer {
         self.pose_actor(actor, &[], model);
         if let Some(skin) = &actor.skin {
             let out = skin.offset / 16 + POSE_HEAD as u32;
-            self.anim.job(ch, layers, over, out, look, grips);
+            self.anim.job(ch, layers, over, out, look, grips, grow);
         }
     }
 
@@ -4080,7 +4084,7 @@ impl ZoneRenderer {
         self.poses.extend(model.to_cols_array_2d());
         self.poses.push([alpha, flash[0], flash[1], f32::from_bits(u32::from_le_bytes(actor.lights))]);
         self.poses.push([area, tint[0], tint[1], tint[2]]);
-        self.poses.push([actor.mud.clamp(0.0, 1.0), 0.0, 0.0, 0.0]);
+        self.poses.push([actor.mud.clamp(0.0, 1.0), actor.veins.clamp(0.0, 1.0), 0.0, 0.0]);
         for i in 0..skin.bones {
             let b = bones.get(i).copied().unwrap_or(crate::dat::character::BoneXf::IDENTITY);
             self.poses.push(b.q.to_array());
@@ -4187,6 +4191,7 @@ impl ZoneRenderer {
             flash: [0.0, 1.0],
             snow: 0.0,
             mud: 0.0,
+            veins: 0.0,
             lights: [0; 4],
             area: 0,
             bg_lit: false,

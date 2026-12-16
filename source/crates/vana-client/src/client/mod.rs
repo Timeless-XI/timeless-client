@@ -21938,6 +21938,16 @@ fn custom_move(w: &mut World, a: &crate::net::action::Action) {
     }
 }
 
+/// Timeless XI: custom monster `id`'s crown bone and how much Overgrowth has grown it now, while it is grown.
+fn sapling_grow(og: &timeless::overgrowth::Overgrowth, now: f32, id: u32, key: &str) -> Option<(u16, f32)> {
+    let f = og.grow(id, now);
+    if (f - 1.0).abs() < 1e-3 {
+        return None;
+    }
+    let e = crate::dat::custom_model::entry_of_key(key)?;
+    crate::dat::custom_model::crown_of(e.id).map(|c| (c.bone, f))
+}
+
 /// Where custom monster `id`'s crown (the Barkback's sapling) is this frame, posed, for Overgrowth's light; none
 /// while hidden.
 fn crown_now(w: &World, wf: &WorldFrame, id: u32) -> Option<timeless::overgrowth::Where> {
@@ -21955,7 +21965,7 @@ fn crown_now(w: &World, wf: &WorldFrame, id: u32) -> Option<timeless::overgrowth
     let feet = model.transform_point3(Vec3::ZERO);
     Some(timeless::overgrowth::Where {
         crown: model.transform_point3(b.at(c.at)),
-        reach: c.radius * s.x.max(s.z),
+        reach: c.radius * s.x.max(s.z) * w.overgrowth.grow(id, w.started.elapsed().as_secs_f32()),
         feet,
         // The Barkback's body (barkback_boar.glb before its scale) is 2.1 long: the motes come from a little past it.
         ring: 1.25 * e.scale * s.x.max(s.z),
@@ -22522,8 +22532,15 @@ fn pose_actors(gfx: &Gfx, fg: &mut FrameGpu, w: &mut World, r: &mut ZoneRenderer
             || posed_anchor
             || a.camera_rig
             || feet_pose
+            || w.overgrowth.active(*id, w.started.elapsed().as_secs_f32())
         {
             a.bones = pose_now();
+            // Timeless XI: Overgrowth's sapling grows (client/timeless/overgrowth.rs); its GPU pose below too.
+            if let Some((b, f)) = sapling_grow(&w.overgrowth, w.started.elapsed().as_secs_f32(), *id, &a.key)
+                && let Some(x) = a.bones.get_mut(b as usize)
+            {
+                x.s *= f;
+            }
         } else {
             a.bones.clear();
         }
@@ -22748,6 +22765,7 @@ fn pose_actors(gfx: &Gfx, fg: &mut FrameGpu, w: &mut World, r: &mut ZoneRenderer
         a.snow_at = Some(pos);
         g.snow = a.snow;
         g.mud = w.mud.coat(*id, w.started.elapsed().as_secs_f32());
+        g.veins = w.overgrowth.veins(*id, w.started.elapsed().as_secs_f32());
         // The floor's lights (retail copies them at the ground probe, every 121 updates).
         g.lights = w.ground.as_ref().map_or([0; 4], |gr| gr.lights(pos));
         lamps::offer(&w.night.offer, pos, &mut g.lights);
@@ -22786,7 +22804,7 @@ fn pose_actors(gfx: &Gfx, fg: &mut FrameGpu, w: &mut World, r: &mut ZoneRenderer
             cloth_tick = Some((tick, at - c.at, at));
         }
         if drawn {
-            r.pose_actor_gpu(g, &ch, &job, over, model, look, &held);
+            r.pose_actor_gpu(g, &ch, &job, over, model, look, &held, sapling_grow(&w.overgrowth, w.started.elapsed().as_secs_f32(), *id, &a.key));
             fg.counts.posed += 1;
             // FUN_100c9330: a mounted rider's point 0x6b and the mount's saddle point, for the offset.
             if let Some((key, k)) = ride::query(&w.rides, *id)
