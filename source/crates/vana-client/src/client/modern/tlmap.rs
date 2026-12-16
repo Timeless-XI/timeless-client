@@ -789,7 +789,7 @@ fn arrow(p: &egui::Painter, c: Pos2, angle: f32, size: f32, colour: Color32) {
 // The minimap.
 
 pub(super) fn draw_mini(p: &mut Panels, w: &mut World) {
-    if !w.tlmap_mini || !super::timeless_now() || w.ui_hidden || w.pos_zone == 0 || event::active(w) {
+    if !w.tlmap_mini || !super::timeless_now() || (w.ui_hidden && !super::MINIMAP_ONLY.load(std::sync::atomic::Ordering::Relaxed)) || w.pos_zone == 0 || event::active(w) {
         return;
     }
     // No minimap where the game has no map (a Mog House, a map-locked area): it would put us on the wrong map.

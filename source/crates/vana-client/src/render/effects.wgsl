@@ -1031,9 +1031,22 @@ struct Draw {
     // (FUN_10188e00: trunc(min(a, 1) x 128) / 255)
     light_col: vec4<f32>,
     ambient: vec4<f32>,
+    // Ours (seamless zoning): a zone's own effects are cut past its face: the view-space plane (cut where n.p + d > 0),
+    // centre and reach (w 0: off), up axis.
+    seam: vec4<f32>,
+    seam_c: vec4<f32>,
+    seam_up: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> d: Draw;
+
+fn seam_cut_fx(v: vec4<f32>) -> bool {
+    if (v.w < 0.5 || d.seam_c.w <= 0.0) { return false; }
+    if (dot(d.seam.xyz, v.xyz) + d.seam.w <= 0.0) { return false; }
+    let o = v.xyz - d.seam_c.xyz;
+    let h = o - d.seam_up.xyz * dot(o, d.seam_up.xyz);
+    return dot(h, h) < d.seam_c.w * d.seam_c.w;
+}
 @group(0) @binding(1) var<storage, read> douts: array<f32>;
 @group(0) @binding(2) var<storage, read> dels: array<u32>;
 @group(0) @binding(3) var<storage, read> parts: array<f32>;
@@ -1070,6 +1083,8 @@ struct VOut {
     // The specular stage (vs_mesh_spec): the texture direction, and the gain rgb with w = 1 for a cube.
     @location(5) sd: vec3<f32>,
     @location(6) @interpolate(flat) sk: vec4<f32>,
+    // Ours: the view-space place, w 1 for a zone's own effect (seam_cut_fx).
+    @location(7) vw: vec4<f32>,
 };
 
 fn out_mat(o: u32) -> mat4x4<f32> {
@@ -1103,6 +1118,7 @@ fn vout(e: u32, vp: vec3<f32>, color: vec4<f32>, uv: vec2<f32>, variant: u32) ->
     out.depth = -vp.z;
     let eb = e * E_WORDS;
     out.mode = vec3<u32>(dels[eb + E_FLAGS], dels[eb + E_BLEND], variant);
+    out.vw = vec4<f32>(vp, select(0.0, 1.0, (dels[eb + E_GEN_BITS] & 4u) != 0u));
     return out;
 }
 
@@ -1415,6 +1431,7 @@ fn vs_mesh_spec(v: VIn, @builtin(instance_index) inst: u32) -> VOut {
 // a0 x specular; 0x10352c78 (the untextured tail, 12): no specular. No mode-0x44 alpha rule, no fog.
 @fragment
 fn fs_spec(i: VOut) -> @location(0) vec4<f32> {
+    if (seam_cut_fx(i.vw)) { discard; }
     let flags = i.mode.x;
     let variant = i.mode.z;
     let dd = i.color;
@@ -1799,6 +1816,7 @@ fn copy_fog(t: vec3<f32>, flags: u32, mode: u32) -> vec3<f32> {
 // doubled from the upload (0x80 = 1.0), so retail's 2 x Ta is `t.a` here.
 @fragment
 fn fs(i: VOut) -> @location(0) vec4<f32> {
+    if (seam_cut_fx(i.vw)) { discard; }
     let flags = i.mode.x;
     let mode = i.mode.y & 0xffu;
     let variant = i.mode.z;

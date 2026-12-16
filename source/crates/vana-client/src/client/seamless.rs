@@ -41,6 +41,153 @@ pub struct Border {
     /// Each zone's stand-in models of the other side, by mesh name: not drawn near the border.
     #[serde(default)]
     pub stand_ins: Vec<StandIn>,
+    /// Ours: the crossing is at the line itself, both ways: a zone's line takes you across once you are past its
+    /// plane (by CROSS_PAST) inside the door, whatever its region says, with no arrival latch and no wait after the
+    /// crossing. Windurst Woods / East Sarutabaruta: the two lines' regions don't meet once carried over, so you
+    /// arrived beyond the line back and, turning round at once, walked out past it into the wrong tunnel.
+    #[serde(default)]
+    pub cross_at_line: bool,
+}
+
+/// How far past a `cross_at_line` border's line (yalms) the crossing happens: each side's crossing lands you this far
+/// past the other side's line, so a step or two back is needed to go back (no bouncing on the line).
+pub const CROSS_PAST: f32 = 0.35;
+
+/// Ours: each zone's lamp glows near a `cross_at_line` border (its own coordinates, BGRA colour), shared so the other
+/// zone's walls are lit by them too: each zone's lamps light only its own scenery, so the wall just past a lamp on the
+/// other side of the handover was lit differently (a patch that switched as you moved).
+static SHARED_GLOWS: std::sync::Mutex<Vec<(u16, Vec<(Vec3, u32)>, std::time::Instant)>> = std::sync::Mutex::new(Vec::new());
+
+/// How near the face (yalms) a lamp is shared with the other zone.
+const SHARE_REACH: f32 = 14.0;
+
+/// `zone`'s lamp glows this frame (shown ones, its coordinates): those near a `cross_at_line` border are kept for the
+/// other zone.
+pub fn share_glows(zone: u16, glows: &[super::lamps::Glow]) {
+    let near: Vec<(Vec3, u32)> = glows
+        .iter()
+        .filter(|g| {
+            borders().iter().filter(|b| b.cross_at_line).any(|b| {
+                b.face(zone).is_some_and(|(_, c)| Vec2::new(g.pos.x - c.x, g.pos.z - c.z).length() < SHARE_REACH)
+            })
+        })
+        .map(|g| (g.pos, g.colour))
+        .collect();
+    let mut s = SHARED_GLOWS.lock().unwrap();
+    s.retain(|(z, _, _)| *z != zone);
+    if !near.is_empty() {
+        s.push((zone, near, std::time::Instant::now()));
+    }
+}
+
+/// Ours: the light both zones share near a `cross_at_line` border, in `zone`'s coordinates (render BorderLights):
+/// its own lamp glows near the face, the other zone's (shared_lights) and the player's own light; the same set on
+/// both sides, so the two zones' scenery is lit alike where it meets (each lit per vertex by its own lamps showed a
+/// hard line across the floor and walls at the face).
+pub fn border_lights(
+    zone: u16,
+    pos: Vec3,
+    glows: &[super::lamps::Glow],
+    own: Option<(Vec3, f32)>,
+) -> Option<crate::render::BorderLights> {
+    let (n, c) = borders()
+        .iter()
+        .filter(|b| b.cross_at_line)
+        .filter_map(|b| b.face(zone))
+        .find(|(_, c)| Vec2::new(pos.x - c.x, pos.z - c.z).length() < 80.0)?;
+    let rgb = |c: u32| [((c >> 16) & 0xff) as f32 / 128.0, ((c >> 8) & 0xff) as f32 / 128.0, (c & 0xff) as f32 / 128.0];
+    let mut lights: Vec<(Vec3, f32, [f32; 3], f32)> = glows
+        .iter()
+        .filter(|g| Vec2::new(g.pos.x - c.x, g.pos.z - c.z).length() < SHARE_REACH)
+        .map(|g| (g.pos, 8.0, rgb(g.colour), 20.0))
+        .collect();
+    lights.extend(shared_lights(zone).into_iter().map(|l| (l.pos, l.range, l.colour, l.intensity)));
+    if let Some((me, k)) = own.filter(|(_, k)| *k > 0.01) {
+        lights.push(own_light_of(me, k));
+    }
+    Some(crate::render::BorderLights { normal: n, point: c, reach: 10.0, blend: 6.0, lights })
+}
+
+/// The player's own light at the feet `me`, eased `k` (as client/night.rs places it): position, range, colour,
+/// intensity.
+pub fn own_light_of(me: Vec3, k: f32) -> (Vec3, f32, [f32; 3], f32) {
+    (me + Vec3::new(0.0, -2.2, 0.0), 10.0, [0.9, 0.76, 0.56], 4.0 * k)
+}
+
+/// The other zone's shared lamps as lights in `zone`'s coordinates (as Lamp Lights lights a lamp with no data light:
+/// its glow's colour, range 8, intensity 20; no halo, the other zone draws its own).
+pub fn shared_lights(zone: u16) -> Vec<super::night::Light> {
+    let s = SHARED_GLOWS.lock().unwrap();
+    let mut out = Vec::new();
+    for b in borders().iter().filter(|b| b.cross_at_line) {
+        let Some((other, _)) = b.from(zone) else { continue };
+        let Some((_, xf)) = b.from(other) else { continue };
+        // Fresh only: a zone no longer drawn stops sharing.
+        for (_, glows, _) in s.iter().filter(|(z, _, at)| *z == other && at.elapsed().as_secs_f32() < 0.5) {
+            for &(p, c) in glows {
+                let ch = |sh: u32| ((c >> sh) & 0xff) as f32 / 128.0;
+                out.push(super::night::Light {
+                    pos: xf.transform_point3(p),
+                    colour: [ch(16), ch(8), ch(0)],
+                    range: 8.0,
+                    intensity: 20.0,
+                    halo: 0.0,
+                });
+            }
+        }
+    }
+    out
+}
+
+/// Ours: whether `p` (in `zone`'s coordinates) lies past `zone`'s line at a seamless border, on the other zone's side
+/// (within 60 yalms of the line's centre): that zone's own copy of the tunnel runs on there, and its lamps, glows and
+/// flames there are not shown (a ghost tunnel of lights over the other zone at night).
+pub fn past_own_line(zone: u16, p: Vec3) -> bool {
+    // Only borders whose two sides are the same tunnel (cross_at_line): at the pilot, Lower Jeuno's gatehouse is drawn
+    // past its line on purpose, lamps and all.
+    borders().iter().filter(|b| b.cross_at_line).any(|b| {
+        // Past the face both sides cut at (where this zone stops being drawn).
+        let Some((n, c)) = b.face(zone) else { return false };
+        let o = Vec2::new(p.x - c.x, p.z - c.z);
+        o.dot(Vec2::new(n.x, n.z).normalize_or_zero()) > 0.0 && o.length() < 60.0
+    })
+}
+
+/// Ours: where to probe `zone`'s camera list instead of the eye, when the eye is over the gap in its lists at a
+/// `cross_at_line` border (Windurst Woods has no list between x 128 and 130.5, its old zone line: list 0 there drew the
+/// whole zone, its far backdrop flashing on screen as the camera trailed over the line): 3 yalms inside the face.
+pub fn list_probe(zone: u16, eye: Vec3) -> Option<Vec3> {
+    borders().iter().filter(|b| b.cross_at_line).filter_map(|b| b.face(zone)).find_map(|(n, c)| {
+        let d = (eye - c).dot(n);
+        let side = (eye - c) - n * d;
+        (d > -4.0 && d < 30.0 && Vec2::new(side.x, side.z).length() < 60.0).then(|| eye - n * (d + 3.0))
+    })
+}
+
+/// `zone`'s face at the `cross_at_line` border nearest `p` (within 120): (normal out of it, a point on it, reach), for
+/// Effects::own_face (its own effects are cut past it per pixel, as past_own_line hides its lamps).
+pub fn own_face(zone: u16, p: Vec3) -> Option<(Vec3, Vec3, f32)> {
+    borders()
+        .iter()
+        .filter(|b| b.cross_at_line)
+        .filter_map(|b| b.face(zone))
+        .map(|(n, c)| (n, c, Vec2::new(p.x - c.x, p.z - c.z).length()))
+        .filter(|x| x.2 < 120.0)
+        .min_by(|a, b| a.2.total_cmp(&b.2))
+        .map(|(n, c, _)| (n, c, 60.0))
+}
+
+/// Whether a crossing from `from` to `to` is over a `cross_at_line` border (client/mod.rs: no wait after it).
+pub fn crosses_at_line(from: u16, to: u16) -> bool {
+    borders().iter().any(|b| b.cross_at_line && b.from(from).is_some_and(|(t, _)| t == to))
+}
+
+/// For a `cross_at_line` border's line in `zone`: Some(whether `pos` is past it, in the door); None for other lines.
+fn past_line(zone: u16, name: &str, pos: Vec3) -> Option<bool> {
+    let b = borders().iter().find(|b| b.cross_at_line && b.line(zone).is_some_and(|l| name.starts_with(l)))?;
+    let (Some(n), Some(c)) = (b.out_of(zone), b.centre(zone)) else { return Some(false) };
+    let past = Vec2::new(pos.x - c.x, pos.z - c.z).dot(Vec2::new(n.x, n.z).normalize_or_zero());
+    Some((CROSS_PAST..CROSS_PAST + 25.0).contains(&past) && through_door(zone, name, pos))
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -599,6 +746,16 @@ pub fn draw_neighbour(
     if ready.is_some() || back.as_ref().is_some_and(|(z, _)| *z != to) {
         drop_later(back.take());
     }
+    // Ours: its camera list under the carried eye, as it is drawn when you stand in it (Windurst Woods' far trees
+    // showed from East Sarutabaruta, then went at the crossing: drawn across with no list, then with its own).
+    let list = ready.as_ref().map_or(0, |rd| {
+        let eye = xf.transform_point3(camera.eye);
+        match rd.data.1.camera_list(eye) {
+            0 => list_probe(to, eye).map_or(0, |e| rd.data.1.camera_list(e)),
+            l => l,
+        }
+    });
+    let have_list = ready.is_some();
     let r = match (ready, back.as_mut()) {
         (Some(ready), _) => &mut ready.gpu.0,
         (None, Some((_, r))) => r,
@@ -606,6 +763,10 @@ pub fn draw_neighbour(
     };
     // Its night as when it was the zone you were in: its lamps on their scenery, each lamp's level (Modern nights),
     // with the flicker's clock running on (else its walls lit differently until the crossing, then snapped).
+    if across_night() != Some(to) {
+        // Its own light is the copy's (seamless_fx.rs); without one, none (not the one it had as the zone you were in).
+        r.own_light = None;
+    }
     if across_night() == Some(to) {
         // Its own (seamless_fx.rs), set after its effects last frame.
     } else if let Some((night, scale, lamps)) = zone_night(to) {
@@ -620,7 +781,7 @@ pub fn draw_neighbour(
     }
     // Under its own light (this hour, its weather data) where known, with the sky, clear colour and fog of the zone
     // you are in (which draws the sky); else the zone you are in's.
-    let own = across_light(to).map(|mut l| {
+    let own = across_light(to).or_else(|| last_light(to)).map(|mut l| {
         if let Some(m) = main.lighting {
             (l.fog, l.fog_start, l.fog_end, l.clear, l.sky) = (m.fog, m.fog_start, m.fog_end, m.clear, m.sky);
         }
@@ -639,8 +800,20 @@ pub fn draw_neighbour(
     }
     // It draws first: it clears and draws the sky; the zone you are in then draws over it.
     (r.clear_color, r.clear_depth) = (true, true);
-    r.set_camera_list(gpu, 0, None);
-    r.render(gpu, encoder, color, depth, &carry_camera(camera, xf), aspect, &[]);
+    // The zone just left (no preload yet) keeps the list it was drawn with as the zone you were in (its far view
+    // popped in for a moment at the crossing, drawn with none).
+    if have_list {
+        let far = main.camera_far().map(|f| reach_of(to).filter(|d| *d > 0.0).unwrap_or(f));
+        r.set_camera_list(gpu, list, far);
+    }
+    // Ours: pushed back a hair in depth (1e-5 of NDC: ~0.01 yalm at 10 yalms), so where the two zones' copies of one
+    // surface lie together (the tunnel floor at the line, drawn by both) the zone you are in wins every pixel instead
+    // of the two shimmering over each other.
+    let carried = carry_camera(camera, xf);
+    let push = Mat4::from_cols(glam::Vec4::X, glam::Vec4::Y, glam::Vec4::Z, glam::Vec4::new(0.0, 0.0, 1.0e-5, 1.0));
+    r.vp_override = Some(push * carried.view_proj(aspect));
+    r.render(gpu, encoder, color, depth, &carried, aspect, &[]);
+    r.vp_override = None;
     true
 }
 
@@ -751,6 +924,22 @@ pub fn recent(zone: u16, secs: f32) -> Option<Crossing> {
 /// weather data (`clip_from`): the zone across is drawn with its own.
 static CLIPS: std::sync::Mutex<Vec<(u16, [f32; 2])>> = std::sync::Mutex::new(Vec::new());
 
+/// Ours: each zone's retail reach (ZoneRenderer::retail_reach: where its camera list's reach ends past Retail Draw
+/// Distance), so the zone across's far scenery past it is chosen by its own reach, not the zone you are in's.
+static REACHES: std::sync::Mutex<Vec<(u16, f32)>> = std::sync::Mutex::new(Vec::new());
+
+pub fn note_reach(zone: u16, reach: f32) {
+    let mut r = REACHES.lock().unwrap();
+    match r.iter_mut().find(|e| e.0 == zone) {
+        Some(e) => e.1 = reach,
+        None => r.push((zone, reach)),
+    }
+}
+
+fn reach_of(zone: u16) -> Option<f32> {
+    REACHES.lock().unwrap().iter().find(|e| e.0 == zone).map(|e| e.1)
+}
+
 pub fn note_clip(zone: u16, clip: [f32; 2]) {
     let mut c = CLIPS.lock().unwrap();
     match c.iter_mut().find(|e| e.0 == zone) {
@@ -780,6 +969,18 @@ static LAMPS_ON: std::sync::Mutex<Option<(u16, usize)>> = std::sync::Mutex::new(
 /// draw_neighbour leaves it as they set it, instead of the cached night.
 static ACROSS_NIGHT: std::sync::Mutex<Option<u16>> = std::sync::Mutex::new(None);
 
+/// Ours: whether each side of the border drawn now wants the player's own light ([here, across]); each side lights it
+/// if either does (night.rs State::carried).
+static OWN_WANT: [std::sync::atomic::AtomicBool; 2] =
+    [std::sync::atomic::AtomicBool::new(false), std::sync::atomic::AtomicBool::new(false)];
+
+/// This zone (`across` false) or the zone across wants the player's light; returns whether the other side does.
+pub fn own_light_want(across: bool, want: bool) -> bool {
+    use std::sync::atomic::Ordering::Relaxed;
+    OWN_WANT[across as usize].store(want, Relaxed);
+    OWN_WANT[!across as usize].load(Relaxed)
+}
+
 pub fn set_across_night(zone: Option<u16>) {
     *ACROSS_NIGHT.lock().unwrap() = zone;
 }
@@ -792,7 +993,26 @@ fn across_night() -> Option<u16> {
 static ACROSS_LIGHT: std::sync::Mutex<Option<(u16, crate::dat::weather::Lighting)>> = std::sync::Mutex::new(None);
 
 pub fn set_across_light(l: Option<(u16, crate::dat::weather::Lighting)>) {
+    if let Some((z, l)) = l {
+        note_light(z, l);
+    }
     *ACROSS_LIGHT.lock().unwrap() = l;
+}
+
+/// Ours: each zone's light as last drawn (as the zone you are in or the zone across), for the frame or two after a
+/// crossing before the zone just left has its own across light worked out (it was drawn under the new zone's light
+/// for that frame: one dark frame of the tunnel at night).
+static LAST_LIGHT: std::sync::Mutex<Vec<(u16, crate::dat::weather::Lighting, std::time::Instant)>> =
+    std::sync::Mutex::new(Vec::new());
+
+pub fn note_light(zone: u16, l: crate::dat::weather::Lighting) {
+    let mut v = LAST_LIGHT.lock().unwrap();
+    v.retain(|e| e.0 != zone);
+    v.push((zone, l, std::time::Instant::now()));
+}
+
+fn last_light(zone: u16) -> Option<crate::dat::weather::Lighting> {
+    LAST_LIGHT.lock().unwrap().iter().find(|e| e.0 == zone && e.2.elapsed().as_secs_f32() < 2.0).map(|e| e.1)
 }
 
 fn across_light(zone: u16) -> Option<crate::dat::weather::Lighting> {
@@ -880,7 +1100,55 @@ pub fn set_across_env(e: Option<(u16, crate::dat::weather::Env)>) {
     *ACROSS_ENV.lock().unwrap() = e;
 }
 
+/// Ours: at a `cross_at_line` border the sky (its colours, the clear colour, the fog) turns by where you stand, not at
+/// the crossing: halfway to the zone across's at the line, all its own SKY_REACH yalms either side (the sky seen
+/// through the tunnel was this zone's, then the other's in one step at the crossing). (other zone, its share)
+static SKY_SHARE: std::sync::Mutex<Option<(u16, f32)>> = std::sync::Mutex::new(None);
+const SKY_REACH: f32 = 15.0;
+
+/// Each frame before `morph`: the zone across's share of the sky where `pos` stands in `zone`.
+pub fn set_sky_share(zone: Option<u16>, pos: Vec3) {
+    let share = zone.and_then(|z| {
+        borders().iter().filter(|b| b.cross_at_line).find_map(|b| {
+            let (other, _) = b.from(z)?;
+            let (n, c) = (b.out_of(z)?, b.centre(z)?);
+            let d = Vec2::new(pos.x - c.x, pos.z - c.z).dot(Vec2::new(n.x, n.z).normalize_or_zero());
+            let t = ((d + SKY_REACH) / (2.0 * SKY_REACH)).clamp(0.0, 1.0);
+            let k = t * t * (3.0 - 2.0 * t);
+            (k > 0.001 && Vec2::new(pos.x - c.x, pos.z - c.z).length() < 60.0).then_some((other, k))
+        })
+    });
+    *SKY_SHARE.lock().unwrap() = share;
+}
+
+/// The sky, clear colour and fog of `e` turned toward the zone across's by its share (set_sky_share).
+/// Ours: the zone you are in's own env this frame, before sharing (across_shared mixes the zone across's toward it).
+static MAIN_RAW: std::sync::Mutex<Option<crate::dat::weather::Env>> = std::sync::Mutex::new(None);
+
+fn sky_shared(e: crate::dat::weather::Env) -> crate::dat::weather::Env {
+    *MAIN_RAW.lock().unwrap() = Some(e);
+    let Some((other, k)) = *SKY_SHARE.lock().unwrap() else { return e };
+    let Some(o) = ACROSS_ENV.lock().unwrap().filter(|(z, _)| *z == other).map(|(_, o)| o) else { return e };
+    // Ours: the whole light, not only the sky: near the line both zones are drawn under one and the same mix (the
+    // zone across's by across_shared), so their scenery meets with no edge in the light (the tunnel floor lit on one
+    // side of the line and dark on the other), and nothing changes at the crossing.
+    let m = crate::dat::weather::Env::lerp(&e, &o, k);
+    crate::dat::weather::Env { draw_dist: e.draw_dist, ..m }
+}
+
+/// The zone across's env (`to`'s own) under the same mix as the zone you are in's (sky_shared).
+pub fn across_shared(to: u16, env: crate::dat::weather::Env) -> crate::dat::weather::Env {
+    let Some((other, k)) = *SKY_SHARE.lock().unwrap() else { return env };
+    if other != to {
+        return env;
+    }
+    let Some(main) = *MAIN_RAW.lock().unwrap() else { return env };
+    let m = crate::dat::weather::Env::lerp(&main, &env, k);
+    crate::dat::weather::Env { draw_dist: env.draw_dist, ..m }
+}
+
 pub fn morph(env: Option<crate::dat::weather::Env>) -> Option<crate::dat::weather::Env> {
+    let env = env.map(sky_shared);
     let mut l = LIGHT.lock().unwrap();
     let out = match (env, l.from) {
         (Some(e), Some((from, since))) => {
@@ -921,7 +1189,10 @@ pub fn morph(env: Option<crate::dat::weather::Env>) -> Option<crate::dat::weathe
 
 /// A crossing's zone-in: the light turns from the one drawn last.
 fn start_morph(to: u16) {
-    let scene = ACROSS_ENV.lock().unwrap().filter(|(z, _)| *z == to).map(|(_, e)| e);
+    // Ours: at a cross_at_line border both zones were already drawn under one shared light (sky_shared): the new
+    // zone's scenery goes on from it as it is, with no turn from its unshared own.
+    let shared = borders().iter().any(|b| b.cross_at_line && b.from(to).is_some());
+    let scene = ACROSS_ENV.lock().unwrap().filter(|(z, _)| *z == to && !shared).map(|(_, e)| e);
     let mut l = LIGHT.lock().unwrap();
     l.from = l.last.map(|e| (e, std::time::Instant::now()));
     l.from_scene = scene;
@@ -982,7 +1253,15 @@ pub fn touching<'a>(
         *latch = None;
     }
     let skip = latch.as_ref().map(|(_, l)| l.clone());
-    lines.iter().find(|r| skip.as_deref().is_none_or(|l| !r.name.starts_with(l)) && touches(r))
+    lines.iter().find(|r| {
+        // A border crossing at its line: by the line's plane alone (no region, no latch).
+        if let Some(z) = zone
+            && let Some(past) = past_line(z, &r.name, pos)
+        {
+            return past;
+        }
+        skip.as_deref().is_none_or(|l| !r.name.starts_with(l)) && touches(r)
+    })
 }
 
 #[cfg(test)]
@@ -1265,6 +1544,10 @@ pub struct Slab {
     /// Its top's colour times this (its slopes 0.8 of that): to match the door zone's floor beside it.
     #[serde(default = "one")]
     pub bright: f32,
+    /// Ours: the texture laid in the frame (along, side) instead of the zone's x / z, so the same slab in the two
+    /// zones' copies of a border shows the same tiles in the same place.
+    #[serde(default)]
+    pub frame_uv: bool,
 }
 
 /// Another zone's model's texture, blending and middle colour (for Slab), loaded once per (zone, mesh, model).
@@ -1590,7 +1873,7 @@ pub fn dress(zone: u16, scene: &mut crate::dat::zone::ZoneScene) {
                     let p0 = Vec3::from(q[0]).lerp(Vec3::from(q[1]), u);
                     let p1 = Vec3::from(q[3]).lerp(Vec3::from(q[2]), u);
                     let f = p0.lerp(p1, v);
-                    d.point(f.x, f.y, f.z)
+                    (d.point(f.x, f.y, f.z), f)
                 };
                 let len_u = (Vec3::from(q[1]) - Vec3::from(q[0])).length().max((Vec3::from(q[2]) - Vec3::from(q[3])).length());
                 let len_v = (Vec3::from(q[3]) - Vec3::from(q[0])).length().max((Vec3::from(q[2]) - Vec3::from(q[1])).length());
@@ -1599,13 +1882,14 @@ pub fn dress(zone: u16, scene: &mut crate::dat::zone::ZoneScene) {
                 let mut world = Vec::new();
                 for j in 0..=nv {
                     for i in 0..=nu {
-                        let p = at(i as f32 / nu as f32, j as f32 / nv as f32);
+                        let (p, f) = at(i as f32 / nu as f32, j as f32 / nv as f32);
                         world.push(p);
+                        let uv = if sl.frame_uv { [f.x * sl.per, f.y * sl.per] } else { [p.x * sl.per, p.z * sl.per] };
                         vertices.push(crate::dat::zone::Vertex {
                             pos: p.to_array(),
                             normal: [0.0, -1.0, 0.0],
                             color: *col,
-                            uv: [p.x * sl.per, p.z * sl.per],
+                            uv,
                             delta: [0.0; 3],
                         });
                     }

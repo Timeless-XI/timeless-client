@@ -1822,7 +1822,13 @@ fn main() -> Result<()> {
                     let unlimited = std::env::var_os("FFXI_NO_CLIP").is_some();
                     r.clip = if unlimited { [0.0, k * 9.0] } else { [d, k] };
                     let list = match scene.collision.as_ref().filter(|_| std::env::var_os("FFXI_NO_LISTS").is_none()) {
-                        Some(c) => client::ground::Ground::from_collision(c, &scene.light_keys).camera_list(camera.eye),
+                        Some(c) => {
+                            let g = client::ground::Ground::from_collision(c, &scene.light_keys);
+                            match g.camera_list(camera.eye) {
+                                0 => client::seamless::list_probe(zone as u16, camera.eye).map_or(0, |e| g.camera_list(e)),
+                                l => l,
+                            }
+                        }
                         None => 0,
                     };
                     println!(
@@ -1929,6 +1935,10 @@ fn main() -> Result<()> {
                         fx.load_sub_area(fx::lib::Library::load(dat::zone::file_id(*id), f.clone())?);
                     }
                     fx.set_weather(&weather, 0.0);
+                    // FFXI_OWN_FACE: the zone's own effects cut past its tunnel border's face, as the client does there.
+                    if std::env::var_os("FFXI_OWN_FACE").is_some() {
+                        fx.own_face = client::seamless::own_face(zone as u16, camera.eye);
+                    }
                     // FFXI_FX_AUDIT: fx-sweep's record of skipped ops and missing parts, printed after the run.
                     if std::env::var_os("FFXI_FX_AUDIT").is_some() {
                         fx.reg.audit = Some(fx::Audit::default());
@@ -2311,7 +2321,7 @@ fn main() -> Result<()> {
             let scene = dat::zone::load_scene(&keys, &index.read(dat::zone::file_id(zone))?)?;
             let textures: std::collections::HashMap<&str, &dat::zone::Texture> =
                 scene.textures.iter().map(|t| (t.name.as_str(), t)).collect();
-            for p in &scene.placements {
+            for (pi, p) in scene.placements.iter().enumerate() {
                 let Some(mesh) = scene.meshes.iter().find(|m| m.name == p.name) else {
                     if (p.translate[0] - x).hypot(p.translate[2] - z) < 40.0 {
                         println!("no mesh: {} translate {:?} scale {:?} id {:#x}", p.name, p.translate, p.scale, p.id);
@@ -2345,7 +2355,7 @@ fn main() -> Result<()> {
                         format!("fmt {:#04x} {}x{} texel alpha {:.0}", t.format, t.width, t.height, a)
                     });
                     println!(
-                        "y {:7.2}  {} model {} tex {:<16} {}  verts {} strip {} blend {:#06x} vertex alpha {:.0} scale {:?} id {:#x} link {} area {:#x} lod {:?} drawn {}",
+                        "y {:7.2}  [placement {pi}] {} model {} tex {:<16} {}  verts {} strip {} blend {:#06x} vertex alpha {:.0} scale {:?} id {:#x} link {} area {:#x} lod {:?} drawn {}",
                         y,
                         p.name,
                         mi,

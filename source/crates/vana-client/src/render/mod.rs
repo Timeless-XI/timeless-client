@@ -310,6 +310,32 @@ pub struct Uniforms {
     keep_a: [f32; 4],
     keep_b: [f32; 4],
     keep_c: [f32; 4],
+    /// Ours (seamless zoning, BorderLights): the face plane (n out of this zone, d), the centre (x, y, z, lateral
+    /// reach), (count, blend reach, 0, 0) and the lights: (pos, range), (rgb, intensity).
+    border_face: [f32; 4],
+    border_c: [f32; 4],
+    border_info: [f32; 4],
+    border: [[f32; 4]; 2 * BORDER_LIGHTS],
+    own_a: [f32; 4],
+    own_b: [f32; 4],
+}
+
+/// Ours: the most lights one border's shared light holds.
+pub const BORDER_LIGHTS: usize = 12;
+
+/// Ours (seamless zoning, client/seamless.rs): near a tunnel border both zones' scenery is lit per pixel by one and
+/// the same set of lights (both zones' lamps near the face and the player's own), instead of each by its own lamps
+/// per vertex: their meshes meet at the face, and two meshes lit per vertex by different lights showed a hard line
+/// across the floor and walls there. Blended back to the zone's own lighting over `blend` yalms from the face.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct BorderLights {
+    pub normal: Vec3,
+    pub point: Vec3,
+    /// How far along the face (sideways) it applies.
+    pub reach: f32,
+    pub blend: f32,
+    /// (position, range, colour, intensity).
+    pub lights: Vec<(Vec3, f32, [f32; 3], f32)>,
 }
 
 /// A seamless border's cut in a zone's own coordinates (client/seamless.rs): scenery on the plane's positive side
@@ -531,6 +557,11 @@ pub struct ZoneRenderer {
     /// Settings' Light Shading (ours): false Retail (the scenery's point lights per vertex, hard cut at the range),
     /// true Smooth (per pixel, soft edge; not retail).
     pub smooth_lights: bool,
+    /// Ours (seamless zoning): the border's shared light (BorderLights).
+    pub border_lights: Option<BorderLights>,
+    /// Ours: the player's own light (position, range, colour, intensity), lit per pixel on the scenery (zone.wgsl
+    /// own_point) instead of through its per-vertex light places.
+    pub own_light: Option<(Vec3, f32, [f32; 3], f32)>,
     /// Timeless XI (`/look` "Light both sides"): characters' back faces lit by their flipped normal (zone.wgsl
     /// `actor_normal`); retail lights them by the front normal only (the inside of a mane goes near black).
     pub two_sided_actors: bool,
@@ -558,6 +589,8 @@ pub struct ZoneRenderer {
     inst_lights: Vec<[u32; 4]>,
     spheres: Vec<[f32; 4]>,
     lamp_patch: HashMap<u32, [u32; 4]>,
+    /// Ours (seamless zoning): the next lamp placing keeps no lamp in its old place (forget_lamp_places).
+    lamp_forget: bool,
     lamps_wanted: Option<Vec<(Vec3, u32)>>,
     /// The lamps last applied (a sub-area loading after them takes them too).
     lamps_last: Vec<(Vec3, u32)>,
@@ -2909,6 +2942,8 @@ impl ZoneRenderer {
             bump_groups,
             bump_mode: true,
             smooth_lights: false,
+            border_lights: None,
+            own_light: None,
             two_sided_actors: false,
             debug_pieces: false,
             soft_skin: false,
@@ -2943,6 +2978,7 @@ impl ZoneRenderer {
             inst_lights: geo.matrices.iter().map(|m| m.lights).collect(),
             spheres: geo.spheres.clone(),
             lamp_patch: HashMap::new(),
+            lamp_forget: false,
             lamps_wanted: None,
             lamps_last: Vec::new(),
             inst_placement: geo.inst_placement.clone(),
@@ -3112,6 +3148,11 @@ impl ZoneRenderer {
         self.set_camera_list(gpu, l, far);
     }
 
+    /// Ours: the `far` of the camera list in force (seamless.rs: the zone across takes the same).
+    pub fn camera_far(&self) -> Option<f32> {
+        self.camera_list.1
+    }
+
     pub fn set_camera_list(&mut self, gpu: &Gpu, list: u32, far: Option<f32>) {
         let same = |a: Option<f32>, b: Option<f32>| match (a, b) {
             (Some(a), Some(b)) => (a - b).abs() <= a.max(b) * 0.01,
@@ -3163,6 +3204,13 @@ impl ZoneRenderer {
         }
     }
 
+    /// Ours (seamless zoning): its lamps are driven from the other side now (the zone across's copy or the zone you
+    /// are in): the next placing starts afresh (a kept place held another side's slot number: the player's own light
+    /// found no free place under its feet until one came free).
+    pub fn forget_lamp_places(&mut self) {
+        self.lamp_forget = true;
+    }
+
     /// Ours (the Lamp Lights setting, client/lamps.rs): the lamps' lights (position, table slot) go into the free light
     /// slots of the zone instances near them, nearest first; an empty list puts the instances' back. Waits for a
     /// streamed zone's geometry.
@@ -3177,7 +3225,11 @@ impl ZoneRenderer {
     fn apply_lamps(&mut self, gpu: &Gpu) {
         let Some(lamps) = self.lamps_wanted.take() else { return };
         let level = if std::mem::take(&mut self.lamps_quiet) { log::Level::Debug } else { log::Level::Info };
-        let next = lamp_slots(&self.inst_lights, &self.spheres, &lamps, &self.lamp_patch);
+        // Ours: after another side drove its lamps (seamless zoning: the zone across's copy vs the zone you are in,
+        // each numbering its table slots its own way), no lamp keeps a place by its old number.
+        let forget = std::mem::take(&mut self.lamp_forget);
+        let none = HashMap::new();
+        let next = lamp_slots(&self.inst_lights, &self.spheres, &lamps, if forget { &none } else { &self.lamp_patch });
         let full = self
             .inst_lights
             .iter()
@@ -3189,7 +3241,7 @@ impl ZoneRenderer {
             .count();
         // A sub-area's instances (its buffer) take them the same way.
         if let Some(sub) = &mut self.sub {
-            let snext = lamp_slots(&sub.inst_lights, &sub.spheres, &lamps, &sub.lamp_patch);
+            let snext = lamp_slots(&sub.inst_lights, &sub.spheres, &lamps, if forget { &none } else { &sub.lamp_patch });
             let put = |i: u32, l: &[u32; 4]| {
                 gpu.queue.put(&sub.instances, i as u64 * INSTANCE_BYTES + 64, bytemuck::cast_slice(l))
             };
@@ -4204,7 +4256,23 @@ impl ZoneRenderer {
             keep_a: self.seam.and_then(|c| c.keep).map_or([0.0; 4], |k| [k.centre.x, k.centre.z, k.inward.x, k.inward.z]),
             keep_b: self.seam.and_then(|c| c.keep).map_or([0.0; 4], |k| [k.depth, k.half_side, k.top, k.floor]),
             keep_c: self.seam.and_then(|c| c.keep).map_or([0.0; 4], |k| [if k.draw { 1.0 } else { 2.0 }, k.apron, k.outer, k.wing]),
+            border_face: [0.0; 4],
+            border_c: [0.0; 4],
+            border_info: [0.0; 4],
+            border: [[0.0; 4]; 2 * BORDER_LIGHTS],
+            own_a: self.own_light.map_or([0.0; 4], |(p, r, _, _)| [p.x, p.y, p.z, r]),
+            own_b: self.own_light.map_or([0.0; 4], |(_, _, c, i)| [c[0], c[1], c[2], i]),
         };
+        if let Some(b) = self.border_lights.as_ref().filter(|b| !b.lights.is_empty()) {
+            u.border_face = [b.normal.x, b.normal.y, b.normal.z, -b.normal.dot(b.point)];
+            u.border_c = [b.point.x, b.point.y, b.point.z, b.reach];
+            let n = b.lights.len().min(BORDER_LIGHTS);
+            u.border_info = [n as f32, b.blend, 0.0, 0.0];
+            for (k, (p, r, c, i)) in b.lights.iter().take(n).enumerate() {
+                u.border[2 * k] = [p.x, p.y, p.z, *r];
+                u.border[2 * k + 1] = [c[0], c[1], c[2], *i];
+            }
+        }
         let mut clear = self.fog_color;
         if let Some(l) = &self.lighting {
             u.sun = v4(l.dir, 1.0);

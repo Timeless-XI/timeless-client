@@ -1175,6 +1175,16 @@ pub struct Effects {
     /// border's cut are not drawn (their elements fade fully), nor any sky or camera-relative ones (the zone you are in
     /// draws the sky).
     pub hide: Option<Box<dyn Fn(Vec3) -> bool>>,
+    /// Ours (client/seamless.rs, the zone you are in at a border): instances whose place this says the border's cut
+    /// hides are not drawn (this zone's own lamps past its line, inside the zone across's tunnel). Sky stays.
+    pub hide_at: Option<Box<dyn Fn(Vec3) -> bool>>,
+    /// Ours (seamless zoning, a `cross_at_line` border): this zone's face (normal out of it, a point on it) and how far
+    /// from that point the cut reaches; the zone's own effect meshes and sprites are not drawn past it, per pixel
+    /// (the tunnels' night glow meshes, winr, reach past the face into the zone across).
+    pub own_face: Option<(Vec3, Vec3, f32)>,
+    /// Ours (client/seamless_fx.rs): its zone's own effects dimmed by this (0 shown .. 1 hidden): a warm copy of
+    /// a zone fading out as the zone's own effects fade in after a crossing.
+    pub seam_fade: f32,
     /// Scheduler op 0xb4: (actor, the plate's lift in y, ticks) for client/mod.rs.
     pub plate_lifts: Vec<(u32, f32, f32)>,
     /// Op 0xab: actor1's entity +0x130 bit 4 (its motion bases reset at each model creation).
@@ -1375,6 +1385,9 @@ impl Effects {
             keep_turn: 0.0,
             seam_in: None,
             hide: None,
+            hide_at: None,
+            own_face: None,
+            seam_fade: 0.0,
             plate_lifts: Vec::new(),
             base_resets: Vec::new(),
             death_picks: Vec::new(),
@@ -2053,7 +2066,7 @@ impl Effects {
     fn seam_dim(&self, owner: Owner, weight: f32) -> f32 {
         match owner {
             Owner::Weather(_) if self.weathers.iter().any(|w| w.seam) => 1.0 - weight,
-            Owner::Zone | Owner::SubArea => self.seam_in.map_or(0.0, |p| 1.0 - p),
+            Owner::Zone | Owner::SubArea => self.seam_in.map_or(0.0, |p| 1.0 - p).max(self.seam_fade),
             _ => 0.0,
         }
     }
@@ -2230,6 +2243,12 @@ impl Effects {
             let (mut dim, turn) = (self.seam_dim(inst.owner, wgt), inst.seam_turn);
             if let Some(hide) = self.hide.as_ref()
                 && (matches!(inst.mode, 0xe | 0xf) || m.is_some_and(|m| hide(m.w_axis.truncate())))
+            {
+                dim = 1.0;
+            }
+            if let Some(hide) = self.hide_at.as_ref()
+                && !matches!(inst.mode, 0xe | 0xf)
+                && m.is_some_and(|m| hide(m.w_axis.truncate()))
             {
                 dim = 1.0;
             }

@@ -148,15 +148,20 @@ fn hairline(p: &egui::Painter, solid: Pos2, faded: Pos2, len: f32, colour: Color
 
 fn draw_title(p: &egui::Painter, screen: Rect, region: Option<&str>, zone: &str, alpha: f32, t: f32) {
     let h = screen.height();
-    let zone_size = (h * 0.095).clamp(28.0, 120.0);
-    let region_size = (h * 0.027).clamp(11.0, 34.0);
+    // Owner (2026-12-15): mock A, its type 15% smaller, over a faint black band (mock F's, at ~12%).
+    let zone_size = (h * 0.095 * 0.85).clamp(24.0, 102.0);
+    let region_size = (h * 0.027 * 0.85).clamp(10.0, 29.0);
     let rise = (1.0 - (t / FADE_IN).clamp(0.0, 1.0)) * h * 0.007;
     let top = screen.top() + h * 0.183 + rise;
     let cx = screen.center().x;
+    let rj = region.map(|r| job(&r.to_uppercase(), super::modern::ZONE_CAPS, region_size, region_size * 0.32));
+    let rw = rj.as_ref().map(|j| p.layout_job(j.clone()).size());
+    let zj = job(zone, super::modern::TITLE_SERIF, zone_size, zone_size * 0.02);
+    let zw = p.layout_job(zj.clone()).size();
+    let block = rw.map_or(0.0, |w| w.y + region_size * 0.35) + zw.y;
+    band(p, screen, top - region_size * 0.9, top + block + region_size * 0.6, alpha * BAND);
     let mut y = top;
-    if let Some(r) = region {
-        let j = job(&r.to_uppercase(), super::modern::ZONE_CAPS, region_size, region_size * 0.32);
-        let w = p.layout_job(j.clone()).size();
+    if let (Some(j), Some(w)) = (rj, rw) {
         let at = pos2(cx - w.x * 0.5, y);
         haloed(p, at, j, ink(REGION_INK, alpha), alpha, region_size);
         // The hairlines either side, drawn outward from the word.
@@ -171,9 +176,37 @@ fn draw_title(p: &egui::Painter, screen: Rect, region: Option<&str>, zone: &str,
         hairline(p, pos2(cx + w.x * 0.5 + gap, mid), pos2(cx + w.x * 0.5 + gap + len, mid), grow, colour, width);
         y += w.y + region_size * 0.35;
     }
-    let j = job(zone, super::modern::TITLE_SERIF, zone_size, zone_size * 0.02);
-    let w = p.layout_job(j.clone()).size();
-    haloed(p, pos2(cx - w.x * 0.5, y), j, ink(ZONE_INK, alpha), alpha, zone_size);
+    haloed(p, pos2(cx - zw.x * 0.5, y), zj, ink(ZONE_INK, alpha), alpha, zone_size);
+}
+
+/// The band's darkness at full opacity (owner: very faint, 10-15%; 12% with soft edges was invisible in game).
+const BAND: f32 = 0.22;
+
+/// A full-width black band from `y0` to `y1` at `a` opacity, its top and bottom quarters and its ends fading out.
+fn band(p: &egui::Painter, screen: Rect, y0: f32, y1: f32, a: f32) {
+    if a <= 0.0 || y1 <= y0 {
+        return;
+    }
+    let (x0, x1) = (screen.left(), screen.right());
+    let w = x1 - x0;
+    let edge = (y1 - y0) * 0.12;
+    let ys = [y0, y0 + edge, y1 - edge, y1];
+    let xs = [x0, x0 + w * 0.08, x1 - w * 0.08, x1];
+    let mut mesh = egui::Mesh::default();
+    for (j, &y) in ys.iter().enumerate() {
+        for (i, &x) in xs.iter().enumerate() {
+            let k = if (1..=2).contains(&j) && (1..=2).contains(&i) { 1.0 } else { 0.0 };
+            mesh.colored_vertex(pos2(x, y), Color32::from_rgba_unmultiplied(0, 0, 0, (a * k * 255.0).round() as u8));
+        }
+    }
+    for j in 0..3u32 {
+        for i in 0..3u32 {
+            let q = j * 4 + i;
+            mesh.add_triangle(q, q + 1, q + 5);
+            mesh.add_triangle(q, q + 5, q + 4);
+        }
+    }
+    p.add(egui::Shape::mesh(mesh));
 }
 
 #[cfg(test)]

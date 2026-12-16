@@ -53,6 +53,14 @@ struct Uniforms {
     keep_a: vec4<f32>,
     keep_b: vec4<f32>,
     keep_c: vec4<f32>,
+    // Ours (seamless zoning, render BorderLights): near a tunnel border both zones lit per pixel by the same lights.
+    border_face: vec4<f32>,
+    border_c: vec4<f32>,
+    border_info: vec4<f32>,
+    border: array<vec4<f32>, 24>,
+    // Ours: the player's own light, lit per pixel everywhere (pos, range), (rgb, intensity; 0 off).
+    own_a: vec4<f32>,
+    own_b: vec4<f32>,
 };
 
 // Seamless zoning (client/seamless.rs): this point of the scenery lies past the border.
@@ -331,6 +339,52 @@ fn point_lights(lights: vec4<u32>, p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
         sum = sum + boost(c.rgb) * lw(s, c) * max(dot(n, l * inverseSqrt(max(d2, 1e-6))), 0.0) * win / max(d2, 1.0);
     }
     return sum;
+}
+
+// Ours (seamless zoning): how much of a point's point lighting is the border's shared light (1 at the face, 0 from
+// border_info.y away; none beyond border_c.w sideways or with no lights).
+fn border_w(p: vec3<f32>) -> f32 {
+    if (u.border_info.x < 0.5) { return 0.0; }
+    let o = p - u.border_c.xyz;
+    let along = dot(o, u.border_face.xyz);
+    let side = o - u.border_face.xyz * along;
+    if (length(side.xz) > u.border_c.w) { return 0.0; }
+    return 1.0 - smoothstep(0.4 * u.border_info.y, u.border_info.y, abs(along));
+}
+
+// The border's shared lights at p, per pixel (as point_lights, Smooth), brighter at night as the lamps' slots are.
+fn border_points(p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
+    var sum = vec3<f32>(0.0);
+    let k = select(1.0, 1.0 + 0.6 * u.night.z, u.night.x > 0.5);
+    let cnt = u32(u.border_info.x + 0.5);
+    for (var i = 0u; i < cnt; i = i + 1u) {
+        let a = u.border[2u * i];
+        let c = u.border[2u * i + 1u];
+        let l = a.xyz - p;
+        let d2 = dot(l, l);
+        let r2 = a.w * a.w;
+        if (d2 >= r2) { continue; }
+        let q = d2 / r2;
+        let win = (1.0 - q * q) * (1.0 - q * q);
+        sum = sum + boost(c.rgb) * c.w * k * max(dot(n, l * inverseSqrt(max(d2, 1e-6))), 0.0) * win / max(d2, 1.0);
+    }
+    return sum;
+}
+
+// Ours: the player's own light at p, per pixel (as border_points): kept off the scenery's per-vertex light places,
+// where on coarse ground (East Sarutabaruta's field) no vertex fell in its range and its pool came and went.
+fn own_point(p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
+    let c = u.own_b;
+    if (c.w <= 0.0) { return vec3<f32>(0.0); }
+    let a = u.own_a;
+    let l = a.xyz - p;
+    let d2 = dot(l, l);
+    let r2 = a.w * a.w;
+    if (d2 >= r2) { return vec3<f32>(0.0); }
+    let k = select(1.0, 1.0 + 0.6 * u.night.z, u.night.x > 0.5);
+    let q = d2 / r2;
+    let win = (1.0 - q * q) * (1.0 - q * q);
+    return boost(c.rgb) * c.w * k * max(dot(n, l * inverseSqrt(max(d2, 1e-6))), 0.0) * win / max(d2, 1.0);
 }
 
 // Retail's fixed function (FUN_1017c9c0, D3D8 POINT lights from the table, FUN_10178530: Att0 = Att1 = 0, Att2 =
@@ -943,7 +997,11 @@ fn lit_zone(in: VertexOut, t: vec4<f32>) -> vec4<f32> {
         d = in.depth;
     }
     // Every N.L takes the normal's length (NORMALIZENORMALS off).
-    let lit = clamp(in.color.rgb * (ambient_rs(ambient) / 255.0 + in.nscale * (direct + point_lights(in.lights, in.world, n))) + in.point, vec3<f32>(0.0), vec3<f32>(1.0));
+    let bw = border_w(in.world);
+    let own_pts = in.color.rgb * in.nscale * point_lights(in.lights, in.world, n) + in.point;
+    let pts = mix(own_pts, in.color.rgb * in.nscale * border_points(in.world, n), bw)
+        + (1.0 - bw) * in.color.rgb * in.nscale * own_point(in.world, n);
+    let lit = clamp(in.color.rgb * (ambient_rs(ambient) / 255.0 + in.nscale * direct) + pts, vec3<f32>(0.0), vec3<f32>(1.0));
     var rgb = clamp(to_gamma(t.rgb) * lit * 2.0, vec3<f32>(0.0), vec3<f32>(1.0));
     rgb = snow_cover(rgb, lit, n, in.world);
     let f = clamp((fog.y - d) / (fog.y - fog.x), 0.0, 1.0);
@@ -1017,7 +1075,11 @@ fn fs_bump(in: VertexOut) -> @location(0) vec4<f32> {
     let r1 = clamp(dot(t1 * 2.0 - 1.0, in.tsl * 2.0 - 1.0), 0.0, 1.0);
     let n = normalize(in.normal);
     let t2 = clamp(boost(sun_color) * in.color.rgb, vec3<f32>(0.0), vec3<f32>(1.0));
-    let t3 = clamp((min(boost(ambient), vec3<f32>(1.0)) * 0.5 + point_lights(in.lights, in.world, n)) * in.color.rgb + in.point, vec3<f32>(0.0), vec3<f32>(1.0));
+    let bw = border_w(in.world);
+    let own_pts = point_lights(in.lights, in.world, n) * in.color.rgb + in.point;
+    let pts = mix(own_pts, border_points(in.world, n) * in.color.rgb, bw)
+        + (1.0 - bw) * own_point(in.world, n) * in.color.rgb;
+    let t3 = clamp(min(boost(ambient), vec3<f32>(1.0)) * 0.5 * in.color.rgb + pts, vec3<f32>(0.0), vec3<f32>(1.0));
     let rgb = clamp(2.0 * (r1 * t2 + t3) * to_gamma(t0.rgb), vec3<f32>(0.0), vec3<f32>(1.0));
     let f = clamp((fog.y - in.depth) / (fog.y - fog.x), 0.0, 1.0);
     let c = mix(fog_color, rgb, f);

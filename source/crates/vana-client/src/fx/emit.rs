@@ -263,7 +263,10 @@ fn emit_ops(
     // Bits 16..20: the attach mode (FUN_10045190 picks the bit-0 basis by it).
     e.0[w::GEN_BITS] = ((inst.de as u32) << 8)
         | ((lit_parent_off(reg.libs[lib].file_id, inst.name) || mmb) as u32 * 2)
-        | ((inst.mode as u32) << 16);
+        | ((inst.mode as u32) << 16)
+        // Ours (seamless zoning): bit 2, a zone's own effect (not its sky or camera-relative ones), cut per pixel past
+        // that zone's face at a tunnel border (render/effects.rs DrawU::seam), its glow meshes reaching past it.
+        | (matches!(inst.owner, super::Owner::Zone | super::Owner::SubArea) && !matches!(inst.mode, 0xe | 0xf)) as u32 * 4;
     // Bits 23..31: this generator's first emission op 0x3e..0x40 (slot k, code - 0x3e), for a child's ops 0x98..0x9a.
     if let Some(o) = inst.streams[1].iter().find(|o| (0x3e..=0x40).contains(&o.code)) {
         e.0[w::GEN_BITS] |= 1 << 23 | (o.slot as u32 & 0x3f) << 24 | ((o.code - 0x3e) as u32) << 30;
