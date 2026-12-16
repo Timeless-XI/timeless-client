@@ -1723,6 +1723,7 @@ fn main() -> Result<()> {
             let mut scene = dat::zone::load_scene(&keys, &file)?;
             client::seamless::dress(zone as u16, &mut scene);
             client::seam_morph::morph(zone as u16, &mut scene);
+            client::seam_morph::veils(zone as u16, &mut scene);
             // Config 0017 (FUN_10171360 / FUN_101720a0): the bump maps, never in zone 182.
             let bump = cfg.tool("0017") != 0 && zone != 182;
             if bump {
@@ -1879,6 +1880,7 @@ fn main() -> Result<()> {
                     let mut oscene = dat::zone::load_scene(&keys, &ofile)?;
                     client::seamless::dress(other as u16, &mut oscene);
                     client::seam_morph::morph(other as u16, &mut oscene);
+                    client::seam_morph::veils(other as u16, &mut oscene);
                     let olight = hour.and_then(|h| {
                         let w = dat::weather::ZoneWeather::parse(&ofile)
                             .ok()

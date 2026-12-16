@@ -395,3 +395,331 @@ pub fn morph(zone: u16, scene: &mut ZoneScene) {
         log::info!("seam morph {}: zone {zone}: {made} skin triangles in zone {other}'s textures ({} / {})", b.name, of.name.trim(), or.name.trim());
     }
 }
+
+/// A threshold skin over a border (borders.json `veil`, owner 2026-12-16: "like the strip over Windurst's line"): one
+/// surface laid over both zones' ground and rock across the face, the same in both zones' copies (made in the
+/// `zone` frame and carried by the border's transform), in one texture laid in that frame, so whichever zone is drawn
+/// at the line it lies under the same skin. Heights and colours are measured offline (`veil_survey`): the top of both
+/// zones' drawn ground there, where they agree within `agree`, and their vertex colours mixed half and half. Drawn
+/// blended (on top, by the depth bias) and fading into each zone's own ground over its last `fade` yalms.
+#[derive(Clone, Debug, Deserialize)]
+pub struct Veil {
+    /// The frame's zone: `origin`, `along` (out of it over the border) and the grid are in its coordinates.
+    pub zone: u16,
+    pub origin: [f32; 3],
+    pub along: [f32; 3],
+    pub step: f32,
+    /// First cell's (along, side).
+    pub start: [f32; 2],
+    /// Rows along, columns across: height (y, down) or null; colour BGRA as u32 or 0.
+    pub h: Vec<Vec<Option<f32>>>,
+    pub c: Vec<Vec<u32>>,
+    /// The texture: zone `tex_zone`'s texture named `tex`, at `per` units a yalm.
+    pub tex_zone: u16,
+    pub tex: String,
+    pub per: f32,
+    #[serde(default = "three")]
+    pub fade: f32,
+}
+
+fn three() -> f32 {
+    3.0
+}
+
+/// The veil's mesh for `zone` (its coordinates): (positions, colours with alpha, uvs, normals) per triangle corner.
+fn veil_mesh(b: &Border, v: &Veil, zone: u16) -> Option<Vec<(Vec3, u32, [f32; 2], Vec3)>> {
+    let m = if zone == v.zone { Mat4::IDENTITY } else { b.from(v.zone)?.1 };
+    let o = Vec3::from(v.origin);
+    let dd = Vec3::from(v.along).normalize();
+    let sv = Vec3::new(-dd.z, 0.0, dd.x);
+    let (na, ns) = (v.h.len(), v.h.first()?.len());
+    // Steps to the nearest cell without a height (or the grid's edge): the fade.
+    let mut dist = vec![vec![u32::MAX; ns]; na];
+    let mut q = std::collections::VecDeque::new();
+    for i in 0..na {
+        for j in 0..ns {
+            if v.h[i][j].is_none() {
+                dist[i][j] = 0;
+                q.push_back((i, j));
+            } else if i == 0 || j == 0 || i + 1 == na || j + 1 == ns {
+                dist[i][j] = 1;
+                q.push_back((i, j));
+            }
+        }
+    }
+    while let Some((i, j)) = q.pop_front() {
+        let d = dist[i][j] + 1;
+        for (di, dj) in [(0i32, 1i32), (0, -1), (1, 0), (-1, 0)] {
+            let (a, c) = (i as i32 + di, j as i32 + dj);
+            if a < 0 || c < 0 || a >= na as i32 || c >= ns as i32 {
+                continue;
+            }
+            let (a, c) = (a as usize, c as usize);
+            if dist[a][c] > d {
+                dist[a][c] = d;
+                q.push_back((a, c));
+            }
+        }
+    }
+    let fade_steps = (v.fade / v.step).max(1.0);
+    let pt = |i: usize, j: usize| -> Option<(Vec3, f32, f32, f32)> {
+        let y = v.h[i][j]?;
+        let (t, s) = (v.start[0] + i as f32 * v.step, v.start[1] + j as f32 * v.step);
+        let mut p = o + dd * t + sv * s;
+        p.y = y;
+        let a = smooth((dist[i][j] as f32 - 1.0) / fade_steps);
+        Some((p, a, t, s))
+    };
+    let mut out = Vec::new();
+    for i in 0..na - 1 {
+        for j in 0..ns - 1 {
+            let c = [(i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)];
+            let Some(pp) = c.iter().map(|&(a, b2)| pt(a, b2).map(|x| (x, v.c[a][b2]))).collect::<Option<Vec<_>>>() else { continue };
+            if pp.iter().all(|((_, a, _, _), _)| *a < 0.004) {
+                continue;
+            }
+            let pos: Vec<Vec3> = pp.iter().map(|((p, ..), _)| *p).collect();
+            let n0 = (pos[2] - pos[0]).cross(pos[1] - pos[0]).normalize_or_zero();
+            let n0 = if n0.y > 0.0 { -n0 } else { n0 };
+            for tri in [[0, 1, 2], [0, 2, 3]] {
+                for k in tri {
+                    let ((p, a, t, s), col) = pp[k];
+                    let al = ((a * 0.5) * 255.0).round().clamp(0.0, 255.0) as u32;
+                    let col = (col & 0x00ff_ffff) | (al << 24);
+                    out.push((m.transform_point3(p), col, [t * v.per, s * v.per], m.transform_vector3(n0)));
+                }
+            }
+        }
+    }
+    Some(out)
+}
+
+/// Another zone's mesh model's texture and blending (once per key).
+fn borrow_tex(zone: u16, name: &str, own: &ZoneScene, own_zone: u16) -> Option<(Texture, u16)> {
+    let find = |sc: &ZoneScene| -> Option<(Texture, u16)> {
+        let t = sc.textures.iter().find(|t| t.name.trim() == name.trim())?.clone();
+        let bl = sc.meshes.iter().flat_map(|m| m.models.iter()).find(|m| m.texture == t.name).map_or(0, |m| m.blending);
+        Some((t, bl))
+    };
+    if zone == own_zone {
+        return find(own);
+    }
+    type Key = (u16, String);
+    static CACHE: std::sync::Mutex<Vec<(Key, Option<(Texture, u16)>)>> = std::sync::Mutex::new(Vec::new());
+    let key = (zone, name.to_string());
+    if let Some((_, v)) = CACHE.lock().unwrap().iter().find(|(k, _)| *k == key) {
+        return v.clone();
+    }
+    let got = load_other(zone).and_then(|sc| find(&sc));
+    CACHE.lock().unwrap().push((key, got.clone()));
+    got
+}
+
+/// Lays every border's veil in `zone`'s scene.
+pub fn veils(zone: u16, scene: &mut ZoneScene) {
+    if std::env::var_os("FFXI_NO_VEIL").is_some() {
+        return;
+    }
+    for (bi, b) in borders().iter().enumerate() {
+        let Some(v) = &b.veil else { continue };
+        if b.from(zone).is_none() {
+            continue;
+        }
+        let Some(tris) = veil_mesh(b, v, zone) else { continue };
+        let Some((mut tex, blending)) = borrow_tex(v.tex_zone, &v.tex, scene, zone) else {
+            log::warn!("seam veil {}: no texture {} of zone {}", b.name, v.tex, v.tex_zone);
+            continue;
+        };
+        let tname = format!("veil {} {}", v.tex_zone, tex.name.trim());
+        if !scene.textures.iter().any(|t| t.name == tname) {
+            tex.name = tname.clone();
+            scene.textures.push(tex);
+        }
+        // The placement it copies (lights, area, lists): the zone's nearest drawn one to the veil's middle.
+        let (lo, hi) = tris.iter().fold((Vec3::MAX, Vec3::MIN), |(a, c), (p, ..)| (a.min(*p), c.max(*p)));
+        let mid = (lo + hi) * 0.5;
+        let Some(li) = scene
+            .placements
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| p.drawn() && !p.world)
+            .min_by(|(_, a), (_, c)| {
+                let d = |p: &crate::dat::zone::Placement| (Vec3::from(p.translate) - mid).length();
+                d(a).partial_cmp(&d(c)).unwrap()
+            })
+            .map(|(i, _)| i)
+        else {
+            continue;
+        };
+        let lists: Vec<u32> = scene.camera_lists.iter().filter(|(_, l)| l.contains(&(li as u32))).map(|(k, _)| *k).collect();
+        for (ci, chunk) in tris.chunks(60_000).enumerate() {
+            let (lo, hi) = chunk.iter().fold((Vec3::MAX, Vec3::MIN), |(a, c), (p, ..)| (a.min(*p), c.max(*p)));
+            let mid = (lo + hi) * 0.5;
+            let vertices: Vec<Vertex> = chunk
+                .iter()
+                .map(|(p, col, uv, n)| Vertex { pos: (*p - mid).to_array(), normal: n.to_array(), color: *col, uv: *uv, delta: [0.0; 3] })
+                .collect();
+            let indices: Vec<u16> = (0..vertices.len() as u16).collect();
+            let name = format!("seam_veil{bi}_{ci}");
+            scene.meshes.push(Mmb {
+                name: name.clone(),
+                min: (lo - mid).to_array(),
+                max: (hi - mid).to_array(),
+                models: vec![Model { texture: tname.clone(), blending: (blending & 0x0fff) | 0x8000 | 0x2000, vertices, indices, strip: false }],
+                animated: false,
+                mesh_type: 0,
+            });
+            let mut p = scene.placements[li].clone();
+            p.name = name;
+            p.translate = mid.to_array();
+            p.rotate = [0.0; 3];
+            p.scale = [1.0; 3];
+            p.id = 0;
+            p.lod = [f32::MAX, f32::MAX];
+            let i = scene.placements.len() as u32;
+            scene.placements.push(p);
+            for l in &lists {
+                if let Some(cl) = scene.camera_lists.get_mut(l) {
+                    cl.push(i);
+                }
+            }
+        }
+        log::info!("seam veil {}: zone {zone}: {} triangles", b.name, tris.len() / 3);
+    }
+}
+
+#[cfg(test)]
+mod veil_survey {
+    use super::*;
+
+    /// The top drawn ground (y, down: the least) and its colour over a frame grid, from `scene`'s large meshes
+    /// (not props, not blended or cut-out ones), the scene carried into the frame zone by `m`.
+    fn raster(scene: &ZoneScene, m: Mat4, o: Vec3, dd: Vec3, start: [f32; 2], step: f32, na: usize, ns: usize, prop: f32) -> Vec<Option<(f32, [f32; 4])>> {
+        let sv = Vec3::new(-dd.z, 0.0, dd.x);
+        let mut g: Vec<Option<(f32, [f32; 4])>> = vec![None; na * ns];
+        let (a1, s1) = (start[0] + step * (na - 1) as f32, start[1] + step * (ns - 1) as f32);
+        each_tri(scene, |pi, size, model, v, w| {
+            if size < prop || model.blending & 0x8000 != 0 || scene.placements[pi].name.starts_with('_') {
+                return;
+            }
+            let w = w.map(|p| m.transform_point3(p));
+            let l = w.map(|p| {
+                let d = p - o;
+                Vec3::new(d.dot(dd), p.y, d.dot(sv))
+            });
+            let lo = l[0].min(l[1]).min(l[2]);
+            let hi = l[0].max(l[1]).max(l[2]);
+            if hi.x < start[0] || lo.x > a1 || hi.z < start[1] || lo.z > s1 {
+                return;
+            }
+            let den = (l[1].z - l[2].z) * (l[0].x - l[2].x) + (l[2].x - l[1].x) * (l[0].z - l[2].z);
+            if den.abs() < 1e-6 {
+                return;
+            }
+            let cols = v.map(|x| x.color.to_le_bytes().map(|c| c as f32));
+            let i0 = (((lo.x - start[0]) / step).ceil().max(0.0)) as usize;
+            let i1 = (((hi.x - start[0]) / step).floor().min((na - 1) as f32)) as isize;
+            let j0 = (((lo.z - start[1]) / step).ceil().max(0.0)) as usize;
+            let j1 = (((hi.z - start[1]) / step).floor().min((ns - 1) as f32)) as isize;
+            for i in i0 as isize..=i1 {
+                for j in j0 as isize..=j1 {
+                    let (pa, ps) = (start[0] + i as f32 * step, start[1] + j as f32 * step);
+                    let u = ((l[1].z - l[2].z) * (pa - l[2].x) + (l[2].x - l[1].x) * (ps - l[2].z)) / den;
+                    let vv = ((l[2].z - l[0].z) * (pa - l[2].x) + (l[0].x - l[2].x) * (ps - l[2].z)) / den;
+                    if u < -1e-4 || vv < -1e-4 || u + vv > 1.0001 {
+                        continue;
+                    }
+                    let y = u * l[0].y + vv * l[1].y + (1.0 - u - vv) * l[2].y;
+                    let c: [f32; 4] = std::array::from_fn(|k| u * cols[0][k] + vv * cols[1][k] + (1.0 - u - vv) * cols[2][k]);
+                    let k = i as usize * ns + j as usize;
+                    if g[k].is_none_or(|(h, _)| y < h) {
+                        g[k] = Some((y, c));
+                    }
+                }
+            }
+        });
+        g
+    }
+
+    /// VEIL="border name part;along0,along1;side0,side1;step;agree;tex_zone" writes the veil JSON to
+    /// /tmp/veil.json (heights / colours of both zones' top ground in the door zone's frame at the face).
+    #[test]
+    #[ignore]
+    fn veil_survey() {
+        let spec = std::env::var("VEIL").unwrap();
+        let f: Vec<&str> = spec.split(';').collect();
+        let b = borders().iter().find(|b| b.name.contains(f[0])).expect("border");
+        let pr = |s: &str| -> Vec<f32> { s.split(',').map(|x| x.trim().parse().unwrap()).collect() };
+        let (al, sd, step, agree) = (pr(f[1]), pr(f[2]), f[3].parse::<f32>().unwrap(), f[4].parse::<f32>().unwrap());
+        let tz = f[5].parse::<u16>().unwrap();
+        let d = b.door.zone;
+        let (other, m_od) = (b.from(d).unwrap().0, b.from(b.from(d).unwrap().0).unwrap().1);
+        let (n, pf) = b.face(d).unwrap();
+        let (na, ns) = (((al[1] - al[0]) / step) as usize + 1, ((sd[1] - sd[0]) / step) as usize + 1);
+        let sd_ = load_other(d).unwrap();
+        let so = load_other(other).unwrap();
+        let start = [al[0], sd[0]];
+        let gd = raster(&sd_, Mat4::IDENTITY, pf, n, start, step, na, ns, 24.0);
+        let go = raster(&so, m_od, pf, n, start, step, na, ns, 24.0);
+        let mut h = vec![vec![None; ns]; na];
+        let mut c = vec![vec![0u32; ns]; na];
+        let (mut both, mut agreed) = (0, 0);
+        for i in 0..na {
+            for j in 0..ns {
+                let k = i * ns + j;
+                if let (Some((yd, cd)), Some((yo, co))) = (gd[k], go[k]) {
+                    both += 1;
+                    if (yd - yo).abs() <= agree {
+                        agreed += 1;
+                        h[i][j] = Some(yd.min(yo) - 0.04);
+                        let mix: [u32; 4] = std::array::from_fn(|q| ((cd[q] + co[q]) * 0.5).round().clamp(0.0, 255.0) as u32);
+                        c[i][j] = mix[0] | mix[1] << 8 | mix[2] << 16 | 0x80 << 24;
+                    }
+                }
+            }
+        }
+        // Lone spikes (a tree's trunk or a rock's top in one zone only) out: off the 3x3 median by over 2.
+        let h0 = h.clone();
+        for i in 0..na {
+            for j in 0..ns {
+                let Some(y) = h0[i][j] else { continue };
+                let mut nb: Vec<f32> = Vec::new();
+                for a in i.saturating_sub(1)..=(i + 1).min(na - 1) {
+                    for bq in j.saturating_sub(1)..=(j + 1).min(ns - 1) {
+                        if let Some(v) = h0[a][bq] {
+                            nb.push(v);
+                        }
+                    }
+                }
+                nb.sort_by(|p, q| p.partial_cmp(q).unwrap());
+                if (y - nb[nb.len() / 2]).abs() > 2.0 {
+                    h[i][j] = None;
+                }
+            }
+        }
+        let tex = load_other(tz).unwrap();
+        let top = edge_map(b, tz, &tex, 10.0, 24.0).into_iter().find(|e| e.floor).expect("a floor texture");
+        let (per, tname) = (top.per, top.name.trim().to_string());
+        println!("veil {}: {na}x{ns} cells, both zones {both}, agree within {agree}: {agreed}; texture {tname} of {tz} at {per:.3}/yalm", b.name);
+        let json = serde_json::json!({
+            "zone": d, "origin": pf.to_array(), "along": n.to_array(), "step": step, "start": start,
+            "h": h, "c": c, "tex_zone": tz, "tex": tname, "per": per, "fade": 3.0,
+        });
+        std::fs::write("/tmp/veil.json", serde_json::to_string(&json).unwrap()).unwrap();
+        // A top view: green where it lies, red where both zones have ground but differ, grey one zone only.
+        let mut ppm = format!("P6 {ns} {na} 255\n").into_bytes();
+        for i in 0..na {
+            for j in 0..ns {
+                let k = i * ns + j;
+                let px: [u8; 3] = match (h[i][j], gd[k], go[k]) {
+                    (Some(_), ..) => [60, 200, 80],
+                    (None, Some(_), Some(_)) => [220, 60, 60],
+                    (None, Some(_), None) | (None, None, Some(_)) => [120, 120, 120],
+                    _ => [20, 20, 20],
+                };
+                ppm.extend(px);
+            }
+        }
+        std::fs::write("/tmp/veil_map.ppm", ppm).unwrap();
+    }
+}

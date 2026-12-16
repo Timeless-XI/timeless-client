@@ -8026,6 +8026,7 @@ fn load_zone_data(
     let ground = ground::Ground::build(&scene);
     // After the ground: the morph's skins are drawn, not walked on.
     seam_morph::morph(zone_id, &mut scene);
+    seam_morph::veils(zone_id, &mut scene);
     let weather =
         crate::dat::weather::ZoneWeather::parse(&file).map_err(|e| log::warn!("zone {zone_id} weather: {e:#}")).ok();
     let geometry = Arc::new(crate::render::ZoneGeometry::build(&scene));

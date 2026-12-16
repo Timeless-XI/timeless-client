@@ -61,6 +61,9 @@ pub struct Border {
     /// Ours (2026-12-16): the textures of the two zones blended over a band each side of the face (seam_morph).
     #[serde(default)]
     pub morph: Option<super::seam_morph::Morph>,
+    /// Ours (2026-12-16): a threshold skin over the line, the same in both zones (seam_morph::Veil).
+    #[serde(default)]
+    pub veil: Option<super::seam_morph::Veil>,
 }
 
 /// How far past a `cross_at_line` border's line (yalms) the crossing happens: each side's crossing lands you this far
