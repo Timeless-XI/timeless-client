@@ -16,6 +16,23 @@ W.CARRY = {
   torch = { colour = { 255, 150, 70 }, range = 9, intensity = 10, halo = 0.6, height = 2.0 },
   candle = { colour = { 255, 180, 100 }, range = 4, intensity = 4, halo = 0.3, height = 0.9 }, -- on the card table
 }
+-- Bastok's forges (TL1|F): the hammering by the furnaces goes quiet while they're cold and quickens while they
+-- roar, and the furnaces glow (a real light at each hammer spot, with Modern night lighting) as hot as they are
+W.FORGE_PACE = { [0] = nil, [1] = 1, [2] = 0.6 }   -- times the usual gap between hammer blows (nil: silent)
+W.FORGE_VOLUME = { [0] = 0, [1] = 1, [2] = 1.3 }
+W.FORGE_GLOW = { [1] = { intensity = 6, range = 6, halo = 0.4 }, [2] = { intensity = 14, range = 9, halo = 0.8 } }
+-- Lights after dark (TL1|G): the townsfolk's windows, campfires, outposts (embers under the beastmen), and the
+-- tavern while the bard plays. They fade in and out, and only the nearest show (a mod has 128 lights).
+W.GLOW = {
+  window = { colour = { 255, 176, 96 }, range = 5, intensity = 7, halo = 0.35, height = 1.8 },
+  camp = { colour = { 255, 130, 50 }, range = 9, intensity = 12, halo = 0.8, height = 0.4 },
+  post = { colour = { 255, 150, 70 }, range = 10, intensity = 13, halo = 0.7, height = 2.2 },
+  embers = { colour = { 200, 70, 30 }, range = 4, intensity = 3, halo = 0.3, height = 0.5 },
+  tavern = { colour = { 255, 170, 90 }, range = 10, intensity = 10, halo = 0.6, height = 2.0 },
+}
+W.GLOW_FADE = 1.5   -- seconds to fade in or out
+W.GLOW_MAX = 60     -- the nearest this many
+W.GLOW_REACH = 90   -- yalms
 W.SNAP = 8          -- yalms: a lamplighter's lamp is the zone's own lamp post this close to it (none: nothing shows)
 W.ZONE_RADIUS = 1.5 -- yalms round that lamp post's glow
 
@@ -24,6 +41,7 @@ local lights = {}   -- render.light id -> true
 local zones = {}    -- render.lamp_zone id -> true
 local bubbled = {}  -- index -> true
 local next_sound = {} -- scenery n -> clock
+local glows = {}    -- key -> { kind, pos, level, sent }
 
 local function setting(k)
   local ok, v = pcall(settings.get, k)
@@ -129,6 +147,18 @@ function W.lights(model, now)
         keep_z[zid] = true
       end
     end
+    -- The furnaces' glow, as hot as the forges
+    local hot = model.forge and W.FORGE_GLOW[model.forge.band]
+    if hot then
+      for i, s in pairs(model.scenery) do
+        if s.kind == "hammer" then
+          local id = "tlf" .. i
+          pcall(render.light, id, { x = s.pos.x, y = s.pos.y + 1, z = s.pos.z, colour = { 255, 120, 40 }, range = hot.range,
+            intensity = hot.intensity, halo = hot.halo })
+          keep_l[id] = true
+        end
+      end
+    end
     for index, kind in pairs(model.carry or {}) do
       local c = W.CARRY[kind]
       if c then
@@ -148,8 +178,68 @@ function W.lights(model, now)
   lights, zones = keep_l, keep_z
 end
 
+-- What should glow now: the server's list, and the tavern while its music plays
+function W.glow_wanted(model)
+  local want = {}
+  for key, g in pairs(model.glow or {}) do
+    if W.GLOW[g.kind] then want[key] = g end
+  end
+  for i, s in pairs(model.scenery or {}) do
+    if s.kind == "music" and not s.off then want["tavern@" .. i] = { kind = "tavern", pos = s.pos } end
+  end
+  return want
+end
+
+-- Fades each glow toward on (wanted and near) or off, every call (dt seconds since the last)
+function W.glows(model, dt, me)
+  local on = W.real_lights() and setting("glow")
+  local want = on and W.glow_wanted(model) or {}
+  -- Only the nearest
+  if me and me.pos then
+    local list = {}
+    for key, g in pairs(want) do
+      local d = dist(g.pos, me.pos)
+      if d <= W.GLOW_REACH then list[#list + 1] = { key = key, d = d } end
+    end
+    table.sort(list, function(a, b) return a.d < b.d end)
+    local near = {}
+    for i = 1, math.min(#list, W.GLOW_MAX) do near[list[i].key] = want[list[i].key] end
+    want = near
+  end
+  local step = dt / W.GLOW_FADE
+  for key, g in pairs(want) do
+    local cur = glows[key]
+    if not cur then
+      cur = { kind = g.kind, pos = g.pos, level = 0 }
+      glows[key] = cur
+    end
+    cur.level = math.min(1, cur.level + step)
+  end
+  for key, cur in pairs(glows) do
+    if not want[key] then cur.level = cur.level - step end
+    local id = "tlg" .. key:gsub("[^%w]", "_")
+    if cur.level <= 0 then
+      pcall(render.light, id, nil)
+      glows[key] = nil
+    elseif cur.sent ~= cur.level then
+      local st = W.GLOW[cur.kind]
+      pcall(render.light, id, { x = cur.pos.x, y = cur.pos.y, z = cur.pos.z, height = st.height, colour = st.colour,
+        range = st.range, intensity = st.intensity * cur.level, halo = st.halo * cur.level, night_only = true })
+      cur.sent = cur.level
+    end
+  end
+end
+
+function W.glow_count()
+  local n = 0
+  for _ in pairs(glows) do n = n + 1 end
+  return n
+end
+
 -- The lamplighter's lamps and the carried lights, a few times a second
 function W.scene(model, now, me)
+  W.glows(model, now - (W.last_glow or now), me)
+  W.last_glow = now
   W.lights(model, now)
   -- Anything an older version drew (lamp glows, smoke) goes.
   for id in pairs(drawn) do draw.remove(id) end
@@ -161,21 +251,54 @@ function W.sounds(model, now, me)
   if not (me and me.pos) or not setting("sounds") then return end
   for i, s in pairs(model.scenery) do
     local every = W.SOUND_EVERY[s.kind]
+    local volume = W.SOUND_VOLUME[s.kind]
+    if every and s.kind == "hammer" and model.forge then
+      local pace = W.FORGE_PACE[model.forge.band]
+      every = pace and every * pace or nil
+      volume = volume * (W.FORGE_VOLUME[model.forge.band] or 1)
+    end
     if every and s.range > 0 and not s.off then
       local d = dist(s.pos, me.pos)
       if d <= s.range and now >= (next_sound[i] or 0) then
         next_sound[i] = now + every
-        local vol = W.SOUND_VOLUME[s.kind] * (1 - d / s.range) ^ 1.5
+        local vol = volume * (1 - d / s.range) ^ 1.5
         if vol > 0.02 then pcall(audio.play, ("sounds/%s.wav"):format(s.kind), vol) end
       end
     end
   end
 end
 
+-- The shift whistle: the game's own steam whistle (sound effect 8331), once for each blast, a pause between, as loud as
+-- the zone is near the Metalworks where it stands
+W.WHISTLE_SE = 8331
+W.WHISTLE_GAP = 4.2
+W.WHISTLE_VOLUME = { [237] = 1.0, [234] = 0.8, [235] = 0.7, [236] = 0.55 }
+local blasts = {}
+
+function W.whistle(model, now)
+  if not setting("whistle") or not model.whistle then return end
+  local vol = W.WHISTLE_VOLUME[model.zone] or 0.6
+  blasts = {}
+  for i = 1, model.whistle.blasts do
+    blasts[#blasts + 1] = { at = now + (i - 1) * W.WHISTLE_GAP, volume = vol }
+  end
+end
+
+-- Plays the blasts as they come due
+function W.whistle_tick(now)
+  while blasts[1] and now >= blasts[1].at do
+    local b = table.remove(blasts, 1)
+    pcall(audio.play_se, W.WHISTLE_SE, b.volume)
+  end
+end
+
 function W.clear()
+  blasts = {}
   for id in pairs(lights) do pcall(render.light, id, nil) end
   for id in pairs(zones) do pcall(render.lamp_zone, id, nil) end
   lights, zones = {}, {}
+  for key in pairs(glows) do pcall(render.light, "tlg" .. key:gsub("[^%w]", "_"), nil) end
+  glows, W.last_glow = {}, nil
   for id in pairs(drawn) do draw.remove(id) end
   for index in pairs(bubbled) do clear_bubble(index) end
   drawn, bubbled, next_sound = {}, {}, {}

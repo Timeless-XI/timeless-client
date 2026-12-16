@@ -4830,11 +4830,11 @@
       "id": "timeless-townlife",
       "name": "Timeless Town Life",
       "kind": "lua",
-      "version": "1.3.1",
+      "version": "1.6.0",
       "authors": [
         "Timeless XI"
       ],
-      "description": "Bastok, lived in, by day and by night: speech bubbles over the townsfolk, lamp posts the lamplighter lights at dusk, the night watch's lanterns, sounds by place (hammering, crowds, gulls, the tavern's lute and card game after dark, the docks at dawn), apprentices at work by the furnaces and a Town window (/town) with the headlines, the caravan, market day and the gossip. Needs the server's townlife module.",
+      "description": "Bastok, lived in, by day and by night: speech bubbles over the townsfolk, lamp posts the lamplighter lights at dusk, windows lit from dusk to bedtime, campfires at adventurers' camps and outposts burning while a nation holds them, the night watch's lanterns, sounds by place (hammering, crowds, gulls, the tavern's lute and card game after dark, the docks at dawn), the shift whistle over Bastok at 06:00, 12:00 and 18:00, apprentices at work by the furnaces, Bastok's forges (a gauge of their heat while you're in Bastok, hammering and furnace glow as hot as they are) and a Town window (/town) with the headlines, the forges, the caravan, market day and the gossip. Needs the server's townlife module.",
       "files": [
         {
           "path": "img/glow.png",
@@ -4851,8 +4851,8 @@
         {
           "path": "init.lua",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-townlife/init.lua",
-          "sha256": "fb4d9f43055651961b8058ff70e56f22a903618a5749b02a6394618151a97ae3",
-          "size": 3488
+          "sha256": "9a34779ac2a0eae3afca8472f43c8ce6dc51b8188ab58fe68f12bf7b5f4d6d2a",
+          "size": 4170
         },
         {
           "path": "lib/action.lua",
@@ -4867,10 +4867,16 @@
           "size": 10638
         },
         {
+          "path": "lib/gauge.lua",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-townlife/lib/gauge.lua",
+          "sha256": "a6a9b77d88f968ee47a95be10ffb72e12fc28ad093b7000e337ea2fb91066118",
+          "size": 2097
+        },
+        {
           "path": "lib/protocol.lua",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-townlife/lib/protocol.lua",
-          "sha256": "c726b9662d66276bc423c0048ed06530972aaa3387bf5302165564ce0f6d48fe",
-          "size": 4306
+          "sha256": "19f8692322ce464deac4d5c3ded4550384ca18265ae9a687ed642ecd4caf8a67",
+          "size": 5574
         },
         {
           "path": "lib/style.lua",
@@ -4881,8 +4887,8 @@
         {
           "path": "lib/town.lua",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-townlife/lib/town.lua",
-          "sha256": "0ecd6adeab8abfaae7a85bdbb947593bdfdcb52142ce51c08b696f5f458c4b2e",
-          "size": 2392
+          "sha256": "d7f3195fe84bc4902802c5042099b312bccec70d724a4f64bf51d6d8fd1c002c",
+          "size": 2446
         },
         {
           "path": "lib/work.lua",
@@ -4893,14 +4899,14 @@
         {
           "path": "lib/world.lua",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-townlife/lib/world.lua",
-          "sha256": "7d1b39d078bf5afad17ada230b8e6407631aa409f2b7351b948a9fc6f4379685",
-          "size": 7175
+          "sha256": "bff804e6c4fb9fbf9afa1bdba34d83a817cac1b905f5b90682bb17ccabc8f33a",
+          "size": 12226
         },
         {
           "path": "mod.toml",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-townlife/mod.toml",
-          "sha256": "61739014fbab8add7971d99abcf018d5d9bdbecb5282a3ab1461bda26573bfca",
-          "size": 1774
+          "sha256": "9e9eaa60ff8a29192b09f953b9895de20d49001882c6c000ee7c6336104c6352",
+          "size": 2976
         },
         {
           "path": "sounds/bubble.wav",

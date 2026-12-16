@@ -374,6 +374,11 @@ audio = {
     assert(type(volume) == "number" and volume >= 0 and volume <= 1, "volume 0..1")
     H.sounds[#H.sounds + 1] = { path = path, volume = volume }
   end,
+  play_se = function(id, volume)
+    assert(math.type(id) == "integer" and id > 0, "a sound effect id")
+    assert(volume == nil or (type(volume) == "number" and volume >= 0 and volume <= 1), "volume 0..1")
+    H.sounds[#H.sounds + 1] = { se = id, volume = volume }
+  end,
 }
 
 return H
