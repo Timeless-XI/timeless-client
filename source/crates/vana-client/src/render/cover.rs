@@ -1239,6 +1239,11 @@ fn bayer4(p: vec2<f32>) -> f32 {
   if (!hit || i.fade > bayer4(i.clip.xy)) {
     discard;
   }
+  // Farther off the tufts' thin dark roots and shaded halves read as dark specks on the lawn (owner's shots,
+  // 2026-12-16): toward the distance a tuft lightens toward the ground's own colour, so the far grass is a soft
+  // texture of the meadow, not clutter
+  let away = smoothstep(8.0, 32.0, distance(i.world, u.eye.xyz));
+  rgb = mix(rgb, max(rgb, ground * 1.04), away * 0.75);
   // Lit as the ground is, dappled under the trees, bent grass catching the light, then fogged as the scenery is
   rgb = rgb * u.light.rgb * dapple(i.world) * sun_shadow(i.world);
   rgb = sky_on(rgb, i.world, i.uv.y);
