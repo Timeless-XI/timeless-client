@@ -71,6 +71,13 @@ pub trait Actors {
     fn voice_muted(&self, _id: u32, _file: u32, _name: u32) -> bool {
         false
     }
+
+    /// Timeless XI: one of `id`'s own TP moves brings its own particles and sound (dat/custom_model.rs `own_fx`): the
+    /// retail effect its mob skill borrows still runs (its messages and holds) but starts no particles and plays no
+    /// sound.
+    fn own_fx(&self, _id: u32) -> bool {
+        false
+    }
     /// The model's files (vtable +0x1e0), without the motion files. None by default: `files` mixes the two, and
     /// a motion file taken for the model's would pass the lookups that only search the model (op 0x2c's any-name
     /// Afb, the equipment schedulers).

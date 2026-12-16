@@ -63,6 +63,8 @@ pub struct Move {
     pub leaves: Option<(f32, f32)>,
     /// Its sound in the model's `voice` folder, laid out to the motion (played as it starts).
     pub sound: Option<&'static str>,
+    /// It brings its own particles (client/timeless/mud.rs): the borrowed effect starts none and plays no sound.
+    pub own_fx: bool,
 }
 
 /// The custom model entry an actor is drawn from, by its source key (client/mod.rs Actor::key: "Npc(Model(id))").
@@ -131,11 +133,11 @@ pub const MODELS: &[Entry] = &[Entry {
     death_leaves: Some((1.1, 1.6)),
     voice: Some("barkback"),
     moves: &[
-        Move { skill: 4081, name: "Bark Shed", anim: 66, motion: "bks0", seconds: 2.0, leaves: None, sound: Some("bark_shed") },
-        Move { skill: 4082, name: "Overgrowth", anim: 48, motion: "ovg0", seconds: 2.5, leaves: Some((1.25, 2.2)), sound: Some("overgrowth") },
-        Move { skill: 4083, name: "Wallow", anim: 2, motion: "wal0", seconds: 3.2, leaves: None, sound: Some("wallow") },
-        Move { skill: 4084, name: "Thornback Charge", anim: 6, motion: "chg0", seconds: 2.0, leaves: None, sound: Some("thornback_charge") },
-        Move { skill: 4085, name: "Sap Snare", anim: 169, motion: "sap0", seconds: 1.8, leaves: None, sound: Some("sap_snare") },
+        Move { skill: 4081, name: "Bark Shed", anim: 66, motion: "bks0", seconds: 2.0, leaves: None, sound: Some("bark_shed"), own_fx: false },
+        Move { skill: 4082, name: "Overgrowth", anim: 48, motion: "ovg0", seconds: 2.5, leaves: Some((1.25, 2.2)), sound: Some("overgrowth"), own_fx: false },
+        Move { skill: 4083, name: "Wallow", anim: 2, motion: "wal0", seconds: 3.2, leaves: None, sound: Some("wallow"), own_fx: true },
+        Move { skill: 4084, name: "Thornback Charge", anim: 6, motion: "chg0", seconds: 2.0, leaves: None, sound: Some("thornback_charge"), own_fx: false },
+        Move { skill: 4085, name: "Sap Snare", anim: 169, motion: "sap0", seconds: 1.8, leaves: None, sound: Some("sap_snare"), own_fx: false },
     ],
 }];
 

@@ -7506,6 +7506,8 @@ struct FxActors<'a> {
     wades: &'a HashMap<u32, Vec3>,
     /// Door entities' parts in the world (XiDoorActor's attach points, FUN_100acab0 / FUN_100acb50).
     doors: &'a HashMap<u32, Vec<glam::Mat4>>,
+    /// Timeless XI: actors whose own TP move brings its own particles and sound (`own_fx_now`).
+    own_fx: &'a HashSet<u32>,
 }
 
 impl FxActors<'_> {
@@ -7721,6 +7723,10 @@ impl crate::fx::Actors for FxActors<'_> {
                 .get(&id)
                 .and_then(|a| crate::dat::custom_model::entry_of_key(&a.key))
                 .is_some_and(|e| e.voice.is_some() && file == crate::dat::npc::model_file(e.base))
+    }
+
+    fn own_fx(&self, id: u32) -> bool {
+        self.own_fx.contains(&id)
     }
 
     fn model_files(&self, id: u32) -> Vec<u32> {
@@ -8604,6 +8610,9 @@ struct World {
     tl_cues: HashMap<u32, Cue>,
     /// Timeless XI: our custom monsters' own sounds (client/timeless/beast_sounds.rs).
     beast: timeless::beast_sounds::BeastSounds,
+    /// Timeless XI: wallowing monsters' mud (client/timeless/mud.rs) and its renderer (render/mud.rs).
+    mud: timeless::mud::Mud,
+    mud_fx: Option<crate::render::mud::Mud>,
     /// Timeless XI (Settings' Water Reflections, render/waterfx.rs): the living water pass.
     water_fx: Option<crate::render::waterfx::WaterFx>,
     /// Timeless XI (Settings' Weather Particles, render/drift.rs): this frame's layers and their renderer.
@@ -11333,6 +11342,8 @@ impl App {
                             fog_glow: 0.0,
                             tl_cues: HashMap::new(),
                             beast: Default::default(),
+                            mud: Default::default(),
+                            mud_fx: None,
                             water_fx: None,
                             drift: Vec::new(),
                             drift_fx: None,
@@ -21589,6 +21600,8 @@ struct Cue {
     leaves_at: Option<(f32, f32)>,
     /// One of its own TP moves plays until then: the borrowed effect's caster motions are dropped.
     own_until: Option<f32>,
+    /// And that move brings its own particles and sound (dat/custom_model.rs `own_fx`): the effect's give way.
+    own_fx: bool,
 }
 
 /// Timeless XI: custom monsters' own moments. Engaging (status 0 to 1) plays the model's engage motion once (the
@@ -21658,6 +21671,7 @@ fn custom_cues(w: &mut World, wf: &WorldFrame) {
         }
     }
     w.tl_cues.retain(|id, _| seen.contains(id));
+    w.mud.expire(now, |id| seen.contains(&id));
     w.beast.retain(|id| seen.contains(&id));
     let ents = &w.entities;
     w.beast.update(now, &wf.camera, |id| ents.get(&id).map(|e| e.pos));
@@ -21719,6 +21733,18 @@ fn custom_move(w: &mut World, a: &crate::net::action::Action) {
     let status = w.entities.get(&a.actor).map_or(1, |x| x.motion.status);
     let c = w.tl_cues.entry(a.actor).or_insert(Cue { status, ..Default::default() });
     c.own_until = Some(now + m.seconds);
+    c.own_fx = m.own_fx;
+    // Wallow: his own mud (client/timeless/mud.rs).
+    if m.own_fx
+        && let (Some(e), Some(x)) = (w.entities.get(&a.actor), w.actors.get(&a.actor))
+    {
+        let yaw = e.dir as f32 / 256.0 * std::f32::consts::TAU;
+        let s = x.axes.unwrap_or(Vec3::splat(x.scale));
+        let k = crate::dat::custom_model::entry_of_key(&key).map_or(1.0, |e| e.scale);
+        // The Barkback's body (barkback_boar.glb before its scale): 2.1 long, 0.95 wide, 1.29 tall.
+        let body = timeless::mud::Body { long: 2.1 * k * s.x, wide: 0.95 * k * s.z, tall: 1.29 * k * s.y };
+        w.mud.wallow(now, a.actor, e.pos, Vec3::new(yaw.cos(), 0.0, -yaw.sin()), body);
+    }
     if let Some((at, h)) = m.leaves {
         c.leaves_at = Some((now + at, h));
     }
@@ -21726,6 +21752,12 @@ fn custom_move(w: &mut World, a: &crate::net::action::Action) {
     if let (Some(v), Some(snd)) = (voice, m.sound) {
         w.beast.play(now, a.actor, v, snd, 0.0, 120);
     }
+}
+
+/// Actors whose own TP move playing now brings its own particles and sound (`custom_move`, FxActors::own_fx).
+fn own_fx_now(w: &World) -> HashSet<u32> {
+    let now = w.started.elapsed().as_secs_f32();
+    w.tl_cues.iter().filter(|(_, c)| c.own_fx && c.own_until.is_some_and(|t| now < t)).map(|(id, _)| *id).collect()
 }
 
 /// Whether an effect's caster motion for `id` gives way to one of its own TP moves playing now (`custom_move`).
@@ -22507,6 +22539,7 @@ fn pose_actors(gfx: &Gfx, fg: &mut FrameGpu, w: &mut World, r: &mut ZoneRenderer
         a.snow = w.storm.settle(w.storm.on, a.snow, dt, speed, a.oneshot.is_some() || a.play.is_some());
         a.snow_at = Some(pos);
         g.snow = a.snow;
+        g.mud = w.mud.coat(*id, w.started.elapsed().as_secs_f32());
         // The floor's lights (retail copies them at the ground probe, every 121 updates).
         g.lights = w.ground.as_ref().map_or([0; 4], |gr| gr.lights(pos));
         lamps::offer(&w.night.offer, pos, &mut g.lights);
@@ -23016,6 +23049,7 @@ fn draw_effects(
         let party: Vec<u32> =
             std::iter::once(w.my_id).chain(w.party.party().map(|m| m.id).filter(|&id| id != w.my_id)).collect();
         let ship_fx = ships::fx_actors(&w.ships, &w.entities);
+        let own_fx = own_fx_now(w);
         let door_fx: HashMap<u32, Vec<glam::Mat4>> = w
             .entities
             .iter()
@@ -23042,6 +23076,7 @@ fn draw_effects(
             drops,
             wades: &w.wades,
             doors: &door_fx,
+            own_fx: &own_fx,
         };
         if let Some(g) = &w.ground {
             w.effects.set_covered(g.covered(camera.eye));
@@ -23155,6 +23190,34 @@ fn draw_effects(
                 frost,
                 aspect,
             );
+        }
+    }
+    // Timeless XI: wallowing monsters' mud (client/timeless/mud.rs, render/mud.rs).
+    if !w.mud.is_empty() && r.ready(&gfx.gpu) {
+        let bits = w.mud.bits(w.started.elapsed().as_secs_f32());
+        if !bits.is_empty() {
+            if w.mud_fx.as_ref().is_none_or(|m| m.format() != scene_fmt) {
+                w.mud_fx = Some(crate::render::mud::Mud::new(&gfx.gpu, scene_fmt));
+            }
+            if let Some(m) = w.mud_fx.as_ref() {
+                let seen = r.lighting.map_or(
+                    crate::render::mud::Seen {
+                        light: Vec3::splat(0.8),
+                        fog_colour: Vec3::splat(0.5),
+                        fog: [1000.0, 2000.0],
+                        eye: camera.eye,
+                    },
+                    |l| crate::render::mud::Seen {
+                        // As the actors are lit: their ambient and half their sun, a little lifted (the shader's
+                        // colours are the mud's own, at full light).
+                        light: ((l.actor_ambient + l.actor_diffuse * 0.6) * 1.6).min(Vec3::splat(1.2)),
+                        fog_colour: l.fog,
+                        fog: [l.fog_start, l.fog_end],
+                        eye: camera.eye,
+                    },
+                );
+                m.draw(&gfx.gpu, &mut fg.encoder, &scene_raw, &scene_depth, (camera.view(), camera.view_proj(aspect)), &seen, &bits);
+            }
         }
     }
     // Settings' Night Lighting Modern: the lamps' halos over it all (render/halo.rs).

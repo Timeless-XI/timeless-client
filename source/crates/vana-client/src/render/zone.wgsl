@@ -177,8 +177,9 @@ struct VertexOut {
     @location(11) range: f32,
     // Scenery: the transformed normal's length, which scales every N.L (NORMALIZENORMALS off); 1 for actors.
     @location(12) nscale: f32,
-    // Actors: the snow settled on them (client/storm.rs settle, 0..1); 0 for scenery.
-    @location(13) @interpolate(flat) snow: f32,
+    // Actors: x the snow settled on them (client/storm.rs settle, 0..1); y (Timeless XI) the mud on them here, its
+    // amount x how low on the body this is (client/timeless/mud.rs); 0 for scenery.
+    @location(13) snow: vec2<f32>,
     // Timeless XI: actors, the texture's number in the model (`/look` debug colours, SkinMesh::build). Scenery (Trees):
     // the placement's kind in bits 0..7 (0 none, 1 a tree, 2 grass or a bush: render/mod.rs tree_class) and how far
     // it has faded out in bits 8..15 (0 shown .. 255 gone); tsl.x then holds how far out in the canopy it is.
@@ -554,8 +555,8 @@ fn vs_skinned(v: SkinIn) -> VertexOut {
 }
 
 fn skin(v: SkinIn) -> VertexOut {
-    let a = 6u + 3u * v.bones.x;
-    let b = 6u + 3u * v.bones.y;
+    let a = 7u + 3u * v.bones.x;
+    let b = 7u + 3u * v.bones.y;
     var p = qrot(pose[a], pose[a + 2u].xyz * v.p0) + pose[a + 1u].xyz * v.w.x + qrot(pose[b], pose[b + 2u].xyz * v.p1) + pose[b + 1u].xyz * v.w.y;
     var n = qrot(pose[a], v.n0) + qrot(pose[b], v.n1);
     // A cloth particle (client/cloth.rs): the simulation's normal, and its position when free (w 1 = set).
@@ -586,7 +587,10 @@ fn skin(v: SkinIn) -> VertexOut {
     out.flash = pose[4].yz;
     out.point = actor_lamp(bitcast<u32>(pose[4].w), model[3].xyz, out.normal);
     out.area = u32(pose[5].x);
-    out.snow = fract(pose[5].x) / 0.98;
+    // The mud keeps to the legs, belly and flanks (model units above the feet; Y is down), the back stays clean.
+    let up = length(model[1].xyz);
+    let high = (model[3].y - world.y) / max(up, 1e-4);
+    out.snow = vec2<f32>(fract(pose[5].x) / 0.98, pose[6].x * (1.0 - smoothstep(0.7, 1.7, high)));
     out.tint = pose[5].yzw;
     out.nscale = 1.0;
     // bits 24-29: the texture's number; bit 30: the face texture (Timeless XI, SkinMesh::build) -> piece bit 8.
@@ -674,8 +678,8 @@ fn shine_coords(i: u32) -> vec2<f32> {
     let w = &shine_verts;
     let n0 = vec3<f32>(bitcast<f32>((*w)[o + 3u]), bitcast<f32>((*w)[o + 4u]), bitcast<f32>((*w)[o + 5u]));
     let n1 = vec3<f32>(bitcast<f32>((*w)[o + 9u]), bitcast<f32>((*w)[o + 10u]), bitcast<f32>((*w)[o + 11u]));
-    let a = 6u + 3u * (*w)[o + 12u];
-    let b = 6u + 3u * (*w)[o + 13u];
+    let a = 7u + 3u * (*w)[o + 12u];
+    let b = 7u + 3u * (*w)[o + 13u];
     let n = qrot(pose[a], n0) + qrot(pose[b], n1);
     let len = length(n);
     let nn = select(vec3<f32>(0.0), n / len, len > 1e-12);
@@ -1247,6 +1251,22 @@ fn grain(p: vec2<f32>) -> f32 {
     return fract(sin(dot(p, vec2<f32>(12.9898, 78.233))) * 43758.547);
 }
 
+// Timeless XI (client/timeless/mud.rs): wet mud over a monster that has wallowed, `m` its amount here (0..1). Clots of
+// it follow the mesh (its texture coordinates) so they stay put as he moves; thickest low down and on the sides, thin
+// on what faces up; dark and a little glossy where the light catches it.
+fn mud_coat(rgb: vec3<f32>, lit: vec3<f32>, n: vec3<f32>, uv: vec2<f32>, m: f32) -> vec3<f32> {
+    if (m <= 0.002) {
+        return rgb;
+    }
+    let up = clamp(-n.y, 0.0, 1.0);
+    let g = grain(floor(uv * 48.0)) * 0.5 + grain(floor(uv * 20.0) + vec2<f32>(5.0, 11.0)) * 0.5;
+    let dens = m * (1.0 - 0.6 * up);
+    let cover = smoothstep(1.0 - dens * 1.15, 1.08 - dens * 1.15, g) * 0.85 + 0.15 * dens;
+    let mud = clamp(lit * vec3<f32>(0.34, 0.25, 0.17), vec3<f32>(0.0), vec3<f32>(1.0));
+    let sheen = vec3<f32>(0.06, 0.055, 0.045) * cover * smoothstep(0.6, 1.0, max(max(lit.r, lit.g), lit.b));
+    return mix(rgb, mud, clamp(cover, 0.0, 1.0)) + sheen;
+}
+
 fn snow_dust(rgb: vec3<f32>, lit: vec3<f32>, n: vec3<f32>, uv: vec2<f32>, s: f32) -> vec3<f32> {
     if (s <= 0.002) {
         return rgb;
@@ -1330,7 +1350,8 @@ fn lit_actor(in: VertexOut, t: vec4<f32>, ff: bool) -> vec4<f32> {
     let em = select(0.0, max(mf - 1.5, 0.0), cloth);
     let lit = clamp((ga + 0.5 * mf * (color * ndl + in.point)) * in.tint * warm(ndl, s) + em, vec3<f32>(0.0), vec3<f32>(1.0));
     var rgb = clamp(to_gamma(t.rgb) * lit * 2.0, vec3<f32>(0.0), vec3<f32>(1.0));
-    rgb = snow_dust(rgb, lit, normalize(in.normal), in.uv, in.snow);
+    rgb = mud_coat(rgb, lit, normalize(in.normal), in.uv, in.snow.y);
+    rgb = snow_dust(rgb, lit, normalize(in.normal), in.uv, in.snow.x);
     let f = clamp((fog.y - in.depth) / (fog.y - fog.x), 0.0, 1.0);
     let c = mix(fog_color * in.flash.y, rgb, f);
     return vec4<f32>(select(pow(c, vec3<f32>(2.2)), c, u.fog.z > 0.5), 1.0);
