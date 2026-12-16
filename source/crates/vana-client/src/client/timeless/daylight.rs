@@ -424,6 +424,13 @@ pub fn trees_uniform(t: Trees, zone: u16, weather: u16, outdoor: bool, seconds: 
 /// Mist outdoors at dawn (rising from 04:30, thickest 05:30 to 07:00, gone by 09:00), after rain (as the ground is
 /// wet) and in fog; haze outdoors, about a third by day and less at night, the retail fog's colour toward a pale sky
 /// blue, warmer when the sun is low. `sun_y`: the sunlight's way's y (down: above the horizon > 0).
+/// The zones the new outdoor looks are tried in first (owner 2026-12-16: "i was trying to limit the grass and other hd
+/// changes to ronfaure as a test zone first"): West (100) and East (101) Ronfaure. Ground Cover, Dappled Sunlight,
+/// Morning Mist and Distance Haze show only here for now; everywhere else stays as the game draws it.
+pub fn hd_test_zone(zone: u16) -> bool {
+    matches!(zone, 100 | 101)
+}
+
 /// What a morning brings (owner 2026-12-16: "instead of mist or fog every morning in ronfaure ... sometimes there
 /// should be no fog, sometimes fog only at ground level and then sometimes fog like it is now"): picked once a
 /// Vana'diel day from the day's number, so everyone in the world sees the same morning.
