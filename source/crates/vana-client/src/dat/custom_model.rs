@@ -112,8 +112,11 @@ pub const MODELS: &[Entry] = &[Entry {
     scale: 1.8,
     tag: "bkbk",
     motions: &[
-        ("idl0", "Barkback_idle", Timing::Natural),
-        ("btl0", "Barkback_idle", Timing::Natural),
+        // Calm: a 10 s idle (the ear twitches and tail flicks throughout, once round a forage, snout to the ground, and
+        // a look about); engaged: his own battle stance (head low, tusks levelled, tail lashing, a paw, a snorting toss),
+        // as FFXI's monsters change stance when they fight (Blender stance_idle.py, owner 2026-12-16).
+        ("idl0", "Barkback_idle_long", Timing::Natural),
+        ("btl0", "Barkback_battle", Timing::Natural),
         ("wlk0", "Barkback_walk", Timing::Natural),
         ("run0", "Barkback_run", Timing::Natural),
         ("at00", "Barkback_attack_gore", Timing::Strike("ati0", 0.48)),

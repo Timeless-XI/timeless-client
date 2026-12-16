@@ -12,6 +12,7 @@ pub mod overgrowth;
 pub mod rooting;
 pub mod charge;
 pub mod ready;
+pub mod smoulder;
 pub mod director;
 pub mod fishing;
 pub mod friends;
