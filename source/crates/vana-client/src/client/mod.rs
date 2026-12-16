@@ -23241,7 +23241,9 @@ fn world_overlays(
             seconds: w.started.elapsed().as_secs_f32(),
             strength: 1.0,
             night,
-            water: r.water.iter().filter(|s| s[3] > 0.0).map(|s| [s[0], s[1], s[2], 14.0]).collect(),
+            // 18 yalms (14 until Dec 15): spots are found 6 yalms apart and joined within 10, so wider circles overlap
+            // into one sheet over a pond; dry bank above the surface is left out by the depth test anyway.
+            water: r.water.iter().filter(|s| s[3] > 0.0).map(|s| [s[0], s[1], s[2], 18.0]).collect(),
         };
         if let Some(p) = w.water_fx.as_mut() {
             p.draw(&gfx.gpu, &mut fg.encoder, &scene_tex, &scene_raw, &scene_depth, &frame);

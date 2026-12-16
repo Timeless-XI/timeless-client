@@ -138,11 +138,16 @@ fn waves(p: vec2<f32>, t: f32) -> vec2<f32> {
     let q = eye + ray * t;
     let h = length(q.xz - s.xy);
     if (h > s.w) { continue; }
-    if (t < best) {
+    let r = 1.0 - smoothstep(s.w * 0.6, s.w, h);
+    // Spots of one pond share its surface: the strongest cover there wins (Dec 15: taking the first spot's alone showed
+    // its fading rim as a ring inside the pond wherever the next spot covered that water fully)
+    if (hit && abs(t - best) < 0.05) {
+      reach = max(reach, r);
+    } else if (t < best) {
       best = t;
       hit = true;
       level = s.z;
-      reach = 1.0 - smoothstep(s.w * 0.7, s.w, h);
+      reach = r;
       t_hit = t;
     }
   }
