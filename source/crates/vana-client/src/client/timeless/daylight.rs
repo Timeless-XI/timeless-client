@@ -438,10 +438,13 @@ pub fn hd_test_zone(zone: u16) -> bool {
 pub fn land(weather: u16, clouds_on: bool, meadow_on: bool, wind: f32, seconds: f32) -> [f32; 4] {
     let clouds = if clouds_on {
         match weather {
-            1 => 0.22,
-            2 => 0.55,
-            10 => 0.35,
-            11 => 0.42,
+            // Fair-weather clouds even on a clear day (owner 2026-12-16 saw none on a sunny one), more on a sunny day,
+            // most when cloudy
+            0 => 0.25,
+            1 => 0.38,
+            2 => 0.6,
+            10 => 0.42,
+            11 => 0.48,
             _ => 0.0,
         }
     } else {
@@ -593,7 +596,7 @@ mod tests {
     /// Cover, stronger waves in a gale, nothing with them off.
     #[test]
     fn land_by_weather() {
-        assert_eq!(land(0, true, true, 1.0, 5.0)[0], 0.0, "clear");
+        assert!(land(0, true, true, 1.0, 5.0)[0] < land(1, true, true, 1.0, 5.0)[0], "fewer on a clear day");
         assert!(land(2, true, true, 1.0, 5.0)[0] > land(1, true, true, 1.0, 5.0)[0], "cloudy over sunny");
         assert_eq!(land(6, true, true, 1.0, 5.0)[0], 0.0, "rain");
         assert!(land(11, true, true, 2.0, 5.0)[2] > land(1, true, true, 1.0, 5.0)[2]);

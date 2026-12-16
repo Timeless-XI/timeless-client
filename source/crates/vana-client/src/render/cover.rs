@@ -30,11 +30,14 @@ use std::sync::Arc;
 pub const CELL: f32 = 12.0;
 /// How far round the camera the cover grows (yalms); it fades out over the last FADE.
 pub const REACH: f32 = 30.0;
-pub const FADE: f32 = 8.0;
+/// Past REACH the grass goes on thinner to FAR (owner 2026-12-16: the grass ended in a ring 30 yalms out): a quarter
+/// of the tufts, nearly twice the size, so hillsides read as grass; it fades out over FADE at FAR.
+pub const FAR: f32 = 60.0;
+pub const FADE: f32 = 12.0;
 /// Tufts per square yalm of fully green ground.
 pub const DENSITY: f32 = 10.0;
 /// The most tufts drawn at once.
-pub const MAX: usize = 60_000;
+pub const MAX: usize = 80_000;
 /// The trees whose canopies dapple the cover (the nearest, as zone.wgsl's `canopy`).
 pub const CANOPIES: usize = 16;
 
@@ -518,6 +521,12 @@ impl Field {
     }
 }
 
+/// Whether a tuft past REACH is one of the quarter drawn out there: grass only (the shader's own test, `far_keep`).
+pub fn far_keeps(look_w: f32) -> bool {
+    let kind = look_w.floor() as u32;
+    matches!(kind, GRASS | WILD | SHORT | DRY) && (look_w.fract() * 3.7).fract() < 0.25
+}
+
 /// The cells round the camera and their tufts, kept so a cell is scattered once while it's near.
 #[derive(Default)]
 pub struct Cover {
@@ -588,7 +597,7 @@ impl Cover {
     /// The cells within REACH of `centre`; scatters new ones, forgets far ones, and rebuilds the tufts on a change.
     pub fn update(&mut self, centre: Vec3) {
         let Some(field) = self.field.clone() else { return };
-        let r = ((REACH / CELL).ceil() as i32) + 1;
+        let r = ((FAR / CELL).ceil() as i32) + 1;
         let (cx, cz) = cell_of(centre.x, centre.z);
         let mut want = Vec::new();
         for dz in -r..=r {
@@ -597,7 +606,7 @@ impl Cover {
                 // The cell's nearest point within reach
                 let nx = centre.x.clamp(key.0 as f32 * CELL, (key.0 + 1) as f32 * CELL);
                 let nz = centre.z.clamp(key.1 as f32 * CELL, (key.1 + 1) as f32 * CELL);
-                if (nx - centre.x).powi(2) + (nz - centre.z).powi(2) <= REACH * REACH && field.cells.contains_key(&key) {
+                if (nx - centre.x).powi(2) + (nz - centre.z).powi(2) <= FAR * FAR && field.cells.contains_key(&key) {
                     want.push(key);
                 }
             }
@@ -607,9 +616,14 @@ impl Cover {
         }
         self.cache.retain(|k, _| (k.0 - cx).abs() <= r + 2 && (k.1 - cz).abs() <= r + 2);
         let mut tufts = Vec::new();
+        // All of them within a cell's width past REACH (the camera can come that far before the cells change), past
+        // that only the grass the shader keeps out there (`far_keeps`)
+        let full = (REACH + CELL) * (REACH + CELL);
         for key in &want {
             let cell = self.cache.entry(*key).or_insert_with(|| Arc::new(field.scatter(*key)));
-            tufts.extend_from_slice(cell);
+            tufts.extend(cell.iter().filter(|i| {
+                (i.at[0] - centre.x).powi(2) + (i.at[2] - centre.z).powi(2) <= full || far_keeps(i.look[3])
+            }));
         }
         // Too many: the nearest first
         if tufts.len() > MAX {
@@ -954,6 +968,14 @@ fn dapple(p: vec3<f32>) -> f32 {
     return o;
   }
   size = size * (1.0 + 0.3 * thin);
+  // Past the full reach (u.near.w) only a quarter of the grass goes on, nearly twice the size, so the hillsides read
+  // as grass out to the far reach (render/cover.rs `far_keeps`); no flowers, mushrooms or weeds out there
+  let farther = smoothstep(u.near.w - 3.0, u.near.w + 3.0, dist);
+  let grassy = kind == 0u || (kind >= 4u && kind <= 6u);
+  if (farther > 0.0 && (!grassy || fract(seed * 3.7) >= 1.0 - 0.75 * farther)) {
+    return o;
+  }
+  size = size * (1.0 + 0.9 * farther);
   let c = corners[vi];
   // Faces the camera, upright (y down)
   var toward = u.eye.xz - foot.xz;
@@ -999,7 +1021,7 @@ fn dapple(p: vec3<f32>) -> f32 {
 // Timeless XI (Ronfaure looks): the clouds' shadows and the wind's silvery waves, as zone.wgsl's `cloud_shade` and
 // `wind_waves` work them out for the ground (u.info.w the clouds' cover, u.info.z the waves, u.wind.x the heading,
 // u.wind.y the wind's strength, u.eye.w seconds), so the tufts darken and shine with the meadow under them.
-fn cloud_shade(p: vec3<f32>) -> f32 {
+fn cloud_cover(p: vec3<f32>) -> f32 {
   let cov = u.info.w;
   let sun = u.sun.xyz;
   if (cov <= 0.001 || sun.y < 0.05) {
@@ -1008,9 +1030,10 @@ fn cloud_shade(p: vec3<f32>) -> f32 {
   let q = p.xz - sun.xz * (70.0 / sun.y);
   let dir = vec2<f32>(cos(u.wind.x), sin(u.wind.x));
   let s = (q - dir * u.eye.w * (1.2 + 1.5 * u.wind.y)) / 110.0;
-  let n = vnoise(s) * 0.6 + vnoise(s * 2.3 + vec2<f32>(17.0, 5.0)) * 0.3 + vnoise(s * 5.1 + vec2<f32>(3.0, 9.0)) * 0.1;
+  let n0 = vnoise(s) * 0.6 + vnoise(s * 2.3 + vec2<f32>(17.0, 5.0)) * 0.3 + vnoise(s * 5.1 + vec2<f32>(3.0, 9.0)) * 0.1;
+  let n = clamp((n0 - 0.5) * 2.4 + 0.5, 0.0, 1.0);
   let edge = 1.0 - cov;
-  return 1.0 - 0.6 * smoothstep(edge - 0.08, edge + 0.12, n);
+  return smoothstep(edge - 0.08, edge + 0.08, n);
 }
 
 fn wind_waves(p: vec3<f32>) -> f32 {
@@ -1031,7 +1054,7 @@ fn wind_waves(p: vec3<f32>) -> f32 {
 // The sky over a tuft: the cloud's shadow on its sunlit part, and the wind's sheen along its upper half (`up` 0 root
 // .. 1 tip).
 fn sky_on(rgb: vec3<f32>, p: vec3<f32>, up: f32) -> vec3<f32> {
-  var c = rgb * mix(1.0, cloud_shade(p), 0.6 * clamp(u.sun.w, 0.0, 1.0));
+  var c = rgb * (1.0 - cloud_cover(p) * (0.2 + 0.45 * clamp(u.sun.w, 0.0, 1.0)));
   let wave = wind_waves(p) * smoothstep(0.15, 0.9, up);
   let silver = vec3<f32>(dot(c, vec3<f32>(0.3, 0.55, 0.15))) * vec3<f32>(1.12, 1.2, 1.08) + vec3<f32>(0.05);
   return mix(c, silver, wave * 0.45);
@@ -1892,7 +1915,7 @@ impl CoverGpu {
             eye: [f.eye.x, f.eye.y, f.eye.z, f.seconds.rem_euclid(3600.0)],
             light: [f.light.x, f.light.y, f.light.z, self.format.is_srgb() as u32 as f32],
             sun: [f.sun.x, f.sun.y, f.sun.z, f.sun_strength],
-            fog: [f.fog[0], f.fog[1], f.fog_on as u32 as f32, REACH],
+            fog: [f.fog[0], f.fog[1], f.fog_on as u32 as f32, FAR],
             fog_color: [f.fog_color.x, f.fog_color.y, f.fog_color.z, 0.0],
             wind: [f.wind[0], f.wind[1], f.flowers as u32 as f32, f.dapple as u32 as f32],
             player: [f.player.x, f.player.y, f.player.z, FADE],
@@ -1910,7 +1933,7 @@ impl CoverGpu {
                 super::sunshadow::FADE_START,
                 super::sunshadow::FADE_END,
             ],
-            near: [if f.solid { NEAR } else { 0.0 }, NEAR_FADE, f.dew.clamp(0.0, 1.0), 0.0],
+            near: [if f.solid { NEAR } else { 0.0 }, NEAR_FADE, f.dew.clamp(0.0, 1.0), REACH],
         };
         super::Put::put(&gpu.queue, &self.uniform, 0, bytemuck::bytes_of(&u));
         let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {

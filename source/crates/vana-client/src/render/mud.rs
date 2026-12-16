@@ -65,8 +65,9 @@ fn vs(v: In, @builtin(vertex_index) vi: u32) -> Out {
         let a = r * f.x + up * f.y;
         let b = r * -f.y + up * f.x;
         q = q + a * c.y * s * v.look.w + b * c.x * s;
-    } else if (kind == 4u) {
+    } else if (kind == 4u || kind == 7u) {
         // A leaf: turned by dir.x, its width by dir.y (flipping over as it flutters); dir.z 1 lying on the ground.
+        // Wings (kind 7) the same: their spread by dir.y, beating.
         let ca = cos(v.dir.x);
         let sa = sin(v.dir.x);
         let l = vec2<f32>(c.x * v.dir.y, c.y);
@@ -145,6 +146,36 @@ fn fs(i: Out) -> @location(0) vec4<f32> {
         a = edge * step(-0.98, y) * i.colour.a;
         let rib = 1.0 - smoothstep(0.0, 0.07, abs(i.uv.x));
         rgb = rgb * (0.9 + 0.25 * (y * 0.5 + 0.5)) * (1.0 - 0.35 * rib) * (0.88 + 0.24 * hash(vec2<f32>(seed, 1.0)));
+    } else if (kind == 7u) {
+        if (i.look.w < 1.5) {
+            // A butterfly seen from above or below: four rounded wings (the fore larger) on a slim dark body, their
+            // colour deepest at the root with a darker rim and a pale spot, as a painter would draw one small.
+            let x = abs(i.uv.x);
+            let y = i.uv.y;
+            let fore = length(vec2<f32>(x - 0.48, y - 0.22) * vec2<f32>(1.0, 1.15)) / 0.5;
+            let hind = length(vec2<f32>(x - 0.36, y + 0.34)) / 0.36;
+            let wing = min(fore, hind);
+            let body = abs(i.uv.x) < 0.07 && abs(y) < 0.62;
+            if (body) {
+                a = i.colour.a;
+                rgb = vec3<f32>(0.12, 0.1, 0.08);
+            } else if (wing < 1.0) {
+                a = (1.0 - smoothstep(0.9, 1.0, wing)) * i.colour.a;
+                let rim = smoothstep(0.72, 0.9, wing);
+                let spot = 1.0 - smoothstep(0.08, 0.13, length(vec2<f32>(x - 0.62, y - 0.32)));
+                rgb = rgb * (0.85 + 0.2 * (1.0 - wing)) * (1.0 - 0.55 * rim) + vec3<f32>(0.25) * spot;
+            }
+        } else {
+            // A bird far off: a dark gull-wing V (the spread by the beat), a small body.
+            let x = i.uv.x;
+            let w = abs(x);
+            let line = 0.32 * w - 0.38 * w * w - 0.05;
+            let thick = 0.16 * (1.0 - w) + 0.03;
+            let body = length(vec2<f32>(x * 2.2, i.uv.y + 0.02)) < 0.22;
+            if (body || (abs(i.uv.y - line) < thick && w < 0.98)) {
+                a = i.colour.a;
+            }
+        }
     } else if (kind == 6u) {
         // A splinter of bark: narrowing to a point at the top, ragged along one side, darker at its edges.
         let v = i.uv.y * 0.5 + 0.5;
@@ -231,6 +262,9 @@ pub enum Kind {
     /// A tuft of grass standing up from the ground (`pos`), `stretch` its height over its width, `age` 0..1 how
     /// open its flowers are.
     Sprout,
+    /// Wings beating (client/timeless/wildlife.rs): turned by `dir.x`, spread by `dir.y` (0 closed .. 1 open);
+    /// `stretch` 1 a butterfly, 2 a bird far off.
+    Wing,
 }
 
 /// One bit of mud to draw this frame.
@@ -440,6 +474,7 @@ fn instances(bits: &[Bit]) -> Vec<Instance> {
         Kind::Sprout => 1,
         Kind::Shard => 1,
         Kind::Leaf => 2,
+        Kind::Wing => 2,
         Kind::Puff => 3,
         Kind::Glow => 4,
     };
@@ -456,6 +491,7 @@ fn instances(bits: &[Bit]) -> Vec<Instance> {
                 Kind::Leaf => 4.0,
                 Kind::Sprout => 5.0,
                 Kind::Shard => 6.0,
+                Kind::Wing => 7.0,
             };
             Instance {
                 pos_size: [b.pos.x, b.pos.y, b.pos.z, b.size],
