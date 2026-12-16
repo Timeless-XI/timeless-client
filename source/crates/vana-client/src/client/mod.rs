@@ -21469,6 +21469,8 @@ fn world_lighting(cx: &WorldDraw, w: &mut World, r: &mut ZoneRenderer, wf: &Worl
             night: k,
         });
         // Timeless XI (Settings > Extras > Trees): the wind in the trees, leaf light, soft edges, fade in
+        // Ground Cover, Dappled Sunlight, Morning Mist and Distance Haze are tried in Ronfaure first (daylight::hd_test_zone)
+        let hd = timeless::daylight::hd_test_zone(w.zone.unwrap_or(0));
         r.trees = timeless::daylight::trees_uniform(
             timeless::daylight::Trees {
                 sway: cx.cfg.tree_sway,
@@ -21476,7 +21478,7 @@ fn world_lighting(cx: &WorldDraw, w: &mut World, r: &mut ZoneRenderer, wf: &Worl
                 soft_edges: cx.cfg.soft_leaves,
                 fade: cx.cfg.tree_fade,
                 far: cx.cfg.tree_far,
-                dapple: cx.cfg.dapple,
+                dapple: cx.cfg.dapple && hd,
             },
             w.zone.unwrap_or(0),
             ev_weather.unwrap_or(w.weather),
@@ -21484,13 +21486,13 @@ fn world_lighting(cx: &WorldDraw, w: &mut World, r: &mut ZoneRenderer, wf: &Worl
             now,
         );
         // Timeless XI (Dappled Sunlight): the nearest trees' canopies over the ground
-        r.canopy = if cx.cfg.dapple && outdoor && !fixed {
+        r.canopy = if cx.cfg.dapple && hd && outdoor && !fixed {
             timeless::daylight::canopy(&r.tree_spots, wf.camera.target)
         } else {
             [[0.0; 4]; 16]
         };
         // Timeless XI (Ground Cover): the grass round the camera, scattered from the zone's green ground
-        if cx.cfg.ground_cover > 0 && outdoor && !fixed {
+        if cx.cfg.ground_cover > 0 && hd && outdoor && !fixed {
             w.cover.set_field(r.cover.clone());
             w.cover.update(wf.camera.target);
             // The leaves' gusts, so a gust through the trees sweeps across the grass too
@@ -21520,9 +21522,9 @@ fn world_lighting(cx: &WorldDraw, w: &mut World, r: &mut ZoneRenderer, wf: &Worl
         let t = wf.camera.target;
         let floor = w.ground.as_ref().and_then(|g| g.settle(t.x, t.z, t.y)).unwrap_or(t.y);
         w.air = Some((
-            if cx.cfg.morning_mist { mist } else { 0.0 },
+            if cx.cfg.morning_mist && hd { mist } else { 0.0 },
             floor,
-            if cx.cfg.haze { haze } else { 0.0 },
+            if cx.cfg.haze && hd { haze } else { 0.0 },
             haze_color,
             thin,
         ));
