@@ -8627,6 +8627,8 @@ struct World {
     charge: timeless::charge::Charge,
     /// Timeless XI: custom monsters readying their moves (client/timeless/ready.rs), drawn with the mud.
     tl_ready: timeless::ready::Ready,
+    /// Timeless XI: the Barkback's bark smouldering after a fire spell (client/timeless/smoulder.rs), drawn with the mud.
+    smoulder: timeless::smoulder::Smoulder,
     /// Timeless XI: camera jolts due from our custom monsters' big moments: when, how hard, where (`custom_kicks`).
     tl_kicks: Vec<(f32, f32, Vec3)>,
     /// Timeless XI (Settings' Water Reflections, render/waterfx.rs): the living water pass.
@@ -11365,6 +11367,7 @@ impl App {
                             charge: Default::default(),
                             tl_ready: Default::default(),
                             tl_kicks: Vec::new(),
+                            smoulder: Default::default(),
                             mud_fx: None,
                             water_fx: None,
                             drift: Vec::new(),
@@ -21704,6 +21707,7 @@ fn custom_cues(w: &mut World, wf: &WorldFrame) {
     w.rooting.expire(now);
     w.charge.expire(now);
     w.tl_ready.expire(now, |id| alive.contains(&id));
+    w.smoulder.expire(now, |id| alive.contains(&id));
     w.beast.retain(|id| seen.contains(&id));
     let ents = &w.entities;
     w.beast.update(now, &wf.camera, |id| ents.get(&id).map(|e| e.pos));
@@ -21731,6 +21735,16 @@ fn custom_combat_sounds(w: &mut World, a: &crate::net::action::Action, swing: Op
         _ => return,
     };
     let hits: Vec<u32> = a.records().iter().filter(|(_, r)| r.miss == 0 && r.value > 0).map(|(id, _)| *id).collect();
+    // A fire spell landing on the Barkback sets his bark smouldering (Fire -2 on him; client/timeless/smoulder.rs).
+    let fire = a.category == category::MAGIC_FINISH
+        && w.actions.as_ref().and_then(|x| x.spell(a.arg as u16)).is_some_and(|sp| sp.element == 0);
+    if fire {
+        for &id in &hits {
+            if voice_of(w, id) == Some("barkback") {
+                w.smoulder.hit(now + delay, id);
+            }
+        }
+    }
     for id in hits {
         if let Some(v) = voice_of(w, id) {
             w.beast.hurt(now, id, v, delay);
@@ -21992,12 +22006,10 @@ fn eyeshine(w: &World, wf: &WorldFrame) -> Vec<crate::render::halo::Halo> {
         // A blink: about 0.15 s out of every 4 to 7 s, each monster on its own beat.
         let beat = 4.0 + (id.wrapping_mul(2654435761) >> 28) as f32 * 0.2;
         let phase = (w.night.clock + (*id % 97) as f32 * 0.37) / beat;
-        if phase.fract() < 0.15 / beat {
-            continue;
-        }
+        let blink = phase.fract() < 0.15 / beat;
         let model = actor_frame(p, a) * glam::Mat4::from_scale(a.axes.unwrap_or(Vec3::splat(a.scale)));
         let bones = if a.bones.is_empty() { &a.rest } else { &a.bones };
-        for e in eyes.iter() {
+        for e in eyes.iter().filter(|_| !blink) {
             let Some(b) = bones.get(e.bone as usize) else { continue };
             let pos = model.transform_point3(b.at(e.at));
             let dir = model.transform_vector3(b.q * e.dir).normalize_or_zero();
@@ -22014,6 +22026,29 @@ fn eyeshine(w: &World, wf: &WorldFrame) -> Vec<crate::render::halo::Halo> {
                 size: SIZE / spread,
                 level: LEVEL * facing,
             });
+        }
+        // Wisps (owner 2026-12-16, "a neat addition"): out of a fight, a few faint green motes of the forest drift round
+        // his sapling after dark, each slowly round on its own path, fading in and out.
+        if p.status == 0
+            && let Some(c) = crate::dat::custom_model::entry_of_key(&a.key).and_then(|e| crate::dat::custom_model::crown_of(e.id))
+            && let Some(b) = bones.get(c.bone as usize)
+        {
+            let crown = model.transform_point3(b.at(c.at));
+            let s = a.axes.unwrap_or(Vec3::splat(a.scale)).x.max(0.1);
+            for k in 0..3u32 {
+                let t = w.night.clock * (0.35 + 0.1 * k as f32) + (*id % 53) as f32 + k as f32 * 2.1;
+                let r = c.radius * s * (1.2 + 0.5 * (t * 0.7).sin());
+                let off = Vec3::new(t.cos() * r, -0.25 * s * (t * 1.3).sin() - 0.1 * s * k as f32, t.sin() * r);
+                let pos = crown + off;
+                let fade = (0.5 + 0.5 * (t * 0.9 + k as f32).sin()).powf(1.5);
+                out.push(crate::render::halo::Halo {
+                    pos: pos - back * crate::render::halo::PULL,
+                    slot: None,
+                    colour: [0.55, 0.95, 0.45],
+                    size: 0.05 / spread,
+                    level: 0.4 * fade,
+                });
+            }
         }
     }
     out
@@ -22743,7 +22778,7 @@ fn pose_actors(gfx: &Gfx, fg: &mut FrameGpu, w: &mut World, r: &mut ZoneRenderer
         g.veins = w.overgrowth.veins(*id, w.started.elapsed().as_secs_f32());
         g.mud_dry = w.mud.dryness(*id, w.started.elapsed().as_secs_f32());
         g.bark_shed = w.bark.shed(*id, w.started.elapsed().as_secs_f32());
-        g.ready = w.tl_ready.glow(*id, w.started.elapsed().as_secs_f32());
+        g.ready = w.tl_ready.glow(*id, w.started.elapsed().as_secs_f32()).max(w.smoulder.glow(*id, w.started.elapsed().as_secs_f32()));
         // The floor's lights (retail copies them at the ground probe, every 121 updates).
         g.lights = w.ground.as_ref().map_or([0; 4], |gr| gr.lights(pos));
         lamps::offer(&w.night.offer, pos, &mut g.lights);
@@ -23403,7 +23438,8 @@ fn draw_effects(
         && w.bark.is_empty()
         && w.rooting.is_empty()
         && w.charge.is_empty()
-        && w.tl_ready.is_empty())
+        && w.tl_ready.is_empty()
+        && w.smoulder.is_empty())
         && r.ready(&gfx.gpu)
     {
         let now = w.started.elapsed().as_secs_f32();
@@ -23431,6 +23467,11 @@ fn draw_effects(
             let at: HashMap<u32, timeless::mud::Seen> = ids.iter().filter_map(|&id| mud_seen(w, id).map(|s| (id, s))).collect();
             let crowns: HashMap<u32, Vec3> = ids.iter().filter_map(|&id| crown_now(w, wf, id).map(|p| (id, p.crown))).collect();
             bits.extend(w.tl_ready.bits(now, |id| at.get(&id).copied(), |id| crowns.get(&id).copied()));
+        }
+        if !w.smoulder.is_empty() {
+            let at: HashMap<u32, timeless::mud::Seen> =
+                w.smoulder.ids().into_iter().filter_map(|id| mud_seen(w, id).map(|s| (id, s))).collect();
+            bits.extend(w.smoulder.bits(now, |id| at.get(&id).copied()));
         }
         if !w.overgrowth.is_empty() {
             let at: HashMap<u32, timeless::overgrowth::Where> =
