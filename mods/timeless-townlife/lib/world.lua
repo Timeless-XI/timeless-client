@@ -25,11 +25,16 @@ W.FORGE_GLOW = { [1] = { intensity = 6, range = 6, halo = 0.4 }, [2] = { intensi
 -- tavern while the bard plays. They fade in and out, and only the nearest show (a mod has 128 lights).
 W.GLOW = {
   window = { colour = { 255, 176, 96 }, range = 5, intensity = 7, halo = 0.35, height = 1.8 },
-  camp = { colour = { 255, 130, 50 }, range = 9, intensity = 12, halo = 0.8, height = 0.4 },
+  camp = { colour = { 255, 130, 50 }, range = 9, intensity = 12, halo = 0.45, height = 0.35 },
   post = { colour = { 255, 150, 70 }, range = 10, intensity = 13, halo = 0.7, height = 2.2 },
   embers = { colour = { 200, 70, 30 }, range = 4, intensity = 3, halo = 0.3, height = 0.5 },
   tavern = { colour = { 255, 170, 90 }, range = 10, intensity = 10, halo = 0.6, height = 2.0 },
 }
+-- A campfire's light had nothing under it (owner 2026-12-16: "there is nothing for the light to hang on"): each lit
+-- camp is set on the ground (game.floor) and drawn as a fire pit (a ring of stones, charred logs and embers, flat on
+-- the ground) with flames over it (four frames, turned to the camera). Only the nearest few, within reach.
+W.FIRE = { pit = "img/camp_pit.png", flames = { "img/camp_flame1.png", "img/camp_flame2.png", "img/camp_flame3.png",
+  "img/camp_flame4.png" }, size = 1.3, flame_w = 0.55, flame_h = 0.8, fps = 8, reach = 45, max = 8 }
 W.GLOW_FADE = 1.5   -- seconds to fade in or out
 W.GLOW_MAX = 60     -- the nearest this many
 W.GLOW_REACH = 90   -- yalms
@@ -42,6 +47,7 @@ local zones = {}    -- render.lamp_zone id -> true
 local bubbled = {}  -- index -> true
 local next_sound = {} -- scenery n -> clock
 local glows = {}    -- key -> { kind, pos, level, sent }
+local fires = {}    -- key -> { pit = alpha drawn, frame = flame frame drawn, flame = alpha drawn }
 
 local function setting(k)
   local ok, v = pcall(settings.get, k)
@@ -210,7 +216,7 @@ function W.glows(model, dt, me)
   for key, g in pairs(want) do
     local cur = glows[key]
     if not cur then
-      cur = { kind = g.kind, pos = g.pos, level = 0 }
+      cur = { kind = g.kind, pos = W.grounded(g), level = 0 }
       glows[key] = cur
     end
     cur.level = math.min(1, cur.level + step)
@@ -230,6 +236,72 @@ function W.glows(model, dt, me)
   end
 end
 
+-- Where a glow stands: a campfire on the ground under the server's spot (its camp's middle can be in the air on a
+-- slope), the rest where the server says
+function W.grounded(g)
+  if g.kind ~= "camp" or type(game) ~= "table" or type(game.floor) ~= "function" then return g.pos end
+  local ok, y = pcall(game.floor, g.pos.x, g.pos.z, g.pos.y - 2)
+  if ok and type(y) == "number" and math.abs(y - g.pos.y) < 6 then return { x = g.pos.x, y = y, z = g.pos.z } end
+  return g.pos
+end
+
+local function fire_ids(key)
+  local k = key:gsub("[^%w]", "_")
+  return "tlcp" .. k, "tlcf" .. k
+end
+
+-- The campfires drawn: each lit camp near enough gets its pit and its flames, faded with its light
+function W.fires(now, me)
+  local list = {}
+  if setting("glow") and me and me.pos then
+    for key, cur in pairs(glows) do
+      if cur.kind == "camp" and cur.level > 0 then
+        local d = dist(cur.pos, me.pos)
+        if d <= W.FIRE.reach then list[#list + 1] = { key = key, d = d } end
+      end
+    end
+    table.sort(list, function(a, b) return a.d < b.d end)
+  end
+  local keep = {}
+  for i = 1, math.min(#list, W.FIRE.max) do
+    local key = list[i].key
+    local cur, f = glows[key], fires[key] or {}
+    local pit_id, flame_id = fire_ids(key)
+    local p = cur.pos
+    local seed = 0
+    for c in key:gmatch(".") do seed = (seed * 31 + c:byte()) % 1000 end
+    local pit_a = math.floor(255 * math.min(1, cur.level * 2) / 16 + 0.5) * 16
+    if f.pit ~= pit_a then
+      -- The stones and logs in the fire's own light, not the moonlit grass's
+      pcall(draw.image, pit_id, { path = W.FIRE.pit, at = { x = p.x, y = p.y - 0.03, z = p.z }, w = W.FIRE.size,
+        h = W.FIRE.size, facing = "ground", yaw = seed / 1000 * 2 * math.pi, colour = { 150, 120, 100, math.min(255, pit_a) } })
+      f.pit = pit_a
+    end
+    local frame = math.floor(now * W.FIRE.fps + seed) % #W.FIRE.flames + 1
+    local flame_a = math.floor(235 * cur.level / 16 + 0.5) * 16
+    if f.frame ~= frame or f.flame ~= flame_a then
+      pcall(draw.image, flame_id, { path = W.FIRE.flames[frame], at = { x = p.x, y = p.y - W.FIRE.flame_h * 0.42, z = p.z },
+        w = W.FIRE.flame_w, h = W.FIRE.flame_h, facing = "camera", colour = { 255, 255, 255, math.min(255, flame_a) } })
+      f.frame, f.flame = frame, flame_a
+    end
+    fires[key], keep[key] = f, true
+  end
+  for key in pairs(fires) do
+    if not keep[key] then
+      local pit_id, flame_id = fire_ids(key)
+      pcall(draw.remove, pit_id)
+      pcall(draw.remove, flame_id)
+      fires[key] = nil
+    end
+  end
+end
+
+function W.fire_count()
+  local n = 0
+  for _ in pairs(fires) do n = n + 1 end
+  return n
+end
+
 function W.glow_count()
   local n = 0
   for _ in pairs(glows) do n = n + 1 end
@@ -240,6 +312,7 @@ end
 function W.scene(model, now, me)
   W.glows(model, now - (W.last_glow or now), me)
   W.last_glow = now
+  W.fires(now, me)
   W.lights(model, now)
   -- Anything an older version drew (lamp glows, smoke) goes.
   for id in pairs(drawn) do draw.remove(id) end
@@ -299,6 +372,12 @@ function W.clear()
   lights, zones = {}, {}
   for key in pairs(glows) do pcall(render.light, "tlg" .. key:gsub("[^%w]", "_"), nil) end
   glows, W.last_glow = {}, nil
+  for key in pairs(fires) do
+    local pit_id, flame_id = fire_ids(key)
+    pcall(draw.remove, pit_id)
+    pcall(draw.remove, flame_id)
+  end
+  fires = {}
   for id in pairs(drawn) do draw.remove(id) end
   for index in pairs(bubbled) do clear_bubble(index) end
   drawn, bubbled, next_sound = {}, {}, {}

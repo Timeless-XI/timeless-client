@@ -273,6 +273,23 @@ H.run(2)
 w = L["tlgwindow__202_9__6_0__65_6"]
 ok(w and math.abs(w.intensity - world.GLOW.window.intensity) < 0.01, "fully on")
 ok(L["tlgcamp__150_0__4_0__60_0"].range > w.range, "a campfire lights further than a window")
+-- 1.6.1: the campfire is drawn under its light (owner: "there is nothing for the light to hang on"): a fire pit flat on
+-- the ground and flames turned to the camera, flickering through their frames; set on the floor under the spot
+local pit, flame = H.draws["tlcpcamp__150_0__4_0__60_0"], H.draws["tlcfcamp__150_0__4_0__60_0"]
+ok(pit and pit.kind == "image" and pit.facing == "ground" and pit.path == world.FIRE.pit, "a fire pit under the campfire")
+ok(flame and flame.facing == "camera" and flame.at.y < pit.at.y and flame.colour[4] > 200, "flames over it")
+local frames = {}
+for _ = 1, 12 do H.run(0.2) frames[H.draws["tlcfcamp__150_0__4_0__60_0"].path] = true end
+local nf = 0
+for _ in pairs(frames) do nf = nf + 1 end
+ok(nf >= 3, "the flames flicker: " .. nf .. " frames")
+ok(H.draws["tlcpwindow__202_9__6_0__65_6"] == nil and H.draws["tlcfwindow__202_9__6_0__65_6"] == nil, "no fire at a window")
+game.floor = function(x, z, y) return -3.5 end
+H.line("TL1|G|camp|-160.0,-4.0,-62.0")
+H.run(2)
+ok(math.abs(L["tlgcamp__160_0__4_0__62_0"].y + 3.5) < 1e-6 and math.abs(H.draws["tlcpcamp__160_0__4_0__62_0"].at.y + 3.53) < 1e-6,
+  "set on the ground under the spot")
+game.floor = nil
 -- The full list again without one window: it fades out and goes
 H.line("TL1|G|-")
 H.line("TL1|G|window|-202.9,-6.0,-65.6")
@@ -298,6 +315,7 @@ ok(L["tlgpost_4000_0_0_0_4000_0"] == nil, "too far away: not lit")
 settings.get = function(k) if k == "glow" then return false end return nil end
 H.run(2)
 ok(glowCount() == 0, "Lights After Dark off: none")
+ok(H.draws["tlcpcamp__150_0__4_0__60_0"] == nil and H.draws["tlcfcamp__150_0__4_0__60_0"] == nil, "and no fires")
 settings.get = nil
 H.run(2)
 ok(glowCount() == 2, "back on")

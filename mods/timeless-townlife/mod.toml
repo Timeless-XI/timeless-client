@@ -1,5 +1,5 @@
 name = "Timeless Town Life"
-version = "1.6.0"
+version = "1.6.1"
 authors = ["Timeless XI"]
 description = "Bastok, lived in, by day and by night: speech bubbles over the townsfolk, lamp posts the lamplighter lights at dusk, windows lit from dusk to bedtime, campfires at adventurers' camps and outposts burning while a nation holds them, the night watch's lanterns, sounds by place (hammering, crowds, gulls, the tavern's lute and card game after dark, the docks at dawn), the shift whistle over Bastok at 06:00, 12:00 and 18:00, apprentices at work by the furnaces, Bastok's forges (a gauge of their heat while you're in Bastok, hammering and furnace glow as hot as they are) and a Town window (/town) with the headlines, the forges, the caravan, market day and the gossip. Needs the server's townlife module."
 permissions = ["packets.write"]
