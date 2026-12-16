@@ -952,6 +952,8 @@ pub struct ActorGpu {
     pub veins: f32,
     /// Timeless XI: how dried that mud is (0 wet .. 1 pale and cracked).
     pub mud_dry: f32,
+    /// Timeless XI: how freshly shed its bark looks (client/timeless/bark.rs, 0..1): zone.wgsl's bark_shed.
+    pub bark_shed: f32,
     /// The floor's four point lights (table slot + 1, 0 none): FUN_100c94a0 picks the strongest.
     pub lights: [u8; 4],
     /// The area 4cc it stands in (vtable +0x188, the floor's +0xb0): its environment lights it (0 = the zone's).
@@ -1333,7 +1335,7 @@ struct Skinned {
 /// Bones a pose region holds; influences on later bones read the identity slot after them.
 const MAX_BONES: usize = 255;
 /// Pose region in vec4s: model matrix columns, (alpha, flash ambient, flash fog, lights), (area + snow, tint), (mud,
-/// veins, mud dryness, 0), then (quat, translation, scale) per bone, the identity slot, then two per cloth particle (position, normal).
+/// veins, mud dryness, bark shed), then (quat, translation, scale) per bone, the identity slot, then two per cloth particle (position, normal).
 const POSE_HEAD: usize = 7;
 pub const POSE_PER_BONE: usize = 3;
 const POSE_BINDING: u64 = ((POSE_HEAD + POSE_PER_BONE * (MAX_BONES + 1) + 2 * MAX_CLOTH) * 16) as u64;
@@ -4020,6 +4022,7 @@ impl ZoneRenderer {
                 mud: 0.0,
                 veins: 0.0,
                 mud_dry: 0.0,
+                bark_shed: 0.0,
                 lights: [0; 4],
                 area: 0,
                 bg_lit: false,
@@ -4087,7 +4090,7 @@ impl ZoneRenderer {
         self.poses.extend(model.to_cols_array_2d());
         self.poses.push([alpha, flash[0], flash[1], f32::from_bits(u32::from_le_bytes(actor.lights))]);
         self.poses.push([area, tint[0], tint[1], tint[2]]);
-        self.poses.push([actor.mud.clamp(0.0, 1.0), actor.veins.clamp(0.0, 1.0), actor.mud_dry.clamp(0.0, 1.0), 0.0]);
+        self.poses.push([actor.mud.clamp(0.0, 1.0), actor.veins.clamp(0.0, 1.0), actor.mud_dry.clamp(0.0, 1.0), actor.bark_shed.clamp(0.0, 1.0)]);
         for i in 0..skin.bones {
             let b = bones.get(i).copied().unwrap_or(crate::dat::character::BoneXf::IDENTITY);
             self.poses.push(b.q.to_array());
@@ -4196,6 +4199,7 @@ impl ZoneRenderer {
             mud: 0.0,
             veins: 0.0,
             mud_dry: 0.0,
+            bark_shed: 0.0,
             lights: [0; 4],
             area: 0,
             bg_lit: false,

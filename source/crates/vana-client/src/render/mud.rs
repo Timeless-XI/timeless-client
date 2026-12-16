@@ -26,8 +26,8 @@ struct U {
 struct In {
     @location(0) pos_size: vec4<f32>,
     @location(1) colour: vec4<f32>,
-    // x the kind (0 puff, 1 droplet, 2 ground patch, 3 glow, 4 leaf, 5 sprout), y seed, z age 0..1, w the
-    // droplet's stretch (a sprout's height over its width)
+    // x the kind (0 puff, 1 droplet, 2 ground patch, 3 glow, 4 leaf, 5 sprout, 6 shard), y seed, z age 0..1, w the
+    // droplet's stretch (a sprout's or shard's height over its width)
     @location(2) look: vec4<f32>,
     // xyz the droplet's flight (world), w the patch's length along it over its width
     @location(3) dir: vec4<f32>,
@@ -76,6 +76,13 @@ fn vs(v: In, @builtin(vertex_index) vi: u32) -> Out {
         } else {
             q = q + u.right.xyz * r2.x + u.up.xyz * r2.y;
         }
+    } else if (kind == 6u) {
+        // A shard stuck in the ground: stands up from it, leaning by dir.x, turned to the camera about the vertical.
+        var r = vec3<f32>(u.right.x, 0.0, u.right.z);
+        if (length(r) < 1e-4) { r = vec3<f32>(1.0, 0.0, 0.0); }
+        r = normalize(r);
+        let h = (c.y * 0.5 + 0.5) * s * v.look.w;
+        q = q + r * (c.x * s + v.dir.x * h) - vec3<f32>(0.0, h, 0.0);
     } else if (kind == 5u) {
         // A sprout: stands up from the ground (Y is down), turned to the camera about the vertical only.
         var r = vec3<f32>(u.right.x, 0.0, u.right.z);
@@ -138,6 +145,13 @@ fn fs(i: Out) -> @location(0) vec4<f32> {
         a = edge * step(-0.98, y) * i.colour.a;
         let rib = 1.0 - smoothstep(0.0, 0.07, abs(i.uv.x));
         rgb = rgb * (0.9 + 0.25 * (y * 0.5 + 0.5)) * (1.0 - 0.35 * rib) * (0.88 + 0.24 * hash(vec2<f32>(seed, 1.0)));
+    } else if (kind == 6u) {
+        // A splinter of bark: narrowing to a point at the top, ragged along one side, darker at its edges.
+        let v = i.uv.y * 0.5 + 0.5;
+        let half = 0.9 * (1.0 - v) * (0.85 + 0.15 * sin(v * 23.0 + seed * 40.0));
+        let x = i.uv.x + 0.25 * v;
+        a = (1.0 - smoothstep(half - 0.12, half, abs(x))) * i.colour.a;
+        rgb = rgb * (0.75 + 0.35 * (1.0 - abs(x) / max(half, 0.05))) * (0.85 + 0.3 * hash(vec2<f32>(seed, 3.0)));
     } else if (kind == 5u) {
         // A tuft: four blades tapering from the ground, leaning out, some with a small flower at the top.
         let v = i.uv.y * 0.5 + 0.5;
@@ -212,6 +226,8 @@ pub enum Kind {
     Glow,
     /// A leaf: `dir.x` its turn, `dir.y` its width as it flips (-1..1), `dir.z` 1 lying flat on the ground.
     Leaf,
+    /// A splinter stuck upright in the ground at `pos`: `stretch` its height over its width, `dir.x` its lean.
+    Shard,
     /// A tuft of grass standing up from the ground (`pos`), `stretch` its height over its width, `age` 0..1 how
     /// open its flowers are.
     Sprout,
@@ -422,6 +438,7 @@ fn instances(bits: &[Bit]) -> Vec<Instance> {
         Kind::Patch => 0,
         Kind::Drop => 1,
         Kind::Sprout => 1,
+        Kind::Shard => 1,
         Kind::Leaf => 2,
         Kind::Puff => 3,
         Kind::Glow => 4,
@@ -438,6 +455,7 @@ fn instances(bits: &[Bit]) -> Vec<Instance> {
                 Kind::Glow => 3.0,
                 Kind::Leaf => 4.0,
                 Kind::Sprout => 5.0,
+                Kind::Shard => 6.0,
             };
             Instance {
                 pos_size: [b.pos.x, b.pos.y, b.pos.z, b.size],

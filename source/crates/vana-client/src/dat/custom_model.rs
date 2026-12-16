@@ -134,7 +134,7 @@ pub const MODELS: &[Entry] = &[Entry {
     death_leaves: Some((1.1, 1.6)),
     voice: Some("barkback"),
     moves: &[
-        Move { skill: 4081, name: "Bark Shed", anim: 66, motion: "bks0", seconds: 2.0, leaves: None, sound: Some("bark_shed"), own_fx: None },
+        Move { skill: 4081, name: "Bark Shed", anim: 66, motion: "bks0", seconds: 2.0, leaves: None, sound: Some("bark_shed"), own_fx: Some(OwnFx::Shed) },
         Move { skill: 4082, name: "Overgrowth", anim: 48, motion: "ovg0", seconds: 2.5, leaves: None, sound: Some("overgrowth"), own_fx: Some(OwnFx::Bloom) },
         Move { skill: 4083, name: "Wallow", anim: 2, motion: "wal0", seconds: 3.2, leaves: None, sound: Some("wallow"), own_fx: Some(OwnFx::Mud) },
         Move { skill: 4084, name: "Thornback Charge", anim: 6, motion: "chg0", seconds: 2.0, leaves: None, sound: Some("thornback_charge"), own_fx: None },
@@ -162,6 +162,9 @@ pub enum OwnFx {
     Bloom,
     /// Mud Spatter: a clod flung at the target, bursting on them; muddy while slowed (client/timeless/mud.rs).
     Spatter,
+    /// Bark Shed: bark flakes in the warning, splinters, plates and dust on the snap, shards at those hit, a
+    /// freshly shed back (client/timeless/bark.rs).
+    Shed,
 }
 
 /// Where a custom model's crown (the Barkback's sapling) is: its bone, the middle of its leaves in that bone's rest
