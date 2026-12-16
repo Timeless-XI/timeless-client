@@ -31,10 +31,10 @@ const DRY: f32 = 10.0;
 /// Gravity (yalms a second, Y down).
 const G: f32 = 9.0;
 
-const WET: [f32; 3] = [0.17, 0.12, 0.075];
-const DRIED: [f32; 3] = [0.30, 0.245, 0.175];
+const WET: [f32; 3] = [0.165, 0.138, 0.1];
+const DRIED: [f32; 3] = [0.31, 0.27, 0.2];
 const DIRT: [f32; 3] = [0.52, 0.43, 0.32];
-const DROP: [f32; 3] = [0.21, 0.15, 0.095];
+const DROP: [f32; 3] = [0.2, 0.165, 0.115];
 
 #[derive(Clone, Copy, Debug)]
 struct Splash {
