@@ -638,6 +638,29 @@ pub(super) fn start(a: &mut Actor, ch: &Character, name: &str, base: &str) -> bo
     true
 }
 
+/// Timeless XI: motion `into` once, then `hold` looping (count 0) until the status motion changes or another play
+/// takes over: a custom monster readying a TP move (client/mod.rs custom_ready). False when either is missing.
+pub(super) fn start_hold(a: &mut Actor, ch: &Character, into: &str, hold: &str, base: &str) -> bool {
+    if find(&a.extra, ch, into).is_empty() || find(&a.extra, ch, hold).is_empty() {
+        return false;
+    }
+    let len = motion_len(a, ch, into, 1.0);
+    let m = |name: &str, at: u32, ticks: u16, count: u8| sched::Motion {
+        name: name.to_string(),
+        at,
+        speed: 1.0,
+        ticks,
+        count,
+        blend: crate::motion::BLEND_TICKS as u16,
+        out: crate::motion::BLEND_TICKS as u16,
+        half: 0,
+    };
+    let motions = vec![m(into, 0, len.ceil() as u16, 1), m(hold, len.floor() as u32, 0, 0)];
+    a.oneshot = None;
+    a.play = Some(Play { name: hold.to_string(), motions, length: len, base: base.to_string(), ..Default::default() });
+    true
+}
+
 /// A scheduler's op 0x05 run by the effect system (fx/tasks.rs) on actor `id`, or its op 0x28 (None): the
 /// status motion comes back.
 /// A motion's length in ticks at `speed` (the longest of its regions).

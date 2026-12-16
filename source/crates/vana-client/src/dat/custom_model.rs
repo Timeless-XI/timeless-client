@@ -66,6 +66,19 @@ pub struct Move {
     /// It brings its own particles and sound (client/timeless/mud.rs, overgrowth.rs): the borrowed effect starts
     /// none and plays no sound.
     pub own_fx: Option<OwnFx>,
+    /// How he readies it (owner 2026-12-16: "when a monster readies an ability it is very visual"): on the server's
+    /// "readies" (0x028 category 7) the wind-up motion plays once, then the tell loops in that pose until the move goes
+    /// off (the move's own motion starts from the same pose) or is interrupted; its sound plays over the shared
+    /// readying rumble (client/timeless/ready.rs).
+    pub ready: Option<Ready>,
+}
+
+/// A move's readying: the wind-up motion, the tell held looping, and the tell's own sound (in the `voice` folder).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Ready {
+    pub into: &'static str,
+    pub hold: &'static str,
+    pub sound: &'static str,
 }
 
 /// The custom model entry an actor is drawn from, by its source key (client/mod.rs Actor::key: "Npc(Model(id))").
@@ -125,6 +138,17 @@ pub const MODELS: &[Entry] = &[Entry {
         ("wal0", "Barkback_wallow", Timing::Natural),
         ("chg0", "Barkback_thornback_charge", Timing::Natural),
         ("rtf0", "Barkback_rooting_frenzy", Timing::Natural),
+        // Readying them (2026-12-16, Blender move_timing.py): each move's wind-up, then its tell held looping.
+        ("bsi0", "Barkback_bark_shed_ready_in", Timing::Natural),
+        ("bsl0", "Barkback_bark_shed_ready", Timing::Natural),
+        ("ogi0", "Barkback_overgrowth_ready_in", Timing::Natural),
+        ("ogl0", "Barkback_overgrowth_ready", Timing::Natural),
+        ("wli0", "Barkback_wallow_ready_in", Timing::Natural),
+        ("wll0", "Barkback_wallow_ready", Timing::Natural),
+        ("tci0", "Barkback_thornback_charge_ready_in", Timing::Natural),
+        ("tcl0", "Barkback_thornback_charge_ready", Timing::Natural),
+        ("rfi0", "Barkback_rooting_frenzy_ready_in", Timing::Natural),
+        ("rfl0", "Barkback_rooting_frenzy_ready", Timing::Natural),
     ],
     // From boar_game.blend: each eyeball's front, 4 mm out along the rim's normal.
     eyes: &[([-0.2386, -0.7892, 0.6779], [-0.7984, -0.4831, 0.3595]), ([0.2372, -0.7889, 0.6781], [0.7981, -0.4832, 0.3599])],
@@ -133,15 +157,22 @@ pub const MODELS: &[Entry] = &[Entry {
     // The sapling droops about 1.1 s into the death; its leaves come off from a small tree's height.
     death_leaves: Some((1.1, 1.6)),
     voice: Some("barkback"),
+    // Slower and more dramatic (owner 2026-12-16, Blender move_timing.py): each move starts from its readied pose and
+    // holds a beat at its big moments, the hit itself at full speed.
     moves: &[
-        Move { skill: 4081, name: "Bark Shed", anim: 66, motion: "bks0", seconds: 2.0, leaves: None, sound: Some("bark_shed"), own_fx: Some(OwnFx::Shed) },
-        Move { skill: 4082, name: "Overgrowth", anim: 48, motion: "ovg0", seconds: 2.5, leaves: None, sound: Some("overgrowth"), own_fx: Some(OwnFx::Bloom) },
-        Move { skill: 4083, name: "Wallow", anim: 2, motion: "wal0", seconds: 3.2, leaves: None, sound: Some("wallow"), own_fx: Some(OwnFx::Mud) },
-        Move { skill: 4084, name: "Thornback Charge", anim: 6, motion: "chg0", seconds: 2.0, leaves: None, sound: Some("thornback_charge"), own_fx: None },
+        Move { skill: 4081, name: "Bark Shed", anim: 66, motion: "bks0", seconds: 2.3, leaves: None, sound: Some("bark_shed"), own_fx: Some(OwnFx::Shed),
+               ready: Some(Ready { into: "bsi0", hold: "bsl0", sound: "bark_shed_ready" }) },
+        Move { skill: 4082, name: "Overgrowth", anim: 48, motion: "ovg0", seconds: 3.17, leaves: None, sound: Some("overgrowth"), own_fx: Some(OwnFx::Bloom),
+               ready: Some(Ready { into: "ogi0", hold: "ogl0", sound: "overgrowth_ready" }) },
+        Move { skill: 4083, name: "Wallow", anim: 2, motion: "wal0", seconds: 3.73, leaves: None, sound: Some("wallow"), own_fx: Some(OwnFx::Mud),
+               ready: Some(Ready { into: "wli0", hold: "wll0", sound: "wallow_ready" }) },
+        Move { skill: 4084, name: "Thornback Charge", anim: 6, motion: "chg0", seconds: 2.33, leaves: None, sound: Some("thornback_charge"), own_fx: Some(OwnFx::Charge),
+               ready: Some(Ready { into: "tci0", hold: "tcl0", sound: "thornback_charge_ready" }) },
         // Rooting Frenzy (2026-12-16): in Sap Snare's place (the server's 4087 takes its place on the list, its anim).
-        Move { skill: 4087, name: "Rooting Frenzy", anim: 169, motion: "rtf0", seconds: 2.4, leaves: None, sound: Some("rooting_frenzy"), own_fx: Some(OwnFx::Root) },
-        // Mud Spatter: Wallow's follow-up (server wallow.lua), no motion of its own (he has just shaken off).
-        Move { skill: 4086, name: "Mud Spatter", anim: 9, motion: "", seconds: 1.0, leaves: None, sound: Some("mud_spatter"), own_fx: Some(OwnFx::Spatter) },
+        Move { skill: 4087, name: "Rooting Frenzy", anim: 169, motion: "rtf0", seconds: 2.73, leaves: None, sound: Some("rooting_frenzy"), own_fx: Some(OwnFx::Root),
+               ready: Some(Ready { into: "rfi0", hold: "rfl0", sound: "rooting_frenzy_ready" }) },
+        // Mud Spatter: Wallow's follow-up (server wallow.lua), no motion of its own (he has just shaken off), no readying.
+        Move { skill: 4086, name: "Mud Spatter", anim: 9, motion: "", seconds: 1.0, leaves: None, sound: Some("mud_spatter"), own_fx: Some(OwnFx::Spatter), ready: None },
     ],
 }];
 
@@ -169,6 +200,9 @@ pub enum OwnFx {
     /// Bark Shed: bark flakes in the warning, splinters, plates and dust on the snap, shards at those hit, a
     /// freshly shed back (client/timeless/bark.rs).
     Shed,
+    /// Thornback Charge: dust kicked up by the rush, an impact burst and a shock ring of dust, dirt at those hit
+    /// (client/timeless/charge.rs).
+    Charge,
 }
 
 /// Where a custom model's crown (the Barkback's sapling) is: its bone, the middle of its leaves in that bone's rest
@@ -977,7 +1011,16 @@ mod tests {
                 // Motions are found by three letters and a region digit (Character::find_animations).
                 let b = m.motion.as_bytes();
                 assert!(b.is_empty() || (b.len() == 4 && (b'0'..=b'6').contains(&b[3])), "{}", m.motion);
+                // Readying: both its motions mapped, three letters of their own (found by the first three).
+                if let Some(r) = m.ready {
+                    for x in [r.into, r.hold] {
+                        assert!(e.motions.iter().any(|y| y.0 == x), "{x}");
+                        assert_eq!(e.motions.iter().filter(|y| y.0[..3] == x[..3]).count(), 1, "{x}");
+                    }
+                }
             }
+            // Every move that plays a motion is readied.
+            assert!(e.moves.iter().all(|m| m.motion.is_empty() || m.ready.is_some()));
         }
     }
 

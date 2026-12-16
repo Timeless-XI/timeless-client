@@ -180,7 +180,8 @@ struct VertexOut {
     // Actors: x the snow settled on them (client/storm.rs settle, 0..1); y (Timeless XI) the mud on them here, its
     // amount x how low on the body this is (client/timeless/mud.rs); 0 for scenery.
     // z (Timeless XI) the vines and moss glowing (client/timeless/overgrowth.rs) in thousandths, plus 0.25 + half how
-    // freshly shed the bark is (client/timeless/bark.rs); w how dried the mud is.
+    // freshly shed the bark is (client/timeless/bark.rs); w how dried the mud is (the fraction, over 0.999) plus a move
+    // being readied in thousandths (client/timeless/ready.rs).
     @location(13) snow: vec4<f32>,
     // Timeless XI: actors, the texture's number in the model (`/look` debug colours, SkinMesh::build). Scenery (Trees):
     // the placement's kind in bits 0..7 (0 none, 1 a tree, 2 grass or a bush: render/mod.rs tree_class) and how far
@@ -1268,6 +1269,21 @@ fn vein_glow(base: vec3<f32>, uv: vec2<f32>, g: f32) -> vec3<f32> {
     return vec3<f32>(0.22, 0.55, 0.16) * green * vary * g;
 }
 
+// Timeless XI (client/timeless/ready.rs): a monster readying a move, `r` how strongly (0..1, pulsing): the dark
+// cracks of what the texture paints as bark (brown, darkest) glow amber like embers of the earth, a little on the
+// rest of the bark, uneven along it.
+fn ready_glow(base: vec3<f32>, uv: vec2<f32>, r: f32) -> vec3<f32> {
+    if (r <= 0.002) {
+        return vec3<f32>(0.0);
+    }
+    let lum = dot(base, vec3<f32>(0.3, 0.55, 0.15));
+    let brown = step(base.b * 0.95, base.g) * step(base.g * 0.95, base.r) * step(base.g, base.r + 0.02);
+    let crack = brown * (1.0 - smoothstep(0.08, 0.2, lum));
+    let bark = brown * (1.0 - smoothstep(0.2, 0.4, lum));
+    let vary = 0.6 + 0.4 * grain(floor(uv * 40.0) + vec2<f32>(7.0, 3.0));
+    return vec3<f32>(0.85, 0.42, 0.10) * (crack * 0.9 + bark * 0.15) * vary * r;
+}
+
 // Timeless XI (client/timeless/bark.rs): a monster that has just shed its bark, `s` how freshly (0..1). What the texture
 // paints as dark bark (brown, not green) shows pale raw wood in patches, the patches closing up as `s` falls.
 fn bark_shed(rgb: vec3<f32>, base: vec3<f32>, lit: vec3<f32>, uv: vec2<f32>, s: f32) -> vec3<f32> {
@@ -1383,9 +1399,10 @@ fn lit_actor(in: VertexOut, t: vec4<f32>, ff: bool) -> vec4<f32> {
     let em = select(0.0, max(mf - 1.5, 0.0), cloth);
     let lit = clamp((ga + 0.5 * mf * (color * ndl + in.point)) * in.tint * warm(ndl, s) + em, vec3<f32>(0.0), vec3<f32>(1.0));
     var rgb = clamp(to_gamma(t.rgb) * lit * 2.0, vec3<f32>(0.0), vec3<f32>(1.0));
-    rgb = mud_coat(rgb, lit, normalize(in.normal), in.uv, in.snow.y, in.snow.w);
+    rgb = mud_coat(rgb, lit, normalize(in.normal), in.uv, in.snow.y, fract(in.snow.w) / 0.999);
     rgb = bark_shed(rgb, to_gamma(t.rgb), lit, in.uv, (fract(in.snow.z) - 0.25) * 2.0);
     rgb = rgb + vein_glow(to_gamma(t.rgb), in.uv, floor(in.snow.z) / 1000.0);
+    rgb = rgb + ready_glow(to_gamma(t.rgb), in.uv, floor(in.snow.w) / 1000.0);
     rgb = snow_dust(rgb, lit, normalize(in.normal), in.uv, in.snow.x);
     let f = clamp((fog.y - in.depth) / (fog.y - fog.x), 0.0, 1.0);
     let c = mix(fog_color * in.flash.y, rgb, f);

@@ -16,12 +16,13 @@ use crate::render::mud::{Bit, Kind};
 use glam::Vec3;
 use std::collections::HashMap;
 
-/// Seconds into the wallow: the flop onto his side, the roll, the shake-off (wal0, 30 frames a second).
-const FLOP: f32 = 0.9;
-const ROLL: (f32, f32) = (1.05, 2.2);
-const SHAKE: f32 = 2.78;
+/// Seconds into the wallow: the flop onto his side, the roll, the shake-off (wal0, 30 frames a second; slowed and
+/// started from his readied sniffing pose since 2026-12-16, Blender move_timing.py).
+const FLOP: f32 = 0.92;
+const ROLL: (f32, f32) = (1.08, 2.4);
+const SHAKE: f32 = 3.17;
 /// The patch is fully grown by then, starts to fade then, and is gone then (after the start).
-const GROWN: f32 = 2.4;
+const GROWN: f32 = 2.67;
 const FADE: f32 = 14.0;
 const GONE: f32 = 20.0;
 /// Evasion Boost from Wallow (server modules/barkback mobskills/wallow.lua: 60 s), and how long he takes to dry.
@@ -572,7 +573,7 @@ mod tests {
         assert!(count(&mut m, 1.0, Kind::Drop) >= 20, "the splash");
         assert!(count(&mut m, 1.0, Kind::Puff) == 7);
         assert!(count(&mut m, 1.0, Kind::Patch) >= 3);
-        assert!(count(&mut m, 2.95, Kind::Drop) >= 30, "the shake-off");
+        assert!(count(&mut m, SHAKE + 0.17, Kind::Drop) >= 30, "the shake-off");
         assert_eq!(count(&mut m, 8.0, Kind::Drop), 0, "all landed");
         assert!(count(&mut m, 6.0, Kind::Patch) > 60, "the specks");
         assert!(count(&mut m, 9.0, Kind::Patch) < 30, "the splash's specks stay, the rest soak in");

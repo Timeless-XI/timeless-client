@@ -1,6 +1,6 @@
 //! Timeless XI: the Barkback Boar's Bark Shed (dat/custom_model.rs `OwnFx::Shed`), its own effect in place of the retail
-//! one its mob skill borrows (1000 Needles). Timed to the bark shed motion (bks0, 2 s: a shiver, a shake that builds,
-//! one violent snap at 1.1 s, the hit, then a settle):
+//! one its mob skill borrows (1000 Needles). Timed to the bark shed motion (bks0, 2.3 s from the readied hunch since
+//! 2026-12-16: the shake building, one violent snap at 0.88 s, the hit, a hang in the burst, then a settle):
 //! - the warning: as he shivers and hunches, flakes of bark pop up off his back and rattle down, with a little dust;
 //! - the snap: splinters of bark fly out all round him to the edge of the move's reach (8 yalms), spinning; about half
 //!   stick upright in the ground where they land and stay a few seconds, the rest lie flat; a few big plates of bark
@@ -17,8 +17,8 @@ use glam::Vec3;
 use std::collections::HashMap;
 
 /// Seconds into the move: the warning, the snap (the hit), the move's end.
-const WARN: (f32, f32) = (0.05, 1.0);
-const SNAP: f32 = 1.1;
+const WARN: (f32, f32) = (0.0, 0.77);
+const SNAP: f32 = 0.88;
 /// How far the splinters fly at most (yalms: the server's 8-yalm radius) and how long they last on the ground.
 const REACH: f32 = 8.0;
 const STUCK: f32 = 5.0;

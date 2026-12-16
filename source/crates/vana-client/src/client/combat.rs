@@ -1163,6 +1163,7 @@ pub(super) fn on_action(w: &mut World, a: &Action) {
         return;
     }
     // Timeless XI: a custom monster's own TP move plays its own motion (client/mod.rs custom_move).
+    super::custom_ready(w, a);
     super::custom_move(w, a);
     // Timeless XI (falling leaves, client/timeless/leaves.rs): a blow or a spell beside a tree shakes leaves loose.
     let now = super::timeless::leaves::Leaves::clock(w.started.elapsed().as_secs_f32());

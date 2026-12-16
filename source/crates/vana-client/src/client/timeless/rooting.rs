@@ -1,6 +1,6 @@
 //! Timeless XI: the Barkback Boar's Rooting Frenzy (dat/custom_model.rs `OwnFx::Root`; server 4087, a cone of Blind),
-//! its own effect in place of the retail one its mob skill borrows. Timed to the rooting motion (rtf0, 2.4 s: the
-//! snout goes down, six fast scoops, one big heave at 1.82 s):
+//! its own effect in place of the retail one its mob skill borrows. Timed to the rooting motion (rtf0, 2.73 s from
+//! the readied snout-down pose since 2026-12-16: six scoops, a gathering hang, one big heave at 1.87 s):
 //! - each scoop flings a spray of dirt clods, a pebble or two and bits of root up and forward off his snout, with a
 //!   puff of dust, and the furrow in front of him grows;
 //! - the heave throws a big spray of dirt, pebbles and roots out through the cone (8 yalms, about 45 degrees either
@@ -15,9 +15,10 @@ use super::mud::{Body, Seen};
 use crate::render::mud::{Bit, Kind};
 use glam::Vec3;
 
-/// Seconds into the move: the scoops (rtf0's scoop tops, u = 0.15 + 0.55 (k + 0.75) / 6 of 2.4 s) and the heave.
-const SCOOPS: [f32; 6] = [0.525, 0.745, 0.965, 1.185, 1.405, 1.625];
-const HEAVE: f32 = 1.824;
+/// Seconds into the move: the scoops and the heave (the old scoop tops u = 0.15 + 0.55 (k + 0.75) / 6 of 2.4 s and
+/// heave at u 0.76, through move_timing.py's warp).
+const SCOOPS: [f32; 6] = [0.2, 0.464, 0.728, 0.992, 1.256, 1.52];
+const HEAVE: f32 = 1.874;
 /// The cone (server: 8 yalms) and its half angle.
 const REACH: f32 = 8.0;
 const HALF: f32 = 0.75;
@@ -317,8 +318,8 @@ mod tests {
     fn rooting_timeline() {
         let mut r = Rooting::default();
         r.cast(0.0, 1, Vec3::ZERO, Vec3::X, boar(), vec![1, 2]);
-        assert_eq!(r.bits(0.3, |_| person()).len(), 0);
-        assert!(count(&r, 0.6, Kind::Drop) >= 10, "the first scoop's clods");
+        assert_eq!(r.bits(0.05, |_| person()).len(), 0);
+        assert!(count(&r, SCOOPS[0] + 0.08, Kind::Drop) >= 10, "the first scoop's clods");
         assert!(count(&r, HEAVE + 0.15, Kind::Drop) > 40, "the heave's spray");
         assert!(count(&r, HEAVE + 0.3, Kind::Puff) >= 8, "the dust cloud");
         let after = r.bits(HEAVE + 3.0, |_| person());
