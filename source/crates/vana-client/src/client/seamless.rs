@@ -47,6 +47,12 @@ pub struct Border {
     /// arrived beyond the line back and, turning round at once, walked out past it into the wrong tunnel.
     #[serde(default)]
     pub cross_at_line: bool,
+    /// Ours (2026-12-16): with cross_at_line, the crossing is at the face (the one plane both zones are cut at, carried
+    /// by the transform) instead of each zone's own line: for borders where both zones model the same ground over the
+    /// line (East / West Ronfaure share coordinates; their lines sit 18-39 yalms apart inside the shared ground), so
+    /// the handover is one place both ways whatever order the two lines come in, a step past it each way.
+    #[serde(default)]
+    pub cross_at_face: bool,
 }
 
 /// How far past a `cross_at_line` border's line (yalms) the crossing happens: each side's crossing lands you this far
@@ -185,7 +191,8 @@ pub fn crosses_at_line(from: u16, to: u16) -> bool {
 /// For a `cross_at_line` border's line in `zone`: Some(whether `pos` is past it, in the door); None for other lines.
 fn past_line(zone: u16, name: &str, pos: Vec3) -> Option<bool> {
     let b = borders().iter().find(|b| b.cross_at_line && b.line(zone).is_some_and(|l| name.starts_with(l)))?;
-    let (Some(n), Some(c)) = (b.out_of(zone), b.centre(zone)) else { return Some(false) };
+    let plane = if b.cross_at_face { b.face(zone) } else { b.out_of(zone).zip(b.centre(zone)) };
+    let Some((n, c)) = plane else { return Some(false) };
     let past = Vec2::new(pos.x - c.x, pos.z - c.z).dot(Vec2::new(n.x, n.z).normalize_or_zero());
     Some((CROSS_PAST..CROSS_PAST + 25.0).contains(&past) && through_door(zone, name, pos))
 }
@@ -332,10 +339,19 @@ impl Border {
     /// The seam's plane point in `zone`'s coordinates: the door's face (`door.face` past the door zone's line), and
     /// the way out of `zone` over it.
     pub fn face(&self, zone: u16) -> Option<(Vec3, Vec3)> {
-        let (n, c) = (self.out_of(zone)?, self.centre(zone)?);
-        let n = Vec3::new(n.x, 0.0, n.z).normalize_or_zero();
-        let along = if zone == self.door.zone { self.door.face } else { -self.door.face };
-        Some((n, c + n * along))
+        // The plane is placed once, in the door zone, and carried to the other zone by the transform (ours,
+        // 2026-12-16): a border whose two lines don't map onto each other (Ronfaure: the same ground 18 yalms
+        // along) still cuts both sides at one place. Where the lines do map onto each other this is the old rule.
+        let d = self.door.zone;
+        let flat = |v: Vec3| Vec3::new(v.x, 0.0, v.z).normalize_or_zero();
+        let nd = flat(self.out_of(d)?);
+        let pd = self.centre(d)? + nd * self.door.face;
+        if zone == d {
+            return Some((nd, pd));
+        }
+        let (_, m) = self.from(d)?;
+        let _ = self.centre(zone)?;
+        Some((flat(-m.transform_vector3(nd)), m.transform_point3(pd)))
     }
 
     pub fn seam(&self, zone: u16, radius: f32, margin: f32) -> Option<crate::render::Seam> {
@@ -1290,7 +1306,7 @@ mod tests {
     #[test]
     fn line_centres_meet() {
         // The lines' centres are the same place (lateral and height aside).
-        for b in borders() {
+        for b in borders().iter().filter(|b| !b.cross_at_face) {
             let p = b.a_to_b().transform_point3(Vec3::from(b.a_centre));
             assert!(ground_dist(p, Vec3::from(b.b_centre)) < 0.5, "{}: {p}", b.name);
         }

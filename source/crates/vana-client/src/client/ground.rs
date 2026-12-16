@@ -2197,3 +2197,375 @@ mod seam_probe {
         }
     }
 }
+
+/// Seamless border auto-fit (ours, 2026-12-16): for each pair of zone lines in SEAM_PAIRS (a file of lines
+/// "zoneA tagA zoneB tagB"), find the transform A -> B (b = rotY(yaw) * a + offset, x' = x cos - z sin,
+/// z' = x sin + z cos) two ways: from the line boxes (yaw from their rotations, offset from their centres) and by
+/// votes of meshes placed near both lines (same name, same relative turn); then score each on the ground: A's floor
+/// on a grid within 40 of its line, carried into B, against B's floor there. Prints one block per pair and a TSV
+/// row to SEAM_FIT_OUT (default /tmp/seam_fit.tsv). `cargo test --release seam_fit -- --ignored --nocapture`.
+#[cfg(test)]
+mod seam_fit {
+    use super::*;
+    use std::collections::HashMap;
+
+    struct Side {
+        scene: crate::dat::zone::ZoneScene,
+        ground: Ground,
+    }
+
+    fn rot(yaw: f32, p: Vec3) -> Vec3 {
+        let (s, c) = yaw.sin_cos();
+        Vec3::new(p.x * c - p.z * s, p.y, p.x * s + p.z * c)
+    }
+
+    fn wrap(a: f32) -> f32 {
+        let t = std::f32::consts::TAU;
+        let mut a = a.rem_euclid(t);
+        if a > std::f32::consts::PI {
+            a -= t;
+        }
+        a
+    }
+
+    /// The top walkable floor under (x, z) within 60 of y0 (Y down: smaller is higher).
+    fn floor(g: &Ground, x: f32, z: f32, y0: f32) -> Option<f32> {
+        let from = Vec3::new(x, y0 - 30.0, z);
+        let to = Vec3::new(x, y0 + 40.0, z);
+        g.cam_ray_drawn_pub(from, to).map(|h| h.y)
+    }
+
+    /// Agreement of a transform inside the passage: A's floor on a band 30 either side of its line and its box's
+    /// width, carried into B, and the walls either side (horizontal rays 1.5 over the floor).
+    /// (floor samples, median |dy - mean|, share within 0.3, mean dy, wall samples, median wall miss).
+    fn band_score(a: &Side, b: &Side, ra: &crate::dat::zone::Region, along: Vec3, yaw: f32, off: Vec3) -> (usize, f32, f32, f32, usize, f32) {
+        let ca = Vec3::from(ra.pos);
+        let side = Vec3::new(-along.z, 0.0, along.x);
+        let hw = (ra.scale[2] * 0.5).clamp(3.0, 12.0);
+        let mut d = Vec::new();
+        let mut w = Vec::new();
+        for i in -30..=30 {
+            let base = ca + along * i as f32;
+            let mut s = -hw;
+            while s <= hw + 1e-3 {
+                let p = base + side * s;
+                if let Some(ya) = floor(&a.ground, p.x, p.z, ca.y) {
+                    let pb = rot(yaw, Vec3::new(p.x, ya, p.z)) + off;
+                    if let Some(yb) = floor(&b.ground, pb.x, pb.z, pb.y) {
+                        d.push(yb - pb.y);
+                    }
+                }
+                s += 1.0;
+            }
+            if let Some(ya) = floor(&a.ground, base.x, base.z, ca.y) {
+                let o = Vec3::new(base.x, ya - 1.5, base.z);
+                for dir in [side, -side] {
+                    let ha = a.ground.cam_ray_drawn_pub(o, o + dir * 25.0).map(|h| (h - o).length());
+                    let ob = rot(yaw, o) + off;
+                    let hb = b.ground.cam_ray_drawn_pub(ob, ob + rot(yaw, dir) * 25.0).map(|h| (h - ob).length());
+                    if let (Some(x), Some(y)) = (ha, hb) {
+                        w.push((x - y).abs());
+                    }
+                }
+            }
+        }
+        let med = |v: &mut Vec<f32>| {
+            if v.is_empty() {
+                return f32::NAN;
+            }
+            v.sort_by(|p, q| p.partial_cmp(q).unwrap());
+            v[v.len() / 2]
+        };
+        let wn = w.len();
+        let wm = med(&mut w);
+        if d.is_empty() {
+            return (0, f32::NAN, 0.0, f32::NAN, wn, wm);
+        }
+        let mut sorted = d.clone();
+        let mean = med(&mut sorted);
+        let mut ad: Vec<f32> = d.iter().map(|v| (v - mean).abs()).collect();
+        let within = ad.iter().filter(|v| **v < 0.3).count() as f32 / ad.len() as f32;
+        (d.len(), med(&mut ad), within, mean, wn, wm)
+    }
+
+    /// One number to rank fits by: floor share within 0.3, less the wall miss (capped), needing samples.
+    fn rank(sc: &(usize, f32, f32, f32, usize, f32)) -> f32 {
+        if sc.0 < 20 {
+            return -10.0;
+        }
+        let wall = if sc.5.is_nan() { 1.0 } else { (sc.5 / 3.0).min(1.0) };
+        sc.2 - 0.5 * wall
+    }
+
+    /// Mesh votes: same-name placements within `r` of each line; each A/B pair proposes a yaw (both sign
+    /// conventions) and offset; the biggest cluster wins. (votes, yaw, offset, names in it).
+    #[allow(dead_code)]
+    fn mesh_votes(a: &Side, b: &Side, ca: Vec3, cb: Vec3, r: f32) -> Vec<(usize, f32, Vec3, Vec<String>)> {
+        let near = |s: &Side, c: Vec3| -> HashMap<String, Vec<(Vec3, f32)>> {
+            let mut m: HashMap<String, Vec<(Vec3, f32)>> = HashMap::new();
+            for p in &s.scene.placements {
+                let t = Vec3::from(p.translate);
+                if glam::Vec2::new(t.x - c.x, t.z - c.z).length() <= r {
+                    m.entry(p.name.clone()).or_default().push((t, p.rotate[1]));
+                }
+            }
+            m
+        };
+        let (na, nb) = (near(a, ca), near(b, cb));
+        let mut cands: Vec<(f32, Vec3, String)> = Vec::new();
+        for (name, pa) in &na {
+            let Some(pb) = nb.get(name) else { continue };
+            if pa.len() * pb.len() > 400 {
+                continue; // tiles everywhere: no information
+            }
+            for (ta, ra) in pa {
+                for (tb, rb) in pb {
+                    for yaw in [wrap(rb - ra), wrap(ra - rb)] {
+                        cands.push((yaw, *tb - rot(yaw, *ta), name.clone()));
+                    }
+                }
+            }
+        }
+        // cluster: yaw within 0.02, offset within 0.75
+        let mut out: Vec<(usize, f32, Vec3, Vec<String>)> = Vec::new();
+        for (yaw, off, _) in &cands {
+            let members: Vec<&(f32, Vec3, String)> = cands
+                .iter()
+                .filter(|(y2, o2, _)| wrap(y2 - yaw).abs() < 0.02 && (*o2 - *off).length() < 0.75)
+                .collect();
+            let mut names: Vec<String> = members.iter().map(|m| m.2.clone()).collect();
+            names.sort();
+            names.dedup();
+            if out.iter().any(|(_, y, o, _)| wrap(y - yaw).abs() < 0.02 && (*o - *off).length() < 0.75) {
+                continue;
+            }
+            out.push((members.len(), *yaw, *off, names));
+        }
+        out.sort_by(|p, q| q.0.cmp(&p.0).then(q.3.len().cmp(&p.3.len())));
+        out.truncate(3);
+        out
+    }
+
+    /// The DAT paths of zones SEAM_ZONES (comma list), relative to the game folder, one per line to /tmp/zone_dats.txt.
+    #[test]
+    #[ignore]
+    fn zone_dat_paths() {
+        let cfg = crate::config::Config::load();
+        let index = crate::dat::DatIndex::open(&cfg.ffxi_dir()).unwrap();
+        let mut out = String::new();
+        for z in std::env::var("SEAM_ZONES").unwrap().split(',').filter_map(|z| z.trim().parse::<u32>().ok()) {
+            if let Some(p) = index.path(crate::dat::zone::file_id(z)) {
+                let rel = p.strip_prefix(index.game_dir()).unwrap_or(&p).to_string_lossy().replace('/', "\\");
+                out += &format!("{z}\t{rel}\n");
+            }
+        }
+        std::fs::write("/tmp/zone_dats.txt", out).unwrap();
+    }
+
+    #[test]
+    #[ignore]
+    fn seam_fit() {
+        let cfg = crate::config::Config::load();
+        let index = crate::dat::DatIndex::open(&cfg.ffxi_dir()).unwrap();
+        let dll = std::fs::read(crate::dat::ffximain(&cfg.ffxi_dir())).unwrap();
+        let keys = crate::dat::zone::Keys::from_ffximain(&dll).unwrap();
+        let mut cache: HashMap<u32, Option<std::rc::Rc<Side>>> = HashMap::new();
+        let mut load = |z: u32| -> Option<std::rc::Rc<Side>> {
+            cache
+                .entry(z)
+                .or_insert_with(|| {
+                    let file = index.read(crate::dat::zone::file_id(z)).ok()?;
+                    let scene = crate::dat::zone::load_scene(&keys, &file).ok()?;
+                    let ground = Ground::build(&scene);
+                    Some(std::rc::Rc::new(Side { scene, ground }))
+                })
+                .clone()
+        };
+        let path = std::env::var("SEAM_PAIRS").unwrap_or_else(|_| "/tmp/seam_pairs.txt".into());
+        let out_path = std::env::var("SEAM_FIT_OUT").unwrap_or_else(|_| "/tmp/seam_fit.tsv".into());
+        let mut tsv = String::from(
+            "a\ttag_a\tb\ttag_b\tverdict\tyaw\tline_offset\tfloors\tfloor_med\tfloor_in\twall_med\tshift\tshift_offset\tshift_floors\tshift_in\tshift_wall\twidth_a\twidth_b\tnames\tcentre_a\tcentre_b\ta_out\tb_in\n",
+        );
+        for l in std::fs::read_to_string(&path).unwrap().lines() {
+            let f: Vec<&str> = l.split_whitespace().collect();
+            if f.len() < 6 || l.starts_with('#') {
+                continue;
+            }
+            let (za, ta, zb, tb) = (f[0].parse::<u32>().unwrap(), f[1], f[2].parse::<u32>().unwrap(), f[3]);
+            let (Some(a), Some(b)) = (load(za), load(zb)) else {
+                println!("\n{za} {ta} <-> {zb} {tb}: zone files not readable here");
+                tsv += &format!("{za}\t{ta}\t{zb}\t{tb}\tNO-DATA\n");
+                continue;
+            };
+            let ra = a.scene.regions.iter().find(|r| r.name.get(..4) == Some(ta));
+            let rb = b.scene.regions.iter().find(|r| r.name.get(..4) == Some(tb));
+            let (Some(ra), Some(rb)) = (ra, rb) else {
+                println!("{za} {ta} <-> {zb} {tb}: line box missing");
+                continue;
+            };
+            let (ca, cb) = (Vec3::from(ra.pos), Vec3::from(rb.pos));
+            // Walk directions from the arrival points: into A at A's line (from B), into B at B's line (from A).
+            let v3 = |s: &str| {
+                let v: Vec<f32> = s.split(',').map(|x| x.parse().unwrap()).collect();
+                Vec3::new(v[0], v[1], v[2])
+            };
+            let (at_a, at_b) = (v3(f[4]), v3(f[5]));
+            let flat = |v: Vec3| Vec3::new(v.x, 0.0, v.z).normalize_or_zero();
+            let a_out = -flat(at_a - ca);
+            let b_in = flat(at_b - cb);
+            let ang = |v: Vec3| v.z.atan2(v.x);
+            let yaw = wrap(ang(b_in) - ang(a_out));
+            let off0 = cb - rot(yaw, ca);
+            println!(
+                "\n{za} {ta} <-> {zb} {tb} {}: A line {:.1},{:.1},{:.1} out {:.2},{:.2} width {:.1} | B line {:.1},{:.1},{:.1} in {:.2},{:.2} width {:.1} | yaw {yaw:.4}",
+                f.get(7).copied().unwrap_or(""), ca.x, ca.y, ca.z, a_out.x, a_out.z, ra.scale[2], cb.x, cb.y, cb.z, b_in.x, b_in.z, rb.scale[2]
+            );
+            // floors' height difference at the line itself, then a scan along the passage
+            let at0 = band_score(&a, &b, ra, a_out, yaw, off0);
+            let mut off = off0;
+            if at0.3.is_finite() {
+                off.y += at0.3;
+            }
+            let mut scan = Vec::new();
+            let mut deep_best: Option<(f32, Vec3, f32)> = None; // (yaw, offset at shift 0, rank)
+            for k in -40..=40 {
+                let s = k as f32;
+                let mut o = off + b_in * s;
+                let sc = band_score(&a, &b, ra, a_out, yaw, o);
+                if sc.3.is_finite() {
+                    o.y += sc.3;
+                }
+                let sc = band_score(&a, &b, ra, a_out, yaw, o);
+                scan.push((s, o, sc));
+            }
+            // SEAM_DEEP: the turn and the shift searched together (yaw +-0.15 in 0.01, shift +-40 in 2): the walking
+            // directions from the arrival points can be off by 0.06 (Rolanberry: -0.463 vs -0.524).
+            if std::env::var_os("SEAM_DEEP").is_some() {
+                let pivot0 = rot(yaw, ca) + off;
+                for j in -15..=15 {
+                    let y = yaw + j as f32 * 0.01;
+                    if j == 0 {
+                        continue;
+                    }
+                    let base = pivot0 - rot(y, ca);
+                    for k in (-40..=40).step_by(2) {
+                        let mut o = base + rot(y - yaw, b_in) * k as f32;
+                        let sc = band_score(&a, &b, ra, a_out, y, o);
+                        if sc.3.is_finite() {
+                            o.y += sc.3;
+                        }
+                        let sc = band_score(&a, &b, ra, a_out, y, o);
+                        if rank(&sc) > rank(&scan.iter().map(|x| x.2.clone()).max_by(|p, q| rank(p).partial_cmp(&rank(q)).unwrap()).unwrap()) {
+                            println!("  deep: yaw {y:.4} shift {k:+} floors {} in {:.0}% walls {:.2}", sc.0, sc.2 * 100.0, sc.5);
+                            deep_best = Some((y, o - rot(y - yaw, b_in) * k as f32, rank(&sc)));
+                            scan.push((k as f32, o, sc));
+                        }
+                    }
+                }
+            }
+            let zero = scan.iter().find(|x| x.0 == 0.0).cloned().unwrap();
+            let best = scan.iter().cloned().max_by(|p, q| rank(&p.2).partial_cmp(&rank(&q.2)).unwrap()).unwrap();
+            // the deep search's turn won: go on from it
+            let (yaw, off) = match deep_best {
+                Some((y, o, r)) if (r - rank(&best.2)).abs() < 1e-6 => (y, o),
+                _ => (yaw, off),
+            };
+            // fine shift around the best, 0.1 steps
+            let mut fine = best.clone();
+            for k in -10..=10 {
+                let s = best.0 + k as f32 * 0.1;
+                let mut o = off + b_in * s;
+                let sc = band_score(&a, &b, ra, a_out, yaw, o);
+                if sc.3.is_finite() {
+                    o.y += sc.3;
+                }
+                let sc = band_score(&a, &b, ra, a_out, yaw, o);
+                if rank(&sc) > rank(&fine.2) {
+                    fine = (s, o, sc);
+                }
+            }
+            // the turn: pivot on where A's line lands, +-0.06 in 0.004 steps, then the shift again +-2
+            let pivot = rot(yaw, ca) + fine.1;
+            let mut tuned = (yaw, fine.1, fine.2.clone());
+            for k in -15..=15 {
+                let y = yaw + k as f32 * 0.004;
+                let mut o = pivot - rot(y, ca);
+                let sc = band_score(&a, &b, ra, a_out, y, o);
+                if sc.3.is_finite() {
+                    o.y += sc.3;
+                }
+                let sc = band_score(&a, &b, ra, a_out, y, o);
+                if rank(&sc) > rank(&tuned.2) + 1e-4 {
+                    tuned = (y, o, sc);
+                }
+            }
+            for k in -20..=20 {
+                let o0 = tuned.1 + rot(tuned.0, a_out) * (k as f32 * 0.1);
+                let mut o = o0;
+                let sc = band_score(&a, &b, ra, a_out, tuned.0, o);
+                if sc.3.is_finite() {
+                    o.y += sc.3;
+                }
+                let sc = band_score(&a, &b, ra, a_out, tuned.0, o);
+                if rank(&sc) > rank(&tuned.2) + 1e-4 {
+                    tuned = (tuned.0, o, sc);
+                }
+            }
+            // the same coordinates on both sides? (always tried: East / West Ronfaure share theirs)
+            let ident = band_score(&a, &b, ra, a_out, 0.0, Vec3::ZERO);
+            println!("  identity floors {} in {:.0}% walls {}/{:.2}", ident.0, ident.2 * 100.0, ident.4, ident.5);
+            if rank(&ident) > rank(&tuned.2) + 0.05 {
+                tuned = (0.0, Vec3::ZERO, ident.clone());
+            }
+            if rank(&ident) >= rank(&tuned.2) - 0.02 && tuned.0.abs() < 0.05 && glam::Vec2::new(tuned.1.x, tuned.1.z).length() < 6.0 {
+                tuned = (0.0, Vec3::ZERO, ident);
+            }
+            // the shift implied by the tuned fit: where A's line lands, along B's way in, from B's line
+            let shift_t = (rot(tuned.0, ca) + tuned.1 - cb).dot(b_in);
+            println!(
+                "  tuned yaw {:.4} off {:.3},{:.3},{:.3} shift {shift_t:+.1} floors {} med {:.2} in {:.0}% walls {}/{:.2}",
+                tuned.0, tuned.1.x, tuned.1.y, tuned.1.z, tuned.2 .0, tuned.2 .1, tuned.2 .2 * 100.0, tuned.2 .4, tuned.2 .5
+            );
+            let fine = (shift_t, tuned.1, tuned.2.clone());
+            let yaw_t = tuned.0;
+            let good = |sc: &(usize, f32, f32, f32, usize, f32)| sc.0 >= 40 && sc.2 >= 0.7 && sc.5 < 0.75;
+            let verdict = if good(&zero.2) {
+                "COINCIDENT".to_string()
+            } else if good(&fine.2) {
+                format!("SHIFTED {:+.1}", fine.0)
+            } else if fine.2 .0 >= 40 && fine.2 .2 >= 0.4 {
+                format!("PARTIAL {:+.1}", fine.0)
+            } else {
+                "NONE".to_string()
+            };
+            let pr = |n: &str, s: f32, o: Vec3, sc: &(usize, f32, f32, f32, usize, f32)| {
+                println!(
+                    "  {n:5} shift {s:+6.1} off {:9.3},{:7.3},{:9.3} floors {:4} med {:5.2} in {:3.0}% walls {:3}/{:5.2}",
+                    o.x, o.y, o.z, sc.0, sc.1, sc.2 * 100.0, sc.4, sc.5
+                );
+            };
+            pr("line", 0.0, zero.1, &zero.2);
+            pr("best", fine.0, fine.1, &fine.2);
+            let curve: Vec<String> = scan.iter().step_by(4).map(|x| format!("{:.0}", x.2 .2 * 100.0)).collect();
+            println!("  floor match % by shift -40..40 step 4: {}", curve.join(" "));
+            println!("  VERDICT {verdict}");
+            let (src, byaw, boff, sc) = (format!("{verdict}"), yaw_t, zero.1, zero.2.clone());
+            let shift = fine.0;
+            // each line's width across the way through: its box's extent along the side axis
+            let width = |r: &crate::dat::zone::Region, out: Vec3| {
+                let (sn, cs) = r.rot[1].sin_cos();
+                let (lx, lz) = (Vec3::new(cs, 0.0, -sn), Vec3::new(sn, 0.0, cs));
+                let side = Vec3::new(-out.z, 0.0, out.x);
+                side.dot(lx).abs() * r.scale[0] + side.dot(lz).abs() * r.scale[2]
+            };
+            let (wa, wb) = (width(ra, a_out), width(rb, b_in));
+            let (fsc, foff) = (fine.2.clone(), fine.1);
+            tsv += &format!(
+                "{za}\t{ta}\t{zb}\t{tb}\t{src}\t{byaw:.4}\t{:.3},{:.3},{:.3}\t{}\t{:.2}\t{:.2}\t{:.2}\t{shift:.1}\t{:.3},{:.3},{:.3}\t{}\t{:.2}\t{:.2}\t{:.1}\t{:.1}\t{}\t{:.3},{:.3},{:.3}\t{:.3},{:.3},{:.3}\t{:.4},{:.4}\t{:.4},{:.4}\n",
+                boff.x, boff.y, boff.z, sc.0, sc.1, sc.2, sc.5, foff.x, foff.y, foff.z, fsc.0, fsc.2, fsc.5, wa, wb, f.get(7).copied().unwrap_or(""),
+                ca.x, ca.y, ca.z, cb.x, cb.y, cb.z, a_out.x, a_out.z, b_in.x, b_in.z
+            );
+            std::fs::write(&out_path, &tsv).unwrap();
+        }
+    }
+}
