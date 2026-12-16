@@ -81,6 +81,28 @@ fn bit(kind: Kind, pos: Vec3, size: f32, c: [f32; 3], a: f32, dir: Vec3, stretch
     Bit { kind, pos, size, colour: [c[0], c[1], c[2], a.clamp(0.0, 1.0)], seed: 0.0, age: 0.5, dir, stretch }
 }
 
+/// A small flier in 3D (render/mud.rs `Wing3`): a slim dark body along `along` and its two wings hinged on it, raised
+/// `theta` (radians: 0 spread flat, about 1.4 closed up over the back, below 0 the downstroke); `style` 0 a butterfly,
+/// 1 a small bird.
+#[allow(clippy::too_many_arguments)]
+fn flier(out: &mut Vec<Bit>, pos: Vec3, along: Vec3, theta: f32, size: f32, c: [f32; 3], a: f32, style: f32) {
+    let along = Vec3::new(along.x, 0.0, along.z).normalize_or(Vec3::X);
+    let body = if style < 0.5 { [0.2, 0.17, 0.13] } else { [0.32, 0.25, 0.18] };
+    out.push(bit(Kind::Drop, pos, size * 0.14, body, a, along, 5.0));
+    for side in [1.0, -1.0] {
+        out.push(Bit {
+            kind: Kind::Wing3,
+            pos,
+            size,
+            colour: [c[0], c[1], c[2], a.clamp(0.0, 1.0)],
+            seed: 0.0,
+            age: style,
+            dir: Vec3::new(along.x, theta, along.z),
+            stretch: side,
+        });
+    }
+}
+
 /// Fair weather (no rain, snow, fog, storms).
 fn fair(weather: u16) -> bool {
     matches!(weather, 0..=2 | 4 | 5 | 10)
@@ -204,9 +226,11 @@ impl Wildlife {
                 let glide = smooth(0.55, 0.7, (t * 0.6 + r * 3.0).sin() * 0.5 + 0.5);
                 let beat = 0.5 + 0.5 * (t * (8.0 + 2.5 * r) + ph).sin();
                 let flap = if settle > 0.5 { 0.3 + 0.15 * (t * 2.0 + ph).sin().abs() } else { beat * (1.0 - glide) + 0.95 * glide };
-                let heading = vel.z.atan2(vel.x) + std::f32::consts::FRAC_PI_2;
                 let c = COLOURS[[0, 3, 2, 0, 1, 3, 2][(h >> 3) as usize % 7]];
-                out.push(bit(Kind::Wing, pos, 0.065, c, 0.9 * day, Vec3::new(heading.sin() * 0.5, 0.2 + 0.8 * flap, 0.0), 1.0));
+                // In 3D (owner: "they look so flat"): wings beating from open to raised over its back; settled, held
+                // up together, fanning a little
+                let theta = 1.35 - 1.25 * flap;
+                flier(&mut out, pos, vel, theta, 0.06, c, 0.92 * day, 0.0);
             }
         }
         // Dragonflies over the water: three to a surface, hovering and darting.
@@ -277,10 +301,10 @@ impl Wildlife {
             }
             let up = 2.4 + 2.0 * b.seed;
             let pos = b.from + b.dir * (4.0 * a + 1.5 * a * a) - Vec3::Y * (up * a + 0.6 * a * a).min(12.0);
-            let flap = (a * (26.0 + 8.0 * b.seed)).sin().abs();
+            let beat = (a * (14.0 + 4.0 * b.seed)).sin();
             let fade = 1.0 - smooth(2.5, 3.2, a);
-            let heading = b.dir.z.atan2(b.dir.x) + std::f32::consts::FRAC_PI_2;
-            out.push(bit(Kind::Wing, pos, 0.12, [0.3, 0.22, 0.15], fade, Vec3::new(heading.sin() * 0.4, 0.25 + 0.75 * flap, 0.0), 2.0));
+            // Wings beating hard from over the back to well below, a 3D flurry up and away
+            flier(&mut out, pos, b.dir, 0.25 + 0.85 * beat, 0.1, [0.42, 0.32, 0.22], fade, 1.0);
         }
         // The flock: a loose V, flapping and gliding by turns.
         if let Some(f) = &self.flock {
@@ -331,13 +355,13 @@ mod tests {
         let scene = |minute: f32, weather: u16| Scene { now: 100.0, minute, weather, eye: Vec3::new(0.0, -2.0, 0.0), player: Vec3::ZERO, tufts: &tufts, water: &water };
         let w = Wildlife::default();
         let noon = w.bits(&scene(12.0 * 60.0, 1));
-        assert!(count(&noon, Kind::Wing) >= 2, "butterflies");
+        assert!(count(&noon, Kind::Wing3) >= 4, "butterflies, two wings each");
         assert_eq!(count(&noon, Kind::Leaf), 3, "dragonfly wings");
-        assert_eq!(count(&noon, Kind::Drop), 3, "three dragonflies");
+        assert_eq!(count(&noon, Kind::Drop), 3 + count(&noon, Kind::Wing3) / 2, "three dragonflies and the butterflies' bodies");
         assert_eq!(count(&noon, Kind::Glow), 0);
         let night = w.bits(&scene(22.0 * 60.0, 1));
         assert!(count(&night, Kind::Glow) >= 5, "fireflies");
-        assert_eq!(count(&night, Kind::Leaf) + count(&night, Kind::Wing), 0);
+        assert_eq!(count(&night, Kind::Leaf) + count(&night, Kind::Wing) + count(&night, Kind::Wing3), 0);
         assert!(w.bits(&scene(12.0 * 60.0, 6)).is_empty(), "rain");
         for b in noon.iter().chain(night.iter()) {
             assert!(b.pos.y < 0.21, "{b:?}");
@@ -362,7 +386,7 @@ mod tests {
         let n = w.birds.len();
         assert!((3..=5).contains(&n));
         let s = Scene { now: t + 1.0, minute: 12.0 * 60.0, weather: 1, eye: Vec3::ZERO, player: Vec3::new(14.0, 0.0, 0.0), tufts: &tufts, water: &water };
-        assert!(w.bits(&s).iter().filter(|b| b.size > 0.08 && b.size < 0.1).all(|b| b.pos.y < -0.5), "up and away");
+        assert!(w.bits(&s).iter().filter(|b| b.kind == Kind::Wing3 && b.age > 0.5).all(|b| b.pos.y < -0.5), "up and away");
         // A flock within three minutes
         for k in 0..400 {
             let s = Scene { now: t + 2.0 + k as f32 * 0.5, minute: 12.0 * 60.0, weather: 1, eye: Vec3::ZERO, player: Vec3::ZERO, tufts: &tufts, water: &water };

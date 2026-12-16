@@ -48,6 +48,7 @@ fn vs(v: In, @builtin(vertex_index) vi: u32) -> Out {
     let kind = u32(v.look.x + 0.5);
     let s = v.pos_size.w;
     var q = v.pos_size.xyz;
+    var shade = 1.0;
     if (kind == 2u) {
         // Flat on the ground (Y is down): long along its direction, lifted a hair off it.
         var along = vec3<f32>(v.dir.x, 0.0, v.dir.z);
@@ -84,6 +85,23 @@ fn vs(v: In, @builtin(vertex_index) vi: u32) -> Out {
         r = normalize(r);
         let h = (c.y * 0.5 + 0.5) * s * v.look.w;
         q = q + r * (c.x * s + v.dir.x * h) - vec3<f32>(0.0, h, 0.0);
+    } else if (kind == 8u) {
+        // A wing in 3D (owner 2026-12-16: the butterflies "look so flat"): hinged on the body along dir.xz, raised by
+        // dir.y (radians: 0 spread flat, about 1.4 closed up over the back, below 0 the downstroke), on the side
+        // look.w (+1 / -1). Lit by how it faces the sky, the underside a little darker, light through it when the
+        // eye looks up at it against the sky.
+        var a = vec3<f32>(v.dir.x, 0.0, v.dir.z);
+        if (length(a) < 1e-4) { a = vec3<f32>(1.0, 0.0, 0.0); }
+        a = normalize(a);
+        let side = vec3<f32>(-a.z, 0.0, a.x) * v.look.w;
+        let th = v.dir.y;
+        let span = side * cos(th) - vec3<f32>(0.0, 1.0, 0.0) * sin(th);
+        q = q + a * c.x * s + span * (c.y * 0.5 + 0.5) * s * 1.1;
+        let n = normalize(cross(a, span));
+        let sky = abs(n.y);
+        let view = normalize(q - u.eye.xyz);
+        let under = select(1.0, 0.82, dot(n, view) * v.look.w > 0.0);
+        shade = (0.72 + 0.34 * sky) * under + 0.18 * max(-view.y, 0.0) * (1.0 - sky);
     } else if (kind == 5u) {
         // A sprout: stands up from the ground (Y is down), turned to the camera about the vertical only.
         var r = vec3<f32>(u.right.x, 0.0, u.right.z);
@@ -96,7 +114,7 @@ fn vs(v: In, @builtin(vertex_index) vi: u32) -> Out {
     var o: Out;
     o.clip = u.view_proj * vec4<f32>(q, 1.0);
     o.uv = c;
-    o.colour = v.colour;
+    o.colour = vec4<f32>(v.colour.rgb * shade, v.colour.a);
     o.look = v.look;
     o.world = q;
     return o;
@@ -174,6 +192,31 @@ fn fs(i: Out) -> @location(0) vec4<f32> {
             let body = length(vec2<f32>(x * 2.2, i.uv.y + 0.02)) < 0.22;
             if (body || (abs(i.uv.y - line) < thick && w < 0.98)) {
                 a = i.colour.a;
+            }
+        }
+    } else if (kind == 8u) {
+        // One wing seen in 3D: uv.x along the body (+1 the head), uv.y out from the body (-1 the root .. 1 the tip).
+        let along = i.uv.x;
+        let o = i.uv.y * 0.5 + 0.5;
+        if (i.look.z < 0.5) {
+            // A butterfly's: a broad forewing and a rounder hindwing, soft-edged, a little light through them, the
+            // colour deepening toward the root, faint veins running out, a soft darker rim
+            let fore = length(vec2<f32>((along - 0.22) / 0.62, (o - 0.55) / 0.5));
+            let hind = length(vec2<f32>((along + 0.42) / 0.45, (o - 0.42) / 0.42));
+            let w = min(fore, hind);
+            if (w < 1.0) {
+                a = (1.0 - smoothstep(0.78, 1.0, w)) * i.colour.a * 0.94;
+                let rim = smoothstep(0.7, 0.98, w);
+                let vein = 1.0 - 0.1 * smoothstep(0.8, 1.0, abs(sin(atan2(o + 0.05, along) * 8.0)));
+                let root = mix(0.82, 1.0, smoothstep(0.0, 0.35, o));
+                rgb = rgb * (0.92 + 0.1 * (1.0 - w)) * (1.0 - 0.28 * rim) * vein * root;
+            }
+        } else {
+            // A small bird's: pointed, the chord narrowing out to the tip, brown, paler near the body
+            let chord = 0.42 * (1.0 - o) + 0.06;
+            if (abs(along - 0.12 * o) < chord) {
+                a = i.colour.a;
+                rgb = rgb * mix(1.15, 0.85, o);
             }
         }
     } else if (kind == 6u) {
@@ -265,6 +308,9 @@ pub enum Kind {
     /// Wings beating (client/timeless/wildlife.rs): turned by `dir.x`, spread by `dir.y` (0 closed .. 1 open);
     /// `stretch` 1 a butterfly, 2 a bird far off.
     Wing,
+    /// One wing in 3D (client/timeless/wildlife.rs): hinged on the body at `pos` along `dir`'s x / z, raised by
+    /// `dir.y` (radians), on the side `stretch` (+1 / -1); `age` 0 a butterfly's, 1 a small bird's.
+    Wing3,
 }
 
 /// One bit of mud to draw this frame.
@@ -475,6 +521,7 @@ fn instances(bits: &[Bit]) -> Vec<Instance> {
         Kind::Shard => 1,
         Kind::Leaf => 2,
         Kind::Wing => 2,
+        Kind::Wing3 => 2,
         Kind::Puff => 3,
         Kind::Glow => 4,
     };
@@ -492,6 +539,7 @@ fn instances(bits: &[Bit]) -> Vec<Instance> {
                 Kind::Sprout => 5.0,
                 Kind::Shard => 6.0,
                 Kind::Wing => 7.0,
+                Kind::Wing3 => 8.0,
             };
             Instance {
                 pos_size: [b.pos.x, b.pos.y, b.pos.z, b.size],
