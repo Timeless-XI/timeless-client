@@ -58,6 +58,9 @@ pub struct Border {
     /// by a fraction of a yalm (La Theine / West Ronfaure): a cut there left a crack of sky along the face.
     #[serde(default)]
     pub union: bool,
+    /// Ours (2026-12-16): the textures of the two zones blended over a band each side of the face (seam_morph).
+    #[serde(default)]
+    pub morph: Option<super::seam_morph::Morph>,
 }
 
 /// How far past a `cross_at_line` border's line (yalms) the crossing happens: each side's crossing lands you this far

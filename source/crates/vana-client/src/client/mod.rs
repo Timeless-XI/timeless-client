@@ -18,6 +18,7 @@ mod friends;
 mod gm;
 mod gmtell;
 pub mod ground;
+pub mod seam_morph;
 pub mod seamless;
 pub mod seamless_fx;
 mod modern;
@@ -8023,6 +8024,8 @@ fn load_zone_data(
             crate::dat::bump::parse(&index.read(crate::dat::bump::file_id(map_no as u32)).unwrap_or_default());
     }
     let ground = ground::Ground::build(&scene);
+    // After the ground: the morph's skins are drawn, not walked on.
+    seam_morph::morph(zone_id, &mut scene);
     let weather =
         crate::dat::weather::ZoneWeather::parse(&file).map_err(|e| log::warn!("zone {zone_id} weather: {e:#}")).ok();
     let geometry = Arc::new(crate::render::ZoneGeometry::build(&scene));
