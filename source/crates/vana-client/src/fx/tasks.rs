@@ -2463,6 +2463,11 @@ impl Effects {
             // footstep (model +0x800), at a snapshot of it, near f32 @0xc, far @8; nothing before a first step.
             0x78 => {
                 let Some(id) = self.doll_of(t.a1).id() else { return Flow::Next };
+                // Timeless XI: a custom monster with its own sounds has its own fall (beast_sounds.rs): the base
+                // model's body thuds would land on top of it.
+                if actors.own_fall(id) {
+                    return Flow::Next;
+                }
                 let (Some([_, k, s]), Some(&f), Some(m)) =
                     (actors.cib(id), self.foot_folder.get(&id), actors.matrix(id))
                 else {

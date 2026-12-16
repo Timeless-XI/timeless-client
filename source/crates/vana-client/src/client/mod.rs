@@ -7729,6 +7729,10 @@ impl crate::fx::Actors for FxActors<'_> {
         self.own_fx.contains(&id)
     }
 
+    fn own_fall(&self, id: u32) -> bool {
+        self.actors.get(&id).and_then(|a| crate::dat::custom_model::entry_of_key(&a.key)).is_some_and(|e| e.voice.is_some())
+    }
+
     fn model_files(&self, id: u32) -> Vec<u32> {
         if let Some(f) = self.furniture(id) {
             return vec![f.1];
