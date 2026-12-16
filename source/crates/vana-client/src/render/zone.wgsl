@@ -210,8 +210,10 @@ fn tree_far(kind: u32) -> f32 {
 
 // Wind on a tree or grass vertex at `world`, `h` yalms above its origin, `r` out from its trunk's axis: the whole
 // tree bends with the wind (more the higher), gusting slowly and out of step with its neighbours; leaves away from
-// the trunk flutter. Grass sways quicker and from the root.
-fn tree_sway(kind: u32, origin: vec3<f32>, world: vec3<f32>, h: f32, r: f32) -> vec3<f32> {
+// the trunk flutter. Grass sways quicker and from the root. Only cut-out models' vertices (`leafy`: leaves and
+// fronds, vertex flag 4) flutter: the flutter varies with the vertex's place, so on bark it rippled the trunks
+// (owner 2026-12-15); the trunk and branches just bend with the tree.
+fn tree_sway(kind: u32, origin: vec3<f32>, world: vec3<f32>, h: f32, r: f32, leafy: bool) -> vec3<f32> {
     let t = u.trees.y;
     let k = u.trees.z;
     let dir = vec3<f32>(cos(u.trees.w), 0.0, sin(u.trees.w));
@@ -226,7 +228,7 @@ fn tree_sway(kind: u32, origin: vec3<f32>, world: vec3<f32>, h: f32, r: f32) -> 
     let gust = 0.55 + 0.45 * sin(t * 0.55 + phase) * sin(t * 0.21 + phase * 1.7);
     let back = sin(t * 1.3 + phase * 2.0) * 0.25;
     var d = dir * bend * (gust + back);
-    let leaf = clamp((r - 0.8) / 2.5, 0.0, 1.0) * clamp(h / 3.0, 0.0, 1.0);
+    let leaf = select(0.0, clamp((r - 0.8) / 2.5, 0.0, 1.0) * clamp(h / 3.0, 0.0, 1.0), leafy);
     let f = vec3<f32>(sin(t * 4.3 + world.x * 1.7 + world.y), sin(t * 3.1 + world.y * 1.3) * 0.5, sin(t * 5.2 + world.z * 1.9));
     d = d + f * (0.025 + 0.02 * k) * leaf;
     return d;
@@ -442,7 +444,7 @@ fn vs_main(v: VertexIn) -> VertexOut {
         let r = length(world.xz - o.xz);
         canopy = clamp(r / max(2.5, 0.4 * up), 0.0, 1.0);
         if (tree_on(1u)) {
-            world = vec4<f32>(world.xyz + tree_sway(kind, o, world.xyz, up, r), 1.0);
+            world = vec4<f32>(world.xyz + tree_sway(kind, o, world.xyz, up, r, (v.flags & 4u) != 0u), 1.0);
         }
         let far = tree_far(kind);
         if (tree_on(8u) && far > 0.0) {

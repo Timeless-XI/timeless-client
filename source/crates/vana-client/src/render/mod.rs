@@ -2280,6 +2280,54 @@ pub fn leaf_palette<'a>(textures: impl Iterator<Item = &'a [u8]>) -> Option<[[f3
 
 /// Whether a quarter or more of a texture's visible texels are green (leaves, grass, moss), for tree_class: a tree's
 /// texture holds its bark too (Ronfaure's ron_w01c is about a third leaves).
+/// Timeless XI (Trees): per vertex, whether it belongs to a leaf card: a triangle that shows cut-away texels. Sixteen
+/// points of each triangle are looked up in its texture (`width` x `height` RGBA, UVs wrapped); two or more see-through
+/// ones make it leaves. Bark is solid, mossy or not (Ronfaure's trees share one texture for bark, the moss at their
+/// foot and the cut-out branch cards, so going by green caught the mossy trunk bases; owner 2026-12-15).
+pub fn leafy_vertices(
+    vertices: &[crate::dat::zone::Vertex],
+    indices: &[u16],
+    rgba: &[u8],
+    width: u32,
+    height: u32,
+) -> Vec<bool> {
+    let mut out = vec![false; vertices.len()];
+    let (w, h) = (width as usize, height as usize);
+    if w == 0 || h == 0 || rgba.len() < w * h * 4 {
+        return out;
+    }
+    // Barycentric points spread over the triangle (a 5-step lattice, corners left out).
+    let mut pts: Vec<[f32; 3]> = Vec::new();
+    for i in 0..=5 {
+        for j in 0..=(5 - i) {
+            let (a, b) = (i as f32 / 5.0, j as f32 / 5.0);
+            let c = 1.0 - a - b;
+            if a < 0.99 && b < 0.99 && c < 0.99 {
+                pts.push([a * 0.9 + 0.033, b * 0.9 + 0.033, c * 0.9 + 0.034]);
+            }
+        }
+    }
+    for tri in indices.as_chunks::<3>().0 {
+        let Some(c) = tri.iter().map(|&i| vertices.get(i as usize)).collect::<Option<Vec<_>>>() else { continue };
+        let clear = pts
+            .iter()
+            .filter(|b| {
+                let u = b[0] * c[0].uv[0] + b[1] * c[1].uv[0] + b[2] * c[2].uv[0];
+                let v = b[0] * c[0].uv[1] + b[1] * c[1].uv[1] + b[2] * c[2].uv[1];
+                let x = ((u - u.floor()) * w as f32) as usize % w;
+                let y = ((v - v.floor()) * h as f32) as usize % h;
+                rgba[(y * w + x) * 4 + 3] < 64
+            })
+            .count();
+        if clear >= 2 {
+            for &i in tri {
+                out[i as usize] = true;
+            }
+        }
+    }
+    out
+}
+
 pub fn green_texture(rgba: &[u8]) -> bool {
     let (mut vis, mut leaf) = (0u64, 0u64);
     for px in rgba.chunks_exact(4).step_by(3) {
@@ -2580,6 +2628,20 @@ impl ZoneGeometry {
             }
             for (mi, model) in mesh.models.iter().enumerate() {
                 let indices = if model.strip { strip_to_list(&model.indices) } else { model.indices.clone() };
+                // Timeless XI (Trees): vertex flag 4 marks a tree's leaves, the only part whose vertices flutter in the
+                // wind (zone.wgsl tree_sway); the bark only bends with the tree. Trunk and leaves are often one mesh and
+                // one texture, so it goes by what each triangle shows of its texture (`leafy_vertices`).
+                let leafy = if class != 0 {
+                    scene
+                        .textures
+                        .iter()
+                        .find(|t| t.name == model.texture)
+                        .map(|t| leafy_vertices(&model.vertices, &indices, t.rgba(), t.width, t.height))
+                        .unwrap_or_default()
+                } else {
+                    Vec::new()
+                };
+                let cut = |i: usize| if leafy.get(i).copied().unwrap_or(false) { 4u32 } else { 0 };
                 if indices.is_empty() || model.vertices.is_empty() {
                     continue;
                 }
@@ -2603,7 +2665,10 @@ impl ZoneGeometry {
                             let t = corner_tangent(&a, &b, &c);
                             deltas.push([t.x, t.y, t.z, 0.0]);
                             let [bb, g, r, al] = a.color.to_le_bytes();
-                            let flags = (model.blending & 0x1000 != 0) as u32 | 2 | (deltas.len() as u32) << 8;
+                            let flags = (model.blending & 0x1000 != 0) as u32
+                                | 2
+                                | cut(tri[k] as usize)
+                                | (deltas.len() as u32) << 8;
                             all_indices.push((all_verts.len() as i32 - base_vertex) as u16);
                             all_verts.push(GpuVertex {
                                 pos: a.pos,
@@ -2631,9 +2696,10 @@ impl ZoneGeometry {
                 let verts: Vec<GpuVertex> = model
                     .vertices
                     .iter()
-                    .map(|v| {
+                    .enumerate()
+                    .map(|(vi, v)| {
                         let [b, g, r, a] = v.color.to_le_bytes();
-                        let mut flags = (model.blending & 0x1000 != 0) as u32;
+                        let mut flags = (model.blending & 0x1000 != 0) as u32 | cut(vi);
                         if sways && v.delta != [0.0; 3] && deltas.len() < 0xff_ffff {
                             deltas.push([v.delta[0], v.delta[1], v.delta[2], 0.0]);
                             flags |= (deltas.len() as u32) << 8;
@@ -5470,6 +5536,27 @@ mod refract_tests {
                 && near(Refract::tf_alpha(0x0b), 0.458_824)
                 && near(Refract::tf_alpha(0xff), 0.505_882)
         );
+    }
+}
+
+#[cfg(test)]
+mod leafy_tests {
+    use crate::dat::zone::Vertex;
+
+    /// A 4 x 1 texture: mossy green bark (solid) on the left half, a cut-out branch card (clear but for one texel)
+    /// on the right. Only the card's triangle flutters, the moss doesn't; UVs wrap.
+    #[test]
+    fn leaves_not_bark() {
+        let rgba = [
+            60u8, 140, 50, 255, 110, 80, 50, 255, // mossy bark
+            0, 0, 0, 0, 60, 140, 50, 255, // card: clear, then a leaf
+        ];
+        let at = |u: f32, v: f32| Vertex { uv: [u, v], ..Default::default() };
+        let verts = [at(0.02, 0.2), at(0.45, 0.5), at(0.05, 0.9), at(0.52, 0.1), at(0.98, 0.5), at(0.55, 0.9)];
+        let leafy = super::leafy_vertices(&verts, &[0, 1, 2, 3, 4, 5], &rgba, 4, 1);
+        assert_eq!(leafy, vec![false, false, false, true, true, true]);
+        let wrapped: Vec<Vertex> = verts.iter().map(|v| at(v.uv[0] + 2.0, v.uv[1] - 1.0)).collect();
+        assert_eq!(super::leafy_vertices(&wrapped, &[0, 1, 2, 3, 4, 5], &rgba, 4, 1), leafy);
     }
 }
 
