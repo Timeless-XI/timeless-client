@@ -26,7 +26,8 @@ struct U {
 struct In {
     @location(0) pos_size: vec4<f32>,
     @location(1) colour: vec4<f32>,
-    // x the kind (0 puff, 1 droplet, 2 ground patch, 3 glow), y seed, z age 0..1, w the droplet's stretch
+    // x the kind (0 puff, 1 droplet, 2 ground patch, 3 glow, 4 leaf, 5 sprout), y seed, z age 0..1, w the
+    // droplet's stretch (a sprout's height over its width)
     @location(2) look: vec4<f32>,
     // xyz the droplet's flight (world), w the patch's length along it over its width
     @location(3) dir: vec4<f32>,
@@ -64,6 +65,23 @@ fn vs(v: In, @builtin(vertex_index) vi: u32) -> Out {
         let a = r * f.x + up * f.y;
         let b = r * -f.y + up * f.x;
         q = q + a * c.y * s * v.look.w + b * c.x * s;
+    } else if (kind == 4u) {
+        // A leaf: turned by dir.x, its width by dir.y (flipping over as it flutters); dir.z 1 lying on the ground.
+        let ca = cos(v.dir.x);
+        let sa = sin(v.dir.x);
+        let l = vec2<f32>(c.x * v.dir.y, c.y);
+        let r2 = vec2<f32>(l.x * ca - l.y * sa, l.x * sa + l.y * ca) * s;
+        if (v.dir.z > 0.5) {
+            q = q + vec3<f32>(r2.x, -0.025, r2.y);
+        } else {
+            q = q + u.right.xyz * r2.x + u.up.xyz * r2.y;
+        }
+    } else if (kind == 5u) {
+        // A sprout: stands up from the ground (Y is down), turned to the camera about the vertical only.
+        var r = vec3<f32>(u.right.x, 0.0, u.right.z);
+        if (length(r) < 1e-4) { r = vec3<f32>(1.0, 0.0, 0.0); }
+        r = normalize(r);
+        q = q + r * c.x * s - vec3<f32>(0.0, (c.y * 0.5 + 0.5) * s * v.look.w, 0.0);
     } else {
         q = q + (u.right.xyz * c.x + u.up.xyz * c.y) * s;
     }
@@ -112,6 +130,44 @@ fn fs(i: Out) -> @location(0) vec4<f32> {
         a = (1.0 - smoothstep(0.7, 0.95, d)) * i.colour.a;
         let hl = 1.0 - smoothstep(0.0, 0.35, length(i.uv - vec2<f32>(-0.3, 0.35)));
         rgb = rgb + vec3<f32>(0.10, 0.09, 0.07) * hl;
+    } else if (kind == 4u) {
+        // A leaf: pointed at both ends, a darker midrib, a lighter edge toward the tip.
+        let y = i.uv.y;
+        let half = 0.55 * pow(max(1.0 - y * y, 0.0), 0.8) * (1.0 + 0.15 * y);
+        let edge = 1.0 - smoothstep(half - 0.08, half, abs(i.uv.x));
+        a = edge * step(-0.98, y) * i.colour.a;
+        let rib = 1.0 - smoothstep(0.0, 0.07, abs(i.uv.x));
+        rgb = rgb * (0.9 + 0.25 * (y * 0.5 + 0.5)) * (1.0 - 0.35 * rib) * (0.88 + 0.24 * hash(vec2<f32>(seed, 1.0)));
+    } else if (kind == 5u) {
+        // A tuft: four blades tapering from the ground, leaning out, some with a small flower at the top.
+        let v = i.uv.y * 0.5 + 0.5;
+        var cover = 0.0;
+        var tone = 0.0;
+        for (var k = 0; k < 4; k = k + 1) {
+            let h = hash(vec2<f32>(seed * 7.0, f32(k)));
+            let tall = 0.55 + 0.45 * hash(vec2<f32>(seed * 3.0, f32(k) + 9.0));
+            let lean = (h - 0.5) * 1.2;
+            let x0 = (hash(vec2<f32>(seed, f32(k) + 4.0)) - 0.5) * 0.9;
+            let xb = x0 + lean * v * v;
+            let w = 0.13 * (1.0 - v / tall);
+            if (v < tall && abs(i.uv.x - xb) < w) {
+                cover = 1.0;
+                tone = max(tone, v / tall);
+            }
+        }
+        rgb = rgb * (0.55 + 0.6 * tone);
+        let fl = hash(vec2<f32>(seed, 77.0));
+        if (fl > 0.55 && i.look.z > 0.6) {
+            let fx = (hash(vec2<f32>(seed, 4.0)) - 0.5) * 0.9 + (hash(vec2<f32>(seed * 7.0, 0.0)) - 0.5) * 1.2;
+            let d = length(vec2<f32>((i.uv.x - fx) * 1.3, (v - 0.97) * 4.0));
+            let open = smoothstep(0.6, 1.0, i.look.z);
+            if (d < 0.22 * open) {
+                cover = 1.0;
+                let pick = hash(vec2<f32>(seed, 91.0));
+                rgb = select(select(vec3<f32>(0.95, 0.85, 0.3), vec3<f32>(0.75, 0.6, 0.95), pick > 0.66), vec3<f32>(0.97, 0.97, 0.92), pick < 0.33);
+            }
+        }
+        a = cover * i.colour.a;
     } else if (kind == 3u) {
         // Light: a bright core in a soft glow, added to what is behind (its colour's a is how bright).
         let d2 = dot(i.uv, i.uv);
@@ -154,6 +210,11 @@ pub enum Kind {
     Patch,
     /// A mote or glow of light (its colour's alpha is how bright, added).
     Glow,
+    /// A leaf: `dir.x` its turn, `dir.y` its width as it flips (-1..1), `dir.z` 1 lying flat on the ground.
+    Leaf,
+    /// A tuft of grass standing up from the ground (`pos`), `stretch` its height over its width, `age` 0..1 how
+    /// open its flowers are.
+    Sprout,
 }
 
 /// One bit of mud to draw this frame.
@@ -360,8 +421,10 @@ fn instances(bits: &[Bit]) -> Vec<Instance> {
     let order = |b: &&Bit| match b.kind {
         Kind::Patch => 0,
         Kind::Drop => 1,
-        Kind::Puff => 2,
-        Kind::Glow => 3,
+        Kind::Sprout => 1,
+        Kind::Leaf => 2,
+        Kind::Puff => 3,
+        Kind::Glow => 4,
     };
     let mut sorted: Vec<&Bit> = bits.iter().collect();
     sorted.sort_by_key(order);
@@ -373,6 +436,8 @@ fn instances(bits: &[Bit]) -> Vec<Instance> {
                 Kind::Drop => 1.0,
                 Kind::Patch => 2.0,
                 Kind::Glow => 3.0,
+                Kind::Leaf => 4.0,
+                Kind::Sprout => 5.0,
             };
             Instance {
                 pos_size: [b.pos.x, b.pos.y, b.pos.z, b.size],

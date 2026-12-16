@@ -135,7 +135,7 @@ pub const MODELS: &[Entry] = &[Entry {
     voice: Some("barkback"),
     moves: &[
         Move { skill: 4081, name: "Bark Shed", anim: 66, motion: "bks0", seconds: 2.0, leaves: None, sound: Some("bark_shed"), own_fx: None },
-        Move { skill: 4082, name: "Overgrowth", anim: 48, motion: "ovg0", seconds: 2.5, leaves: Some((1.25, 2.2)), sound: Some("overgrowth"), own_fx: Some(OwnFx::Bloom) },
+        Move { skill: 4082, name: "Overgrowth", anim: 48, motion: "ovg0", seconds: 2.5, leaves: None, sound: Some("overgrowth"), own_fx: Some(OwnFx::Bloom) },
         Move { skill: 4083, name: "Wallow", anim: 2, motion: "wal0", seconds: 3.2, leaves: None, sound: Some("wallow"), own_fx: Some(OwnFx::Mud) },
         Move { skill: 4084, name: "Thornback Charge", anim: 6, motion: "chg0", seconds: 2.0, leaves: None, sound: Some("thornback_charge"), own_fx: None },
         Move { skill: 4085, name: "Sap Snare", anim: 169, motion: "sap0", seconds: 1.8, leaves: None, sound: Some("sap_snare"), own_fx: None },
