@@ -9,6 +9,7 @@ pub mod bark;
 pub mod leaves;
 pub mod mud;
 pub mod overgrowth;
+pub mod rooting;
 pub mod director;
 pub mod fishing;
 pub mod friends;
