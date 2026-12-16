@@ -8621,6 +8621,8 @@ struct World {
     overgrowth: timeless::overgrowth::Overgrowth,
     /// Timeless XI: Bark Shed's splinters and his shed back (client/timeless/bark.rs), drawn with the mud.
     bark: timeless::bark::Bark,
+    /// Timeless XI: Rooting Frenzy's dirt (client/timeless/rooting.rs), drawn with the mud.
+    rooting: timeless::rooting::Rooting,
     /// Timeless XI (Settings' Water Reflections, render/waterfx.rs): the living water pass.
     water_fx: Option<crate::render::waterfx::WaterFx>,
     /// Timeless XI (Settings' Weather Particles, render/drift.rs): this frame's layers and their renderer.
@@ -11353,6 +11355,7 @@ impl App {
                             mud: Default::default(),
                             overgrowth: Default::default(),
                             bark: Default::default(),
+                            rooting: Default::default(),
                             mud_fx: None,
                             water_fx: None,
                             drift: Vec::new(),
@@ -21686,6 +21689,7 @@ fn custom_cues(w: &mut World, wf: &WorldFrame) {
         seen.iter().copied().filter(|id| w.entities.get(id).is_some_and(|e| !matches!(e.motion.status, 2 | 3))).collect();
     w.overgrowth.expire(now, |id| alive.contains(&id));
     w.bark.expire(now, |id| alive.contains(&id));
+    w.rooting.expire(now);
     w.beast.retain(|id| seen.contains(&id));
     let ents = &w.entities;
     w.beast.update(now, &wf.camera, |id| ents.get(&id).map(|e| e.pos));
@@ -21786,6 +21790,13 @@ fn custom_move(w: &mut World, a: &crate::net::action::Action) {
     {
         let targets = a.targets.iter().map(|t| t.id).collect();
         w.bark.cast(now, a.actor, p.feet, p.forward, p.body, targets);
+    }
+    // Rooting Frenzy: his own dirt off the snout and through the cone, a faceful for those hit (client/timeless/rooting.rs).
+    if m.own_fx == Some(OwnFx::Root)
+        && let Some(p) = mud_seen(w, a.actor)
+    {
+        let targets = a.targets.iter().map(|t| t.id).collect();
+        w.rooting.cast(now, a.actor, p.feet, p.forward, p.body, targets);
     }
     let voice = crate::dat::custom_model::entry_of_key(&key).and_then(|e| e.voice);
     if let (Some(v), Some(snd)) = (voice, m.sound) {
@@ -23296,7 +23307,7 @@ fn draw_effects(
     }
     // Timeless XI: our custom monsters' own effects: wallowing monsters' mud (client/timeless/mud.rs), Overgrowth's
     // light (client/timeless/overgrowth.rs); render/mud.rs.
-    if !(w.mud.is_empty() && w.overgrowth.is_empty() && w.bark.is_empty()) && r.ready(&gfx.gpu) {
+    if !(w.mud.is_empty() && w.overgrowth.is_empty() && w.bark.is_empty() && w.rooting.is_empty()) && r.ready(&gfx.gpu) {
         let now = w.started.elapsed().as_secs_f32();
         // Where each muddy monster and spattered target is, for the drips, prints and clods.
         let seen: HashMap<u32, timeless::mud::Seen> =
@@ -23306,6 +23317,11 @@ fn draw_effects(
             let at: HashMap<u32, timeless::mud::Seen> =
                 w.bark.targets().into_iter().filter_map(|id| mud_seen(w, id).map(|s| (id, s))).collect();
             bits.extend(w.bark.bits(now, |id| at.get(&id).copied()));
+        }
+        if !w.rooting.is_empty() {
+            let at: HashMap<u32, timeless::mud::Seen> =
+                w.rooting.targets().into_iter().filter_map(|id| mud_seen(w, id).map(|s| (id, s))).collect();
+            bits.extend(w.rooting.bits(now, |id| at.get(&id).copied()));
         }
         if !w.overgrowth.is_empty() {
             let at: HashMap<u32, timeless::overgrowth::Where> =

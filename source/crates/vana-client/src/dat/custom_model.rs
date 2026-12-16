@@ -124,7 +124,7 @@ pub const MODELS: &[Entry] = &[Entry {
         ("ovg0", "Barkback_overgrowth", Timing::Natural),
         ("wal0", "Barkback_wallow", Timing::Natural),
         ("chg0", "Barkback_thornback_charge", Timing::Natural),
-        ("sap0", "Barkback_sap_snare", Timing::Natural),
+        ("rtf0", "Barkback_rooting_frenzy", Timing::Natural),
     ],
     // From boar_game.blend: each eyeball's front, 4 mm out along the rim's normal.
     eyes: &[([-0.2386, -0.7892, 0.6779], [-0.7984, -0.4831, 0.3595]), ([0.2372, -0.7889, 0.6781], [0.7981, -0.4832, 0.3599])],
@@ -138,7 +138,8 @@ pub const MODELS: &[Entry] = &[Entry {
         Move { skill: 4082, name: "Overgrowth", anim: 48, motion: "ovg0", seconds: 2.5, leaves: None, sound: Some("overgrowth"), own_fx: Some(OwnFx::Bloom) },
         Move { skill: 4083, name: "Wallow", anim: 2, motion: "wal0", seconds: 3.2, leaves: None, sound: Some("wallow"), own_fx: Some(OwnFx::Mud) },
         Move { skill: 4084, name: "Thornback Charge", anim: 6, motion: "chg0", seconds: 2.0, leaves: None, sound: Some("thornback_charge"), own_fx: None },
-        Move { skill: 4085, name: "Sap Snare", anim: 169, motion: "sap0", seconds: 1.8, leaves: None, sound: Some("sap_snare"), own_fx: None },
+        // Rooting Frenzy (2026-12-16): in Sap Snare's place (the server's 4087 takes its place on the list, its anim).
+        Move { skill: 4087, name: "Rooting Frenzy", anim: 169, motion: "rtf0", seconds: 2.4, leaves: None, sound: Some("rooting_frenzy"), own_fx: Some(OwnFx::Root) },
         // Mud Spatter: Wallow's follow-up (server wallow.lua), no motion of its own (he has just shaken off).
         Move { skill: 4086, name: "Mud Spatter", anim: 9, motion: "", seconds: 1.0, leaves: None, sound: Some("mud_spatter"), own_fx: Some(OwnFx::Spatter) },
     ],
@@ -162,6 +163,9 @@ pub enum OwnFx {
     Bloom,
     /// Mud Spatter: a clod flung at the target, bursting on them; muddy while slowed (client/timeless/mud.rs).
     Spatter,
+    /// Rooting Frenzy: dirt, pebbles and roots off his snout on each scoop and through the cone on the heave, a
+    /// faceful for those hit (client/timeless/rooting.rs).
+    Root,
     /// Bark Shed: bark flakes in the warning, splinters, plates and dust on the snap, shards at those hit, a
     /// freshly shed back (client/timeless/bark.rs).
     Shed,
