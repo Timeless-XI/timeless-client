@@ -40,6 +40,7 @@ mod macros;
 mod maze;
 mod modmgr;
 mod modwin;
+mod padlive;
 mod padwin;
 mod pupset;
 mod regioninfo;
@@ -67,6 +68,8 @@ mod tabs;
 mod theme;
 /// Timeless XI: the Timeless interface's hotbars and their Actions window.
 mod tlbar;
+mod tlguide;
+mod tlwelcome;
 // Timeless XI: the update gate over the title and the setup wizard (TimelessXI-Setup.exe).
 mod tlgate;
 mod tlsetup;
@@ -79,6 +82,8 @@ mod tlselect;
 mod tlbook;
 // Timeless XI: the Timeless Fishing bar game on screen (every interface).
 mod tlfish;
+mod tlwater;
+pub use tlwater::ELDER_ITEM;
 mod tlfriends;
 // Timeless XI: Timeless Angler's HUD and school banner (every interface).
 mod tlangler;
@@ -181,6 +186,10 @@ pub struct Modern {
     chat_edge: std::cell::Cell<Option<(Rect, bool)>>,
     /// Timeless XI (Chat Idle Fade): how far the chat window has gone quiet (0..1); the windows docked on it fade too.
     pub(super) chat_quiet: std::cell::Cell<f32>,
+    /// Timeless XI: the pointer is over a window docked on chat, which wakes chat (and so it) as chat's own would.
+    pub(super) chat_poke: std::cell::Cell<bool>,
+    /// Timeless XI: an Interface Size slider being dragged (its row, its stop), set when let go.
+    pub(super) size_drag: std::cell::Cell<Option<(usize, usize)>>,
     zoom: f32,
     /// When the Wide Scan tab last asked for a list (retail asks only as the map opens; the tab keeps it fresh).
     scan_at: std::cell::Cell<Option<std::time::Instant>>,
@@ -199,6 +208,10 @@ pub struct Modern {
     captions: std::cell::RefCell<HashMap<(String, usize), Option<String>>>,
     /// The full log's wheel, in rows not yet scrolled.
     wheel: std::cell::Cell<f32>,
+    /// Timeless XI: the chat window scrolled back this many lines by the wheel (0 = the newest), and the wheel's
+    /// leftover part of a line.
+    chat_back: std::cell::Cell<usize>,
+    chat_wheel: std::cell::Cell<f32>,
     /// Where charlnk opens (beside the full log at the clicked line).
     charlnk_at: std::cell::Cell<Option<Pos2>>,
     /// The Status page's currencies: only those held.
@@ -289,10 +302,14 @@ impl Modern {
             arranging: Default::default(),
             chat_edge: Default::default(),
             chat_quiet: Default::default(),
+            chat_poke: Default::default(),
+            size_drag: Default::default(),
             zoom: 0.0,
             captions: Default::default(),
             held_only: Default::default(),
             wheel: Default::default(),
+            chat_back: Default::default(),
+            chat_wheel: Default::default(),
             charlnk_at: Default::default(),
             journal_seen: Default::default(),
             journal_rows: Default::default(),
@@ -497,9 +514,12 @@ impl Modern {
         items::draw(&mut p, w);
         master::draw(&mut p, w);
         // Timeless XI: the Timeless map (minimap and full map).
+        super::timeless::mguide::tick(w);
         tlmap::update(&p, w);
         tlmap::draw_mini(&mut p, w);
         tlmap::draw_full(&mut p, w);
+        tlguide::draw(&mut p, w);
+        tlwelcome::draw(&mut p, w);
         equip::draw(&mut p, w);
         config::draw(&mut p, w);
         gmwin::draw(&mut p, w);
@@ -1010,6 +1030,14 @@ fn default_place(id: &str) -> Place {
         "tl_picker" => at(0.38, 0.30),
         // Timeless XI: the minimized Angler HUD's tab on the right edge, halfway down.
         "tl_angler" => at(-0.001, 0.45),
+        // Timeless XI: the mission tracker on the right edge, under the minimap.
+        "tl_mission" => at(-0.012, 0.40),
+        // Timeless XI: the Welcome Back card over the upper middle; the Alpha Tester window under the status bar at the
+        // left (owner 2026-12-12).
+        "tl_welcome" => at(0.30, 0.12),
+        // Below the left edge's cast bar, refused chip, timers, countdown, objective and voice (0.16..0.42), above the
+        // chat stack (owner 2026-12-13: the cast bar showed through it at 0.115; 0.415 keeps its Hide row clear of the area box).
+        "tl_tester" => at(0.011, 0.415),
         // Timeless XI: the friends list at the right, clear of the minimap and the party.
         "tl_friends" => at(0.66, 0.18),
         "tl_layout" => at(0.40, 0.28),
@@ -1576,7 +1604,15 @@ impl<'a> Panels<'a> {
         let vis = self.vis(id) * placed.map_or(1.0, |p| p.alpha) * self.opacity.get(id).copied().unwrap_or(1.0);
         // Timeless XI: a window docked on the chat window fades with it when chat goes quiet (Chat Idle Fade).
         let quiet = self.m.chat_quiet.get();
-        let vis = if quiet > 0.0 && id != "chat" && self.rests_on(id, "chat") { vis * (1.0 - 0.75 * quiet) } else { vis };
+        let on_chat = id != "chat" && self.rests_on(id, "chat");
+        let vis = if quiet > 0.0 && on_chat { vis * (1.0 - 0.75 * quiet) } else { vis };
+        // The pointer over a window docked on chat wakes them all, as the pointer over chat does (Zylynor 2026-12-12:
+        // only chat woke them).
+        if on_chat
+            && self.ctx.pointer_hover_pos().is_some_and(|q| self.m.rects.borrow().get(id).is_some_and(|r| r.contains(q)))
+        {
+            self.m.chat_poke.set(true);
+        }
         if self.hidden.contains(&id) {
             // Where it would stand now at its last size, for a mod's replacement (ui.native.rect, HUD anchors).
             let size = self.m.sizes.borrow().get(id).copied();

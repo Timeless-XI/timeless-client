@@ -54,7 +54,7 @@ use Item::{Head, Open, Ours, Retail};
 
 /// The topic pages: (group, name, lines). Every retail setting of the old list and every row of ours has one place
 /// (the test `every_setting_has_a_page`).
-const PAGES: [(&str, &str, &[Item]); 13] = [
+const PAGES: [(&str, &str, &[Item]); 14] = [
     (
         "Game",
         "Gameplay",
@@ -110,6 +110,8 @@ const PAGES: [(&str, &str, &[Item]); 13] = [
             Ours("Chat Idle Fade"),
             Ours("Chat Pop-ups"),
             Ours("Speech Bubbles"),
+            Head("Missions"),
+            Ours("Mission Tracker"),
             Head("Timeless Map"),
             Ours("Show Minimap"),
             Ours("Map Size"),
@@ -268,6 +270,24 @@ const PAGES: [(&str, &str, &[Item]); 13] = [
         ],
     ),
     ("Input", "Controller", &[Head("Controller"), Ours("Gamepad"), Ours("Stick Dead Zone")]),
+    (
+        "Input",
+        "Controller Options",
+        &[
+            Head("Cross Hotbar"),
+            Ours("Cross Hotbar"),
+            Ours("Show Cross Hotbar"),
+            Ours("Expanded Bars"),
+            Ours("Change Sets"),
+            Ours("Cross Hotbar Over Menus"),
+            Head("Buttons"),
+            Ours("Button Icons"),
+            Ours("Confirm Button"),
+            Ours("Camera Up and Down"),
+            Ours("Attack With No Target"),
+            Ours("Button Guide"),
+        ],
+    ),
     (
         "System",
         "Startup & Account",
@@ -1755,8 +1775,21 @@ fn settings_page(
                 .1
             }
             settings::VCtl::Slider { n, at, shown } => {
-                let (i, rect) = kit::slider_setting(ui, m, &r.label, focus, follow, *n, *at, shown);
-                if let Some(i) = i {
+                // Timeless XI: the Interface Size sliders resize the window they sit in, so the slider ran away under
+                // the pointer (Zylynor 2026-12-12). While dragged they only move their knob; the size is set on release.
+                let sizes = r.label == "Interface Size" || r.label == "Mod Interface Size";
+                let held = m.size_drag.get().filter(|d| sizes && d.0 == row);
+                let at = held.map_or(*at, |d| d.1);
+                let text = held.and_then(|d| settings::size_stop_text(&r.label, d.1));
+                let shown = text.as_deref().unwrap_or(shown);
+                let (i, rect) = kit::slider_setting(ui, m, &r.label, focus, follow, *n, at, shown);
+                let down = ui.ctx().input(|x| x.pointer.primary_down());
+                if sizes && down && (i.is_some() || held.is_some()) {
+                    m.size_drag.set(Some((row, i.unwrap_or(at))));
+                } else if let Some(d) = held {
+                    m.size_drag.set(None);
+                    act.push(Do::Slide(row, d.1));
+                } else if let Some(i) = i {
                     act.push(Do::Slide(row, i));
                 }
                 rect
@@ -2244,16 +2277,21 @@ pub fn lobby(p: &mut Panels, c: &mut ConfigUi, v: &mut Values, s: Option<&mut Se
     let screen = p.ctx.content_rect();
     let size = m.rects.borrow().get("lobby config").map_or(vec2(640.0, 360.0), |r| r.size());
     let at = (screen.center() - size / 2.0).round();
-    p.panel_at(
+    // Timeless XI: a close X, as in game (Zylynor 2026-12-12: only Escape closed it).
+    p.show(
         "lobby config",
-        Some(if m.theme.timeless() {
-            Title { icon: Some("icons/settings"), text: "Settings", note: None, name: false }
-        } else {
-            Title { icon: Some("icons/config"), text: "Config", note: None, name: false }
-        }),
-        640.0,
-        at,
-        |ui| {
+        super::Show {
+            title: Some(if m.theme.timeless() {
+                Title { icon: Some("icons/settings"), text: "Settings", note: None, name: false }
+            } else {
+                Title { icon: Some("icons/config"), text: "Config", note: None, name: false }
+            }),
+            size: vec2(640.0, 0.0),
+            at: Some(at),
+            close: Some(true),
+            ..Default::default()
+        },
+        |ui, _| {
             ui.horizontal_top(|ui| {
                 entry_list(ui, m, &LOBBY, entry, open, &mut click);
                 ui.add_space(16.0);
@@ -2310,6 +2348,10 @@ pub fn lobby(p: &mut Panels, c: &mut ConfigUi, v: &mut Values, s: Option<&mut Se
             }
         },
     );
+    if m.take_closed("lobby config") {
+        out.closed = true;
+        out.sounds.push(Se::Close);
+    }
     if let Some(s) = s.filter(|_| !sact.is_empty() || !mact.is_empty()) {
         s.sounds.clear();
         settings_do(s, sact);

@@ -475,8 +475,26 @@ pub fn draw(p: &mut Panels, w: &mut World) {
                 if let Some(Row::Current(i) | Row::Done(i)) = l.rows.get(l.cursor)
                     && let Some(e) = f.entries.get(*i)
                 {
-                    desc = Some((journal::indent(&e.name).0.to_string(), e.desc.clone()));
+                    let mut text = e.desc.clone();
+                    // Timeless XI: the current mission's step from the mission guide (timeless/mguide.rs), first.
+                    if matches!(l.rows.get(l.cursor), Some(Row::Current(_)))
+                        && let Some(s) = super::super::timeless::mguide::server_log(l.log).and_then(|g| w.mguide.of(g))
+                        && s.step > 0
+                        && !s.text.is_empty()
+                    {
+                        let (line, _) = super::tlguide::step_line(p, w, s);
+                        text = format!("Now (step {} of {}): {}\n\n{}", s.step, s.steps, line, text);
+                    }
+                    desc = Some((journal::indent(&e.name).0.to_string(), text));
                 }
+                // Timeless XI: moving onto a storyline's current mission makes the tracker follow it (the controller's
+                // way to switch storylines: the d-pad and LB / RB move through the log).
+                let current = matches!(l.rows.get(l.cursor), Some(Row::Current(_)));
+                let g = super::super::timeless::mguide::server_log(l.log).filter(|_| current);
+                if w.mguide.log_cursor((l.log, l.cursor), g) {
+                    w.mguide_save = true;
+                }
+                w.mguide.soon();
             }
         }
         Tab::Quests => {

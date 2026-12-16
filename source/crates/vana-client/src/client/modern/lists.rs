@@ -472,6 +472,10 @@ fn registry_lines(ui: &mut Ui, m: &super::Modern, info: &registry::Info) {
     }
 }
 
+/// Timeless XI: the Companion list's calls while it has no Trusts (the server's !companion commands).
+const COMPANION_CALLS: [(&str, &str); 3] =
+    [("Call a party", "!companion"), ("Companion menu", "!companion menu"), ("Cooldowns", "!companion status")];
+
 /// The open list: its rows from the scroll, the sort strip (Num+ focuses it), the cost box, the bar.
 fn list(p: &mut Panels, w: &mut World) {
     let Some(win) = w.ability.as_ref().or(w.magic.as_ref()).filter(|x| !x.hidden).cloned() else { return };
@@ -496,6 +500,10 @@ fn list(p: &mut Panels, w: &mut World) {
     let mut sort_click: Option<u16> = None;
     let mut ask_click: Option<bool> = None;
     let mut wheel = 0.0f32;
+    // Timeless XI: Trusts are off server-wide; Companions are called by command, so their empty list offers the calls
+    // (Zylynor 2026-12-12: the Companion window said "No spells available." and gave no way to call one).
+    let companions = win.kind == Kind::Magic && win.ty == 8 && win.rows.is_empty() && super::timeless_now();
+    let mut comp_cmd: Option<&'static str> = None;
     let rect = p.panel("list", Some(Title { icon: None, text: title, note: Some(&note), name: false }), 360.0, |ui| {
         // The sort strip: its window's rows as the kit's buttons, the cursor's ringed while it has the keys.
         if let Some(menu) = win.sort {
@@ -515,7 +523,21 @@ fn list(p: &mut Panels, w: &mut World) {
             return;
         }
         let top = ui.cursor().min;
-        if win.rows.is_empty() {
+        if companions {
+            ui.label(
+                egui::RichText::new("Companions are called by command, outside town and out of battle.")
+                    .size(m.theme.small)
+                    .color(m.theme.color("muted")),
+            );
+            ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
+                for (label, cmd) in COMPANION_CALLS {
+                    if kit::button(ui, m, label, 0.0, kit::Btn::default()).clicked() {
+                        comp_cmd = Some(cmd);
+                    }
+                }
+            });
+        } else if win.rows.is_empty() {
             let empty = match (win.kind, win.list_mode) {
                 (Kind::Mount, _) => "No mounts.",
                 (Kind::Magic, true) => "No spells learned.",
@@ -597,6 +619,11 @@ fn list(p: &mut Panels, w: &mut World) {
         }
     });
     let Some(_) = rect else { return };
+    if let Some(cmd) = comp_cmd {
+        super::super::textcmd::run(w, &format!("/say {cmd}"), super::super::textcmd::Mode::Internal);
+        w.sounds.push(Se::Select as u32);
+        return;
+    }
     if let Some((_, _, hits, _)) = &search {
         search_mouse(w, p.gu, &found, hits);
         return;

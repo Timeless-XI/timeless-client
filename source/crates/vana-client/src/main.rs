@@ -728,6 +728,12 @@ enum Cmd {
         /// Ours: the Controller window (the default layout, waiting on Movement Up).
         #[arg(long)]
         controller: bool,
+        /// Ours: the Welcome Back card and the Alpha Tester window (client/modern/tlwelcome.rs); --welcome-dim: the
+        /// tester window dimmed.
+        #[arg(long)]
+        welcome: bool,
+        #[arg(long)]
+        welcome_dim: bool,
         /// Ours: the Mods window (a Look Changer sample on its Commands, a form filled in).
         #[arg(long)]
         mods: bool,
@@ -757,6 +763,10 @@ enum Cmd {
         /// 5 name, 7 confirm); `VANA_CREATE=race,style,size,job,nation` picks.
         #[arg(long)]
         create: Option<u8>,
+        /// Timeless XI: the Living water fishing window: "item,place,hour,weather,seconds,difficulty,behaviour[,icon.png]"
+        /// (a practice round played for `seconds`).
+        #[arg(long)]
+        fishing: Option<String>,
     },
     /// Disassemble a zone's event scripts (event DAT), with dialogue text inlined.
     EventDump {
@@ -1291,7 +1301,7 @@ fn main() -> Result<()> {
         windows_sys::Win32::System::Console::AttachConsole(windows_sys::Win32::System::Console::ATTACH_PARENT_PROCESS);
     }
     let cli = Cli::parse();
-    // The client also logs to a file (the last run's kept as .prev), its effect lines included for now; Windows logs
+    // The client also logs to a file (earlier runs kept beside it, see rotate_logs), its effect lines included for now; Windows logs
     // every command (a GUI exe started without a console loses stderr). The offscreen tools leave the file alone.
     let client = matches!(cli.cmd, None | Some(Cmd::Play { .. }));
     let mut log = env_logger::Builder::from_env(env_logger::Env::default().default_filter_or(if client {
@@ -1303,7 +1313,7 @@ fn main() -> Result<()> {
     let path = config::log_path();
     if (client || cfg!(windows))
         && let Ok(file) = path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|_| {
-            let _ = std::fs::rename(&path, path.with_extension("prev.log"));
+            rotate_logs(&path);
             std::fs::File::create(&path)
         })
     {
@@ -1532,10 +1542,13 @@ fn main() -> Result<()> {
             settings,
             gm,
             controller,
+            welcome,
+            welcome_dim,
             mods,
             select,
             setup,
             create,
+            fishing,
         } => {
             let list = font.is_some();
             client::modern_shot(
@@ -1561,10 +1574,13 @@ fn main() -> Result<()> {
                     settings,
                     gm,
                     controller,
+                    welcome,
+                    welcome_dim,
                     mods,
                     select,
                     setup,
                     create,
+                    fishing,
                 },
             )
         }
@@ -4204,4 +4220,40 @@ fn fx_shot(
     render::render_pngs_post(&scene, &list, 1600, 900, &|_, _| Vec::new(), &mut post)?;
     println!("wrote {} frames", paths.len());
     Ok(())
+}
+
+/// Timeless XI: the last run's log is kept under the time it was last written (vana-client.2026-12-14_09-50-12.log),
+/// and the five newest such logs are kept. Before 2026-12-14 only one earlier run (vana-client.prev.log) was kept, so two
+/// restarts lost an alpha tester's report (Windurst 1-2 cutscene, Nokfyre).
+fn rotate_logs(path: &std::path::Path) {
+    const KEEP: usize = 5;
+    let (Some(dir), Some(stem)) = (path.parent(), path.file_stem().and_then(|s| s.to_str())) else { return };
+    if let Ok(meta) = std::fs::metadata(path) {
+        let when = meta
+            .modified()
+            .ok()
+            .and_then(|t| jiff::Timestamp::try_from(t).ok())
+            .map(|t| t.to_zoned(jiff::tz::TimeZone::system()).strftime("%Y-%m-%d_%H-%M-%S").to_string())
+            .unwrap_or_else(|| "unknown".into());
+        let mut to = dir.join(format!("{stem}.{when}.log"));
+        let mut n = 2;
+        while to.exists() {
+            to = dir.join(format!("{stem}.{when}-{n}.log"));
+            n += 1;
+        }
+        let _ = std::fs::rename(path, &to);
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    let prefix = format!("{stem}.20");
+    let mut old: Vec<std::path::PathBuf> = entries
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| {
+            p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with(&prefix) && n.ends_with(".log"))
+        })
+        .collect();
+    old.sort();
+    let extra = old.len().saturating_sub(KEEP);
+    for p in old.into_iter().take(extra) {
+        let _ = std::fs::remove_file(p);
+    }
 }

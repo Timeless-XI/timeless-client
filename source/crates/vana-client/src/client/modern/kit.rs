@@ -608,6 +608,16 @@ pub fn list(
     mut paint: impl FnMut(&mut Ui, Row),
 ) -> ListOut {
     let mut out = ListOut::default();
+    // Timeless XI: the cursor's row is brought into view only when the cursor moves (keys, pad) or the list is new,
+    // not every frame, or the wheel and the scroll bar could never leave it (2026-12-13: a mod's ui.menu with its
+    // cursor on the first row sprang back to the top).
+    let seen = ui.make_persistent_id(("list cursor seen", &id));
+    let moved = ui.data_mut(|d| {
+        let last = d.get_temp::<Option<usize>>(seen);
+        d.insert_temp(seen, cursor);
+        last != Some(cursor)
+    });
+    let follow = follow && moved;
     scroll(ui, id, max, |ui| {
         for k in 0..n {
             let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::click());

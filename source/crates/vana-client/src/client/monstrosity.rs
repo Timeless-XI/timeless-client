@@ -267,7 +267,8 @@ pub fn refresh(w: &mut World) {
 pub fn name(e: &Entity) -> &str {
     match &e.mon_name {
         Some((full, _)) if e.monstrosity != 0 => full,
-        _ => &e.name,
+        // Timeless XI: a Champion's whole name (Entity::long_name), not the 15 letters the packet carries.
+        _ => e.long_name.as_deref().unwrap_or(&e.name),
     }
 }
 

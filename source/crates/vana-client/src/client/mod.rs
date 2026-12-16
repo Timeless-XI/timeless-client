@@ -682,6 +682,9 @@ struct Entity {
     /// +0x212 / +0x213: the name prefixes; the names built from them (+0x214 full, +0x235 short) and their key.
     mon_prefix: [u8; 2],
     mon_name: Option<(String, String)>,
+    /// Timeless XI: the whole name a mod gave it (render.entity name, e.g. a Champion's), when the game's packet had to
+    /// cut it to 15 letters; shown everywhere its name is (`monstrosity::name`) until the server names it anew.
+    long_name: Option<String>,
     mon_key: (u16, [u8; 2]),
     /// The name plate's other fields (0x00D @0x32 / @0x33) and 0x067 @0x10 (Campaign bit 1, Level Sync bit 2).
     plate: net::PlateExtra,
@@ -1794,7 +1797,32 @@ fn name_update(entry: &mut Entity, e: &net::EntityUpdate, list: &HashMap<u32, St
             entry.name,
             if e.listed { "zone list" } else { "packet" }
         );
+        // A whole name a mod gave it stays only while it still goes on from the game's (a reverted Champion's goes).
+        entry.long_name = goes_on(entry.long_name.take(), name);
         entry.name = name.into();
+    }
+}
+
+/// A whole name kept only while it goes on from the game's `name` (longer, starting with it).
+fn goes_on(long: Option<String>, name: &str) -> Option<String> {
+    long.filter(|l| l.len() > name.len() && l.starts_with(name))
+}
+
+/// Timeless XI: the whole names mods give entities (render.entity name, e.g. a Champion's: the game's packets carry 15
+/// letters, alpha 2026-12-14: "Juggernaut Deat" in the battle log and the enmity list) stay on the entities, so every
+/// place that names one shows it, its corpse too after the mod lets it go. Only a name that goes on from the game's.
+fn long_names(w: &mut World) {
+    let looks = w.lua.looks();
+    for (id, l) in looks.iter() {
+        let Some(n) = l.name.as_deref() else { continue };
+        if let Some(e) = w.entities.get_mut(id)
+            && e.monstrosity == 0
+            && n.len() > e.name.len()
+            && n.starts_with(e.name.as_str())
+            && e.long_name.as_deref() != Some(n)
+        {
+            e.long_name = Some(n.to_string());
+        }
     }
 }
 
@@ -2440,6 +2468,7 @@ fn self_entity(w: &World) -> Entity {
         monstrosity: w.my_plate.monstrosity,
         mon_prefix: w.my_plate.mon_prefix,
         mon_name: w.my_mon_name.clone(),
+        long_name: None,
         mon_key: w.my_mon_key,
         sub: [0, 8, 0],
         sub_prev: 8,
@@ -3066,7 +3095,8 @@ fn world_hud(
         keys.clear();
     }
     // The modern magic and ability windows' search takes the keys and text while it runs.
-    let list_typing = listsearch::events(world, gu, &input.events);
+    // Timeless XI: the number pad (movement) never reaches the search.
+    let list_typing = listsearch::events(world, gu, &listsearch::without_numpad(&input.events, numpad_presses));
     if list_typing {
         keys.clear();
     }
@@ -3326,7 +3356,10 @@ fn world_hud(
                     _ = maze::key(world, *key)
                 }
                 // An event takes the keys: Enter advances or picks, arrows move, Escape cancels.
-                _ if event::active(world) => event::key(world, *key),
+                // A close X's Escape (synth_escape_now) passes on to the window it closes.
+                _ if event::active(world) && !(*key == egui::Key::Escape && world.synth_escape_now) => {
+                    event::key(world, *key)
+                }
                 // An s2c 0x03B line waiting for a key outside an event: Enter pages it (FUN_10126840).
                 egui::Key::Enter if event::loose_waits(world) => event::loose_key(world),
                 _ if gmtell::open(world) => gmtell::key(world, *key),
@@ -6006,6 +6039,19 @@ fn logout_lost(world: &World) -> bool {
     world.logging_out && world.logout_asked.is_some_and(|t| t.elapsed() >= LOGOUT_COUNTDOWN) && quiet >= LOGOUT_QUIET_MS
 }
 
+/// Timeless XI: how long the server may say nothing at all before the link counts as lost (a restart, a dropped
+/// network). Retail leaves the player standing in a dead world; the owner left a character on through a server restart
+/// and the client sat there with no way out (2026-12-11). Long enough for any zone change or slow load.
+const LINK_LOST_MS: u64 = 60_000;
+
+/// Nothing from the server for LINK_LOST_MS while in the world.
+fn link_lost(world: &World) -> bool {
+    use std::sync::atomic::Ordering::Relaxed;
+    let last = world.net.stats.last_rx_ms.load(Relaxed);
+    // 0: nothing received yet this session (the world still coming up): the lobby's own waits cover that.
+    last != 0 && world.net.stats.now_ms().saturating_sub(last) >= LINK_LOST_MS
+}
+
 /// The yes / no prompt's question: group 0xe (log out, shut down, or cancelling either) or the Mog House door's.
 fn confirm_msg(gu: &GameUi, world: &World, kind: Confirm) -> String {
     match (kind, world.logging_out) {
@@ -6188,6 +6234,7 @@ fn place_mogdoor(w: &mut World) {
             monstrosity: 0,
             mon_prefix: [0; 2],
             mon_name: None,
+            long_name: None,
             mon_key: (0, [0; 2]),
             sub: [0, 8, 0],
             sub_prev: 8,
@@ -6284,6 +6331,7 @@ fn door_like_entity(name: &str, pos: Vec3, index: u16) -> Entity {
         monstrosity: 0,
         mon_prefix: [0; 2],
         mon_name: None,
+        long_name: None,
         mon_key: (0, [0; 2]),
         sub: [0, 8, 0],
         sub_prev: 8,
@@ -6921,6 +6969,37 @@ fn npc_names(index: &DatIndex, zone: u16) -> HashMap<u32, String> {
         })
         // FUN_1008a930 takes the first record with the id.
         .rev()
+        .collect::<HashMap<u32, String>>()
+        .into_iter()
+        // Timeless XI: every NPC the server lists is named from assets/timeless/npc_names.tsv (timeless-server
+        // tools/timeless/npc_names --all), these game files only name the rest. Players' game files are not all one
+        // version, and in another a zone's list can be shifted by an id (2026-12-15: Zylynor's Eastern Altepa
+        // Field Manual shown as "Lokpix", its neighbor's name; 2026-12-13: Survival Guides as "Unity Master").
+        .filter(|(id, _)| !server_npc_names().contains_key(id))
+        .chain(server_npc_names().iter().filter(|(id, _)| zone_of(**id) == Some(zone)).map(|(id, n)| (*id, n.clone())))
+        .collect()
+}
+
+/// The zone of a server NPC id (0x1000000 | zone << 12 | index; zones from 256 add 0x10000 to the base).
+fn zone_of(id: u32) -> Option<u16> {
+    let rel = id.checked_sub(0x0100_0000)?;
+    u16::try_from(rel >> 12).ok().filter(|z| *z < 0x400)
+}
+
+/// Timeless XI: the server's NPC names that differ from the game files' (id -> name).
+pub(crate) fn server_npc_names() -> &'static HashMap<u32, String> {
+    static NAMES: std::sync::OnceLock<HashMap<u32, String>> = std::sync::OnceLock::new();
+    NAMES.get_or_init(|| parse_npc_names(include_str!("../../assets/timeless/npc_names.tsv")))
+}
+
+/// An empty name is a nameless NPC (retail shows none).
+fn parse_npc_names(text: &str) -> HashMap<u32, String> {
+    text.lines()
+        .filter(|l| !l.starts_with('#'))
+        .filter_map(|l| {
+            let (id, name) = l.split_once('\t')?;
+            Some((id.trim().parse().ok()?, name.trim().to_string()))
+        })
         .collect()
 }
 
@@ -8307,6 +8386,17 @@ struct World {
     tl_labels: u32,
     tl_chime: bool,
     tl_bar: timeless::hotbar::Hotbar,
+    /// Timeless XI: the controller settings (config pad_cross) and the controller's first time and guide.
+    pad_cfg: crate::config::PadCross,
+    padx: timeless::padx::PadX,
+    /// Timeless XI: the mission guide's steps (timeless/mguide.rs), the tracker shown, the followed storyline to save.
+    mguide: timeless::mguide::Guide,
+    mguide_on: bool,
+    mguide_save: bool,
+    /// Timeless XI: the Welcome Back card and the Alpha Tester window (timeless/welcome.rs); the server message's
+    /// lines and hash, for the card's banner once each time it changes (Modern and Timeless interfaces).
+    welcome: timeless::welcome::Welcome,
+    servmes_text: Option<(Vec<String>, u64)>,
     /// Timeless XI: the Timeless Fishing bar game (timeless/fishing.rs), in every interface.
     tl_fish: timeless::fishing::TlFish,
     /// Timeless XI: Timeless Angler, the fishing HUD and school banner (timeless/angler.rs).
@@ -8712,6 +8802,9 @@ struct World {
     uimodes_open: bool,
     /// Timeless XI: an Escape press for the next frame, as if typed (a window's close X, modern/mod.rs `close_x`).
     synth_escape: bool,
+    /// Timeless XI: this frame's Escape is a close X's (synth_escape): it goes to the windows, never to an event under
+    /// them (Nokfyre 2026-12-14: the Journal's X did nothing during a cutscene).
+    synth_escape_now: bool,
     /// Favourites (favs.rs keys, the strip's order), whether the strip shows, and whether either changed since the save.
     favourites: Vec<String>,
     fav_strip: bool,
@@ -9440,6 +9533,8 @@ pub struct App {
     post_fx: Option<crate::render::postfx::PostFx>,
     /// The Lua HUD's portrait targets (client/portrait.rs).
     portraits: portrait::Portraits,
+    /// Timeless XI: the fishing bar game's living water (render/fishwater.rs, modern/tlfish.rs).
+    fish_water: Option<crate::render::fishwater::FishWater>,
     /// Frames per second, 0 = unlimited (config frame_limit), and the present mode must be picked again.
     frame_limit: u32,
     present_dirty: bool,
@@ -9790,6 +9885,7 @@ impl App {
             recorder: None,
             post_fx: None,
             portraits: Default::default(),
+            fish_water: None,
             frame_limit,
             present_dirty: false,
             window_dirty: false,
@@ -9941,6 +10037,8 @@ impl App {
             w.chat_toasts = self.cfg.chat_toasts;
             w.chat_bubbles = self.cfg.chat_bubbles;
             w.tlmap_mini = self.cfg.tlmap_mini;
+            w.pad_cfg = self.cfg.pad_cross;
+            w.mguide_on = self.cfg.mission_tracker;
             w.tlmap_size = self.cfg.tlmap_size;
             w.tlmap_north = self.cfg.tlmap_north;
             w.tlmap_trail = self.cfg.tlmap_trail;
@@ -11154,6 +11252,13 @@ impl App {
                             tl_labels: self.cfg.timeless_key_labels,
                             tl_chime: self.cfg.timeless_ready_chime,
                             tl_bar: Default::default(),
+                            pad_cfg: self.cfg.pad_cross,
+                            padx: Default::default(),
+                            mguide: Default::default(),
+                            mguide_on: self.cfg.mission_tracker,
+                            mguide_save: false,
+                            welcome: Default::default(),
+                            servmes_text: None,
                             tl_fish: Default::default(),
                             angler: Default::default(),
                             tl_friends: Default::default(),
@@ -11450,6 +11555,7 @@ impl App {
                             recent_save: false,
                             uimodes_open: false,
                             synth_escape: false,
+                            synth_escape_now: false,
                             favourites: self.cfg.modern_favourites.get(&login.name).cloned().unwrap_or_default(),
                             fav_strip: self.cfg.modern_fav_strip,
                             fav_save: false,
@@ -12386,6 +12492,13 @@ impl App {
         let Phase::World(world) = &mut self.phase else { return };
         // Timeless XI (owner 2026-12-10): a /shutdown whose logout never arrived (the server had ended the session and
         // went quiet, the client sat on a dying link). Past the countdown with the server quiet, it is the logout.
+        if link_lost(world) && !logout_lost(world) {
+            log::warn!("link: no word from the server for {}s; back to the title", LINK_LOST_MS / 1000);
+            self.status = "Lost connection to the server. It may be restarting: try again in a minute.".into();
+            self.exit_requested = world.logging_out && world.shutdown;
+            self.back_to_login(true);
+            return;
+        }
         if logout_lost(world) {
             log::info!("logout: no word from the server {}s after the countdown; taking it as the logout", LOGOUT_QUIET_MS / 1000);
             self.status = "Logged out.".into();
@@ -12883,6 +12996,7 @@ impl App {
                         monstrosity: 0,
                         mon_prefix: [0; 2],
                         mon_name: None,
+                        long_name: None,
                         mon_key: (0, [0; 2]),
                         sub: [0, 8, 0],
                         sub_prev: 8,
@@ -13166,6 +13280,17 @@ impl App {
                     // Timeless XI: Records of Eminence targets near us (timeless/roemarks.rs), kept out of the log.
                     if kind == timeless::roemarks::KIND && text.starts_with(timeless::roemarks::MARK) {
                         timeless::roemarks::line(world, &text);
+                        continue;
+                    }
+                    // Timeless XI: the Welcome Back card and the Alpha Tester window (timeless/welcome.rs), kept out of
+                    // the log.
+                    if kind == timeless::welcome::KIND && timeless::welcome::ours(&text) {
+                        timeless::welcome::line(world, &text);
+                        continue;
+                    }
+                    // Timeless XI: the mission guide's steps (timeless/mguide.rs), kept out of the log.
+                    if kind == timeless::mguide::KIND && text.contains(timeless::mguide::MARK) {
+                        timeless::mguide::line(world, &text);
                         continue;
                     }
                     // Timeless XI: the Timeless map's feed (modern/tlmap.rs), kept out of the log.
@@ -18412,7 +18537,8 @@ impl App {
                     gu.modern_scale = ctx.pixels_per_point() * self.ui_k.1;
                     gu.set_style(world.game.get(0x12) as usize);
                     // Timeless XI: a window's close X presses Escape for it (modern/mod.rs close_x).
-                    if std::mem::take(&mut world.synth_escape) {
+                    world.synth_escape_now = std::mem::take(&mut world.synth_escape);
+                    if world.synth_escape_now {
                         input.events.push(egui::Event::Key {
                             key: egui::Key::Escape,
                             physical_key: Some(egui::Key::Escape),
@@ -18432,6 +18558,7 @@ impl App {
                         self.numpad_minus,
                         &mut self.numpad_presses,
                     );
+                    world.synth_escape_now = false;
                 }
                 // The modern UI's setup follows the character and main job (client/uiconf.rs).
                 if let Some(want) = uiconf::wanted(world) {
@@ -18695,6 +18822,30 @@ impl App {
                 if std::mem::take(&mut world.fav_save) {
                     self.cfg.modern_favourites.insert(world.name.clone(), world.favourites.clone());
                     self.cfg.modern_fav_strip = world.fav_strip;
+                    save = true;
+                }
+                if std::mem::take(&mut world.padx.done_save) && !self.cfg.pad_cross.intro_done {
+                    self.cfg.pad_cross.intro_done = true;
+                    world.pad_cfg.intro_done = true;
+                    save = true;
+                }
+                if world.mguide.tracked.is_none()
+                    && let Some(&log) = self.cfg.mission_track.get(&world.name)
+                {
+                    world.mguide.tracked = Some(log);
+                }
+                // Timeless XI: the server message joins the Welcome Back card when this character hasn't seen it yet.
+                if let Some((lines, hash)) = world.servmes_text.take()
+                    && self.cfg.servmes_seen.get(&world.name) != Some(&hash)
+                {
+                    world.welcome.banner(lines, std::time::Instant::now());
+                    self.cfg.servmes_seen.insert(world.name.clone(), hash);
+                    save = true;
+                }
+                if std::mem::take(&mut world.mguide_save)
+                    && let Some(log) = world.mguide.tracked
+                {
+                    self.cfg.mission_track.insert(world.name.clone(), log);
                     save = true;
                 }
                 if std::mem::take(&mut world.tlmap_save) {
@@ -19183,6 +19334,14 @@ impl App {
         p.dead = (cfg.gamepad_deadzone * 100.0).round() as u32;
         p.retail = gp.retail().map(|r| r.source.clone());
         p.pads = gp.pads();
+        // Timeless XI: the live view: the pad as it is now, the confirm swap, and the marks (Controller Options).
+        p.live = gp.live().cloned();
+        p.swap = cfg.pad_cross.swap;
+        p.ps = match cfg.pad_cross.icons {
+            1 => false,
+            2 => true,
+            _ => gp.active_pad().is_some_and(|a| a.1),
+        };
     }
 
     /// The window's upkeep each frame: monitors, mode and size changes, the full-screen re-ask, the present mode.
@@ -19537,12 +19696,14 @@ impl App {
             synth::update(w);
             resttick::update(w);
             servmes::frame(w);
+            timeless::welcome::tick(w);
             ranking::frame(w);
             // A server's certificate pin that could not be saved: told once a run.
             if let Some(n) = crate::net::tls::take_notice() {
                 w.chat.push_colour(n, lua::ERROR);
             }
             lua::frame(w, self.game_ui.as_ref());
+            long_names(w);
             // Keys the mods pressed: the key functions now, egui with this frame's input.
             for k in std::mem::take(&mut w.lua.synth) {
                 self.synth_key(&k);
@@ -19666,10 +19827,12 @@ impl App {
         // Timeless XI: LT / RT held in the field are the cross hotbar's (its d-pad and face buttons press slots, and
         // the game sees none of them: no macro palette, no confirm).
         if let Phase::World(w) = &mut self.phase {
-            let taken = timeless::hotbar::cross(w, pad.pad, menu);
+            let who = pad.pressed.then(|| self.gamepad.active_pad()).flatten();
+            timeless::padx::frame(w, pad.used, pad.pressed, who);
+            let taken = timeless::hotbar::cross(w, pad.raw, menu);
             if taken != 0 {
                 pad.pad &= !taken;
-                pad.events.retain(|e| !matches!(e, egui::Event::Key { .. }));
+                gamepad::drop_taken(&mut pad.events, taken);
             }
         }
         self.input.set_pad(pad.pad);
@@ -20509,6 +20672,12 @@ impl App {
             for delta in deltas {
                 gfx.egui_renderer.update_texture(&gfx.gpu.device, &gfx.gpu.queue, *id, delta);
             }
+        }
+        // Timeless XI: the fishing bar game's water, drawn into its own target before egui shows it.
+        if let Some(req) = crate::render::fishwater::take() {
+            self.fish_water
+                .get_or_insert_with(|| crate::render::fishwater::FishWater::new(&gfx.gpu))
+                .run(&gfx.gpu, &mut gfx.egui_renderer, encoder, &req);
         }
         let extra = gfx.egui_renderer.update_buffers(&gfx.gpu.device, &gfx.gpu.queue, encoder, jobs, &screen);
         {
@@ -24241,6 +24410,38 @@ pub(crate) fn egui_pass(ctx: &egui::Context, raw: egui::RawInput, ui: impl FnMut
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn champion_whole_names() {
+        // Alpha 2026-12-14: "Juggernaut Deat" (the packet's 15 letters) in the battle log and enmity list.
+        let mut e = door_like_entity("Juggernaut Deat", Vec3::ZERO, 0x40);
+        assert_eq!(monstrosity::name(&e), "Juggernaut Deat");
+        e.long_name = Some("Juggernaut Death Jacket".into());
+        assert_eq!(monstrosity::name(&e), "Juggernaut Death Jacket");
+        // Kept while it goes on from the game's name; gone when the server names it anew (reverted, respawned).
+        assert_eq!(goes_on(e.long_name.clone(), "Juggernaut Deat").as_deref(), Some("Juggernaut Death Jacket"));
+        assert_eq!(goes_on(e.long_name.clone(), "Death Jacket"), None);
+        assert_eq!(goes_on(Some("Moat Carp".into()), "Moat Carp"), None);
+    }
+
+    /// The server's NPC names read from npc_names.tsv (Northern San d'Oria's Survival Guide, not "Unity Master").
+    #[test]
+    fn server_npc_names_read() {
+        let m = super::parse_npc_names("# x\n17723825\tSurvival Guide\nbad\n1\t\n");
+        assert_eq!(m.get(&17723825).map(String::as_str), Some("Survival Guide"));
+        assert_eq!(m.get(&1).map(String::as_str), Some(""), "an empty name: nameless");
+        assert_eq!(m.len(), 2);
+        let all = super::server_npc_names();
+        assert_eq!(all.get(&17723825).map(String::as_str), Some("Survival Guide"));
+        // every listed NPC, not only the ones our game files name differently (Zylynor's Field Manual, 2026-12-15)
+        assert_eq!(all.get(&17244657).map(String::as_str), Some("Field Manual"));
+        assert_eq!(all.get(&17244656).map(String::as_str), Some("Lokpix"));
+        assert!(all.len() > 20_000);
+        // ids by zone: Eastern Altepa (114), Valkurm (103), and a zone from 256 (Western Adoulin, 256)
+        assert_eq!(super::zone_of(17244657), Some(114));
+        assert_eq!(super::zone_of(17199755), Some(103));
+        assert_eq!(super::zone_of(0x0100_0000 | (256 << 12) | 5), Some(256));
+    }
+
     /// Speed 0 (Bind) is 0, not a default; riding doubles, capped at 30.
     #[test]
     fn run_speed_has_no_default() {

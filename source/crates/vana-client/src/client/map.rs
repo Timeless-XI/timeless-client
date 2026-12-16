@@ -113,6 +113,20 @@ impl Region {
         regions.iter().find(|r| r.zone == zone as i16 && r.key == 0).copied()
     }
 
+    /// Timeless XI: the map square ("(F-7)") of a place in any zone, for the mission guide: on the zone's main map
+    /// when the place falls on it, else on the first of its other maps it falls on (a floor of a dungeon); none
+    /// where the zone has no map or the place is off them all.
+    pub fn grid_at(regions: &[Region], zone: u16, x: f32, z: f32) -> Option<String> {
+        let on = |r: &Region| {
+            let (px, py) = r.px(x, z);
+            let (cx, cy) = (px - r.ox as i32 - 16, py - r.oy as i32 - 16);
+            (r.need() != Need::Nothing && (0..32 * 15).contains(&cx) && (0..32 * 15).contains(&cy)).then(|| r.grid(px, py))
+        };
+        let mut maps: Vec<&Region> = regions.iter().filter(|r| r.zone == zone as i16).collect();
+        maps.sort_by_key(|r| r.key != 0);
+        maps.into_iter().find_map(on)
+    }
+
     /// FUN_101f7430(zone, key, 0): the record for exactly this zone and sub-key.
     pub fn find_key(regions: &[Region], zone: u16, key: u8) -> Option<Region> {
         regions.iter().find(|r| r.zone == zone as i16 && r.key == key as i8).copied()

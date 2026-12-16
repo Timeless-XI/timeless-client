@@ -624,6 +624,7 @@ fn sample(m: &Modern, ctx: &egui::Context, layout: &mut Layout, opts: &Opts) {
             unread,
             hint: None,
             alpha: Vec::new(),
+            pinned: Vec::new(),
         },
         shown,
         true,
@@ -788,6 +789,9 @@ fn sample(m: &Modern, ctx: &egui::Context, layout: &mut Layout, opts: &Opts) {
     if opts.controller {
         super::padwin::sample(&mut p);
     }
+    if opts.welcome {
+        super::tlwelcome::sample(&mut p, opts.welcome_dim);
+    }
     if opts.mods {
         super::modmgr::sample(&mut p);
     }
@@ -843,6 +847,7 @@ fn sample(m: &Modern, ctx: &egui::Context, layout: &mut Layout, opts: &Opts) {
         || opts.settings
         || opts.gm
         || opts.mods
+        || opts.welcome
         || opts.rows.is_some()
         || opts.borders.is_some()
     {
@@ -892,6 +897,9 @@ pub struct Opts {
     pub gm: bool,
     /// Ours: the Controller window (padwin.rs).
     pub controller: bool,
+    /// Ours: the Welcome Back card and the Alpha Tester window (tlwelcome.rs); welcome_dim: the window dimmed.
+    pub welcome: bool,
+    pub welcome_dim: bool,
     /// Ours: the Mods window (modmgr.rs).
     pub mods: bool,
     /// The favourites strip and starred list rows.
@@ -907,6 +915,8 @@ pub struct Opts {
     pub select: u8,
     /// Timeless XI: the Create Character screen at this (retail) step.
     pub create: Option<u8>,
+    /// Timeless XI: the Living water fishing window ("item,place,hour,weather,seconds,difficulty,behaviour[,icon]").
+    pub fishing: Option<String>,
     /// Timeless XI: drawn in the Timeless interface (Timeless View).
     pub timeless: bool,
     /// Timeless XI: a setup wizard page or the update gate (tlsetup::mock / tlgate::mock).
@@ -914,6 +924,9 @@ pub struct Opts {
 }
 
 pub fn shot(width: u32, height: u32, scale: u32, backdrop: Option<&Path>, out: &Path, opts: &Opts) -> Result<()> {
+    if let Some(spec) = &opts.fishing {
+        return fishing_shot(width, height, scale, spec, out);
+    }
     let gpu = Gpu::headless()?;
     let format = wgpu::TextureFormat::Rgba8Unorm;
     let target = gpu.device.create_texture(&wgpu::TextureDescriptor {
@@ -1076,6 +1089,134 @@ pub fn shot(width: u32, height: u32, scale: u32, backdrop: Option<&Path>, out: &
             })
             .forget_lifetime();
         renderer.render(&mut pass, &jobs, &screen);
+    }
+    let row = (width * 4).div_ceil(256) * 256;
+    let buf = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+        label: None,
+        size: (row * height) as u64,
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    enc.copy_texture_to_buffer(
+        target.as_image_copy(),
+        wgpu::TexelCopyBufferInfo {
+            buffer: &buf,
+            layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: Some(height) },
+        },
+        wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+    );
+    gpu.queue.submit(extra.into_iter().chain([enc.finish()]));
+    super::super::save_capture(&gpu, &buf, [width, height], row, format, out, None, None)?;
+    println!("wrote {}", out.display());
+    Ok(())
+}
+
+/// Timeless XI: the Living water fishing window (tlwater.rs) after a practice round played for some seconds: the
+/// motion steps at 60 a second, then the water is drawn by its shader and the window over it.
+fn fishing_shot(width: u32, height: u32, scale: u32, spec: &str, out: &Path) -> Result<()> {
+    let f: Vec<&str> = spec.split(',').collect();
+    let num = |i: usize, d: f32| f.get(i).and_then(|v| v.trim().parse::<f32>().ok()).unwrap_or(d);
+    let item = num(0, 4401.0) as u16;
+    let place = f.get(1).map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    let (hour, weather, secs) = (num(2, 12.0) as u32, num(3, 1.0) as u16, num(4, 6.0));
+    let (difficulty, behaviour) = (num(5, 60.0) as u16, num(6, 0.0) as u8);
+    let icon = match f.get(7) {
+        Some(p) if !p.trim().is_empty() => {
+            let (sz, rgba) = load_png(Path::new(p.trim()))?;
+            anyhow::ensure!(sz == [32, 32], "the icon is {} x {}, not 32 x 32", sz[0], sz[1]);
+            Some(rgba)
+        }
+        _ => None,
+    };
+    let gpu = Gpu::headless()?;
+    let format = wgpu::TextureFormat::Rgba8Unorm;
+    let target = gpu.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("fishing shot"),
+        size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let view = target.create_view(&Default::default());
+    let ctx = egui::Context::default();
+    let side = Some(gpu.device.limits().max_texture_dimension_2d as usize);
+    let mut warm = ctx.run_ui(egui::RawInput { max_texture_side: side, ..Default::default() }, |_| {});
+    let mut deltas: Vec<_> = warm.textures_delta.set.drain().collect();
+    warm.textures_delta.clear();
+    let m = Modern::new(&ctx);
+    let mut renderer = egui_wgpu::Renderer::new(&gpu.device, format, Default::default());
+    let mut water = crate::render::fishwater::FishWater::new(&gpu);
+    let ppp = scale as f32 / 100.0 * height as f32 / 1080.0 * 1.6;
+    let mut g = super::super::timeless::fishing::Round::practice(difficulty, behaviour, false, 77);
+    g.bite.item = item;
+    let inp = super::tlwater::BarIn { name: format!("Item {item}"), place, hour, weather, icon, header: None };
+    let screen = Rect::from_min_size(Pos2::ZERO, vec2(width as f32 / ppp, height as f32 / ppp));
+    let frames = (secs * 60.0).max(2.0) as usize;
+    let mut last = None;
+    for k in 0..frames {
+        // a player who follows the fish a little late
+        let aim = g.fish_x - g.bar_x;
+        g.advance(1.0 / 60.0, if aim.abs() < 0.02 || (k / 40) % 5 == 4 { 0.0 } else { aim.signum() });
+        let input = egui::RawInput {
+            screen_rect: Some(screen),
+            max_texture_side: side,
+            time: Some(k as f64 / 60.0),
+            predicted_dt: 1.0 / 60.0,
+            ..Default::default()
+        };
+        ctx.set_pixels_per_point(ppp);
+        let mut output = ctx.run_ui(input, |ui| {
+            let painter = ui.ctx().layer_painter(LayerId::new(Order::Foreground, Id::unique("fishing shot")));
+            m.tl_living_core(ui.ctx(), &painter, screen, &g, &inp);
+        });
+        deltas.extend(output.textures_delta.set.drain());
+        output.textures_delta.clear();
+        last = Some(output);
+        // the water is drawn into its own target once the window has asked for it (the id it shows from then on)
+        if k + 2 >= frames
+            && let Some(req) = crate::render::fishwater::take()
+        {
+            let mut enc = gpu.device.create_command_encoder(&Default::default());
+            water.run(&gpu, &mut renderer, &mut enc, &req);
+            gpu.queue.submit([enc.finish()]);
+        }
+    }
+    let output = last.context("no egui output")?;
+    let jobs = ctx.tessellate(output.shapes, output.pixels_per_point);
+    for (id, ds) in &deltas {
+        for d in ds {
+            renderer.update_texture(&gpu.device, &gpu.queue, *id, d);
+        }
+    }
+    let sd = egui_wgpu::ScreenDescriptor { size_in_pixels: [width, height], pixels_per_point: output.pixels_per_point };
+    let mut enc = gpu.device.create_command_encoder(&Default::default());
+    if let Some(req) = crate::render::fishwater::take() {
+        water.run(&gpu, &mut renderer, &mut enc, &req);
+    }
+    let extra = renderer.update_buffers(&gpu.device, &gpu.queue, &mut enc, &jobs, &sd);
+    {
+        let mut pass = enc
+            .begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("fishing shot"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color { r: 0.12, g: 0.14, b: 0.12, a: 1.0 }),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            })
+            .forget_lifetime();
+        renderer.render(&mut pass, &jobs, &sd);
     }
     let row = (width * 4).div_ceil(256) * 256;
     let buf = gpu.device.create_buffer(&wgpu::BufferDescriptor {

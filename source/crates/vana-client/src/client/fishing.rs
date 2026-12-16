@@ -220,8 +220,8 @@ pub fn on_timeless(w: &mut World, b: tl::Bite) {
     });
 }
 
-/// Timeless XI: `/tfish practice [0-100] [mixed|smooth|sinker|floater|dart] [monster]`: a practice round (no fish, no
-/// packets) at that difficulty; ESC ends it.
+/// Timeless XI: `/tfish practice [0-100] [mixed|smooth|sinker|floater|dart] [monster] [elder [0-7]]`: a practice
+/// round (no fish, no packets) at that difficulty, against an Elder's look with `elder`; ESC ends it.
 pub fn practice(w: &mut World, args: &[&str]) {
     if w.tl_fish.active() || fishing_status(w.my_motion.status) {
         return;
@@ -229,8 +229,17 @@ pub fn practice(w: &mut World, args: &[&str]) {
     let d = args.first().and_then(|a| a.parse::<u16>().ok()).unwrap_or(40);
     let beh = args.iter().find_map(|a| tl::BEHAVIOURS.iter().position(|b| a.eq_ignore_ascii_case(b))).unwrap_or(0);
     let monster = args.iter().any(|a| a.eq_ignore_ascii_case("monster"));
+    // Timeless XI: "elder [0-7]" practises against an Elder (its look; the number after it picks which).
+    let elder = args
+        .iter()
+        .position(|a| a.eq_ignore_ascii_case("elder"))
+        .map(|k| args.get(k + 1).and_then(|n| n.parse::<u16>().ok()).unwrap_or(0).min(7));
     let seed = w.started.elapsed().as_nanos() as u64 | 1;
-    w.tl_fish.play = Some(Play::Bar(Round::practice(d, beh as u8, monster, seed)));
+    let mut r = Round::practice(d, beh as u8, monster, seed);
+    if let Some(n) = elder {
+        r.bite.item = super::modern::ELDER_ITEM + n;
+    }
+    w.tl_fish.play = Some(Play::Bar(r));
 }
 
 /// Timeless XI: one frame of the bar game or item box (the native game's frames don't run meanwhile). Steering is

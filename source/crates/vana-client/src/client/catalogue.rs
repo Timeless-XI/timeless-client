@@ -254,13 +254,55 @@ fn fetch_files(e: &Entry, work: &Path, progress: &AtomicU32) -> Result<()> {
     if !work.join("mod.toml").is_file() {
         bail!("{} has no mod.toml", e.id);
     }
+    // Timeless XI: every file checked again where it now lies before the folder is put in place, so a mod is never
+    // installed missing one.
+    for f in &e.files {
+        let file = work.join(f.path.as_deref().unwrap_or_default());
+        if !file.is_file() || sha256(&file)? != f.sha256.to_ascii_lowercase() {
+            bail!("{}: {} is missing or changed after its download; not installed", e.id, f.path.as_deref().unwrap_or(""));
+        }
+    }
     Ok(())
+}
+
+/// Timeless XI: whether an installed mod has every file the catalogue lists, each its listed size (a mod of files, not
+/// an archive). A mod installed with files missing is installed again at the next start.
+pub fn complete(e: &Entry, root: &Path) -> bool {
+    let dir = root.join(&e.id);
+    e.files.iter().all(|f| match f.path.as_deref() {
+        None => true,
+        Some(rel) => std::fs::metadata(dir.join(rel)).is_ok_and(|m| m.is_file() && (f.size == 0 || m.len() == f.size)),
+    })
+}
+
+/// Timeless XI: one install of a mod at a time; another waits for it.
+struct Busy(String);
+static BUSY: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+impl Busy {
+    fn take(id: &str) -> Busy {
+        loop {
+            {
+                let mut b = BUSY.lock().unwrap_or_else(|p| p.into_inner());
+                if !b.iter().any(|x| x == id) {
+                    b.push(id.to_string());
+                    return Busy(id.to_string());
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
+    }
+}
+impl Drop for Busy {
+    fn drop(&mut self) {
+        BUSY.lock().unwrap_or_else(|p| p.into_inner()).retain(|x| x != &self.0);
+    }
 }
 
 /// Downloads, checks and unpacks an entry's archives (or puts its files) into `root/<id>` (an older copy replaced).
 /// `progress` counts per mille: each archive's download is four fifths of its share, its unpacking the rest. A standard
 /// Lua mod is given the permissions it asks for. Returns the folder's name.
 pub fn install(e: &Entry, root: &Path, progress: &AtomicU32) -> Result<String> {
+    let _busy = Busy::take(&e.id);
     if e.files.iter().any(|f| f.path.is_some()) {
         std::fs::create_dir_all(root)?;
         let work = modpack::work_dir(root, &e.id)?;
@@ -322,6 +364,39 @@ pub fn install(e: &Entry, root: &Path, progress: &AtomicU32) -> Result<String> {
 
 #[cfg(test)]
 mod tests {
+
+    /// Two installs of one mod get folders of their own; neither empties the other's (Zylynor 2026-12-12).
+    #[test]
+    fn two_installs_never_share_a_folder() {
+        let root = std::env::temp_dir().join(format!("tl-work-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("m.partial")).unwrap();
+        let a = crate::modpack::work_dir(&root, "m").unwrap();
+        std::fs::write(a.join("init.lua"), "x").unwrap();
+        let b = crate::modpack::work_dir(&root, "m").unwrap();
+        assert_ne!(a, b);
+        assert!(a.join("init.lua").is_file(), "the second install emptied the first's folder");
+        assert!(!root.join("m.partial").exists(), "an old leftover stays");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A mod missing a listed file, or with one cut short, is not complete.
+    #[test]
+    fn a_mod_missing_a_file_is_not_complete() {
+        let root = std::env::temp_dir().join(format!("tl-complete-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("m")).unwrap();
+        std::fs::write(root.join("m/mod.toml"), "abc").unwrap();
+        let file = |p: &str, size| File { url: String::new(), sha256: String::new(), size, path: Some(p.into()) };
+        let mut e: Entry = serde_json::from_str(r#"{"id":"m","name":"m","version":"1","files":[]}"#).unwrap();
+        e.files = vec![file("mod.toml", 3), file("init.lua", 5)];
+        assert!(!complete(&e, &root));
+        std::fs::write(root.join("m/init.lua"), "ab").unwrap();
+        assert!(!complete(&e, &root), "a file cut short counts as missing");
+        std::fs::write(root.join("m/init.lua"), "abcde").unwrap();
+        assert!(complete(&e, &root));
+        let _ = std::fs::remove_dir_all(&root);
+    }
     use super::*;
 
     const LIST: &str = r#"{"format": 1, "mods": [

@@ -574,15 +574,21 @@ pub fn game_update_allowed(latest: &str, allowed: Option<&str>, applied: Option<
 
 // ---------------------------------------------------------------- the start
 
-/// The required mods installed or brought up to date; the ids of those the list requires.
-fn required_mods() -> Result<Vec<String>> {
+/// The required mods installed or brought up to date; the ids of those the list requires (also sent on `ids` as soon as
+/// the list is read, before the installs).
+fn required_mods(ids_now: &std::sync::mpsc::Sender<Vec<String>>) -> Result<Vec<String>> {
     let root = crate::config::mods_dir();
     let list = catalogue::fetch_with(catalogue::List::Mods, get_text)?;
-    let mut ids = Vec::new();
+    let ids: Vec<String> = list.iter().filter(|e| e.required).map(|e| e.id.clone()).collect();
+    let _ = ids_now.send(ids.clone());
     for e in list.iter().filter(|e| e.required) {
-        ids.push(e.id.clone());
         let have = catalogue::installed(&root, &e.id);
-        if catalogue::offer(e, have.as_deref()).is_some() {
+        // Also installed again: a copy missing files (an earlier install cut short, or two at once; see work_dir).
+        let broken = have.is_some() && !catalogue::complete(e, &root);
+        if broken {
+            log::warn!("timeless: required mod {} is missing files; installing it again", e.id);
+        }
+        if broken || catalogue::offer(e, have.as_deref()).is_some() {
             match catalogue::install(e, &root, &AtomicU32::new(0)) {
                 Ok(_) => log::info!("timeless: required mod {} {} installed", e.id, e.version),
                 Err(err) => log::warn!("timeless: required mod {}: {err:#}", e.id),
@@ -604,8 +610,9 @@ pub fn start(cfg: &mut Config) -> bool {
     // The mods over the network may be slow: the start waits a while, then goes on (an install still running
     // finishes in its folder's work copy and is picked up next time).
     let (tx, rx) = channel();
+    let (ids_tx, ids_rx) = channel();
     std::thread::spawn(move || {
-        let _ = tx.send(required_mods());
+        let _ = tx.send(required_mods(&ids_tx));
     });
     let ids = match rx.recv_timeout(MODS_WAIT) {
         Ok(Ok(ids)) => ids,
@@ -613,15 +620,29 @@ pub fn start(cfg: &mut Config) -> bool {
             log::warn!("timeless: the mod list: {e:#}");
             return false;
         }
-        Err(_) => {
-            log::warn!("timeless: the required mods took too long; going on without waiting");
-            return false;
-        }
+        // Timeless XI: a first start downloads every required mod (13 MB, 188 files) and can run past the wait. They
+        // are still switched on now, from the list read at the start, and load once installed (Zylynor 2026-12-12: a
+        // fresh install had every Timeless mod off). Before, a slow first start left them all off for good.
+        Err(_) => match ids_rx.try_recv() {
+            Ok(ids) => {
+                log::warn!("timeless: the required mods are still installing; switched on, they load next start");
+                return switch_on(cfg, ids, false);
+            }
+            Err(_) => {
+                log::warn!("timeless: the required mods took too long; going on without waiting");
+                return false;
+            }
+        },
     };
+    switch_on(cfg, ids, true)
+}
+
+/// Each required mod not yet in `cfg` switched on (the player's own OFF is kept). `installed`: only those on disk.
+fn switch_on(cfg: &mut Config, ids: Vec<String>, installed: bool) -> bool {
     let root = crate::config::mods_dir();
     let mut changed = false;
     for id in ids {
-        if root.join(&id).join("mod.toml").is_file() && !cfg.mods.iter().any(|m| m.name == id) {
+        if (!installed || root.join(&id).join("mod.toml").is_file()) && !cfg.mods.iter().any(|m| m.name == id) {
             cfg.mods.insert(0, ModRef::new(id, true));
             changed = true;
         }

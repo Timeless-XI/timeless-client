@@ -259,6 +259,8 @@ fn nav(k: KeyCode) -> bool {
 pub struct Frame {
     /// The pad word for the key functions (`Input::set_pad`).
     pub pad: u64,
+    /// Timeless XI: every slot held, before the windows take theirs (the cross hotbar reads it).
+    pub raw: u64,
     /// Movement X / Y, camera X / Y in -1 ..= 1 (the stick bytes' (b - 0x80) / 128), for `Input::set_stick`.
     pub stick: [f32; 4],
     /// egui key events for the windows (with repeats for the arrows).
@@ -440,6 +442,9 @@ pub struct Gamepad {
     ff: Option<(GamepadId, gilrs::ff::Effect)>,
     ff_level: u16,
     ff_refused: Option<GamepadId>,
+    /// Timeless XI: the pad that plays as last read (the Controller window's live view); None with no pad, the pad
+    /// off, or the game in the background.
+    live: Option<Pad>,
 }
 
 /// FUN_10007ae0, the XInput branch, once a retail frame from the pad poll (FUN_10005a40): the frame's rumble sum
@@ -495,6 +500,7 @@ impl Gamepad {
         }
         let set = settings(cfg, self.retail.as_ref());
         if !set.on && !capture {
+            self.live = None;
             mods(&[], [0.0; 6], false);
             return self.release_all();
         }
@@ -507,10 +513,12 @@ impl Gamepad {
         let pad = match self.read_pad() {
             Some(p) if focused || set.background => p,
             _ => {
+                self.live = None;
                 mods(&[], [0.0; 6], false);
                 return self.release_all();
             }
         };
+        self.live = Some(pad.clone());
         let Pad { mut buttons, axes } = pad;
         if capture {
             // Buttons already down when it starts (the A that asked) are not presses.
@@ -548,6 +556,8 @@ impl Gamepad {
         }
         let (held, v) =
             read(map, alt, &Device { buttons: &buttons, axis: &axis }, self.mode, modes, cfg.gamepad_deadzone);
+        // Timeless XI: confirm and cancel traded (the controller settings).
+        let held = if cfg.pad_cross.swap { swap_confirm(held) } else { held };
         if held & !self.prev & bit(slot::STICK_MODE) != 0 {
             self.mode = next_mode(self.mode, modes);
         }
@@ -558,9 +568,13 @@ impl Gamepad {
         let mut f = self.step(held, &keys, dt);
         self.prev = held;
         f.pad = pad_bits;
+        f.raw = held;
         f.used = held != 0 || v.iter().any(|&a| a != 0.0);
         // Outside the field the sticks do nothing (they never drive menus).
         f.stick = if field { [v[2] / 128.0, v[3] / 128.0, v[0] / 128.0, v[1] / 128.0] } else { [0.0; 4] };
+        if cfg.pad_cross.invert {
+            f.stick[3] = -f.stick[3];
+        }
         f
     }
 
@@ -711,12 +725,27 @@ impl Gamepad {
         self.retail_rx = Some(rx);
     }
 
+    /// Timeless XI: the pad as last read (buttons and sticks, before any mapping), for the live view.
+    pub fn live(&self) -> Option<&Pad> {
+        self.live.as_ref()
+    }
+
     /// Retail's registry values, once read.
     pub fn retail(&self) -> Option<&crate::padreg::Retail> {
         self.retail.as_ref()
     }
 
     /// The connected pads' names (gilrs's, else SDL's), the one that plays first.
+    /// Timeless XI: the controller in use (its name) and whether it is a PlayStation one (its button icons).
+    pub fn active_pad(&self) -> Option<(String, bool)> {
+        let name = self.pads().into_iter().next()?;
+        #[cfg(windows)]
+        let ps = self.ps.as_ref().and_then(|s| s.name()).is_some() || is_ps_name(&name);
+        #[cfg(not(windows))]
+        let ps = is_ps_name(&name);
+        Some((name, ps))
+    }
+
     pub fn pads(&self) -> Vec<String> {
         let mut v: Vec<(bool, String)> = self
             .gilrs
@@ -1034,5 +1063,78 @@ mod tests {
                 .unwrap()
         };
         assert!(ctrl(egui::Key::ArrowDown) && !ctrl(egui::Key::Enter));
+    }
+}
+
+/// Timeless XI: the confirm (slot 0) and cancel (slot 3) bits traded.
+pub fn swap_confirm(w: u64) -> u64 {
+    let (a, b) = (bit(slot::CONFIRM), bit(slot::CANCEL));
+    (w & !(a | b)) | if w & a != 0 { b } else { 0 } | if w & b != 0 { a } else { 0 }
+}
+
+/// Timeless XI: drops the key presses that stand for the pad buttons `taken` (the cross hotbar's, in the pad word's
+/// slots, as keys_of makes them). Releases always pass, so no window is left thinking a key is still down.
+pub fn drop_taken(events: &mut Vec<egui::Event>, taken: u64) {
+    let mut keys = Vec::new();
+    for (s, k) in [
+        (slot::CONFIRM, egui::Key::Enter),
+        (slot::CANCEL, egui::Key::Escape),
+        (slot::MENU, egui::Key::Minus),
+        (slot::TAB_BACK, egui::Key::Tab),
+        (slot::TAB_NEXT, egui::Key::Tab),
+        (slot::UP, egui::Key::ArrowUp),
+        (slot::DOWN, egui::Key::ArrowDown),
+        (slot::LEFT, egui::Key::ArrowLeft),
+        (slot::RIGHT, egui::Key::ArrowRight),
+    ] {
+        if taken & bit(s) != 0 {
+            keys.push(k);
+        }
+    }
+    events.retain(|e| !matches!(e, egui::Event::Key { key, pressed: true, .. } if keys.contains(key)));
+}
+
+/// Timeless XI: a PlayStation controller by its name (Sony's own is "Wireless Controller").
+pub fn is_ps_name(name: &str) -> bool {
+    let n = name.to_ascii_lowercase();
+    ["dualsense", "dualshock", "ps3", "ps4", "ps5", "playstation", "sony"].iter().any(|k| n.contains(k))
+        || n == "wireless controller"
+}
+
+#[cfg(test)]
+mod pad_tests {
+    use super::*;
+    #[test]
+    fn drop_taken_keeps_releases_and_other_keys() {
+        let ev = |key, pressed| egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: egui::Modifiers::default(),
+        };
+        let mut v = vec![
+            ev(egui::Key::Enter, true),
+            ev(egui::Key::ArrowDown, false),
+            ev(egui::Key::ArrowUp, true),
+            ev(egui::Key::Escape, true),
+        ];
+        drop_taken(&mut v, bit(slot::CONFIRM) | bit(slot::DOWN));
+        let keys: Vec<_> = v
+            .iter()
+            .map(|e| match e {
+                egui::Event::Key { key, pressed, .. } => (*key, *pressed),
+                _ => unreachable!(),
+            })
+            .collect();
+        assert_eq!(keys, vec![(egui::Key::ArrowDown, false), (egui::Key::ArrowUp, true), (egui::Key::Escape, true)]);
+    }
+
+    #[test]
+    fn confirm_swaps_both_ways() {
+        let w = bit(slot::CONFIRM) | bit(slot::UP);
+        assert_eq!(swap_confirm(w), bit(slot::CANCEL) | bit(slot::UP));
+        assert_eq!(swap_confirm(swap_confirm(w)), w);
+        assert!(is_ps_name("DualSense Wireless Controller") && !is_ps_name("Xbox Wireless Controller"));
     }
 }

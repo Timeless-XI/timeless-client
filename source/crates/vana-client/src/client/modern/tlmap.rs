@@ -72,7 +72,15 @@ pub const L_HOME: u32 = 8;
 pub const L_GUIDES: u32 = 16;
 pub const L_TRAIL: u32 = 32;
 pub const L_EXITS: u32 = 64;
-const LAYERS: [(u32, &str); 7] = [
+/// Hide bits (set = hidden, so they start shown for saved layer sets that predate them): monsters, NPCs, players.
+pub const L_NO_MOBS: u32 = 128;
+pub const L_NO_NPCS: u32 = 256;
+pub const L_NO_PCS: u32 = 512;
+const SHOWN_BY_DEFAULT: u32 = L_NO_MOBS | L_NO_NPCS | L_NO_PCS;
+const LAYERS: [(u32, &str); 10] = [
+    (L_NO_MOBS, "Monsters"),
+    (L_NO_NPCS, "NPCs"),
+    (L_NO_PCS, "Players"),
     (L_NMS, "NMs"),
     (L_ROE, "RoE targets"),
     (L_GATHER, "HELM Points"),
@@ -213,15 +221,81 @@ fn wp_target(w: &World) -> Option<(u16, f32, f32, Option<u16>)> {
     if wz == w.pos_zone {
         return Some((wz, x, z, None));
     }
+    exit_toward(w, wz).map(|(ex, ez, _)| (w.pos_zone, ex, ez, Some(wz)))
+}
+
+/// The exit to take toward zone `to` (any number of zones away, on foot): the nearest of our zone's lines into the
+/// first zone of the shortest walk there; with that first zone. None when no zone line leads there (an airship, a
+/// boat or a teleport away).
+pub(super) fn exit_toward(w: &World, to: u16) -> Option<(f32, f32, u16)> {
+    let hop = next_zone(w.pos_zone, to)?;
     w.zone_lines
         .iter()
-        .filter(|r| destination(w.pos_zone, &r.name) == Some(wz))
+        .filter(|r| destination(w.pos_zone, &r.name) == Some(hop))
         .map(|r| (r.pos[0], r.pos[2]))
         .min_by(|a, b| {
             let d = |p: &(f32, f32)| (p.0 - w.pos.x).powi(2) + (p.1 - w.pos.z).powi(2);
             d(a).total_cmp(&d(b))
         })
-        .map(|(ex, ez)| (w.pos_zone, ex, ez, Some(wz)))
+        .map(|(ex, ez)| (ex, ez, hop))
+}
+
+/// The zone lines as (zone, tag, destination) (assets/timeless/zonelines.tsv).
+fn zone_lines() -> &'static [(u16, String, u16)] {
+    static T: std::sync::OnceLock<Vec<(u16, String, u16)>> = std::sync::OnceLock::new();
+    T.get_or_init(|| {
+        include_str!("../../../assets/timeless/zonelines.tsv")
+            .lines()
+            .filter(|l| !l.starts_with('#'))
+            .filter_map(|l| {
+                let mut f = l.split('\t');
+                let z = f.next()?.parse().ok()?;
+                let tag = f.next()?.to_string();
+                Some((z, tag, f.next()?.trim().parse().ok()?))
+            })
+            .collect()
+    })
+}
+
+/// The first zone on the shortest walk from `from` to `to` through zone lines (breadth first); `to` itself when it
+/// is next door. None when `to` can't be walked to, or is `from`.
+pub(super) fn next_zone(from: u16, to: u16) -> Option<u16> {
+    use std::collections::{HashMap, VecDeque};
+    static G: std::sync::OnceLock<HashMap<u16, Vec<u16>>> = std::sync::OnceLock::new();
+    let g = G.get_or_init(|| {
+        let mut g: HashMap<u16, Vec<u16>> = HashMap::new();
+        for (z, _, d) in zone_lines() {
+            let v = g.entry(*z).or_default();
+            if z != d && !v.contains(d) {
+                v.push(*d);
+            }
+        }
+        g
+    });
+    if from == to {
+        return None;
+    }
+    // Each zone reached, with the first zone of the walk that reached it.
+    let mut first: HashMap<u16, u16> = HashMap::new();
+    let mut q = VecDeque::new();
+    for &n in g.get(&from)? {
+        if first.insert(n, n).is_none() {
+            q.push_back(n);
+        }
+    }
+    while let Some(z) = q.pop_front() {
+        let f = first[&z];
+        if z == to {
+            return Some(f);
+        }
+        for &n in g.get(&z).map(|v| v.as_slice()).unwrap_or(&[]) {
+            if n != from && !first.contains_key(&n) {
+                first.insert(n, f);
+                q.push_back(n);
+            }
+        }
+    }
+    None
 }
 
 /// Shares our waypoint in party chat, with its zone's name: "Waypoint Valkurm Dunes (F-8) (12, -40)".
@@ -237,18 +311,7 @@ fn share_wp(p: &Panels, w: &mut World) {
 /// line's 4-letter tag, the zone it leads to.
 fn destination(zone: u16, tag: &str) -> Option<u16> {
     static T: std::sync::OnceLock<std::collections::HashMap<(u16, String), u16>> = std::sync::OnceLock::new();
-    let t = T.get_or_init(|| {
-        include_str!("../../../assets/timeless/zonelines.tsv")
-            .lines()
-            .filter(|l| !l.starts_with('#'))
-            .filter_map(|l| {
-                let mut f = l.split('\t');
-                let z = f.next()?.parse().ok()?;
-                let tag = f.next()?.to_string();
-                Some(((z, tag), f.next()?.trim().parse().ok()?))
-            })
-            .collect()
-    });
+    let t = T.get_or_init(|| zone_lines().iter().map(|(z, tag, d)| ((*z, tag.clone()), *d)).collect());
     t.get(&(zone, tag.chars().take(4).collect())).copied()
 }
 
@@ -390,6 +453,21 @@ struct Dot {
     star: bool,
     pulse: bool,
     name: String,
+    /// Which filter it falls under: 0 a player (party and alliance included), 1 an NPC, 2 a monster.
+    kind: u8,
+    /// Timeless XI: a mod's map pin (render.map_pin, e.g. a Champion): drawn larger with a light ring, shown whatever
+    /// the filters.
+    pin: bool,
+}
+
+/// A mod's pin colour as the map's.
+fn pin_colour(c: [u8; 4]) -> Color32 {
+    Color32::from_rgba_unmultiplied(c[0], c[1], c[2], c[3])
+}
+
+/// A pinned dot's name: the entity's and the pin's label ("Juggernaut Death Jacket · Elite Champion (Lv. 40)").
+fn pinned_name(name: &str, label: &str) -> String {
+    if label.is_empty() { name.to_string() } else { format!("{name} · {label}") }
 }
 
 const PARTY: Color32 = Color32::from_rgb(0x5a, 0xa9, 0xff);
@@ -406,6 +484,9 @@ fn dots(w: &World, scanned: bool) -> Vec<Dot> {
     let mine: Vec<u32> = w.party.party().map(|m| m.id).collect();
     let all: Vec<u32> = w.party.members().map(|m| m.id).collect();
     let now = Instant::now();
+    let pins = w.lua.map_pins();
+    let pin_of = |index: u16| pins.iter().find(|p| p.index == Some(index));
+    let mut pinned = std::collections::HashSet::new();
     let mut v = Vec::new();
     for (&id, e) in &w.entities {
         if id == w.my_id || e.name.is_empty() || e.name.starts_with('_') || e.no_plate && !e.mob {
@@ -415,33 +496,47 @@ fn dots(w: &World, scanned: bool) -> Vec<Dot> {
             continue;
         }
         let ring = w.target == Some(id);
-        let (colour, size, pulse) = if mine.contains(&id) {
-            (PARTY, 4.5, false)
+        let (colour, size, pulse, kind) = if mine.contains(&id) {
+            (PARTY, 4.5, false, 0)
         } else if all.contains(&id) {
-            (ALLIANCE, 4.0, false)
+            (ALLIANCE, 4.0, false, 0)
         } else if e.mob && id >> 24 != 0 {
             if e.hpp == 0 {
                 continue;
             }
             match e.claim {
-                0 => (MOB, 3.2, false),
-                c if c == w.my_id || mine.contains(&c) => (MOB_OURS, 4.0, true),
-                _ => (MOB_THEIRS, 3.2, false),
+                0 => (MOB, 3.2, false, 2),
+                c if c == w.my_id || mine.contains(&c) => (MOB_OURS, 4.0, true, 2),
+                _ => (MOB_THEIRS, 3.2, false, 2),
             }
         } else if e.kind == super::super::net::EntityKind::Player {
-            (PLAYER, 3.0, false)
+            (PLAYER, 3.0, false, 0)
         } else {
-            (NPC, 2.6, false)
+            (NPC, 2.6, false, 1)
         };
         let star = e.mob && w.roe_marks && !w.tl_roe.tags(w.zone, e.index, now).is_empty();
-        v.push(Dot { x: e.pos.x, z: e.pos.z, colour, size, ring, star, pulse, name: e.name.replace('_', " ") });
+        let name = super::super::monstrosity::name(e).replace('_', " ");
+        // Timeless XI: a pinned monster in range (a Champion): the pin's colour on its own dot, its pulse kept.
+        if let Some(p) = pin_of(e.index).filter(|_| e.mob) {
+            pinned.insert(e.index);
+            let name = pinned_name(&name, &p.label);
+            v.push(Dot { x: e.pos.x, z: e.pos.z, colour: pin_colour(p.colour), size: 5.0, ring, star, pulse, name, kind, pin: true });
+            continue;
+        }
+        v.push(Dot { x: e.pos.x, z: e.pos.z, colour, size, ring, star, pulse, name, kind, pin: false });
     }
     // The zone-wide scan (the full map asks for it): what isn't in range shows where the scan found it.
     if scanned {
         let near: std::collections::HashSet<u16> = w.entities.values().map(|e| e.index).collect();
         let (ox, oz) = w.scan.origin;
         for e in w.scan.entries.values() {
-            if near.contains(&e.index) || e.name.is_empty() {
+            if near.contains(&e.index) || pinned.contains(&e.index) {
+                continue;
+            }
+            // The server names only renamed entities; the rest are named from the zone's own data by their id.
+            let id = 0x0100_0000 | (w.pos_zone as u32) << 12 | e.index as u32;
+            let name = if e.name.is_empty() { w.npc_names.get(&id).cloned().unwrap_or_default() } else { e.name.clone() };
+            if name.trim().is_empty() || name.starts_with('_') {
                 continue;
             }
             let (colour, size) = match e.kind {
@@ -449,6 +544,22 @@ fn dots(w: &World, scanned: bool) -> Vec<Dot> {
                 1 => (NPC, 2.6),
                 _ => (MOB, 3.0),
             };
+            if let Some(p) = pin_of(e.index).filter(|_| e.kind >= 2) {
+                pinned.insert(e.index);
+                v.push(Dot {
+                    x: ox + e.dx as f32,
+                    z: oz + e.dz as f32,
+                    colour: pin_colour(p.colour),
+                    size: 5.0,
+                    ring: false,
+                    star: false,
+                    pulse: false,
+                    name: pinned_name(&name.replace('_', " "), &p.label),
+                    kind: 2,
+                    pin: true,
+                });
+                continue;
+            }
             v.push(Dot {
                 x: ox + e.dx as f32,
                 z: oz + e.dz as f32,
@@ -457,9 +568,29 @@ fn dots(w: &World, scanned: bool) -> Vec<Dot> {
                 ring: false,
                 star: false,
                 pulse: false,
-                name: e.name.replace('_', " "),
+                name: name.replace('_', " "),
+                kind: if e.kind == 0 { 0 } else if e.kind == 1 { 1 } else { 2 },
+                pin: false,
             });
         }
+    }
+    // Pins out of range (and not in the scan): where the mod says.
+    for p in &pins {
+        if p.index.is_some_and(|i| pinned.contains(&i) || w.entities.values().any(|e| e.index == i && e.mob && e.hpp == 0)) {
+            continue;
+        }
+        v.push(Dot {
+            x: p.x,
+            z: p.z,
+            colour: pin_colour(p.colour),
+            size: 5.0,
+            ring: false,
+            star: false,
+            pulse: false,
+            name: p.label.clone(),
+            kind: 2,
+            pin: true,
+        });
     }
     v
 }
@@ -585,7 +716,7 @@ fn clock_line(w: &World) -> String {
     s
 }
 
-fn zone_name(p: &Panels, w: &World, zone: u16) -> String {
+pub(super) fn zone_name(p: &Panels, w: &World, zone: u16) -> String {
     w.names
         .as_ref()
         .and_then(|n| crate::dat::names::NameSource::place(&**n, zone as u32))
@@ -667,6 +798,9 @@ pub(super) fn draw_mini(p: &mut Panels, w: &mut World) {
     let ds = dots(w, false);
     let trail: Vec<(f32, f32)> = w.tlmap.trail.iter().map(|t| (t.1, t.2)).collect();
     let wp = wp_target(w).map(|t| (t.0, t.1, t.2));
+    // Timeless XI: the mission tracker's pin (modern/tlguide.rs), on the exit toward its zone from elsewhere.
+    let mission = super::tlguide::pin(w);
+    let mission_far = mission.as_ref().and_then(|m| m.toward).map(|z| zone_name(p, w, z));
     let party_away: Vec<(String, f32, f32)> = w
         .party
         .party()
@@ -717,6 +851,9 @@ pub(super) fn draw_mini(p: &mut Panels, w: &mut World) {
                 let k = 0.5 + 0.5 * (t * 5.0).sin();
                 clip.circle_filled(q, dt.size + 3.0 * k, dt.colour.gamma_multiply(0.25));
             }
+            if dt.pin {
+                clip.circle_stroke(q, dt.size + 2.0, Stroke::new(1.5, Color32::from_white_alpha(200)));
+            }
             clip.circle_filled(q, dt.size, dt.colour);
             clip.circle_stroke(q, dt.size, Stroke::new(1.0, Color32::from_black_alpha(160)));
             if dt.ring {
@@ -734,6 +871,9 @@ pub(super) fn draw_mini(p: &mut Panels, w: &mut World) {
                 if label.starts_with('⚑') {
                     flag(&clip, q, 14.0, colour);
                 }
+                if label.starts_with('◆') {
+                    super::tlguide::mark(&clip, q, 6.0);
+                }
                 return;
             }
             let dir = (q - c).normalized();
@@ -741,7 +881,7 @@ pub(super) fn draw_mini(p: &mut Panels, w: &mut World) {
             let ang = dir.y.atan2(dir.x);
             arrow(painter, at, ang, 6.0, colour);
             let dist = ((x - w.pos.x).powi(2) + (z - w.pos.z).powi(2)).sqrt();
-            let text = format!("{} {}", label.trim_start_matches('⚑').trim(), dist.round() as i32);
+            let text = format!("{} {}", label.trim_start_matches(['⚑', '◆']).trim(), dist.round() as i32);
             let lp = at - dir * 16.0;
             painter.text(lp, Align2::CENTER_CENTER, text, FontId::proportional(10.0), colour);
         };
@@ -750,6 +890,14 @@ pub(super) fn draw_mini(p: &mut Panels, w: &mut World) {
         }
         if let Some((_, x, z)) = wp {
             rim("⚑ Waypoint".into(), x, z, GOLD);
+        }
+        if let Some(pin) = &mission {
+            // In another zone: the exit toward it, named ("Mission ▸ Metalworks").
+            let label = match &mission_far {
+                Some(zn) => format!("◆ Mission ▸ {zn}"),
+                None => "◆ Mission".into(),
+            };
+            rim(label, pin.x, pin.z, super::tlguide::PIN);
         }
         // Us: the arrow by our facing on the turned map (the facing is a screen angle on a north-up map, as extras::arrow_in).
         let ang = my_facing + turn;
@@ -968,13 +1116,7 @@ fn draw_peek(p: &mut Panels, w: &mut World) {
                 flag(&painter, q, 20.0, GOLD);
                 painter.text(q + vec2(9.0, -14.0), Align2::LEFT_CENTER, "Waypoint", FontId::proportional(11.0), GOLD);
             }
-            painter.text(
-                area.left_bottom() + vec2(8.0, -8.0),
-                Align2::LEFT_BOTTOM,
-                "Click: waypoint · Shift-click: share to party · Right-click: clear",
-                FontId::proportional(11.0),
-                Color32::from_rgb(0x5a, 0x50, 0x40),
-            );
+            help_strip(&painter, area, "Click: waypoint · Shift-click: share to party · Right-click: clear");
             ui.vertical(|ui| {
                 ui.set_width(250.0);
                 ui.label(egui::RichText::new("LOOKING AT").size(11.0).color(Color32::from_rgb(0xa9, 0x95, 0x72)));
@@ -1071,6 +1213,8 @@ pub(super) fn draw_full(p: &mut Panels, w: &mut World) {
     let wp_via = wp_target(w).and_then(|t| t.3);
     let wp = wp_target(w).map(|t| (t.0, t.1, t.2));
     let wp_far = w.tlmap.waypoint.filter(|t| t.0 != w.pos_zone).map(|t| zone_name(p, w, t.0));
+    let mission = super::tlguide::pin(w);
+    let mission_far = mission.as_ref().and_then(|m| m.toward).map(|z| zone_name(p, w, z));
     let wp_set_grid = w.tlmap.wp_grid.clone();
     let my_facing = facing(w);
     // The zone's exits: its zone lines (the zone's RID boxes named z...).
@@ -1101,6 +1245,14 @@ pub(super) fn draw_full(p: &mut Panels, w: &mut World) {
     let q = search.trim().to_lowercase();
     // A name found by how it starts ("d" finds Dabih, not Goodal).
     let hit = |name: &str| !q.is_empty() && name.trim().to_lowercase().starts_with(&q);
+    // The Monsters / NPCs / Players filters; a search hit shows whatever its filter.
+    let hidden = |d: &Dot| match d.kind {
+        _ if d.pin => false,
+        2 => layers & L_NO_MOBS != 0,
+        1 => layers & L_NO_NPCS != 0,
+        _ => layers & L_NO_PCS != 0,
+    };
+    let ds: Vec<Dot> = ds.into_iter().filter(|d| !hidden(d) || hit(&d.name)).collect();
     let t = p.ctx.input(|i| i.time) as f32;
     let mut acts = FullActs::default();
     let title = Title { icon: Some("icons/map"), text: &zone, note: None, name: false };
@@ -1138,8 +1290,9 @@ pub(super) fn draw_full(p: &mut Panels, w: &mut World) {
                         3 | 4 => Color32::from_rgb(0xf2, 0xc9, 0x4c),
                         _ => Color32::from_rgb(0xe0, 0x5a, 0x5a),
                     };
-                    dashed_circle(&painter, q, r, col);
-                    painter.circle_filled(q, r, col.gamma_multiply(0.08));
+                    painter.circle_filled(q, r, col.gamma_multiply(0.14));
+                    dashed_circle(&painter, q, r, Color32::from_black_alpha(150), 4.0);
+                    dashed_circle(&painter, q, r, col, 2.2);
                     let left = n.minutes.saturating_sub(n.at.elapsed().as_secs() as u32 / 60);
                     let status = match n.state {
                         1 => "Up now".to_string(),
@@ -1149,20 +1302,16 @@ pub(super) fn draw_full(p: &mut Panels, w: &mut World) {
                         _ => "Status unknown".to_string(),
                     };
                     let lit = hit(&n.name);
-                    painter.text(
-                        q + vec2(0.0, r + 2.0),
-                        Align2::CENTER_TOP,
-                        &n.name,
-                        strong(12.0),
-                        if lit { GOLD } else { col.lerp_to_gamma(Color32::WHITE, 0.4) },
-                    );
-                    painter.text(
-                        q + vec2(0.0, r + 17.0),
-                        Align2::CENTER_TOP,
-                        status,
-                        FontId::proportional(11.0),
-                        Color32::from_rgb(0xd7, 0xdb, 0xe4),
-                    );
+                    // The name and status on a small dark plate under the circle, readable on the parchment.
+                    let g1 = painter.layout_no_wrap(n.name.clone(), strong(12.0), if lit { GOLD } else { col.lerp_to_gamma(Color32::WHITE, 0.35) });
+                    let g2 = painter.layout_no_wrap(status, FontId::proportional(11.0), Color32::from_rgb(0xd7, 0xdb, 0xe4));
+                    let pw = g1.size().x.max(g2.size().x) + 12.0;
+                    let plate = Rect::from_min_size(pos2(q.x - pw / 2.0, q.y + r + 3.0), vec2(pw, g1.size().y + g2.size().y + 6.0));
+                    painter.rect_filled(plate, 4.0, Color32::from_rgba_unmultiplied(0x12, 0x15, 0x1c, 200));
+                    painter.rect_stroke(plate, 4.0, Stroke::new(1.0, col.gamma_multiply(0.6)), egui::StrokeKind::Inside);
+                    let (h1, w1, w2) = (g1.size().y, g1.size().x, g2.size().x);
+                    painter.galley(pos2(q.x - w1 / 2.0, plate.min.y + 3.0), g1, Color32::WHITE);
+                    painter.galley(pos2(q.x - w2 / 2.0, plate.min.y + 3.0 + h1), g2, Color32::WHITE);
                     if lit {
                         painter.circle_stroke(q, r + 5.0, Stroke::new(2.0, GOLD));
                     }
@@ -1241,6 +1390,9 @@ pub(super) fn draw_full(p: &mut Panels, w: &mut World) {
                     let k = 0.5 + 0.5 * (t * 5.0).sin();
                     painter.circle_filled(q, dt.size + 3.0 * k, dt.colour.gamma_multiply(0.25));
                 }
+                if dt.pin {
+                    painter.circle_stroke(q, dt.size + 2.0, Stroke::new(1.5, Color32::from_white_alpha(200)));
+                }
                 painter.circle_filled(q, dt.size, dt.colour);
                 painter.circle_stroke(q, dt.size, Stroke::new(1.0, Color32::from_black_alpha(160)));
                 if dt.ring {
@@ -1266,6 +1418,17 @@ pub(super) fn draw_full(p: &mut Panels, w: &mut World) {
             {
                 found_label(&painter, at(dt.x, dt.z), &dt.name, None);
             }
+            // Timeless XI: the mission tracker's pin.
+            if let Some(pin) = &mission {
+                let q = at(pin.x, pin.z);
+                super::tlguide::mark(&painter, q, 8.0);
+                // In another zone: the pin stands on the exit toward it.
+                let label = match &mission_far {
+                    Some(zn) => format!("Mission ▸ {zn}"),
+                    None => "Mission".to_string(),
+                };
+                painter.text(q + vec2(10.0, 0.0), Align2::LEFT_CENTER, label, FontId::proportional(11.0), super::tlguide::PIN);
+            }
             if let Some((_, x, z)) = wp {
                 let q = at(x, z);
                 flag(&painter, q, 20.0, GOLD);
@@ -1283,13 +1446,7 @@ pub(super) fn draw_full(p: &mut Panels, w: &mut World) {
                 Stroke::new(1.0, Color32::from_rgb(0x3a, 0x32, 0x26)),
                 egui::StrokeKind::Inside,
             );
-            painter.text(
-                area.left_bottom() + vec2(8.0, -8.0),
-                Align2::LEFT_BOTTOM,
-                "Click: waypoint · Shift-click: share to party · Right-click: clear · Drag: move · Wheel: zoom",
-                FontId::proportional(10.5),
-                Color32::from_rgb(0xc7, 0xcd, 0xdb),
-            );
+            help_strip(&painter, area, "Click: waypoint · Shift-click: share to party · Right-click: clear · Drag: move · Wheel: zoom");
             // The search, over the map's top.
             // As wide as what it shows (never past the map).
             let wide = ui.fonts_mut(|f| {
@@ -1362,7 +1519,8 @@ pub(super) fn draw_full(p: &mut Panels, w: &mut World) {
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
                     for (bit, label) in LAYERS {
-                        if chip(ui, label, layers & bit != 0).clicked() {
+                        let on = if bit & SHOWN_BY_DEFAULT != 0 { layers & bit == 0 } else { layers & bit != 0 };
+                        if chip(ui, label, on).clicked() {
                             acts.layer = Some(bit);
                         }
                     }
@@ -1512,12 +1670,20 @@ pub(super) fn draw_full(p: &mut Panels, w: &mut World) {
     }
 }
 
-fn dashed_circle(p: &egui::Painter, c: Pos2, r: f32, col: Color32) {
+/// The map's help line: light text on a thin dark strip along the map's bottom edge, quiet but readable.
+fn help_strip(p: &egui::Painter, area: Rect, text: &str) {
+    let g = p.layout_no_wrap(text.to_string(), FontId::proportional(11.0), Color32::from_rgb(0xd7, 0xdb, 0xe4));
+    let strip = Rect::from_min_max(pos2(area.min.x, area.max.y - g.size().y - 8.0), area.max);
+    p.rect_filled(strip, egui::CornerRadius { nw: 0, ne: 0, sw: 6, se: 6 }, Color32::from_rgba_unmultiplied(0x12, 0x15, 0x1c, 170));
+    p.galley(pos2(strip.min.x + 10.0, strip.center().y - g.size().y / 2.0), g, Color32::WHITE);
+}
+
+fn dashed_circle(p: &egui::Painter, c: Pos2, r: f32, col: Color32, width: f32) {
     let n = ((r * TAU) / 8.0).clamp(12.0, 96.0) as usize;
     for k in (0..n).step_by(2) {
         let a0 = k as f32 / n as f32 * TAU;
         let a1 = (k + 1) as f32 / n as f32 * TAU;
-        p.line_segment([c + vec2(a0.cos(), a0.sin()) * r, c + vec2(a1.cos(), a1.sin()) * r], Stroke::new(2.0, col));
+        p.line_segment([c + vec2(a0.cos(), a0.sin()) * r, c + vec2(a1.cos(), a1.sin()) * r], Stroke::new(width, col));
     }
 }
 
@@ -1551,6 +1717,19 @@ fn small_button(ui: &mut Ui, label: &str) -> egui::Response {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn walks_find_the_first_zone_on_the_way() {
+        // Port Bastok to Metalworks goes through Bastok Markets; next door is the zone itself.
+        assert_eq!(next_zone(236, 237), Some(235));
+        assert_eq!(next_zone(235, 237), Some(237));
+        // Beaucedine Glacier to Qu'Bia Arena through Fei'Yin; Ghelsba Outpost's battlefield (Horlais Peak).
+        assert_eq!(next_zone(111, 206), Some(204));
+        assert_eq!(next_zone(100, 139), Some(140));
+        // Already there, or nowhere: no walk.
+        assert_eq!(next_zone(236, 236), None);
+        assert_eq!(next_zone(236, 9999), None);
+    }
+
     #[test]
     fn point_names() {
         assert_eq!(super::point_kind("Home Point #1"), Some('H'));

@@ -821,6 +821,7 @@ impl Host {
         info.slots.retain(|_, s| s.0 != vm.manifest.id);
         info.skin.forget(&vm.manifest.id);
         info.looks.retain(|_, l| l.0 != vm.manifest.id);
+        info.map_pins.retain(|k, _| k.0 != vm.manifest.id);
         let n = info.models.len();
         info.models.retain(|_, m| m.0 != vm.manifest.id);
         if info.models.len() != n {
@@ -2089,6 +2090,11 @@ impl Host {
     /// A mod hides entity `id` (render.entity hidden).
     pub(in crate::client) fn look_hidden(&self, id: u32) -> bool {
         self.info.borrow().looks.get(&id).is_some_and(|l| l.1.hidden)
+    }
+
+    /// Timeless XI: the markers mods put on the zone map and minimap (render.map_pin).
+    pub(in crate::client) fn map_pins(&self) -> Vec<render::MapPin> {
+        self.info.borrow().map_pins.values().cloned().collect()
     }
 
     /// The looks mods set (render.entity) by entity, borrowed (a copy every frame was a map of strings): hold it only
@@ -3514,11 +3520,8 @@ impl Host {
                         Some(mlua::Value::String(t)) => {
                             text = t.to_string_lossy();
                             if let Some(m) = v.get(1).and_then(|m| m.as_integer()) {
-                                mode = if is_battle(mode) {
-                                    super::combat::BATTLE | (m as u16 & 0xff)
-                                } else {
-                                    m as u16 & 0xff
-                                };
+                                mode =
+                                    if is_battle(mode) { (mode & 0xff00) | (m as u16 & 0xff) } else { m as u16 & 0xff };
                             }
                             changed = true;
                         }

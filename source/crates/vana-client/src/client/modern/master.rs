@@ -272,6 +272,8 @@ pub struct Line {
     pub ex: bool,
     pub hq: bool,
     pub wearable: Option<bool>,
+    /// Why it can't be worn (race, job, level…), for the row's tip.
+    pub wear_why: Option<String>,
     pub job_line: String,
     pub new: bool,
     pub pinned: bool,
@@ -395,6 +397,7 @@ pub fn lines(w: &World, only: Option<u8>, artisan: &HashMap<u16, u32>, seen: &Ha
             ex: it.flags & 0x4000 != 0,
             hq: it.name.ends_with("+1") || it.name.ends_with("+2") || it.name.ends_with("+3"),
             wearable: gear.then(|| super::super::shop::can_wear(w, &it, id)),
+            wear_why: if gear { super::super::shop::wear_block(w, &it, id) } else { None },
             job_line: job_line(&it),
             new: false,
             pinned: favs::is(w, favs::Fav::Item(id)),
@@ -1032,7 +1035,8 @@ enum Pick {
     Home(u8, Kind),
     Sort(u8),
     Pin(u16),
-    Details(u16),
+    /// Timeless XI: throw away the stack in the inventory (after "Really dispose of the …?").
+    Drop(u16),
 }
 
 const ROW_H: f32 = 44.0;
@@ -1699,7 +1703,7 @@ fn row(
         acts.menu = Some(Menu { on: MenuOn::Item(l.id), at, path: Vec::new() });
     }
     if l.wearable == Some(false) {
-        m.tip(ui, r, "", "Your job can't wear this.");
+        m.tip(ui, r, "", l.wear_why.as_deref().unwrap_or("You can't wear this right now."));
     }
 }
 
@@ -2021,6 +2025,15 @@ fn homes_panel(ui: &mut Ui, m: &super::Modern, w: &World, acts: &mut Acts) {
     });
 }
 
+/// Timeless XI: the inventory stack Drop throws away (its index and count): not worn, not in the bazaar.
+fn drop_stack(w: &World, l: &Line) -> Option<(u8, u32)> {
+    l.stacks
+        .iter()
+        .filter(|s| s.c == gitems::INVENTORY && !s.slot.equipped)
+        .find(|s| w.inv.locks.get(&(s.c, s.slot.index)).copied().unwrap_or(0) == 0)
+        .map(|s| (s.slot.index, s.slot.count))
+}
+
 /// The submenu ids.
 const MOVE_TO: usize = 1;
 const MOVE_ALL: usize = 2;
@@ -2065,7 +2078,10 @@ fn entries(w: &World, on: MenuOn, path: &[usize], all: &[Line], search: &str) ->
             v.push(e("Move to", "▸".into(), None, Some(MOVE_TO), l.total == 0));
             v.push(e("Move all", "▸".into(), None, Some(MOVE_ALL), l.total == 0));
             v.push(e(if l.pinned { "Unpin" } else { "Pin" }, String::new(), Some(Pick::Pin(id)), None, false));
-            v.push(e("Details", String::new(), Some(Pick::Details(id)), None, false));
+            // Timeless XI (Zylynor 2026-12-16: no way to throw an item away here; Details only selected the row,
+            // whose details the right side already shows): Drop the inventory stack, as retail's Items list does
+            // (greyed when there is none, or it is worn or in the bazaar).
+            v.push(e("Drop", String::new(), Some(Pick::Drop(id)), None, drop_stack(w, l).is_none()));
             v
         }
         (MenuOn::Item(id), [MOVE_TO]) => carried
@@ -2229,8 +2245,7 @@ fn draw_menu(
                         }
                         let mut next = None;
                         for (k, en) in list.iter().enumerate() {
-                            let (r, resp) =
-                                ui.allocate_exact_size(vec2(width, 28.0), Sense::click());
+                            let (r, resp) = ui.allocate_exact_size(vec2(width, 28.0), Sense::click());
                             let open = menu.path.get(depth).is_some_and(|&s| Some(s) == en.sub);
                             if !en.off && (resp.hovered() || open) {
                                 ui.painter().rect_filled(r, 5.0, Color32::from_rgba_unmultiplied(226, 185, 85, 40));
@@ -2601,9 +2616,9 @@ fn pick(w: &mut World, p: Pick, all: &[Line], search: &str) {
             w.sounds.push(Se::Select as u32);
         }
         Pick::Pin(id) => favs::toggle(w, favs::Fav::Item(id)),
-        Pick::Details(id) => {
-            if let Some(m) = w.master.as_mut() {
-                (m.sel, m.plan, m.homes_open) = (Some(id), None, false);
+        Pick::Drop(id) => {
+            if let Some((index, _)) = all.iter().find(|l| l.id == id).and_then(|l| drop_stack(w, l)) {
+                w.confirm = Some((super::super::Confirm::Drop { c: gitems::INVENTORY, index, id, stage: 0 }, false));
             }
         }
     }

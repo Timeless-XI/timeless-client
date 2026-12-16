@@ -111,6 +111,27 @@ impl Modern {
         }
         let focus = self.theme.color("focus");
         let face = if lit || hot { "window_focused" } else { "window_normal" };
+        // Owner 2026-12-12: a deeper, wider drop shadow round the selected card so it stands out. Drawn only outside
+        // the card (four clipped bands), so its see-through glass isn't darkened.
+        if lit {
+            let shadow = egui::epaint::Shadow {
+                offset: [0, 7],
+                blur: 24,
+                spread: 4,
+                color: Color32::from_black_alpha((200.0 * a) as u8),
+            };
+            let shape = shadow.as_shape(rect, egui::CornerRadius::same(4));
+            let out = rect.expand(40.0).translate(vec2(0.0, 7.0));
+            let bands = [
+                egui::Rect::from_min_max(out.min, pos2(out.max.x, rect.min.y)),
+                egui::Rect::from_min_max(pos2(out.min.x, rect.max.y), out.max),
+                egui::Rect::from_min_max(pos2(out.min.x, rect.min.y), pos2(rect.min.x, rect.max.y)),
+                egui::Rect::from_min_max(pos2(rect.max.x, rect.min.y), pos2(out.max.x, rect.max.y)),
+            ];
+            for band in bands {
+                p.with_clip_rect(band.intersect(p.clip_rect())).add(shape.clone());
+            }
+        }
         let mut shape = super::borders::window(self, face, rect);
         if a < 1.0 {
             shape = fade_shape(shape, a);

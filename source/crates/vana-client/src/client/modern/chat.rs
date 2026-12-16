@@ -3,7 +3,7 @@
 //! its settings (the font size) behind the button at the tabs' right. It grows and shrinks by the retail log's rule
 //! (logwin::LogAnim) on its rows.
 
-use super::super::combat::is_battle;
+use super::super::combat::{is_battle, is_quiet};
 use super::super::{World, cfgapply, event, fep};
 use super::{Modern, Panels, Show, chatlook, chatsel, paint};
 use crate::dat::font::{CODE_BASE, code_table};
@@ -28,6 +28,7 @@ pub const TABS: [(&str, &[u8]); 11] = [
     ("Battle", &[]),
 ];
 const BATTLE_TAB: u8 = 10;
+const TELL_TAB: u8 = 2;
 
 /// Whether tab `i` is in the tab row: All always, the others unless the settings hide them (by name).
 fn tab_shown(hidden: &[String], i: usize) -> bool {
@@ -60,7 +61,7 @@ fn fitting(tabs: &[(usize, f32)], open: usize, room: f32) -> Vec<(usize, f32)> {
 /// A line of this mode shows on tab `tab`; All leaves the battle lines out when `battle_in_all` is off.
 fn shows(tab: u8, mode: u16, battle_in_all: bool) -> bool {
     match tab {
-        0 => battle_in_all || !is_battle(mode),
+        0 => (battle_in_all || !is_battle(mode)) && !is_quiet(mode),
         BATTLE_TAB => is_battle(mode),
         _ => TABS.get(tab as usize).is_some_and(|t| mode < 0x100 && t.1.contains(&(mode as u8))),
     }
@@ -97,9 +98,9 @@ fn room_default(p: &Panels) -> Vec2 {
 const FONT_SIZES: std::ops::RangeInclusive<f32> = 10.0..=32.0;
 /// The tab row's height and the gap under it.
 const TAB_H: f32 = 26.0;
-/// Timeless XI: the chat line stands this much above the window's floor, with its channel tab hanging under it
-/// (owner 2026-12-11: the tab over the line hid the newest chat).
-const UNDER: f32 = 20.0;
+/// Timeless XI: the channel tab's height. It hangs under the chat line, in the window's bottom padding, so the line
+/// stays where it was and the newest chat above it stays clear (owner 2026-12-11).
+const UNDER: f32 = 18.0;
 const GAP: f32 = 4.0;
 
 /// An FFXI colour (b, g, r, a at 0x80 = 1.0).
@@ -479,6 +480,25 @@ pub struct ChatView<'a> {
     pub hint: Option<&'static str>,
     /// Timeless XI: each line's opacity (the idle fade; none: all full).
     pub alpha: Vec<f32>,
+    /// Timeless XI: the tells and party lines to hold at the top while they are new (log index, opacity), oldest
+    /// first: shown there when newer lines have pushed them out of the window.
+    pub pinned: Vec<(usize, f32)>,
+}
+
+/// Timeless XI (owner 2026-12-14): a tell or a party line from someone else stays readable at the top of the chat
+/// window for this long (seconds) even when other lines push it out; the last second it fades.
+const HOLD: f64 = 10.0;
+/// The most held at once (the newest).
+const HOLD_MOST: usize = 3;
+
+/// Whether a line of this mode is held: others' tells and party lines.
+fn held(mode: u16) -> bool {
+    mode == 12 || mode == 13
+}
+
+/// The held lines' opacity at `age` seconds: full, fading over the last second, gone after HOLD.
+fn hold_alpha(age: f64) -> f32 {
+    ((HOLD - age) as f32).clamp(0.0, 1.0)
 }
 
 /// Other players' lines (retail's incoming modes: say, shout, yell, tell, party, linkshells, emote, unity, assist).
@@ -497,14 +517,16 @@ pub fn mentions(line: &str, me: &str) -> bool {
 }
 
 /// The unread counts for the tabs (not All, not Battle): what each tab shows since it (or All showing it) was last
-/// on screen; the shown tab's mark moves to the log's end.
+/// on screen; the shown tab's mark moves to the log's end. Tells are the exception (alpha 2026-12-14: "I'm not
+/// getting a number notice on my Tell tab"): All showing them doesn't clear the Tell tab's count, only opening the
+/// Tell tab or answering one does.
 fn unread(m: &Modern, w: &World, battle_in_all: bool) -> [u32; 11] {
     let (n, base) = (w.chat.len(), w.chat.start());
     let modes = w.chat.modes();
     let mut seen = m.chat_seen.borrow_mut();
     let tab = m.chat_tab.get() as usize;
     for t in 0..TABS.len() {
-        let looked = t == tab || (tab == 0 && (t != BATTLE_TAB as usize || battle_in_all));
+        let looked = t == tab || (tab == 0 && t != TELL_TAB as usize && (t != BATTLE_TAB as usize || battle_in_all));
         if seen[t].is_none() || looked {
             seen[t] = Some(n);
         }
@@ -512,9 +534,19 @@ fn unread(m: &Modern, w: &World, battle_in_all: bool) -> [u32; 11] {
     let mut out = [0u32; 11];
     for (t, o) in out.iter_mut().enumerate().skip(1).take(TABS.len() - 2) {
         let from = seen[t].unwrap_or(n).clamp(base, n);
-        *o = modes[from - base..].iter().filter(|&&md| shows(t as u8, md, battle_in_all)).count() as u32;
+        *o = tab_unread(t as u8, &modes[from - base..], battle_in_all);
     }
     out
+}
+
+/// How many of these lines (the ones since the tab was last seen) count on tab `t`: the lines it shows; on the Tell
+/// tab only the tells to us since our own last tell (answering one is reading it).
+fn tab_unread(t: u8, modes: &[u16], battle_in_all: bool) -> u32 {
+    if t == TELL_TAB {
+        let after = modes.iter().rposition(|&md| md == 4).map_or(0, |i| i + 1);
+        return modes[after..].iter().filter(|&&md| md == 12).count() as u32;
+    }
+    modes.iter().filter(|&&md| shows(t, md, battle_in_all)).count() as u32
 }
 
 /// The chat line: its channel, its pieces (phrases flagged) and the caret's character index.
@@ -599,7 +631,7 @@ fn view_of(w: &World, ks: impl IntoIterator<Item = usize>) -> ChatView<'_> {
             "Space to chat"
         }
     });
-    ChatView { lines, input, waiting: event::prompt(w), unread: [0; 11], hint, alpha: Vec::new() }
+    ChatView { lines, input, waiting: event::prompt(w), unread: [0; 11], hint, alpha: Vec::new(), pinned: Vec::new() }
 }
 
 /// Timeless XI: the WASD keyboard's reminder, small and faint at the lines' bottom right (it takes no click).
@@ -624,13 +656,47 @@ fn input(ui: &mut Ui, m: &Modern, v: &InputView, t: f32, size: f32, r: Rect) {
     // The channel as a tab hanging from the line's bottom edge (it takes no click), clear of the chat above.
     let tf = FontId::proportional(m.theme.small - 1.0);
     let tw = ui.fonts_mut(|f| f.layout_no_wrap(v.channel.to_string(), tf.clone(), Color32::WHITE).size().x);
-    let tab = Rect::from_min_size(pos2(r.min.x + 10.0, r.max.y - 2.0), vec2(tw + 22.0, UNDER - 1.0));
+    let tab = Rect::from_min_size(pos2(r.min.x + 10.0, r.max.y - 1.0), vec2(tw + 22.0, UNDER));
     let round = egui::CornerRadius { nw: 0, ne: 0, sw: 5, se: 5 };
-    ui.painter().rect_filled(tab, round, m.theme.color("charcoal"));
-    ui.painter().rect_stroke(tab, round, egui::Stroke::new(1.0, m.theme.color("bronze")), egui::StrokeKind::Inside);
-    ui.painter().text(tab.center(), egui::Align2::CENTER_CENTER, v.channel, tf, m.theme.color("gold"));
+    // In the window's padding, outside the lines' clip: an unclipped painter on the window's own layer.
+    let tp = ui.ctx().layer_painter(ui.layer_id());
+    tp.rect_filled(tab, round, m.theme.color("charcoal"));
+    tp.rect_stroke(tab, round, egui::Stroke::new(1.0, m.theme.color("bronze")), egui::StrokeKind::Inside);
+    tp.text(tab.center(), egui::Align2::CENTER_CENTER, v.channel, tf, m.theme.color("gold"));
     let p = ui.painter().with_clip_rect(r.shrink(4.0));
-    let mut x = r.min.x + 12.0;
+    // Timeless XI: a line longer than the box scrolls so the caret stays in view (owner 2026-12-13: the text ran past
+    // the end and the line stood still). Where the caret is and how wide the line is, unscrolled.
+    let (mut caret_rel, mut total, mut counted) = (0.0f32, 0.0f32, 0usize);
+    for (text, phrase) in &v.pieces {
+        let n = if *phrase { 4 } else { text.chars().count() };
+        let wpiece = ui.fonts_mut(|f| f.layout_no_wrap(text.clone(), font.clone(), Color32::WHITE).size().x);
+        if v.caret >= counted && v.caret <= counted + n {
+            let before: String = if *phrase {
+                if v.caret > counted { text.clone() } else { String::new() }
+            } else {
+                text.chars().take(v.caret - counted).collect()
+            };
+            caret_rel = total + ui.fonts_mut(|f| f.layout_no_wrap(before, font.clone(), Color32::WHITE).size().x);
+        }
+        total += wpiece;
+        counted += n;
+    }
+    if v.caret >= counted {
+        caret_rel = total;
+    }
+    let room = (r.width() - 24.0).max(20.0);
+    let key = Id::new("modern chat line scroll");
+    let mut off = ui.data(|d| d.get_temp::<f32>(key)).unwrap_or(0.0);
+    if caret_rel - off > room {
+        off = caret_rel - room;
+    }
+    if caret_rel < off {
+        // Back toward the start: a quarter of the box of what came before stays in sight
+        off = (caret_rel - room * 0.25).max(0.0);
+    }
+    off = off.min((total - room).max(0.0)).max(0.0);
+    ui.data_mut(|d| d.insert_temp(key, off));
+    let mut x = r.min.x + 12.0 - off;
     // The mouse: a press puts the caret, a drag selects, a right click opens the menu (chatsel.rs).
     let stops = chatsel::line_stops(ui, &v.pieces, &font, x);
     let resp = ui.interact(r, Id::unique("modern chat line"), Sense::click_and_drag());
@@ -920,7 +986,12 @@ pub fn panel(p: &mut Panels, w: &mut World) {
     // back, and a new line, the pointer, the chat line or a message waiting brings it all back at once.
     let fade = w.chat_fade;
     if fade {
-        let busy = over || rule.typing || rule.line_open || rule.page_rows.is_some() || m.chat_settings.get();
+        let busy = over
+            || m.chat_poke.take()
+            || rule.typing
+            || rule.line_open
+            || rule.page_rows.is_some()
+            || m.chat_settings.get();
         if busy || fresh.iter().any(|&md| shows(tab, md, battle_in_all)) {
             ml.active = now;
         }
@@ -940,6 +1011,16 @@ pub fn panel(p: &mut Panels, w: &mut World) {
     m.chat_quiet.set(if fade { quiet } else { 0.0 });
     let mut v = view(w);
     v.unread = unread(m, w, *p.battle_in_all);
+    let mut pinned: Vec<(usize, f32)> = v
+        .lines
+        .iter()
+        .filter(|l| held(l.3))
+        .filter_map(|l| w.modern_log.arrived.get(&l.5).map(|t| (l.5, now - t)))
+        .filter(|&(_, age)| age < HOLD)
+        .map(|(k, age)| (k, hold_alpha(age)))
+        .collect();
+    pinned.drain(..pinned.len().saturating_sub(HOLD_MOST));
+    v.pinned = pinned;
     if let Some(arrived) = arrived {
         v.alpha = v.lines.iter().map(|l| line_alpha(quiet, arrived.get(&l.5).map_or(1e9, |t| now - t))).collect();
     }
@@ -1177,10 +1258,7 @@ fn full(p: &mut Panels, w: &mut World) {
             let full_area = area;
             // The chat line in the bottom row while typing.
             let input_r = v.input.as_ref().map(|_| {
-                Rect::from_min_max(
-                    pos2(area.min.x, area.max.y - row - 5.0 - UNDER),
-                    pos2(area.max.x, area.max.y + 5.0 - UNDER),
-                )
+                Rect::from_min_max(pos2(area.min.x, area.max.y - row - 5.0), pos2(area.max.x, area.max.y + 5.0))
             });
             // The find's field at the top of the lines.
             let area = match &find {
@@ -1430,14 +1508,8 @@ pub fn draw(p: &mut Panels, v: &ChatView, s: Shown, lift: bool) {
             let input_r = v
                 .input
                 .as_ref()
-                .map(|_| {
-                    Rect::from_min_max(pos2(area.min.x, floor - row - 5.0 - UNDER), pos2(area.max.x, floor + 5.0 - UNDER))
-                });
-            // While typing, the newest line stands just over the chat line (its channel tab hangs below it).
-            let base = match input_r {
-                Some(r) => r.min.y - 3.0,
-                None => floor - if lift { 2.0 * row } else { 0.0 },
-            } + s.slide as f32 * row / 16.0;
+                .map(|_| Rect::from_min_max(pos2(area.min.x, floor - row - 5.0), pos2(area.max.x, floor + 5.0)));
+            let base = floor - if lift { 2.0 * row } else { 0.0 } + s.slide as f32 * row / 16.0;
             let top = area.min.y.max(base - s.draw_n as f32 * row);
             // Room left of the lines for the mention mark.
             let clip = Rect::from_min_max(
@@ -1445,14 +1517,30 @@ pub fn draw(p: &mut Panels, v: &ChatView, s: Shown, lift: bool) {
                 pos2(area.max.x + 8.0, input_r.map_or(floor + if s.slide == 0 { 4.0 } else { 0.0 }, |r| r.min.y)),
             );
             let painter = ui.painter().with_clip_rect(clip.intersect(ui.clip_rect()));
-            let mut y = base + s.pending as f32 * row;
+            // Timeless XI: the wheel scrolls back through the window's lines (owner 2026-12-11), up to the oldest kept.
+            let showing = v.lines.iter().filter(|l| shows(tab, l.3, battle_in_all)).count();
+            if resp.hovered() {
+                let d = ui.input(|i| i.smooth_scroll_delta.y) / row + m.chat_wheel.get();
+                let steps = d.trunc();
+                m.chat_wheel.set(d - steps);
+                let back = (m.chat_back.get() as f32 + steps).clamp(0.0, showing.saturating_sub(1) as f32);
+                m.chat_back.set(back as usize);
+            }
+            let back = m.chat_back.get().min(showing.saturating_sub(1));
+            let mut skipped = 0;
+            let mut y = base + if back > 0 { 0.0 } else { s.pending as f32 * row };
             let mut newest = None;
             let sel = *m.log_sel.borrow();
             let mut drawn: chatsel::Drawn = Vec::new();
+            let mut whole_k: Vec<usize> = Vec::new();
             // Timeless XI: the chips' column, and a little room between lines.
             let (gut, space) = (chatlook::gutter(size), (size * 0.2).round());
             for (i, (st, line, c, mode, named, k)) in v.lines.iter().enumerate().rev() {
                 if !shows(tab, *mode, battle_in_all) {
+                    continue;
+                }
+                if skipped < back {
+                    skipped += 1;
                     continue;
                 }
                 if y <= clip.min.y {
@@ -1462,7 +1550,8 @@ pub fn draw(p: &mut Panels, v: &ChatView, s: Shown, lift: bool) {
                 let galley =
                     painter.layout_job(styled_job((st, m.theme.color("muted")), line, *c, &font, wrap - gut, &look));
                 y -= galley.size().y + space;
-                let a = v.alpha.get(i).copied().unwrap_or(1.0);
+                // Scrolled back, every line shows in full (the idle fade is for the newest).
+                let a = if back > 0 { 1.0 } else { v.alpha.get(i).copied().unwrap_or(1.0) };
                 let mut lp = painter.clone();
                 lp.multiply_opacity(a);
                 let whole = Rect::from_min_size(pos2(area.min.x, y), vec2(gut + galley.size().x, galley.size().y));
@@ -1483,10 +1572,76 @@ pub fn draw(p: &mut Panels, v: &ChatView, s: Shown, lift: bool) {
                 if at.y + galley.size().y > clip.min.y {
                     drawn.push((*k, at, galley.clone()));
                 }
+                if at.y >= clip.min.y - 0.5 {
+                    whole_k.push(*k);
+                }
                 lp.galley(at, galley.clone(), m.theme.color("text"));
                 icons(&lp, m, line, &galley, at);
             }
             chatsel::log_mouse(m, &resp, &drawn);
+            // Timeless XI: new tells and party lines pushed out of the window stay at its top for a while.
+            if back == 0 {
+                let held: Vec<_> = v
+                    .pinned
+                    .iter()
+                    .filter(|(k, _)| !whole_k.contains(k))
+                    .filter_map(|&(k, a)| v.lines.iter().find(|l| l.5 == k).map(|l| (l, a)))
+                    .filter(|(l, _)| shows(tab, l.3, battle_in_all))
+                    .collect();
+                if !held.is_empty() {
+                    let jobs: Vec<_> = held
+                        .iter()
+                        .map(|(l, a)| {
+                            let look = chatlook::look(l.1, l.3);
+                            let g = painter.layout_job(styled_job(
+                                (&l.0, m.theme.color("muted")),
+                                l.1,
+                                l.2,
+                                &font,
+                                wrap - gut - 8.0,
+                                &look,
+                            ));
+                            (g, look, colour(l.2), *a)
+                        })
+                        .collect();
+                    let hh: f32 = jobs.iter().map(|j| j.0.size().y + space).sum::<f32>() + 6.0;
+                    let band = Rect::from_min_size(pos2(area.min.x - 6.0, clip.min.y), vec2(area.width() + 10.0, hh));
+                    let ba = jobs.iter().map(|j| j.3).fold(0.0, f32::max);
+                    let bp = ui.painter().with_clip_rect(clip.expand2(vec2(0.0, 0.0)).intersect(ui.clip_rect()));
+                    bp.add(
+                        egui::epaint::Shadow {
+                            offset: [0, 2],
+                            blur: 8,
+                            spread: 0,
+                            color: Color32::from_black_alpha((110.0 * ba) as u8),
+                        }
+                        .as_shape(band, 5.0),
+                    );
+                    bp.rect_filled(band, 5.0, m.theme.color("charcoal").gamma_multiply(0.94 * ba));
+                    let mut yy = band.min.y + 3.0;
+                    for (g, look, c, a) in jobs {
+                        let mut lp = bp.clone();
+                        lp.multiply_opacity(a);
+                        lp.rect_filled(
+                            Rect::from_min_size(pos2(band.min.x + 2.0, yy + 1.0), vec2(2.5, g.size().y - 2.0)),
+                            1.0,
+                            c,
+                        );
+                        let whole = Rect::from_min_size(pos2(area.min.x + 2.0, yy), vec2(gut + g.size().x, g.size().y));
+                        let first = g.rows.first().map_or(row, |r| r.rect().height());
+                        chatlook::decorate(&lp, &look, whole, first, size, c, 1.0);
+                        let h = g.size().y;
+                        lp.galley(pos2(area.min.x + 2.0 + gut, yy), g, m.theme.color("text"));
+                        yy += h + space;
+                    }
+                    bp.hline(
+                        band.min.x + 4.0..=band.max.x - 4.0,
+                        band.max.y - 0.5,
+                        egui::Stroke::new(1.0, m.theme.color("gold").gamma_multiply(0.35 * ba)),
+                    );
+                    ui.ctx().request_repaint();
+                }
+            }
             if newest.is_none() && tab != 0 {
                 empty_tab(&painter, m, tab, pos2(area.min.x, base - row), size);
             }
@@ -1495,6 +1650,25 @@ pub fn draw(p: &mut Panels, v: &ChatView, s: Shown, lift: bool) {
             {
                 let kw = row * 1.6;
                 painter.add(paint::image(&k, pos2(at.x + 6.0, at.y - kw / 4.0), kw, Color32::WHITE));
+            }
+            // Scrolled back: how many newer lines are below, and a click (or scrolling down) back to the newest.
+            if back > 0 {
+                let label = format!("\u{25be} {back} newer");
+                let f = FontId::proportional(m.theme.small - 1.0);
+                let g = ui.painter().layout_no_wrap(label, f, m.theme.color("gold"));
+                let bottom = input_r.map_or(floor, |r| r.min.y - 2.0);
+                let pill = Rect::from_min_size(
+                    pos2(area.max.x - g.size().x - 22.0, bottom - g.size().y - 8.0),
+                    g.size() + vec2(16.0, 6.0),
+                );
+                let pr = ui.interact(pill, Id::unique("chat back to newest"), Sense::click());
+                let edge = if pr.hovered() { m.theme.color("gold") } else { m.theme.color("bronze") };
+                ui.painter().rect_filled(pill, 9.0, m.theme.color("charcoal"));
+                ui.painter().rect_stroke(pill, 9.0, egui::Stroke::new(1.0, edge), egui::StrokeKind::Inside);
+                ui.painter().galley(pill.min + vec2(8.0, 3.0), g, Color32::WHITE);
+                if pr.clicked() {
+                    m.chat_back.set(0);
+                }
             }
             if let (Some(i), Some(r)) = (&v.input, input_r) {
                 input(ui, m, i, t, size, r);
@@ -1521,7 +1695,7 @@ pub fn draw(p: &mut Panels, v: &ChatView, s: Shown, lift: bool) {
 
 #[cfg(test)]
 mod tests {
-    use super::{fitting, mentions, tab_shown};
+    use super::{fitting, held, hold_alpha, mentions, tab_shown, tab_unread};
 
     /// Tabs past the settings button are left out, but the open one stays (the ones before it give way).
     #[test]
@@ -1534,6 +1708,34 @@ mod tests {
         // All stays whatever is hidden.
         let hidden = vec!["All".to_string(), "Say".to_string()];
         assert!(tab_shown(&hidden, 0) && !tab_shown(&hidden, 1) && tab_shown(&hidden, 2));
+    }
+
+    /// The Tell tab counts the tells to us since our own last one; the others every line they show.
+    #[test]
+    fn tell_count() {
+        assert_eq!(tab_unread(2, &[12, 9, 12], false), 2);
+        assert_eq!(tab_unread(2, &[12, 4, 9], false), 0, "answered");
+        assert_eq!(tab_unread(2, &[12, 4, 12], false), 1);
+        assert_eq!(tab_unread(1, &[1, 9, 12], false), 2);
+    }
+
+    /// Others' tells and party lines are held 10 seconds at the top, the last second fading.
+    #[test]
+    fn held_lines() {
+        assert!(held(12) && held(13) && !held(4) && !held(5) && !held(9));
+        assert_eq!(hold_alpha(0.0), 1.0);
+        assert_eq!(hold_alpha(8.9), 1.0);
+        assert!((hold_alpha(9.5) - 0.5).abs() < 1e-6);
+        assert_eq!(hold_alpha(10.0), 0.0);
+    }
+
+    /// All leaves out the quiet battle lines (food, items, buffs); the Battle tab keeps them.
+    #[test]
+    fn quiet_lines_battle_tab_only() {
+        use super::super::super::combat::{BATTLE, QUIET};
+        let q = BATTLE | QUIET | 7;
+        assert!(!super::shows(0, q, true) && super::shows(super::BATTLE_TAB, q, true));
+        assert!(super::shows(0, BATTLE | 7, true) && !super::shows(0, BATTLE | 7, false));
     }
 
     #[test]
