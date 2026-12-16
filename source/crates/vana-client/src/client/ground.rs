@@ -2362,6 +2362,33 @@ mod seam_fit {
         std::fs::write("/tmp/zone_dats.txt", out).unwrap();
     }
 
+    /// PROBE="zone,x,z;...": the collision heights under each point and on a 5-yalm grid around it.
+    #[test]
+    #[ignore]
+    fn floor_probe() {
+        let cfg = crate::config::Config::load();
+        let index = crate::dat::DatIndex::open(&cfg.ffxi_dir()).unwrap();
+        let dll = std::fs::read(crate::dat::ffximain(&cfg.ffxi_dir())).unwrap();
+        let keys = crate::dat::zone::Keys::from_ffximain(&dll).unwrap();
+        for p in std::env::var("PROBE").unwrap().split(';') {
+            let v: Vec<f32> = p.split(',').map(|x| x.trim().parse().unwrap()).collect();
+            let file = index.read(crate::dat::zone::file_id(v[0] as u32)).unwrap();
+            let scene = crate::dat::zone::load_scene(&keys, &file).unwrap();
+            let g = Ground::build(&scene);
+            println!("zone {} at {},{}:", v[0], v[1], v[2]);
+            for dz in [-10.0f32, -5.0, 0.0, 5.0, 10.0] {
+                let row: Vec<String> = [-10.0f32, -5.0, 0.0, 5.0, 10.0]
+                    .iter()
+                    .map(|dx| {
+                        let h: Vec<String> = g.hits(v[1] + dx, v[2] + dz).map(|h| format!("{:.1}", h.0)).collect();
+                        if h.is_empty() { "-".into() } else { h.join("/") }
+                    })
+                    .collect();
+                println!("  dz {dz:+}: {}", row.join(" | "));
+            }
+        }
+    }
+
     #[test]
     #[ignore]
     fn seam_fit() {
