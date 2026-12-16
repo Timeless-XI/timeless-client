@@ -53,6 +53,9 @@ struct Uniforms {
     // Timeless XI (Dappled Sunlight, trees.x bit 32): the nearest trees' canopies (render/mod.rs `canopy`): x, its
     // foot's y, z, its height (0: none).
     canopy: array<vec4<f32>, 16>,
+    // Timeless XI (Ronfaure looks, client/timeless/daylight.rs `land`): x the clouds' shadows (0 none), y the meadow
+    // on green ground (0 off), z the wind's waves across it, w seconds.
+    land: vec4<f32>,
 };
 
 // FUN_1000bf30 -> FUN_1000be50 on every SetLight while windowed: a diffuse colour all of whose parts are below 0.8 is
@@ -277,6 +280,72 @@ fn dapple(p: vec3<f32>, sun: vec3<f32>) -> f32 {
         shade = min(shade, mix(1.0, mix(0.3, 1.0, holes), inside * 0.9));
     }
     return shade;
+}
+
+// Timeless XI (Ronfaure looks): the shadows of clouds passing over, on the sun at `p` (1 in sunlight .. 0.4 under a
+// cloud). Clouds some 70 yalms up, big soft shapes, drifting with the wind's heading (trees.w), faster in a stronger
+// wind; land.x how much of the sky they cover. The same as render/cover.rs's, so the grass darkens with the ground.
+fn cloud_shade(p: vec3<f32>, sun: vec3<f32>) -> f32 {
+    let cov = u.land.x;
+    if (cov <= 0.001 || sun.y < 0.05) {
+        return 1.0;
+    }
+    let q = p.xz - sun.xz * (70.0 / sun.y);
+    let dir = vec2<f32>(cos(u.trees.w), sin(u.trees.w));
+    let s = (q - dir * u.land.w * (1.2 + 1.5 * u.trees.z)) / 110.0;
+    let n = dnoise(s) * 0.6 + dnoise(s * 2.3 + vec2<f32>(17.0, 5.0)) * 0.3 + dnoise(s * 5.1 + vec2<f32>(3.0, 9.0)) * 0.1;
+    let edge = 1.0 - cov;
+    return 1.0 - 0.6 * smoothstep(edge - 0.08, edge + 0.12, n);
+}
+
+// Timeless XI (Ronfaure looks): the wind seen across a meadow, bright silvery bands rolling along the wind's heading
+// as the gusts lay the grass over and it catches the light, coming in patches (0 .. 1). render/cover.rs's tufts show
+// the same bands.
+fn wind_waves(p: vec3<f32>) -> f32 {
+    let w = u.land.z;
+    if (w <= 0.0) {
+        return 0.0;
+    }
+    let dir = vec2<f32>(cos(u.trees.w), sin(u.trees.w));
+    let along = dot(p.xz, dir);
+    let across = dot(p.xz, vec2<f32>(-dir.y, dir.x));
+    let t = u.land.w;
+    let phase = along * 0.11 - t * 1.6 + dnoise(vec2<f32>(across * 0.03, along * 0.01)) * 3.0;
+    let band = pow(0.5 + 0.5 * sin(phase), 6.0);
+    let gate = smoothstep(0.35, 0.75, dnoise(vec2<f32>(along * 0.012 - t * 0.15, across * 0.02)));
+    return band * gate * w;
+}
+
+// Timeless XI (Ronfaure looks): the zone's grassy ground made a meadow all the way to the horizon, under and past the
+// grass tufts (render/cover.rs, 30 yalms): what the texture paints green (as cover's `greenness`) takes fine blades and
+// clumps (fading with distance so it never shimmers), broad drifts of colour as the tufts have, and the wind's waves.
+fn meadow(rgb: vec3<f32>, t: vec4<f32>, p: vec3<f32>) -> vec3<f32> {
+    let k = u.land.y;
+    if (k <= 0.0) {
+        return rgb;
+    }
+    let g = to_gamma(t.rgb) * 255.0;
+    let green = clamp(((g.g - g.r) * 16.0 + (g.g - 0.5 * (g.r + g.b)) * 5.0) / 255.0, 0.0, 1.0)
+        * step(g.r + 2.0, g.g) * step(g.r + g.b + 8.0, 2.0 * g.g);
+    if (green <= 0.0) {
+        return rgb;
+    }
+    let d = distance(p, u.eye.xyz);
+    // Kept to small numbers for the hash (far-off coordinates times a fine scale lose the sine's precision)
+    let pw = p.xz - 64.0 * floor(p.xz / 64.0);
+    let hue = dnoise(p.xz / 14.0 + vec2<f32>(77.0, 3.0));
+    let tone = vec3<f32>(0.96 + 0.1 * hue, 1.0 + 0.03 * hue, 1.05 - 0.15 * hue);
+    let fine = 1.0 - smoothstep(10.0, 35.0, d);
+    let mid = 1.0 - smoothstep(50.0, 160.0, d);
+    let blades = dnoise(pw * 11.0) * 0.6 + dnoise(pw * 23.0 + vec2<f32>(5.0, 1.0)) * 0.4;
+    let tufts = dnoise(pw * 2.2 + vec2<f32>(9.0, 4.0));
+    let clump = dnoise(p.xz / 3.0 + vec2<f32>(31.0, 7.0));
+    let m = 1.0 + (blades - 0.5) * 0.38 * fine + (tufts - 0.5) * 0.26 * mid + (clump - 0.5) * 0.18;
+    var c = rgb * tone * m;
+    let wave = wind_waves(p);
+    let silver = vec3<f32>(dot(c, vec3<f32>(0.3, 0.55, 0.15))) * vec3<f32>(1.12, 1.2, 1.08) + vec3<f32>(0.05);
+    c = mix(c, silver, wave * 0.38);
+    return mix(rgb, clamp(c, vec3<f32>(0.0), vec3<f32>(1.0)), clamp(green * 1.5, 0.0, 1.0) * k);
 }
 
 // How leafy a texel is (green over red and blue), for the light through the leaves and the canopy's shade.
@@ -1025,6 +1094,10 @@ fn lit_zone(in: VertexOut, t: vec4<f32>) -> vec4<f32> {
     if (n.y < -0.6 && slot == 0u) {
         direct = direct * dapple(in.world, sun);
     }
+    // Timeless XI (Ronfaure looks): clouds' shadows passing over everything outdoors
+    if (slot == 0u) {
+        direct = direct * cloud_shade(in.world, sun);
+    }
     // Every N.L takes the normal's length (NORMALIZENORMALS off).
     var lit = clamp(in.color.rgb * (ambient_rs(ambient) / 255.0 + in.nscale * (direct + point_lights(in.lights, in.world, n))) + in.point, vec3<f32>(0.0), vec3<f32>(1.0));
     // Timeless XI (Light Through Leaves): leaves deep in a canopy sit in its shade; with the sun behind them the
@@ -1038,6 +1111,10 @@ fn lit_zone(in: VertexOut, t: vec4<f32>) -> vec4<f32> {
         glow = to_gamma(t.rgb) * boost(sun_color) * vec3<f32>(1.15, 1.25, 0.7) * toward * leaf * (0.35 + 0.65 * inner) * 0.9;
     }
     var rgb = clamp(to_gamma(t.rgb) * lit * 2.0 + glow, vec3<f32>(0.0), vec3<f32>(1.0));
+    // Timeless XI (Ronfaure looks): the grassy ground a meadow to the horizon
+    if (slot == 0u && n.y < -0.6 && fol_kind(in) == 0u) {
+        rgb = meadow(rgb, t, in.world);
+    }
     rgb = snow_cover(rgb, lit, n, in.world);
     rgb = wet_ground(rgb, n, in.world, in.lights);
     rgb = caustics(rgb, n, in.world, dapple(in.world, sun));
@@ -1387,7 +1464,11 @@ fn lit_actor(in: VertexOut, t: vec4<f32>, ff: bool) -> vec4<f32> {
     }
     color = boost(color);
     let s = soft_skin(in, t);
-    let ndl = wrap_ndl(actor_ndl(in, ff, -sun, fill_of(in, t)), s);
+    var ndl = wrap_ndl(actor_ndl(in, ff, -sun, fill_of(in, t)), s);
+    // Timeless XI (Ronfaure looks): a cloud's shadow passes over people and monsters too
+    if (slot == 0u) {
+        ndl = ndl * cloud_shade(in.world, sun);
+    }
     // D3DRS_AMBIENT (ambient_rs); the target flash mixes those bytes toward 220 and scales the fog colour
     // (FUN_100c94a0).
     let amb = floor(mix(ambient_rs(ambient), vec3<f32>(220.0), in.flash.x)) / 255.0;

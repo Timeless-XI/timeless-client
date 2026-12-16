@@ -58,6 +58,8 @@ pub struct Settings {
     pub dapple: bool,
     pub morning_mist: bool,
     pub haze: bool,
+    pub cloud_shadows: bool,
+    pub wildlife: bool,
     pub actor_shadows: u32,
     pub shadow_map: u32,
     pub ssao: bool,
@@ -141,6 +143,8 @@ impl Settings {
             dapple: c.dapple,
             morning_mist: c.morning_mist,
             haze: c.haze,
+            cloud_shadows: c.cloud_shadows,
+            wildlife: c.wildlife,
             actor_shadows: c.actor_shadows,
             shadow_map: c.shadow_map,
             ssao: c.ssao,
@@ -221,6 +225,8 @@ impl Settings {
         c.dapple = self.dapple;
         c.morning_mist = self.morning_mist;
         c.haze = self.haze;
+        c.cloud_shadows = self.cloud_shadows;
+        c.wildlife = self.wildlife;
         c.actor_shadows = self.actor_shadows;
         c.shadow_map = self.shadow_map;
         c.ssao = self.ssao;
@@ -321,6 +327,8 @@ enum Val {
     Dapple,
     MorningMist,
     Haze,
+    CloudShadows,
+    Wildlife,
     ActorShadows,
     ShadowMap,
     Ssao,
@@ -1183,6 +1191,20 @@ fn rows(kind: Kind, tab: usize, in_game: bool, modern: bool) -> &'static [SRow] 
             OFF_ON,
             Now,
         ),
+        row(
+            "Cloud Shadows",
+            "The shadows of passing clouds drift across the hills, the grass and the roads with the wind, more on a cloudy day, none on a clear one (not retail). For now only in West and East Ronfaure.",
+            CloudShadows,
+            OFF_ON,
+            Now,
+        ),
+        row(
+            "Wildlife",
+            "Butterflies over the flowers by day, dragonflies along the water, fireflies at dusk, small birds starting up out of the grass as you pass and flocks crossing the sky (not retail). For now only in West and East Ronfaure.",
+            Wildlife,
+            OFF_ON,
+            Now,
+        ),
     ];
     match kind {
         Kind::Extras if modern => {
@@ -1529,6 +1551,8 @@ impl SettingsUi {
             Val::Dapple => self.s.dapple as u32,
             Val::MorningMist => self.s.morning_mist as u32,
             Val::Haze => self.s.haze as u32,
+            Val::CloudShadows => self.s.cloud_shadows as u32,
+            Val::Wildlife => self.s.wildlife as u32,
             Val::ActorShadows => self.s.actor_shadows,
             Val::ShadowMap => self.s.shadow_map,
             Val::Ssao => self.s.ssao as u32,
@@ -1614,6 +1638,8 @@ impl SettingsUi {
             Val::Dapple => self.s.dapple = x != 0,
             Val::MorningMist => self.s.morning_mist = x != 0,
             Val::Haze => self.s.haze = x != 0,
+            Val::CloudShadows => self.s.cloud_shadows = x != 0,
+            Val::Wildlife => self.s.wildlife = x != 0,
             Val::ActorShadows => self.s.actor_shadows = x,
             Val::ShadowMap => self.s.shadow_map = x,
             Val::Ssao => self.s.ssao = x != 0,

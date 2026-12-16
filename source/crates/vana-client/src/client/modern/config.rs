@@ -191,6 +191,8 @@ const PAGES: [(&str, &str, &[Item]); 14] = [
             Head("Atmosphere"),
             Ours("Morning Mist"),
             Ours("Distance Haze"),
+            Ours("Cloud Shadows"),
+            Ours("Wildlife"),
             Head("Shadows"),
             Ours("Character Shadows"),
             Retail("conf3win", 6),
