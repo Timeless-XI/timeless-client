@@ -139,6 +139,8 @@ pub const MODELS: &[Entry] = &[Entry {
         Move { skill: 4083, name: "Wallow", anim: 2, motion: "wal0", seconds: 3.2, leaves: None, sound: Some("wallow"), own_fx: Some(OwnFx::Mud) },
         Move { skill: 4084, name: "Thornback Charge", anim: 6, motion: "chg0", seconds: 2.0, leaves: None, sound: Some("thornback_charge"), own_fx: None },
         Move { skill: 4085, name: "Sap Snare", anim: 169, motion: "sap0", seconds: 1.8, leaves: None, sound: Some("sap_snare"), own_fx: None },
+        // Mud Spatter: Wallow's follow-up (server wallow.lua), no motion of its own (he has just shaken off).
+        Move { skill: 4086, name: "Mud Spatter", anim: 9, motion: "", seconds: 1.0, leaves: None, sound: Some("mud_spatter"), own_fx: Some(OwnFx::Spatter) },
     ],
 }];
 
@@ -158,6 +160,8 @@ pub enum OwnFx {
     Mud,
     /// Overgrowth: light drawn into the sapling, a flare, motes while the Regen lasts (client/timeless/overgrowth.rs).
     Bloom,
+    /// Mud Spatter: a clod flung at the target, bursting on them; muddy while slowed (client/timeless/mud.rs).
+    Spatter,
 }
 
 /// Where a custom model's crown (the Barkback's sapling) is: its bone, the middle of its leaves in that bone's rest
@@ -962,10 +966,10 @@ mod tests {
         for e in MODELS {
             for (i, m) in e.moves.iter().enumerate() {
                 assert!(e.moves[i + 1..].iter().all(|n| n.anim != m.anim && n.skill != m.skill), "{}", m.name);
-                assert!(e.motions.iter().any(|x| x.0 == m.motion), "{}", m.motion);
+                assert!(m.motion.is_empty() || e.motions.iter().any(|x| x.0 == m.motion), "{}", m.motion);
                 // Motions are found by three letters and a region digit (Character::find_animations).
                 let b = m.motion.as_bytes();
-                assert!(b.len() == 4 && (b'0'..=b'6').contains(&b[3]), "{}", m.motion);
+                assert!(b.is_empty() || (b.len() == 4 && (b'0'..=b'6').contains(&b[3])), "{}", m.motion);
             }
         }
     }

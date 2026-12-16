@@ -21905,7 +21905,8 @@ fn custom_move(w: &mut World, a: &crate::net::action::Action) {
     };
     let Some(ch) = w.actors.get(&a.actor).and_then(|x| x.character.clone()) else { return };
     let base = actmotion::status_motion(w, a.actor, &ch);
-    if !w.actors.get_mut(&a.actor).is_some_and(|x| actmotion::start(x, &ch, m.motion, &base)) {
+    // A move with no motion of its own (Mud Spatter) keeps whatever he is doing.
+    if !m.motion.is_empty() && !w.actors.get_mut(&a.actor).is_some_and(|x| actmotion::start(x, &ch, m.motion, &base)) {
         return;
     }
     let now = w.started.elapsed().as_secs_f32();
@@ -21917,6 +21918,18 @@ fn custom_move(w: &mut World, a: &crate::net::action::Action) {
     // Overgrowth: light into the sapling, its flare, motes while the Regen lasts (client/timeless/overgrowth.rs).
     if m.own_fx == Some(OwnFx::Bloom) {
         w.overgrowth.cast(now, a.actor);
+    }
+    // Mud Spatter: a clod off him at its target; if it slowed them (the record names Slow, 13) they wear some.
+    if m.own_fx == Some(OwnFx::Spatter)
+        && let (Some(e), Some(x)) = (w.entities.get(&a.actor), w.actors.get(&a.actor))
+        && let Some(t) = a.targets.first()
+    {
+        let yaw = e.dir as f32 / 256.0 * std::f32::consts::TAU;
+        let s = x.axes.unwrap_or(Vec3::splat(x.scale));
+        let k = crate::dat::custom_model::entry_of_key(&key).map_or(1.0, |e| e.scale);
+        let from = e.pos + Vec3::new(yaw.cos(), 0.0, -yaw.sin()) * 0.6 * k * s.x - Vec3::Y * 0.9 * k * s.y;
+        let hit = t.results.iter().any(|r| r.value == 13);
+        w.mud.spatter(now, a.actor, from, t.id, hit);
     }
     // Wallow: his own mud (client/timeless/mud.rs).
     if m.own_fx == Some(OwnFx::Mud)
@@ -21936,6 +21949,25 @@ fn custom_move(w: &mut World, a: &crate::net::action::Action) {
     if let (Some(v), Some(snd)) = (voice, m.sound) {
         w.beast.play(now, a.actor, v, snd, 0.0, 120);
     }
+}
+
+/// Timeless XI: where actor `id` is for the mud (client/timeless/mud.rs): its feet, facing and size (a custom
+/// monster's from its model, anyone else's about a person's).
+fn mud_seen(w: &World, id: u32) -> Option<timeless::mud::Seen> {
+    let a = w.actors.get(&id)?;
+    let (pos, yaw) = if id == w.my_id {
+        (w.pos, w.yaw)
+    } else {
+        let e = w.entities.get(&id)?;
+        (e.pos, e.dir as f32 / 256.0 * std::f32::consts::TAU)
+    };
+    let s = a.axes.unwrap_or(Vec3::splat(a.scale));
+    let body = match crate::dat::custom_model::entry_of_key(&a.key) {
+        // The Barkback's body (barkback_boar.glb before its scale): 2.1 long, 0.95 wide, 1.29 tall.
+        Some(m) => timeless::mud::Body { long: 2.1 * m.scale * s.x, wide: 0.95 * m.scale * s.z, tall: 1.29 * m.scale * s.y },
+        None => timeless::mud::Body { long: 0.6 * s.x, wide: 0.5 * s.z, tall: 1.7 * s.y },
+    };
+    Some(timeless::mud::Seen { feet: pos, forward: Vec3::new(yaw.cos(), 0.0, -yaw.sin()), body })
 }
 
 /// Timeless XI: custom monster `id`'s crown bone and how much Overgrowth has grown it now, while it is grown.
@@ -22766,6 +22798,7 @@ fn pose_actors(gfx: &Gfx, fg: &mut FrameGpu, w: &mut World, r: &mut ZoneRenderer
         g.snow = a.snow;
         g.mud = w.mud.coat(*id, w.started.elapsed().as_secs_f32());
         g.veins = w.overgrowth.veins(*id, w.started.elapsed().as_secs_f32());
+        g.mud_dry = w.mud.dryness(*id, w.started.elapsed().as_secs_f32());
         // The floor's lights (retail copies them at the ground probe, every 121 updates).
         g.lights = w.ground.as_ref().map_or([0; 4], |gr| gr.lights(pos));
         lamps::offer(&w.night.offer, pos, &mut g.lights);
@@ -23422,7 +23455,10 @@ fn draw_effects(
     // light (client/timeless/overgrowth.rs); render/mud.rs.
     if !(w.mud.is_empty() && w.overgrowth.is_empty()) && r.ready(&gfx.gpu) {
         let now = w.started.elapsed().as_secs_f32();
-        let mut bits = w.mud.bits(now);
+        // Where each muddy monster and spattered target is, for the drips, prints and clods.
+        let seen: HashMap<u32, timeless::mud::Seen> =
+            w.mud.dripping(now).into_iter().chain(w.mud.spattered()).filter_map(|id| mud_seen(w, id).map(|s| (id, s))).collect();
+        let mut bits = w.mud.bits(now, |id| seen.get(&id).copied());
         if !w.overgrowth.is_empty() {
             let at: HashMap<u32, timeless::overgrowth::Where> =
                 w.overgrowth.ids().into_iter().filter_map(|id| crown_now(w, wf, id).map(|p| (id, p))).collect();
