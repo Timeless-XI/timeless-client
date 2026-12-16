@@ -30,9 +30,10 @@ use std::sync::Arc;
 pub const CELL: f32 = 12.0;
 /// How far round the camera the cover grows (yalms); it fades out over the last FADE.
 pub const REACH: f32 = 30.0;
-/// Past REACH the grass goes on thinner to FAR (owner 2026-12-16: the grass ended in a ring 30 yalms out): a quarter
-/// of the tufts, nearly twice the size, so hillsides read as grass; it fades out over FADE at FAR.
-pub const FAR: f32 = 60.0;
+/// Past REACH the grass goes on thinner to FAR (owner 2026-12-16: the grass ended in a ring 30 yalms out; then "it
+/// looks cluttered"): a sixth of the grass, half again the size, so hillsides read as grass; it fades out over FADE at
+/// FAR.
+pub const FAR: f32 = 55.0;
 pub const FADE: f32 = 12.0;
 /// Tufts per square yalm of fully green ground.
 pub const DENSITY: f32 = 10.0;
@@ -464,7 +465,10 @@ impl Field {
                 // Meadows grow in clumps and thin patches, not evenly (owner 2026-12-16, a pass on the grass): a
                 // broad noise keeps from about half of the tufts where it's sparse to all where it's lush
                 let lush = noise(p.x / 7.0 + 5.1, p.z / 7.0 - 8.3);
-                if hash(s ^ 11) > 0.5 + 0.75 * lush {
+                // Owner 2026-12-16, "it looks cluttered": stronger clumping, so there is open lawn (the painted ground)
+                // between lusher patches instead of tufts evenly everywhere
+                let keep = 0.22 + 0.85 * ((lush - 0.3) / 0.45).clamp(0.0, 1.0);
+                if hash(s ^ 11) > keep {
                     continue;
                 }
                 let light = [0, 1, 2].map(|j| t.col[0][j] * c + t.col[1][j] * a + t.col[2][j] * b);
@@ -489,11 +493,12 @@ impl Field {
                     MUSHROOM
                 } else if under <= 0.0 && drift > 0.68 && roll < 0.05 {
                     FLOWER
-                } else if hash(s ^ 10) < if under > 0.2 { 0.05 } else { 0.02 } {
+                } else if hash(s ^ 10) < if under > 0.2 { 0.02 } else { 0.006 } {
                     WEED
-                } else if under <= 0.0 && patch > 0.7 && hash(s ^ 8) < 0.5 {
+                } else if under <= 0.0 && patch > 0.78 && hash(s ^ 8) < 0.45 {
                     WILD
-                } else if patch < 0.22 || (under > 0.3 && hash(s ^ 8) < 0.5) {
+                } else if patch < 0.45 || lush < 0.45 || (under > 0.3 && hash(s ^ 8) < 0.6) {
+                    // Mostly a low turf; the taller meadow grass where it grows lush
                     SHORT
                 } else if hash(s ^ 9) < 0.08 {
                     DRY
@@ -521,10 +526,10 @@ impl Field {
     }
 }
 
-/// Whether a tuft past REACH is one of the quarter drawn out there: grass only (the shader's own test, `far_keep`).
+/// Whether a tuft past REACH is one of the sixth drawn out there: grass only (the shader's own test, `far_keep`).
 pub fn far_keeps(look_w: f32) -> bool {
     let kind = look_w.floor() as u32;
-    matches!(kind, GRASS | WILD | SHORT | DRY) && (look_w.fract() * 3.7).fract() < 0.25
+    matches!(kind, GRASS | WILD | SHORT | DRY) && (look_w.fract() * 3.7).fract() < 0.16
 }
 
 /// The cells round the camera and their tufts, kept so a cell is scattered once while it's near.
@@ -968,14 +973,14 @@ fn dapple(p: vec3<f32>) -> f32 {
     return o;
   }
   size = size * (1.0 + 0.3 * thin);
-  // Past the full reach (u.near.w) only a quarter of the grass goes on, nearly twice the size, so the hillsides read
+  // Past the full reach (u.near.w) only a sixth of the grass goes on, half again the size, so the hillsides read
   // as grass out to the far reach (render/cover.rs `far_keeps`); no flowers, mushrooms or weeds out there
   let farther = smoothstep(u.near.w - 3.0, u.near.w + 3.0, dist);
   let grassy = kind == 0u || (kind >= 4u && kind <= 6u);
-  if (farther > 0.0 && (!grassy || fract(seed * 3.7) >= 1.0 - 0.75 * farther)) {
+  if (farther > 0.0 && (!grassy || fract(seed * 3.7) >= 1.0 - 0.84 * farther)) {
     return o;
   }
-  size = size * (1.0 + 0.9 * farther);
+  size = size * (1.0 + 0.5 * farther);
   let c = corners[vi];
   // Faces the camera, upright (y down)
   var toward = u.eye.xz - foot.xz;
@@ -1054,7 +1059,9 @@ fn wind_waves(p: vec3<f32>) -> f32 {
 // The sky over a tuft: the cloud's shadow on its sunlit part, and the wind's sheen along its upper half (`up` 0 root
 // .. 1 tip).
 fn sky_on(rgb: vec3<f32>, p: vec3<f32>, up: f32) -> vec3<f32> {
-  var c = rgb * (1.0 - cloud_cover(p) * (0.2 + 0.45 * clamp(u.sun.w, 0.0, 1.0)));
+  // As much as the ground under it darkens (its sky light a fifth, its sun two thirds): not more, or the tufts go
+  // black against the ground under a cloud
+  var c = rgb * (1.0 - cloud_cover(p) * (0.2 + 0.25 * clamp(u.sun.w, 0.0, 1.0)));
   let wave = wind_waves(p) * smoothstep(0.15, 0.9, up);
   let silver = vec3<f32>(dot(c, vec3<f32>(0.3, 0.55, 0.15))) * vec3<f32>(1.12, 1.2, 1.08) + vec3<f32>(0.05);
   return mix(c, silver, wave * 0.45);
@@ -1158,7 +1165,7 @@ fn bayer4(p: vec2<f32>) -> f32 {
         hit = true;
         let fold = select(1.04, 0.9, d * sign(tilt + 0.001) > 0.0);
         // A little shade at the root only: at its foot the blade is the ground's own colour
-        let root = mix(0.82, 1.0, smoothstep(0.0, 0.35, s));
+        let root = mix(0.9, 1.0, smoothstep(0.0, 0.35, s));
         // Brushed with the zone's grass texture, as the painters coloured the ground
         var brush = vec3<f32>(1.0);
         if (u.info.y > 0.5) {

@@ -158,12 +158,12 @@ fn fs(i: Out) -> @location(0) vec4<f32> {
             let body = abs(i.uv.x) < 0.07 && abs(y) < 0.62;
             if (body) {
                 a = i.colour.a;
-                rgb = vec3<f32>(0.12, 0.1, 0.08);
+                rgb = vec3<f32>(0.22, 0.19, 0.15);
             } else if (wing < 1.0) {
-                a = (1.0 - smoothstep(0.9, 1.0, wing)) * i.colour.a;
-                let rim = smoothstep(0.72, 0.9, wing);
-                let spot = 1.0 - smoothstep(0.08, 0.13, length(vec2<f32>(x - 0.62, y - 0.32)));
-                rgb = rgb * (0.85 + 0.2 * (1.0 - wing)) * (1.0 - 0.55 * rim) + vec3<f32>(0.25) * spot;
+                // Soft edges and a little light through them, a gentle rim, no hard spots
+                a = (1.0 - smoothstep(0.75, 1.0, wing)) * i.colour.a * 0.92;
+                let rim = smoothstep(0.7, 0.95, wing);
+                rgb = rgb * (0.9 + 0.12 * (1.0 - wing)) * (1.0 - 0.25 * rim);
             }
         } else {
             // A bird far off: a dark gull-wing V (the spread by the beat), a small body.

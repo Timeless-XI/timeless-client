@@ -186,8 +186,9 @@ impl Wildlife {
                 .map(|(p, _)| *p)
                 .collect();
             homes.sort_by(|a, b| Vec3::from(*a).distance(s.eye).total_cmp(&Vec3::from(*b).distance(s.eye)));
-            // Sulphur yellow, orange, sky blue, a cream white now and then
-            const COLOURS: [[f32; 3]; 4] = [[1.0, 0.84, 0.22], [1.0, 0.52, 0.12], [0.42, 0.62, 1.0], [0.97, 0.95, 0.82]];
+            // Soft, as FFXI paints its small things (owner 2026-12-16: "still need work to fit in to FFXI"): pale lemon,
+            // cream, a faded sky blue, a muted apricot
+            const COLOURS: [[f32; 3]; 4] = [[0.86, 0.8, 0.5], [0.82, 0.62, 0.42], [0.58, 0.66, 0.82], [0.86, 0.84, 0.76]];
             for home in homes.iter().take(12) {
                 let h = place_hash(*home);
                 let r = hash(h);
@@ -199,10 +200,13 @@ impl Wildlife {
                 let height = (0.35 + 0.5 * (0.5 + 0.5 * (t * 1.1 + ph).sin())) * (1.0 - settle) + 0.18 * settle;
                 let pos = foot + wander * (1.0 - 0.8 * settle) - Vec3::Y * height;
                 let vel = Vec3::new((t * 0.7 + ph).cos() * 0.7, 0.0, -(t * 0.55 + ph).sin() * 0.55);
-                let flap = if settle > 0.5 { 0.35 + 0.25 * (t * 3.0 + ph).sin().abs() } else { (t * (18.0 + 6.0 * r) + ph).sin().abs() };
+                // A slow beat with glides between (a fast one strobes at the frame rate), wings half shut when it settles
+                let glide = smooth(0.55, 0.7, (t * 0.6 + r * 3.0).sin() * 0.5 + 0.5);
+                let beat = 0.5 + 0.5 * (t * (8.0 + 2.5 * r) + ph).sin();
+                let flap = if settle > 0.5 { 0.3 + 0.15 * (t * 2.0 + ph).sin().abs() } else { beat * (1.0 - glide) + 0.95 * glide };
                 let heading = vel.z.atan2(vel.x) + std::f32::consts::FRAC_PI_2;
-                let c = COLOURS[[0, 1, 2, 0, 1, 2, 3][(h >> 3) as usize % 7]];
-                out.push(bit(Kind::Wing, pos, 0.1, c, day, Vec3::new(heading.sin() * 0.5, 0.12 + 0.88 * flap, 0.0), 1.0));
+                let c = COLOURS[[0, 3, 2, 0, 1, 3, 2][(h >> 3) as usize % 7]];
+                out.push(bit(Kind::Wing, pos, 0.065, c, 0.9 * day, Vec3::new(heading.sin() * 0.5, 0.2 + 0.8 * flap, 0.0), 1.0));
             }
         }
         // Dragonflies over the water: three to a surface, hovering and darting.
