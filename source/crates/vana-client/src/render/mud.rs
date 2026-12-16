@@ -147,15 +147,43 @@ fn fs(i: Out) -> @location(0) vec4<f32> {
         let blots = smoothstep(0.62, 0.8, noise(i.uv * 7.0 + seed * 31.0)) * (1.0 - smoothstep(0.85, 1.0, d));
         a = max(inner, blots * 0.8) * i.colour.a;
         let core = 1.0 - smoothstep(0.0, rim * 0.8, d);
-        rgb = rgb * (0.78 + 0.22 * noise(i.uv * 11.0 + seed)) * (1.0 - 0.25 * core);
-        // A dull sheen of standing water near the middle.
-        rgb = rgb + vec3<f32>(0.05, 0.05, 0.045) * core * smoothstep(0.55, 0.9, noise(i.uv * 3.0 + seed * 5.0));
+        // Not one smooth brown (owner 2026-12-16: "it looks plain almost like chocolate"): churned mud, lumpy, with
+        // smears dragged along the roll, paler drying ridges toward the rim, grit and small stones, bits of torn
+        // grass and straw, and in the hollows standing water, dark and catching the sky.
+        let p = i.uv;
+        let lump = noise(p * 6.0 + seed * 3.0) * 0.6 + noise(p * 15.0 + seed * 7.0) * 0.4;
+        let smear = noise(vec2<f32>(p.x * 2.5, p.y * 14.0) + seed * 11.0);
+        let ridge = smoothstep(0.55, 0.95, d / rim) * smoothstep(0.45, 0.75, lump);
+        var mud = rgb * (0.74 + 0.4 * lump) * (0.9 + 0.2 * smear);
+        mud = mix(mud, rgb * vec3<f32>(1.75, 1.7, 1.6), ridge * 0.55);
+        // Grit: pale and dark specks; a few small stones with a light top and a dark foot
+        let gq = floor(p * 46.0 + seed * 13.0);
+        let gh = hash(gq);
+        let gf = fract(p * 46.0 + seed * 13.0) - 0.5;
+        let speck = 1.0 - smoothstep(0.12, 0.28, length(gf));
+        mud = mix(mud, select(rgb * 0.45, rgb * 2.2, gh > 0.5), speck * step(0.9, hash(gq + 3.1)) * 0.7);
+        let sq = floor(p * 9.0 + seed * 5.0);
+        let sf = fract(p * 9.0 + seed * 5.0) - vec2<f32>(0.5, 0.5) - (vec2<f32>(hash(sq + 1.7), hash(sq + 4.3)) - 0.5) * 0.4;
+        let stone = (1.0 - smoothstep(0.13, 0.17, length(sf * vec2<f32>(1.0, 1.3)))) * step(0.9, hash(sq + 8.8));
+        mud = mix(mud, vec3<f32>(0.42, 0.4, 0.36) * (0.8 + 0.5 * smoothstep(0.1, -0.1, sf.y)), stone);
+        // Torn grass and straw pressed into it: short thin flecks, green and pale gold
+        let fq = floor(vec2<f32>(p.x * 7.0, p.y * 22.0) + seed * 9.0);
+        let ff = fract(vec2<f32>(p.x * 7.0, p.y * 22.0) + seed * 9.0);
+        let fleck = step(0.93, hash(fq + 2.2)) * (1.0 - smoothstep(0.08, 0.2, abs(ff.y - 0.5))) * step(0.15, ff.x) * step(ff.x, 0.85);
+        mud = mix(mud, select(vec3<f32>(0.3, 0.36, 0.14), vec3<f32>(0.5, 0.44, 0.24), hash(fq + 6.0) > 0.5), fleck * 0.85 * (1.0 - core * 0.6));
+        // Standing water in the hollows: darker, a cool sky sheen across it, a bright glint here and there
+        let pool = smoothstep(0.42, 0.3, lump) * (0.4 + 0.6 * core);
+        mud = mix(mud, rgb * vec3<f32>(0.55, 0.58, 0.62), pool * 0.7);
+        let sky = vec3<f32>(0.1, 0.11, 0.12) * pool * (0.5 + 0.5 * noise(p * 4.0 + seed * 2.0));
+        let glint = vec3<f32>(0.22, 0.22, 0.2) * pool * smoothstep(0.82, 0.92, noise(p * 9.0 + seed * 17.0));
+        rgb = mud + sky + glint;
     } else if (kind == 1u) {
         // A droplet or clod: a hard-edged, slightly lumpy oval with a small highlight.
         let d = length(i.uv * vec2<f32>(1.0, 1.0 + 0.15 * sin(seed * 40.0)));
         a = (1.0 - smoothstep(0.7, 0.95, d)) * i.colour.a;
-        let hl = 1.0 - smoothstep(0.0, 0.35, length(i.uv - vec2<f32>(-0.3, 0.35)));
-        rgb = rgb + vec3<f32>(0.10, 0.09, 0.07) * hl;
+        let hl = 1.0 - smoothstep(0.0, 0.3, length(i.uv - vec2<f32>(-0.3, 0.35)));
+        let lumpy = 0.8 + 0.35 * noise(i.uv * 5.0 + seed * 23.0);
+        rgb = rgb * lumpy + vec3<f32>(0.07, 0.07, 0.065) * hl;
     } else if (kind == 4u) {
         // A leaf: pointed at both ends, a darker midrib, a lighter edge toward the tip.
         let y = i.uv.y;

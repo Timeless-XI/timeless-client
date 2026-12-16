@@ -1447,7 +1447,9 @@ fn mud_coat(rgb: vec3<f32>, lit: vec3<f32>, n: vec3<f32>, uv: vec2<f32>, m: f32,
     let flaked = smoothstep(0.0, 0.08, dry * 0.55 - pl.y);
     cover = cover * (1.0 - 0.75 * dry * crack) * (1.0 - flaked);
     // Wet: dark and glossy; dry: pale and dull.
-    let tone = mix(vec3<f32>(0.34, 0.25, 0.17), vec3<f32>(0.62, 0.54, 0.44), dry);
+    // Earthy grey-brown, not chocolate (owner 2026-12-16), with grit through it
+    let grit = 0.9 + 0.2 * soft(uv * 140.0 + vec2<f32>(9.0, 4.0));
+    let tone = mix(vec3<f32>(0.32, 0.27, 0.2), vec3<f32>(0.6, 0.55, 0.46), dry) * grit;
     // Thicker clots a shade darker, smears paler; a dried plate each its own shade
     let mud = clamp(lit * tone * (1.12 - 0.24 * g) * (1.0 - 0.08 * dry * (pl.y - 0.5)), vec3<f32>(0.0), vec3<f32>(1.0));
     let sheen = vec3<f32>(0.06, 0.055, 0.045) * cover * smoothstep(0.6, 1.0, max(max(lit.r, lit.g), lit.b)) * (1.0 - dry);
