@@ -8703,6 +8703,8 @@ struct World {
     /// Timeless XI: wallowing monsters' mud (client/timeless/mud.rs) and its renderer (render/mud.rs).
     mud: timeless::mud::Mud,
     mud_fx: Option<crate::render::mud::Mud>,
+    /// Timeless XI: Overgrowth's light (client/timeless/overgrowth.rs), drawn with the mud.
+    overgrowth: timeless::overgrowth::Overgrowth,
     /// Timeless XI (Settings' Water Reflections, render/waterfx.rs): the living water pass.
     water_fx: Option<crate::render::waterfx::WaterFx>,
     /// Timeless XI (Settings' Weather Particles, render/drift.rs): this frame's layers and their renderer.
@@ -11448,6 +11450,7 @@ impl App {
                             tl_cues: HashMap::new(),
                             beast: Default::default(),
                             mud: Default::default(),
+                            overgrowth: Default::default(),
                             mud_fx: None,
                             water_fx: None,
                             drift: Vec::new(),
@@ -21841,6 +21844,9 @@ fn custom_cues(w: &mut World, wf: &WorldFrame) {
     }
     w.tl_cues.retain(|id, _| seen.contains(id));
     w.mud.expire(now, |id| seen.contains(&id));
+    let alive: Vec<u32> =
+        seen.iter().copied().filter(|id| w.entities.get(id).is_some_and(|e| !matches!(e.motion.status, 2 | 3))).collect();
+    w.overgrowth.expire(now, |id| alive.contains(&id));
     w.beast.retain(|id| seen.contains(&id));
     let ents = &w.entities;
     w.beast.update(now, &wf.camera, |id| ents.get(&id).map(|e| e.pos));
@@ -21902,9 +21908,14 @@ fn custom_move(w: &mut World, a: &crate::net::action::Action) {
     let status = w.entities.get(&a.actor).map_or(1, |x| x.motion.status);
     let c = w.tl_cues.entry(a.actor).or_insert(Cue { status, ..Default::default() });
     c.own_until = Some(now + m.seconds);
-    c.own_fx = m.own_fx;
+    c.own_fx = m.own_fx.is_some();
+    use crate::dat::custom_model::OwnFx;
+    // Overgrowth: light into the sapling, its flare, motes while the Regen lasts (client/timeless/overgrowth.rs).
+    if m.own_fx == Some(OwnFx::Bloom) {
+        w.overgrowth.cast(now, a.actor);
+    }
     // Wallow: his own mud (client/timeless/mud.rs).
-    if m.own_fx
+    if m.own_fx == Some(OwnFx::Mud)
         && let (Some(e), Some(x)) = (w.entities.get(&a.actor), w.actors.get(&a.actor))
     {
         let yaw = e.dir as f32 / 256.0 * std::f32::consts::TAU;
@@ -21921,6 +21932,30 @@ fn custom_move(w: &mut World, a: &crate::net::action::Action) {
     if let (Some(v), Some(snd)) = (voice, m.sound) {
         w.beast.play(now, a.actor, v, snd, 0.0, 120);
     }
+}
+
+/// Where custom monster `id`'s crown (the Barkback's sapling) is this frame, posed, for Overgrowth's light; none
+/// while hidden.
+fn crown_now(w: &World, wf: &WorldFrame, id: u32) -> Option<timeless::overgrowth::Where> {
+    let a = w.actors.get(&id)?;
+    if a.character.is_none() || wf.hidden.contains(&id) || wf.model_hidden.contains(&id) {
+        return None;
+    }
+    let e = crate::dat::custom_model::entry_of_key(&a.key)?;
+    let c = crate::dat::custom_model::crown_of(e.id)?;
+    let p = wf.places.get(&id)?;
+    let s = a.axes.unwrap_or(Vec3::splat(a.scale));
+    let model = actor_frame(p, a) * glam::Mat4::from_scale(s);
+    let bones = if a.bones.is_empty() { &a.rest } else { &a.bones };
+    let b = bones.get(c.bone as usize)?;
+    let feet = model.transform_point3(Vec3::ZERO);
+    Some(timeless::overgrowth::Where {
+        crown: model.transform_point3(b.at(c.at)),
+        reach: c.radius * s.x.max(s.z),
+        feet,
+        // The Barkback's body (barkback_boar.glb before its scale) is 2.1 long: the motes come from a little past it.
+        ring: 1.25 * e.scale * s.x.max(s.z),
+    })
 }
 
 /// Actors whose own TP move playing now brings its own particles and sound (`custom_move`, FxActors::own_fx).
@@ -23361,9 +23396,16 @@ fn draw_effects(
             );
         }
     }
-    // Timeless XI: wallowing monsters' mud (client/timeless/mud.rs, render/mud.rs).
-    if !w.mud.is_empty() && r.ready(&gfx.gpu) {
-        let bits = w.mud.bits(w.started.elapsed().as_secs_f32());
+    // Timeless XI: our custom monsters' own effects: wallowing monsters' mud (client/timeless/mud.rs), Overgrowth's
+    // light (client/timeless/overgrowth.rs); render/mud.rs.
+    if !(w.mud.is_empty() && w.overgrowth.is_empty()) && r.ready(&gfx.gpu) {
+        let now = w.started.elapsed().as_secs_f32();
+        let mut bits = w.mud.bits(now);
+        if !w.overgrowth.is_empty() {
+            let at: HashMap<u32, timeless::overgrowth::Where> =
+                w.overgrowth.ids().into_iter().filter_map(|id| crown_now(w, wf, id).map(|p| (id, p))).collect();
+            bits.extend(w.overgrowth.bits(now, |id| at.get(&id).copied()));
+        }
         if !bits.is_empty() {
             if w.mud_fx.as_ref().is_none_or(|m| m.format() != scene_fmt) {
                 w.mud_fx = Some(crate::render::mud::Mud::new(&gfx.gpu, scene_fmt));

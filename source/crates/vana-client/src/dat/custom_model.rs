@@ -63,8 +63,9 @@ pub struct Move {
     pub leaves: Option<(f32, f32)>,
     /// Its sound in the model's `voice` folder, laid out to the motion (played as it starts).
     pub sound: Option<&'static str>,
-    /// It brings its own particles (client/timeless/mud.rs): the borrowed effect starts none and plays no sound.
-    pub own_fx: bool,
+    /// It brings its own particles and sound (client/timeless/mud.rs, overgrowth.rs): the borrowed effect starts
+    /// none and plays no sound.
+    pub own_fx: Option<OwnFx>,
 }
 
 /// The custom model entry an actor is drawn from, by its source key (client/mod.rs Actor::key: "Npc(Model(id))").
@@ -133,11 +134,11 @@ pub const MODELS: &[Entry] = &[Entry {
     death_leaves: Some((1.1, 1.6)),
     voice: Some("barkback"),
     moves: &[
-        Move { skill: 4081, name: "Bark Shed", anim: 66, motion: "bks0", seconds: 2.0, leaves: None, sound: Some("bark_shed"), own_fx: false },
-        Move { skill: 4082, name: "Overgrowth", anim: 48, motion: "ovg0", seconds: 2.5, leaves: Some((1.25, 2.2)), sound: Some("overgrowth"), own_fx: false },
-        Move { skill: 4083, name: "Wallow", anim: 2, motion: "wal0", seconds: 3.2, leaves: None, sound: Some("wallow"), own_fx: true },
-        Move { skill: 4084, name: "Thornback Charge", anim: 6, motion: "chg0", seconds: 2.0, leaves: None, sound: Some("thornback_charge"), own_fx: false },
-        Move { skill: 4085, name: "Sap Snare", anim: 169, motion: "sap0", seconds: 1.8, leaves: None, sound: Some("sap_snare"), own_fx: false },
+        Move { skill: 4081, name: "Bark Shed", anim: 66, motion: "bks0", seconds: 2.0, leaves: None, sound: Some("bark_shed"), own_fx: None },
+        Move { skill: 4082, name: "Overgrowth", anim: 48, motion: "ovg0", seconds: 2.5, leaves: Some((1.25, 2.2)), sound: Some("overgrowth"), own_fx: Some(OwnFx::Bloom) },
+        Move { skill: 4083, name: "Wallow", anim: 2, motion: "wal0", seconds: 3.2, leaves: None, sound: Some("wallow"), own_fx: Some(OwnFx::Mud) },
+        Move { skill: 4084, name: "Thornback Charge", anim: 6, motion: "chg0", seconds: 2.0, leaves: None, sound: Some("thornback_charge"), own_fx: None },
+        Move { skill: 4085, name: "Sap Snare", anim: 169, motion: "sap0", seconds: 1.8, leaves: None, sound: Some("sap_snare"), own_fx: None },
     ],
 }];
 
@@ -148,6 +149,31 @@ pub struct Eye {
     pub bone: u16,
     pub at: Vec3,
     pub dir: Vec3,
+}
+
+/// A move's own effect, in place of the retail one it borrows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OwnFx {
+    /// Wallow: mud thrown about, a wet patch, a muddy coat while boosted (client/timeless/mud.rs).
+    Mud,
+    /// Overgrowth: light drawn into the sapling, a flare, motes while the Regen lasts (client/timeless/overgrowth.rs).
+    Bloom,
+}
+
+/// Where a custom model's crown (the Barkback's sapling) is: its bone, the middle of its leaves in that bone's rest
+/// frame, and their reach (model units), from the vertices the bone carries most.
+#[derive(Clone, Copy, Debug)]
+pub struct Crown {
+    pub bone: u16,
+    pub at: Vec3,
+    pub radius: f32,
+}
+
+static CROWNS: std::sync::Mutex<Vec<(u16, Crown)>> = std::sync::Mutex::new(Vec::new());
+
+/// Custom model `model`'s crown, once it has been built.
+pub fn crown_of(model: u16) -> Option<Crown> {
+    CROWNS.lock().ok().and_then(|c| c.iter().find(|x| x.0 == model).map(|x| x.1))
 }
 
 /// The eyes of the custom models built so far, by model id.
@@ -625,6 +651,29 @@ fn build(e: &Entry, bytes: &[u8], base: Character) -> Result<Character> {
             all.push((e.id, list));
         }
     }
+    // The crown: the vertices the sapling bone carries most, the top third of them (Y is down) its leaves.
+    if let Some(sb) = named("sapling") {
+        let posed = skinned(&part, &rest_world);
+        let mut ys: Vec<Vec3> = part
+            .vertices
+            .iter()
+            .zip(posed.iter())
+            .filter(|(v, _)| v.iter().max_by(|a, b| a.weight.total_cmp(&b.weight)).is_some_and(|i| i.bone == sb))
+            .map(|(_, (p, _))| *p)
+            .collect();
+        if ys.len() >= 8 {
+            ys.sort_by(|a, b| a.y.total_cmp(&b.y));
+            let top = &ys[..ys.len().div_ceil(3)];
+            let mid = top.iter().copied().sum::<Vec3>() / top.len() as f32;
+            let radius = top.iter().map(|p| Vec3::new(p.x - mid.x, 0.0, p.z - mid.z).length()).fold(0.0f32, f32::max);
+            let x = rest_world[sb];
+            let crown = Crown { bone: sb as u16, at: x.q.inverse() * (mid - x.t), radius: radius.max(0.1) };
+            if let Ok(mut all) = CROWNS.lock() {
+                all.retain(|m| m.0 != e.id);
+                all.push((e.id, crown));
+            }
+        }
+    }
     skeleton.point_rots = base.skeleton.point_rots.clone();
     skeleton.look_limits = base.skeleton.look_limits;
     let r = (ours.1 - ours.0) / (theirs.1 - theirs.0).max(Vec3::splat(1e-3));
@@ -896,6 +945,11 @@ mod tests {
             let d = w[e.bone as usize].q * e.dir;
             assert!(d.x > 0.3 && d.z.signum() == p[0].signum(), "eye looks {d:?}");
         }
+        // The crown is the sapling's leaves: high over the back (Y is down), a hand's reach across.
+        let c = crown_of(MODELS[0].id).expect("crown");
+        let at = w[c.bone as usize].at(c.at);
+        println!("crown at {at:?} reach {}", c.radius);
+        assert!(at.y < lo.y * 0.75 && c.radius > 0.1 && c.radius < 1.5, "crown at {at:?} reach {}", c.radius);
         ch.prepare();
     }
 

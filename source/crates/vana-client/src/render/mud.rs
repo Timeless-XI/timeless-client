@@ -1,6 +1,7 @@
-//! Timeless XI: mud thrown about by a monster wallowing (client/timeless/mud.rs decides every bit of it each frame):
-//! soft dirt puffs, flung droplets stretched along their flight, and the wet patch it leaves on the ground. All drawn
-//! here as camera-facing (or, for the patch, ground-flat) quads, shaded procedurally: no textures, nothing borrowed.
+//! Timeless XI: our custom monsters' own effects (client/timeless/mud.rs and overgrowth.rs decide every bit of them
+//! each frame): soft dirt puffs, flung droplets stretched along their flight, the wet patch a wallow leaves on the
+//! ground, and motes and glows of light. All drawn here as camera-facing (or, for a patch, ground-flat) quads, shaded
+//! procedurally: no textures, nothing borrowed. Blended premultiplied, so the mud covers and the light adds.
 
 use super::{Gpu, Put};
 use bytemuck::{Pod, Zeroable};
@@ -25,7 +26,7 @@ struct U {
 struct In {
     @location(0) pos_size: vec4<f32>,
     @location(1) colour: vec4<f32>,
-    // x the kind (0 puff, 1 droplet, 2 ground patch), y seed, z age 0..1, w the droplet's stretch
+    // x the kind (0 puff, 1 droplet, 2 ground patch, 3 glow), y seed, z age 0..1, w the droplet's stretch
     @location(2) look: vec4<f32>,
     // xyz the droplet's flight (world), w the patch's length along it over its width
     @location(3) dir: vec4<f32>,
@@ -111,6 +112,19 @@ fn fs(i: Out) -> @location(0) vec4<f32> {
         a = (1.0 - smoothstep(0.7, 0.95, d)) * i.colour.a;
         let hl = 1.0 - smoothstep(0.0, 0.35, length(i.uv - vec2<f32>(-0.3, 0.35)));
         rgb = rgb + vec3<f32>(0.10, 0.09, 0.07) * hl;
+    } else if (kind == 3u) {
+        // Light: a bright core in a soft glow, added to what is behind (its colour's a is how bright).
+        let d2 = dot(i.uv, i.uv);
+        let g = exp(-d2 * 9.0) + 0.35 * exp(-d2 * 2.6);
+        let edge = 1.0 - smoothstep(0.8, 1.0, sqrt(d2));
+        let dist = length(i.world - u.eye.xyz);
+        let f = clamp((u.fog.y - dist) / max(u.fog.y - u.fog.x, 0.01), 0.0, 1.0);
+        var light = i.colour.rgb * i.colour.a * g * edge * f;
+        if (u.light.a > 0.5) {
+            light = pow(max(light, vec3<f32>(0.0)), vec3<f32>(2.2));
+        }
+        if (max(max(light.r, light.g), light.b) < 0.002) { discard; }
+        return vec4<f32>(light, 0.0);
     } else {
         // A soft, uneven cloud of dry dirt that thins as it spreads.
         let s = seed * 6.28;
@@ -128,7 +142,7 @@ fn fs(i: Out) -> @location(0) vec4<f32> {
     if (u.light.a > 0.5) {
         rgb = pow(max(rgb, vec3<f32>(0.0)), vec3<f32>(2.2));
     }
-    return vec4<f32>(rgb, a);
+    return vec4<f32>(rgb * a, a);
 }
 "#;
 
@@ -138,6 +152,8 @@ pub enum Kind {
     Puff,
     Drop,
     Patch,
+    /// A mote or glow of light (its colour's alpha is how bright, added).
+    Glow,
 }
 
 /// One bit of mud to draw this frame.
@@ -220,7 +236,7 @@ impl Mud {
         });
         let blend = wgpu::BlendState {
             color: wgpu::BlendComponent {
-                src_factor: wgpu::BlendFactor::SrcAlpha,
+                src_factor: wgpu::BlendFactor::One,
                 dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
                 operation: wgpu::BlendOperation::Add,
             },
@@ -345,6 +361,7 @@ fn instances(bits: &[Bit]) -> Vec<Instance> {
         Kind::Patch => 0,
         Kind::Drop => 1,
         Kind::Puff => 2,
+        Kind::Glow => 3,
     };
     let mut sorted: Vec<&Bit> = bits.iter().collect();
     sorted.sort_by_key(order);
@@ -355,6 +372,7 @@ fn instances(bits: &[Bit]) -> Vec<Instance> {
                 Kind::Puff => 0.0,
                 Kind::Drop => 1.0,
                 Kind::Patch => 2.0,
+                Kind::Glow => 3.0,
             };
             Instance {
                 pos_size: [b.pos.x, b.pos.y, b.pos.z, b.size],
@@ -382,7 +400,7 @@ mod tests {
     fn patches_first() {
         use super::{Bit, Kind};
         let b = |kind| Bit { kind, pos: glam::Vec3::ZERO, size: 1.0, colour: [0.0; 4], seed: 0.0, age: 0.0, dir: glam::Vec3::X, stretch: 1.0 };
-        let i = super::instances(&[b(Kind::Puff), b(Kind::Drop), b(Kind::Patch)]);
-        assert_eq!(i.iter().map(|x| x.look[0]).collect::<Vec<_>>(), vec![2.0, 1.0, 0.0]);
+        let i = super::instances(&[b(Kind::Glow), b(Kind::Puff), b(Kind::Drop), b(Kind::Patch)]);
+        assert_eq!(i.iter().map(|x| x.look[0]).collect::<Vec<_>>(), vec![2.0, 1.0, 0.0, 3.0]);
     }
 }
