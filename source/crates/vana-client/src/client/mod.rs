@@ -8619,6 +8619,8 @@ struct World {
     mud_fx: Option<crate::render::mud::Mud>,
     /// Timeless XI: Overgrowth's light (client/timeless/overgrowth.rs), drawn with the mud.
     overgrowth: timeless::overgrowth::Overgrowth,
+    /// Timeless XI: Bark Shed's splinters and his shed back (client/timeless/bark.rs), drawn with the mud.
+    bark: timeless::bark::Bark,
     /// Timeless XI (Settings' Water Reflections, render/waterfx.rs): the living water pass.
     water_fx: Option<crate::render::waterfx::WaterFx>,
     /// Timeless XI (Settings' Weather Particles, render/drift.rs): this frame's layers and their renderer.
@@ -11350,6 +11352,7 @@ impl App {
                             beast: Default::default(),
                             mud: Default::default(),
                             overgrowth: Default::default(),
+                            bark: Default::default(),
                             mud_fx: None,
                             water_fx: None,
                             drift: Vec::new(),
@@ -21682,6 +21685,7 @@ fn custom_cues(w: &mut World, wf: &WorldFrame) {
     let alive: Vec<u32> =
         seen.iter().copied().filter(|id| w.entities.get(id).is_some_and(|e| !matches!(e.motion.status, 2 | 3))).collect();
     w.overgrowth.expire(now, |id| alive.contains(&id));
+    w.bark.expire(now, |id| alive.contains(&id));
     w.beast.retain(|id| seen.contains(&id));
     let ents = &w.entities;
     w.beast.update(now, &wf.camera, |id| ents.get(&id).map(|e| e.pos));
@@ -21775,6 +21779,13 @@ fn custom_move(w: &mut World, a: &crate::net::action::Action) {
     }
     if let Some((at, h)) = m.leaves {
         c.leaves_at = Some((now + at, h));
+    }
+    // Bark Shed: his own splinters, plates and dust, shards at everyone hit (client/timeless/bark.rs).
+    if m.own_fx == Some(OwnFx::Shed)
+        && let Some(p) = mud_seen(w, a.actor)
+    {
+        let targets = a.targets.iter().map(|t| t.id).collect();
+        w.bark.cast(now, a.actor, p.feet, p.forward, p.body, targets);
     }
     let voice = crate::dat::custom_model::entry_of_key(&key).and_then(|e| e.voice);
     if let (Some(v), Some(snd)) = (voice, m.sound) {
@@ -22630,6 +22641,7 @@ fn pose_actors(gfx: &Gfx, fg: &mut FrameGpu, w: &mut World, r: &mut ZoneRenderer
         g.mud = w.mud.coat(*id, w.started.elapsed().as_secs_f32());
         g.veins = w.overgrowth.veins(*id, w.started.elapsed().as_secs_f32());
         g.mud_dry = w.mud.dryness(*id, w.started.elapsed().as_secs_f32());
+        g.bark_shed = w.bark.shed(*id, w.started.elapsed().as_secs_f32());
         // The floor's lights (retail copies them at the ground probe, every 121 updates).
         g.lights = w.ground.as_ref().map_or([0; 4], |gr| gr.lights(pos));
         lamps::offer(&w.night.offer, pos, &mut g.lights);
@@ -23284,12 +23296,17 @@ fn draw_effects(
     }
     // Timeless XI: our custom monsters' own effects: wallowing monsters' mud (client/timeless/mud.rs), Overgrowth's
     // light (client/timeless/overgrowth.rs); render/mud.rs.
-    if !(w.mud.is_empty() && w.overgrowth.is_empty()) && r.ready(&gfx.gpu) {
+    if !(w.mud.is_empty() && w.overgrowth.is_empty() && w.bark.is_empty()) && r.ready(&gfx.gpu) {
         let now = w.started.elapsed().as_secs_f32();
         // Where each muddy monster and spattered target is, for the drips, prints and clods.
         let seen: HashMap<u32, timeless::mud::Seen> =
             w.mud.dripping(now).into_iter().chain(w.mud.spattered()).filter_map(|id| mud_seen(w, id).map(|s| (id, s))).collect();
         let mut bits = w.mud.bits(now, |id| seen.get(&id).copied());
+        if !w.bark.is_empty() {
+            let at: HashMap<u32, timeless::mud::Seen> =
+                w.bark.targets().into_iter().filter_map(|id| mud_seen(w, id).map(|s| (id, s))).collect();
+            bits.extend(w.bark.bits(now, |id| at.get(&id).copied()));
+        }
         if !w.overgrowth.is_empty() {
             let at: HashMap<u32, timeless::overgrowth::Where> =
                 w.overgrowth.ids().into_iter().filter_map(|id| crown_now(w, wf, id).map(|p| (id, p))).collect();
