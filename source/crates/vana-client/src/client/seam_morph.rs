@@ -20,7 +20,7 @@ use super::seamless::{borders, Border};
 use crate::dat::zone::{Model, Mmb, Texture, Vertex, ZoneScene};
 
 /// borders.json `morph`.
-#[derive(Clone, Copy, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 pub struct Morph {
     /// Yalms each side of the face over which the other zone's textures fade in (the band is twice this).
     #[serde(default = "ten")]
@@ -33,6 +33,54 @@ pub struct Morph {
     pub props: bool,
     #[serde(default = "prop_size")]
     pub prop_size: f32,
+    /// Ours (v3): both zones fade into one shared surface at the face instead of into each other's textures, so at
+    /// the face they draw the same pixels: one texture laid in the frame zone's frame (the same place in both), one
+    /// colour field (both zones' baked colours, mixed, measured offline by `common_survey`).
+    #[serde(default)]
+    pub common: Option<Common>,
+}
+
+/// The shared surface of a morph (Morph::common): grid (rows along, columns across) in `zone`'s frame at the face.
+#[derive(Clone, Debug, Deserialize)]
+pub struct Common {
+    pub zone: u16,
+    pub origin: [f32; 3],
+    pub along: [f32; 3],
+    pub step: f32,
+    pub start: [f32; 2],
+    pub na: usize,
+    pub ns: usize,
+    /// BGRA (alpha unused), row-major; 0 where neither zone has ground.
+    pub c: Vec<u32>,
+    pub tex_zone: u16,
+    pub tex: String,
+    pub per: f32,
+}
+
+impl Common {
+    /// The mixed colour under frame point (along, side), bilinear over the cells that have one.
+    fn colour(&self, a: f32, sd: f32) -> Option<[f32; 4]> {
+        let fi = (a - self.start[0]) / self.step;
+        let fj = (sd - self.start[1]) / self.step;
+        let (i0, j0) = (fi.floor(), fj.floor());
+        let (ti, tj) = (fi - i0, fj - j0);
+        let (mut acc, mut wsum) = ([0f32; 4], 0f32);
+        for (di, dj, w) in [(0, 0, (1.0 - ti) * (1.0 - tj)), (1, 0, ti * (1.0 - tj)), (0, 1, (1.0 - ti) * tj), (1, 1, ti * tj)] {
+            let (i, j) = (i0 as i64 + di, j0 as i64 + dj);
+            if i < 0 || j < 0 || i >= self.na as i64 || j >= self.ns as i64 {
+                continue;
+            }
+            let c = self.c[i as usize * self.ns + j as usize];
+            if c == 0 {
+                continue;
+            }
+            for (k, b) in c.to_le_bytes().iter().enumerate() {
+                acc[k] += *b as f32 * w;
+            }
+            wsum += w;
+        }
+        (wsum > 1e-4).then(|| acc.map(|x| x / wsum))
+    }
 }
 
 fn ten() -> f32 {
@@ -236,10 +284,10 @@ pub fn morph(zone: u16, scene: &mut ZoneScene) {
         return;
     }
     for (bi, b) in borders().iter().enumerate() {
-        let Some(mo) = b.morph else { continue };
+        let Some(mo) = &b.morph else { continue };
         let Some((other, _)) = b.from(zone) else { continue };
         let (Some((n, pf)), Some(cut), Some(ocut)) = (b.face(zone), b.cut(zone), b.cut(other)) else { continue };
-        let Some((omap, otex)) = other_edge(bi, b, other, &mo) else { continue };
+        let Some((omap, otex)) = other_edge(bi, b, other, mo) else { continue };
         log::info!("seam morph {}: zone {other}'s edge\n{}", b.name, describe(other, &omap));
         let pick = |floor: bool| omap.iter().find(|e| e.floor == floor).or_else(|| omap.first()).cloned();
         let (Some(of), Some(or)) = (pick(true), pick(false)) else { continue };
@@ -319,6 +367,17 @@ pub fn morph(zone: u16, scene: &mut ZoneScene) {
             }
         };
         let (rf, rr) = (ratio(true), ratio(false));
+        // v3: the shared surface (its texture into this scene; the frame from this zone's coordinates).
+        let common = mo.common.as_ref().and_then(|c| {
+            let (mut tex, bl) = borrow_tex(c.tex_zone, &c.tex, scene, zone)?;
+            let nm = format!("common {} {}", c.tex_zone, tex.name.trim());
+            if !scene.textures.iter().any(|t| t.name == nm) {
+                tex.name = nm.clone();
+                scene.textures.push(tex);
+            }
+            let to_frame = if zone == c.zone { Mat4::IDENTITY } else { b.from(zone)?.1 };
+            Some((c, nm, bl, to_frame))
+        });
         let own_cut = b.own_cut(zone);
         if std::env::var_os("FFXI_MORPH_LOD").is_some() {
             let by: std::collections::HashSet<&str> = scene.meshes.iter().map(|m| m.name.as_str()).collect();
@@ -395,7 +454,7 @@ pub fn morph(zone: u16, scene: &mut ZoneScene) {
                                 continue;
                             }
                             let alphas = t.map(|(q, _)| mo.at_face * smooth(((q - pf).dot(n) + w) / w));
-                            if alphas.iter().all(|a| *a < 0.004) {
+                            if common.is_none() && alphas.iter().all(|a| *a < 0.004) {
                                 continue;
                             }
                             // Fan into the skin's own uvs by its texture's kind (floors x / z, rock by its wider axis).
@@ -408,6 +467,31 @@ pub fn morph(zone: u16, scene: &mut ZoneScene) {
                                     [q.x * e.per, q.y * e.per]
                                 }
                             };
+                            if let Some((cm, _, _, to_frame)) = &common {
+                                // Both sides of the face, the same: opaque at the face, gone `width` off it.
+                                let o = Vec3::from(cm.origin);
+                                let dd = Vec3::from(cm.along).normalize();
+                                let sv = Vec3::new(-dd.z, 0.0, dd.x);
+                                let nf_ = to_frame.transform_vector3(nn);
+                                for (q, cc) in t.iter() {
+                                    let qf = to_frame.transform_point3(*q);
+                                    let (fa, fs) = ((qf - o).dot(dd), (qf - o).dot(sv));
+                                    let a = smooth(1.0 - ((*q - pf).dot(n)).abs() / w);
+                                    let uv = if up(nf_) {
+                                        [fa * cm.per, fs * cm.per]
+                                    } else if nf_.dot(dd).abs() > nf_.dot(sv).abs() {
+                                        [fs * cm.per, qf.y * cm.per]
+                                    } else {
+                                        [fa * cm.per, qf.y * cm.per]
+                                    };
+                                    let c4 = cm.colour(fa, fs).unwrap_or(*cc);
+                                    let ch = |k: usize| (c4[k].round().clamp(0.0, 255.0)) as u32;
+                                    let al = ((a * 0.5) * 255.0).round().clamp(0.0, 255.0) as u32;
+                                    let color = (al << 24) | (ch(2) << 16) | (ch(1) << 8) | ch(0);
+                                    out.push((Vertex { pos: q.to_array(), normal: nn.to_array(), color, uv, delta: [1.0, 0.0, 0.0] }, *q));
+                                }
+                                continue;
+                            }
                             for ((q, cc), a) in t.iter().zip(alphas) {
                                 let ch = |k: usize, r: f32| ((cc[k] * r).round().clamp(0.0, 255.0)) as u32;
                                 let (bb, g, r) = (ch(0, rt[0]), ch(1, rt[1]), ch(2, rt[2]));
@@ -435,7 +519,11 @@ pub fn morph(zone: u16, scene: &mut ZoneScene) {
             for (lc, out, blend) in &per_level {
                 let name = if *lc == ' ' { format!("{base}0") } else { format!("{base}{lc}") };
                 let mut models = Vec::new();
-                for (k, tn) in [(true, &nf), (false, &nr)] {
+                let (cf, cr) = match &common {
+                    Some((_, nm, _, _)) => (nm.clone(), nm.clone()),
+                    None => (nf.clone(), nr.clone()),
+                };
+                for (k, tn) in [(true, &cf), (false, &cr)] {
                     let vs: Vec<Vertex> = out
                         .iter()
                         .filter(|(v, _)| (v.delta[0] > 0.5) == k)
@@ -447,7 +535,8 @@ pub fn morph(zone: u16, scene: &mut ZoneScene) {
                     }
                     made += vs.len() / 3;
                     let indices: Vec<u16> = (0..vs.len() as u16).collect();
-                    models.push(Model { texture: tn.clone(), blending: (blend & 0x0fff) | 0x8000 | 0x2000, vertices: vs, indices, strip: false });
+                    let bl = common.as_ref().map_or(*blend, |(_, _, bl, _)| *bl);
+                    models.push(Model { texture: tn.to_string(), blending: (bl & 0x0fff) | 0x8000 | 0x2000, vertices: vs, indices, strip: false });
                 }
                 new_meshes.push(Mmb { name, min: (lo - mid).to_array(), max: (hi - mid).to_array(), models, animated: false, mesh_type: 0 });
             }
@@ -1041,5 +1130,48 @@ mod veil_survey {
             ppm.extend(px);
         }
         std::fs::write("/tmp/own_map.ppm", ppm).unwrap();
+    }
+
+    /// COMMON="border name part;along0,along1;side0,side1;step" writes Morph::common to /tmp/common.json: both zones'
+    /// top ground colours over a frame grid at the face (the door zone's frame), mixed half and half where both
+    /// have ground, and the door zone's main ground texture.
+    #[test]
+    #[ignore]
+    fn common_survey() {
+        let spec = std::env::var("COMMON").unwrap();
+        let f: Vec<&str> = spec.split(';').collect();
+        let b = borders().iter().find(|b| b.name.contains(f[0])).expect("border");
+        let pr = |s: &str| -> Vec<f32> { s.split(',').map(|x| x.trim().parse().unwrap()).collect() };
+        let (al, sd, step) = (pr(f[1]), pr(f[2]), f[3].parse::<f32>().unwrap());
+        let d = b.door.zone;
+        let other = b.from(d).unwrap().0;
+        let m_od = b.from(other).unwrap().1;
+        let (n, pf) = b.face(d).unwrap();
+        let (na, ns) = (((al[1] - al[0]) / step).round() as usize + 1, ((sd[1] - sd[0]) / step).round() as usize + 1);
+        let start = [al[0], sd[0]];
+        let sdz = load_other(d).unwrap();
+        let gd = raster(&sdz, Mat4::IDENTITY, pf, n, start, step, na, ns, 24.0);
+        let go = raster(&load_other(other).unwrap(), m_od, pf, n, start, step, na, ns, 24.0);
+        let pack = |c: [f32; 4]| -> u32 {
+            let q = c.map(|x| x.round().clamp(0.0, 255.0) as u32);
+            (q[0] | q[1] << 8 | q[2] << 16 | 0x80 << 24).max(1)
+        };
+        let c: Vec<u32> = (0..na * ns)
+            .map(|k| match (gd[k], go[k]) {
+                (Some((_, a)), Some((_, o))) => pack(std::array::from_fn(|q| (a[q] + o[q]) * 0.5)),
+                (Some((_, a)), None) => pack(a),
+                (None, Some((_, o))) => pack(o),
+                _ => 0,
+            })
+            .collect();
+        let mut map = edge_map(b, d, &sdz, 10.0, 0.0);
+        map.retain(|e| e.floor);
+        let top = map.first().expect("a floor texture");
+        println!("common {}: {na}x{ns}, {} cells with a colour; texture {} of {d} at {:.3}/yalm", b.name, c.iter().filter(|x| **x != 0).count(), top.name.trim(), top.per);
+        let json = serde_json::json!({
+            "zone": d, "origin": pf.to_array(), "along": n.to_array(), "step": step, "start": start, "na": na, "ns": ns,
+            "c": c, "tex_zone": d, "tex": top.name.trim(), "per": top.per,
+        });
+        std::fs::write("/tmp/common.json", serde_json::to_string(&json).unwrap()).unwrap();
     }
 }

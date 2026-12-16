@@ -97,6 +97,16 @@ fn own_cell(w: vec3<f32>) -> i32 {
     return select(0, 1, (bit == 1u) == (u.own_dims.z > 0.5));
 }
 
+fn seam_cut_at(w: vec3<f32>, anchor: vec4<f32>) -> bool {
+    if (u.seam_centre.w > 0.5 && anchor.w > 0.5) {
+        let oa = own_cell(anchor.xyz);
+        if (oa >= 0) {
+            return oa == 0;
+        }
+    }
+    return seam_cut(w);
+}
+
 fn seam_cut(w: vec3<f32>) -> bool {
     if (u.seam_centre.w < 0.5) {
         return false;
@@ -286,10 +296,12 @@ struct VertexOut {
     @location(11) range: f32,
     // Scenery: the transformed normal's length, which scales every N.L (NORMALIZENORMALS off); 1 for actors.
     @location(12) nscale: f32,
-    // Actors: the snow settled on them (client/storm.rs settle, 0..1); 0 for scenery.
-    @location(13) @interpolate(flat) snow: f32,
-    // Timeless XI: actors, the texture's number in the model (`/look` debug colours, SkinMesh::build); 0 otherwise.
-    @location(14) @interpolate(flat) piece: u32,
+    // Actors: x the snow settled on them (client/storm.rs settle, 0..1, as bits; 0 for scenery); y (Timeless XI) the
+    // texture's number in the model (`/look` debug colours, SkinMesh::build), 0 otherwise.
+    @location(13) @interpolate(flat) sp: vec2<u32>,
+    // Ours (seamless OwnCut): small scenery (props: trees, banners) is drawn or not whole, by the cell its origin
+    // stands in (w 1), not cut through by the cell of each pixel.
+    @location(14) @interpolate(flat) anchor: vec4<f32>,
 };
 
 // Ours (Night Lighting Modern): a point light's intensity (the table's, plights[2 (s - 1) + 1].w) for slot s + 1,
@@ -495,6 +507,7 @@ fn vs_main(v: VertexIn) -> VertexOut {
     out.color = v.color;
     out.uv = v.uv;
     out.world = world.xyz;
+    out.anchor = select(vec4<f32>(0.0), vec4<f32>((model * vec4<f32>(0.0, 0.0, 0.0, 1.0)).xyz, 1.0), (v.flags & 4u) != 0u);
     // D3D8 lights with the normal through the inverse transpose of the world matrix (its cofactors / det), and with
     // NORMALIZENORMALS off (FUN_1017c9c0 sets it from placement +0xe) uses it as it comes: a placement scaled by s
     // sees N.L / s, and the vertex normal's length counts too.
@@ -619,11 +632,11 @@ fn skin(v: SkinIn) -> VertexOut {
     out.flash = pose[4].yz;
     out.point = actor_lamp(bitcast<u32>(pose[4].w), model[3].xyz, out.normal);
     out.area = u32(pose[5].x);
-    out.snow = fract(pose[5].x) / 0.98;
+    out.sp.x = bitcast<u32>(fract(pose[5].x) / 0.98);
     out.tint = pose[5].yzw;
     out.nscale = 1.0;
     // bits 24-29: the texture's number; bit 30: the face texture (Timeless XI, SkinMesh::build) -> piece bit 8.
-    out.piece = ((v.cloth >> 24u) & 0x3fu) | (((v.cloth >> 30u) & 1u) << 8u);
+    out.sp.y = ((v.cloth >> 24u) & 0x3fu) | (((v.cloth >> 30u) & 1u) << 8u);
     return out;
 }
 
@@ -792,7 +805,7 @@ fn shade(in: VertexOut, color: vec4<f32>) -> vec4<f32> {
 // Most scenery is opaque; its texture alpha carries something other than coverage.
 @fragment
 fn fs_opaque(in: VertexOut) -> @location(0) vec4<f32> {
-    if (seam_cut(in.world)) {
+    if (seam_cut_at(in.world, in.anchor)) {
         discard;
     }
     if (u.sun.w > 0.5) {
@@ -814,7 +827,7 @@ fn debug_piece(in: VertexOut, ff: bool) -> vec4<f32> {
     let pal = array<vec3<f32>, 8>(vec3<f32>(0.95, 0.25, 0.25), vec3<f32>(0.25, 0.85, 0.3), vec3<f32>(0.3, 0.45, 1.0),
         vec3<f32>(1.0, 0.85, 0.2), vec3<f32>(0.9, 0.3, 0.95), vec3<f32>(0.2, 0.9, 0.95), vec3<f32>(1.0, 0.55, 0.15),
         vec3<f32>(0.85, 0.85, 0.85));
-    let pc = in.piece & 0xffu;
+    let pc = in.sp.y & 0xffu;
     let c = pal[pc % 8u] * select(1.0, 0.55, pc >= 8u);
     let nv = abs(dot(normalize(in.normal), normalize(u.eye.xyz - in.world)));
     var k = 0.45 + 0.55 * nv;
@@ -860,7 +873,7 @@ fn soft_skin(in: VertexOut, t: vec4<f32>) -> f32 {
     return u.looks.x * (1.0 - hair_tag(t)) * select(1.0, 0.0, on_face(in));
 }
 fn on_face(in: VertexOut) -> bool {
-    return ((in.piece >> 8u) & 1u) != 0u;
+    return ((in.sp.y >> 8u) & 1u) != 0u;
 }
 // How much of the fill a texel takes: none on the face texture (skin and hair: the fill faceted both on the low-poly
 // head; owner preferred the head lit as retail lights it), all elsewhere.
@@ -934,7 +947,7 @@ fn fs_faded(in: FadedOut) -> @location(0) vec4<f32> {
 // the texture alpha already doubled).
 @fragment
 fn fs_alpha_test(in: VertexOut) -> @location(0) vec4<f32> {
-    if (seam_cut(in.world)) {
+    if (seam_cut_at(in.world, in.anchor)) {
         discard;
     }
     let color = textureSample(tex, samp, in.uv) * in.color * 2.0;
@@ -959,7 +972,7 @@ fn blended(in: VertexOut) -> vec4<f32> {
 
 @fragment
 fn fs_blend(in: VertexOut) -> @location(0) vec4<f32> {
-    if (seam_cut(in.world)) {
+    if (seam_cut_at(in.world, in.anchor)) {
         discard;
     }
     return blended(in);
@@ -967,7 +980,7 @@ fn fs_blend(in: VertexOut) -> @location(0) vec4<f32> {
 
 @fragment
 fn fs_blend_test(in: VertexOut) -> @location(0) vec4<f32> {
-    if (seam_cut(in.world)) {
+    if (seam_cut_at(in.world, in.anchor)) {
         discard;
     }
     let c = blended(in);
@@ -1084,7 +1097,7 @@ fn snow_dust(rgb: vec3<f32>, lit: vec3<f32>, n: vec3<f32>, uv: vec2<f32>, s: f32
 
 @fragment
 fn fs_bump(in: VertexOut) -> @location(0) vec4<f32> {
-    if (seam_cut(in.world)) {
+    if (seam_cut_at(in.world, in.anchor)) {
         discard;
     }
     let t0 = textureSample(tex, samp, in.uv);
@@ -1149,7 +1162,7 @@ fn lit_actor(in: VertexOut, t: vec4<f32>, ff: bool) -> vec4<f32> {
     let em = select(0.0, max(mf - 1.5, 0.0), cloth);
     let lit = clamp((ga + 0.5 * mf * (color * ndl + in.point)) * in.tint * warm(ndl, s) + em, vec3<f32>(0.0), vec3<f32>(1.0));
     var rgb = clamp(to_gamma(t.rgb) * lit * 2.0, vec3<f32>(0.0), vec3<f32>(1.0));
-    rgb = snow_dust(rgb, lit, normalize(in.normal), in.uv, in.snow);
+    rgb = snow_dust(rgb, lit, normalize(in.normal), in.uv, bitcast<f32>(in.sp.x));
     let f = clamp((fog.y - in.depth) / (fog.y - fog.x), 0.0, 1.0);
     let c = mix(fog_color * in.flash.y, rgb, f);
     return vec4<f32>(select(pow(c, vec3<f32>(2.2)), c, u.fog.z > 0.5), 1.0);
