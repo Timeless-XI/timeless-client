@@ -5,6 +5,11 @@
 //! fades over about twenty seconds. While the Evasion Boost it gives him lasts, his lower body and sides are muddy
 //! (zone.wgsl mud_coat), drying off as it wears off.
 //!
+//! Second pass (owner 2026-12-16): the coat dries from wet and dark to pale and cracked over the boost (so you can
+//! tell how long it has left), drips fall off his belly and chin while it is wet, and he leaves muddy hoofprints
+//! while it lasts. And Mud Spatter (server mud_spatter.lua, after some wallows): a clod flung off him arcs onto
+//! someone fighting him and bursts there; if it slows them, they wear some of the mud until the Slow is about over.
+//!
 //! Everything here is worked out from the clock each frame (render/mud.rs draws it): nothing is kept per bit.
 
 use crate::render::mud::{Bit, Kind};
@@ -54,12 +59,59 @@ pub struct Body {
 struct Coat {
     from: f32,
     dry_at: f32,
+    /// How thick at most (1 a wallowing monster's, less a spattered target's).
+    amount: f32,
+    /// A wallowing monster's own: it drips and leaves prints, and goes when he does.
+    own: bool,
 }
+
+/// A clod of mud flung at someone (Mud Spatter).
+#[derive(Clone, Copy, Debug)]
+struct Spatter {
+    at: f32,
+    from: Vec3,
+    target: u32,
+    seed: u32,
+    /// Where it burst (the target's chest then) and the ground under it, once it has.
+    burst: Option<(Vec3, f32)>,
+}
+
+/// A muddy hoofprint.
+#[derive(Clone, Copy, Debug)]
+struct Print {
+    at: f32,
+    pos: Vec3,
+    dir: Vec3,
+    size: f32,
+    seed: u32,
+    wet: f32,
+}
+
+/// Where an actor is this frame, for the drips, prints and spatters: his feet, his facing, his size.
+#[derive(Clone, Copy, Debug)]
+pub struct Seen {
+    pub feet: Vec3,
+    pub forward: Vec3,
+    pub body: Body,
+}
+
+/// Mud Spatter: the clod's flight, how long a spattered target stays muddy (the Slow is 30 s), how thick.
+const FLIGHT: f32 = 0.5;
+const SPATTER_COAT: f32 = 24.0;
+const SPATTER_AMOUNT: f32 = 0.6;
+/// Drips: one this often while the coat is wet; prints: how long they last, and the most kept.
+const DRIP_EVERY: f32 = 0.45;
+const PRINT_LIFE: f32 = 8.0;
+const PRINTS: usize = 160;
 
 #[derive(Default)]
 pub struct Mud {
     splashes: Vec<Splash>,
     coats: HashMap<u32, Coat>,
+    spatters: Vec<Spatter>,
+    prints: Vec<Print>,
+    /// Each muddy monster's last print: where, and which side it was.
+    last_print: HashMap<u32, (Vec3, bool)>,
 }
 
 /// A number 0..1 from a seed and a bit's index.
@@ -282,30 +334,216 @@ impl Mud {
             Some(c) if self.coat(id, now) > 0.0 => c.from,
             _ => now + FLOP,
         };
-        self.coats.insert(id, Coat { from, dry_at: now + BOOST });
+        self.coats.insert(id, Coat { from, dry_at: now + BOOST, amount: 1.0, own: true });
+    }
+
+    /// `id` flings a clod of mud at `target` now (Mud Spatter); `hit`: it slowed them, so they wear some of it.
+    pub fn spatter(&mut self, now: f32, id: u32, from: Vec3, target: u32, hit: bool) {
+        let seed = id.wrapping_mul(0x2545_f491) ^ target ^ now.to_bits();
+        self.spatters.push(Spatter { at: now, from, target, seed, burst: None });
+        if hit {
+            let at = now + FLIGHT;
+            self.coats.insert(target, Coat { from: at - 1.1, dry_at: at + SPATTER_COAT - DRY, amount: SPATTER_AMOUNT, own: false });
+        }
     }
 
     /// How muddy `id` is now (0..1).
     pub fn coat(&self, id: u32, now: f32) -> f32 {
-        self.coats.get(&id).map_or(0.0, |c| smooth(c.from, c.from + 1.3, now) * (1.0 - smooth(c.dry_at, c.dry_at + DRY, now)))
+        self.coats.get(&id).map_or(0.0, |c| {
+            c.amount * smooth(c.from, c.from + 1.3, now) * (1.0 - smooth(c.dry_at, c.dry_at + DRY, now))
+        })
     }
 
-    /// Drops what is over, and the coats of monsters no longer about.
+    /// How dried `id`'s mud is (0 wet, 1 pale and cracked): from a quarter of the way through, dry by the end.
+    pub fn dryness(&self, id: u32, now: f32) -> f32 {
+        self.coats.get(&id).map_or(0.0, |c| {
+            let span = (c.dry_at - c.from).max(1.0);
+            smooth(c.from + span * 0.25, c.dry_at + DRY * 0.3, now)
+        })
+    }
+
+    /// Ids whose coat drips and leaves prints (a wallowing monster's, still wet enough).
+    pub fn dripping(&self, now: f32) -> Vec<u32> {
+        let mut v: Vec<u32> = self
+            .coats
+            .iter()
+            .filter(|(id, c)| c.own && self.coat(**id, now) > 0.2 && self.dryness(**id, now) < 0.85)
+            .map(|(id, _)| *id)
+            .collect();
+        v.sort_unstable();
+        v
+    }
+
+    /// Ids whose clod is in the air or bursting, for where they are.
+    pub fn spattered(&self) -> Vec<u32> {
+        self.spatters.iter().map(|s| s.target).collect()
+    }
+
+    /// Drops what is over, and the coats of monsters no longer about (a spattered target's runs its time).
     pub fn expire(&mut self, now: f32, about: impl Fn(u32) -> bool) {
         self.splashes.retain(|s| now - s.at < GONE);
-        self.coats.retain(|id, c| about(*id) && now < c.dry_at + DRY);
+        self.coats.retain(|id, c| (!c.own || about(*id)) && now < c.dry_at + DRY);
+        self.spatters.retain(|s| now - s.at < FLIGHT + 6.0);
+        self.prints.retain(|p| now - p.at < PRINT_LIFE);
+        let coats = &self.coats;
+        self.last_print.retain(|id, _| coats.contains_key(id));
     }
 
     /// Whether anything is to draw.
     pub fn is_empty(&self) -> bool {
-        self.splashes.is_empty()
+        self.splashes.is_empty() && self.spatters.is_empty() && self.prints.is_empty() && !self.coats.values().any(|c| c.own)
     }
 
-    /// This frame's bits.
-    pub fn bits(&self, now: f32) -> Vec<Bit> {
+    /// This frame's bits; `seen` where each actor is (for the drips, prints and spatters). The muddy monsters' prints
+    /// are laid as they walk.
+    pub fn bits(&mut self, now: f32, seen: impl Fn(u32) -> Option<Seen>) -> Vec<Bit> {
         let mut out = Vec::new();
         for s in &self.splashes {
             s.bits(now, &mut out);
+        }
+        // Hoofprints: one each stride (about a third of his length), left and right in turn.
+        for id in self.dripping(now) {
+            let Some(p) = seen(id) else { continue };
+            let wet = self.coat(id, now) * (1.0 - 0.7 * self.dryness(id, now));
+            let stride = (p.body.long * 0.3).max(0.3);
+            let across = Vec3::new(-p.forward.z, 0.0, p.forward.x);
+            match self.last_print.get(&id).copied() {
+                None => {
+                    self.last_print.insert(id, (p.feet, false));
+                }
+                Some((last, side)) if Vec3::new(p.feet.x - last.x, 0.0, p.feet.z - last.z).length() >= stride => {
+                    let off = if side { 1.0 } else { -1.0 } * p.body.wide * 0.28;
+                    let seed = id ^ (self.prints.len() as u32).wrapping_mul(0x9e37_79b9) ^ now.to_bits();
+                    self.prints.push(Print { at: now, pos: p.feet + across * off, dir: p.forward, size: (p.body.long * 0.035).max(0.07), seed, wet });
+                    if self.prints.len() > PRINTS {
+                        self.prints.remove(0);
+                    }
+                    self.last_print.insert(id, (p.feet, !side));
+                }
+                _ => {}
+            }
+            // Drips off his belly and chin while the mud is wet: each falls from under him to the ground.
+            let k = (now / DRIP_EVERY).floor() as i64;
+            for j in (k - 1)..=k {
+                let t0 = j as f32 * DRIP_EVERY + rnd(id, j as u32) * DRIP_EVERY * 0.6;
+                let a = now - t0;
+                let h = p.body.tall * (0.3 + 0.15 * rnd(id, j as u32 + 7));
+                let fall = (2.0 * h / G).sqrt();
+                if !(0.0..fall).contains(&a) || rnd(id, j as u32 + 3) > wet {
+                    continue;
+                }
+                let along = if rnd(id, j as u32 + 5) < 0.3 { 0.45 } else { rnd(id, j as u32 + 6) - 0.5 } * p.body.long;
+                let side = (rnd(id, j as u32 + 8) - 0.5) * p.body.wide * 0.6;
+                let start = p.feet + p.forward * along + Vec3::new(-p.forward.z, 0.0, p.forward.x) * side - Vec3::Y * h;
+                out.push(Bit {
+                    kind: Kind::Drop,
+                    pos: start + Vec3::Y * 0.5 * G * a * a,
+                    size: 0.022 * p.body.tall.max(0.5).sqrt(),
+                    colour: [DROP[0], DROP[1], DROP[2], 0.9],
+                    seed: rnd(id, j as u32 + 9),
+                    age: a / fall,
+                    dir: Vec3::Y,
+                    stretch: 1.0 + (G * a * 0.06).min(1.0),
+                });
+            }
+        }
+        for pr in &self.prints {
+            let a = now - pr.at;
+            let fade = 1.0 - smooth(PRINT_LIFE * 0.5, PRINT_LIFE, a);
+            let c = lerp3(WET, DRIED, smooth(0.0, PRINT_LIFE, a) * 0.7);
+            out.push(Bit {
+                kind: Kind::Patch,
+                pos: pr.pos,
+                size: pr.size,
+                colour: [c[0], c[1], c[2], 0.8 * pr.wet.max(0.3) * fade],
+                seed: rnd(pr.seed, 1),
+                age: 0.5,
+                dir: pr.dir,
+                stretch: 1.35,
+            });
+        }
+        // Mud Spatter: the clod arcs onto the target's chest, then bursts there.
+        for sp in &mut self.spatters {
+            let a = now - sp.at;
+            if a < 0.0 {
+                continue;
+            }
+            let target = seen(sp.target);
+            if a < FLIGHT {
+                let Some(t) = target else { continue };
+                let to = t.feet - Vec3::Y * t.body.tall * 0.6;
+                let u = a / FLIGHT;
+                let arc = -Vec3::Y * (sp.from.distance(to) * 0.25 + 0.4) * 4.0 * u * (1.0 - u);
+                let pos = sp.from.lerp(to, u) + arc;
+                let vel = (to - sp.from) / FLIGHT - Vec3::Y * (sp.from.distance(to) * 0.25 + 0.4) * 4.0 * (1.0 - 2.0 * u) / FLIGHT;
+                for k in 0..4u32 {
+                    let back = k as f32 * 0.03;
+                    out.push(Bit {
+                        kind: Kind::Drop,
+                        pos: pos - vel * back,
+                        size: 0.11 * (1.0 - 0.22 * k as f32),
+                        colour: [DROP[0], DROP[1], DROP[2], 0.95],
+                        seed: rnd(sp.seed, k),
+                        age: u,
+                        dir: vel,
+                        stretch: 1.4,
+                    });
+                }
+                continue;
+            }
+            if sp.burst.is_none() {
+                let Some(t) = target else { continue };
+                sp.burst = Some((t.feet - Vec3::Y * t.body.tall * 0.6, t.feet.y));
+            }
+            let Some((at, ground)) = sp.burst else { continue };
+            let b = a - FLIGHT;
+            for i in 0..16u32 {
+                let theta = rnd(sp.seed, i + 10) * std::f32::consts::TAU;
+                let up = (rnd(sp.seed, i + 30) - 0.3) * 1.5;
+                let speed = 1.2 + 1.4 * rnd(sp.seed, i + 50);
+                let v = Vec3::new(theta.cos() * speed, -up * speed, theta.sin() * speed);
+                let p = at + v * b + Vec3::Y * 0.5 * G * b * b;
+                if p.y < ground {
+                    out.push(Bit {
+                        kind: Kind::Drop,
+                        pos: p,
+                        size: 0.03 + 0.03 * rnd(sp.seed, i + 70),
+                        colour: [DROP[0], DROP[1], DROP[2], 0.95],
+                        seed: rnd(sp.seed, i + 90),
+                        age: 0.5,
+                        dir: v + Vec3::Y * G * b,
+                        stretch: 1.3,
+                    });
+                } else if b < 6.0 {
+                    // Landed: a speck where it fell, soaking in.
+                    let disc = v.y * v.y + 2.0 * G * (ground - at.y);
+                    let tl = (-v.y + disc.max(0.0).sqrt()) / G;
+                    let q = at + v * tl;
+                    out.push(Bit {
+                        kind: Kind::Patch,
+                        pos: Vec3::new(q.x, ground, q.z),
+                        size: 0.07,
+                        colour: [WET[0], WET[1], WET[2], 0.8 * (1.0 - smooth(3.0, 6.0, b))],
+                        seed: rnd(sp.seed, i + 110),
+                        age: 0.5,
+                        dir: Vec3::new(v.x, 0.0, v.z),
+                        stretch: 1.3,
+                    });
+                }
+            }
+            // A splat of mud on the ground under them.
+            if b < 6.0 {
+                out.push(Bit {
+                    kind: Kind::Patch,
+                    pos: Vec3::new(at.x, ground, at.z),
+                    size: 0.35 * smooth(0.0, 0.3, b),
+                    colour: [WET[0], WET[1], WET[2], 0.85 * (1.0 - smooth(3.0, 6.0, b))],
+                    seed: rnd(sp.seed, 200),
+                    age: 0.5,
+                    dir: Vec3::X,
+                    stretch: 1.1,
+                });
+            }
         }
         out.truncate(crate::render::mud::MAX);
         out
@@ -320,31 +558,75 @@ mod tests {
         Body { long: 3.7, wide: 1.7, tall: 2.3 }
     }
 
+    fn count(m: &mut Mud, t: f32, k: Kind) -> usize {
+        m.bits(10.0 + t, |_| None).iter().filter(|b| b.kind == k).count()
+    }
+
     /// Nothing before the flop but nothing dropped either; splash, roll and shake-off bits in turn; specks after;
     /// gone by GONE.
     #[test]
     fn wallow_timeline() {
         let mut m = Mud::default();
         m.wallow(10.0, 7, Vec3::new(5.0, -2.0, 3.0), Vec3::X, boar());
-        let count = |t: f32, k: Kind| m.bits(10.0 + t).iter().filter(|b| b.kind == k).count();
-        assert_eq!(m.bits(10.5).len(), 0);
-        assert!(count(1.0, Kind::Drop) >= 20, "the splash");
-        assert!(count(1.0, Kind::Puff) == 7);
-        assert!(count(1.0, Kind::Patch) >= 3);
-        assert!(count(2.95, Kind::Drop) >= 30, "the shake-off");
-        assert_eq!(count(8.0, Kind::Drop), 0, "all landed");
-        assert!(count(6.0, Kind::Patch) > 60, "the specks");
-        assert!(count(9.0, Kind::Patch) < 30, "the splash's specks stay, the rest soak in");
-        assert!(m.bits(10.0 + GONE + 0.1).is_empty());
-        m.expire(10.0 + GONE + 0.1, |_| true);
-        assert!(m.is_empty());
+        assert_eq!(m.bits(10.5, |_| None).len(), 0);
+        assert!(count(&mut m, 1.0, Kind::Drop) >= 20, "the splash");
+        assert!(count(&mut m, 1.0, Kind::Puff) == 7);
+        assert!(count(&mut m, 1.0, Kind::Patch) >= 3);
+        assert!(count(&mut m, 2.95, Kind::Drop) >= 30, "the shake-off");
+        assert_eq!(count(&mut m, 8.0, Kind::Drop), 0, "all landed");
+        assert!(count(&mut m, 6.0, Kind::Patch) > 60, "the specks");
+        assert!(count(&mut m, 9.0, Kind::Patch) < 30, "the splash's specks stay, the rest soak in");
         // Every bit sits within a few body lengths, and nothing goes under the ground.
         for t in [1.0, 1.5, 2.0, 2.9, 3.4, 6.0] {
-            for b in m.bits(10.0 + t) {
+            for b in m.bits(10.0 + t, |_| None) {
                 assert!(b.pos.y <= -2.0 + 1e-3, "{t} {b:?}");
                 assert!((b.pos.x - 5.0).abs() < 10.0 && (b.pos.z - 3.0).abs() < 10.0, "{t} {b:?}");
             }
         }
+        assert!(m.bits(10.0 + GONE + 0.1, |_| None).is_empty());
+        m.expire(10.0 + GONE + 0.1, |_| true);
+        assert!(m.splashes.is_empty());
+    }
+
+    /// While muddy he drips and leaves prints as he walks, a stride apart, left and right in turn; they fade.
+    #[test]
+    fn drips_and_prints() {
+        let mut m = Mud::default();
+        m.wallow(0.0, 7, Vec3::ZERO, Vec3::X, boar());
+        let mut x = 0.0;
+        let mut drips = 0;
+        for i in 0..120 {
+            let t = 3.0 + i as f32 / 30.0;
+            x += 0.08;
+            let seen = |_: u32| Some(Seen { feet: Vec3::new(x, 0.0, 0.0), forward: Vec3::X, body: boar() });
+            drips += m.bits(t, seen).iter().filter(|b| b.kind == Kind::Drop && b.dir == Vec3::Y).count();
+        }
+        assert!(drips > 10, "drips {drips}");
+        assert!(m.prints.len() >= 7 && m.prints.len() <= 10, "a print each stride: {}", m.prints.len());
+        assert!(m.prints.windows(2).all(|w| (w[0].pos.z > 0.0) != (w[1].pos.z > 0.0)), "left and right in turn");
+        m.expire(7.0 + PRINT_LIFE, |_| true);
+        assert!(m.prints.is_empty());
+        // Dried out: no more drips or prints.
+        assert!(m.dryness(7, 5.0) < 0.1 && m.dryness(7, BOOST + 2.0) > 0.85);
+        assert!(m.dripping(BOOST + 2.0).is_empty());
+    }
+
+    /// The clod arcs to the target and bursts there; a hit coats them for the Slow's time, a miss does not.
+    #[test]
+    fn mud_spatter() {
+        let mut m = Mud::default();
+        m.spatter(0.0, 1, Vec3::new(0.0, -1.5, 0.0), 2, true);
+        m.spatter(0.0, 1, Vec3::new(0.0, -1.5, 0.0), 3, false);
+        let seen = |id: u32| (id != 1).then(|| Seen { feet: Vec3::new(6.0, 0.0, 0.0), forward: Vec3::X, body: Body { long: 0.6, wide: 0.5, tall: 1.8 } });
+        let mid = m.bits(0.25, seen);
+        assert_eq!(mid.iter().filter(|b| b.kind == Kind::Drop).count(), 8, "two clods in the air");
+        assert!(mid.iter().all(|b| b.pos.x > 1.0 && b.pos.x < 5.0));
+        let burst = m.bits(0.7, seen);
+        assert!(burst.iter().filter(|b| b.kind == Kind::Drop).count() > 20);
+        assert!(m.coat(2, 3.0) > 0.5 && m.coat(3, 3.0) == 0.0);
+        assert!(m.coat(2, SPATTER_COAT + 0.6 + 0.1) == 0.0, "gone by the Slow's end");
+        m.expire(1.0, |_| false);
+        assert!(m.coat(2, 3.0) > 0.5, "a spattered target's coat runs its time");
     }
 
     /// Muddy from the flop, fully by the end of the roll, through the boost, dry DRY after it; a second wallow while

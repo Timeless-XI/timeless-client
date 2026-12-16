@@ -179,7 +179,7 @@ struct VertexOut {
     @location(12) nscale: f32,
     // Actors: x the snow settled on them (client/storm.rs settle, 0..1); y (Timeless XI) the mud on them here, its
     // amount x how low on the body this is (client/timeless/mud.rs); 0 for scenery.
-    // z (Timeless XI) the vines and moss glowing (client/timeless/overgrowth.rs).
+    // z (Timeless XI) the vines and moss glowing (client/timeless/overgrowth.rs); w how dried the mud is.
     @location(13) snow: vec4<f32>,
     // Timeless XI: actors, the texture's number in the model (`/look` debug colours, SkinMesh::build). Scenery (Trees):
     // the placement's kind in bits 0..7 (0 none, 1 a tree, 2 grass or a bush: render/mod.rs tree_class) and how far
@@ -591,7 +591,7 @@ fn skin(v: SkinIn) -> VertexOut {
     // The mud keeps to the legs, belly and flanks (model units above the feet; Y is down), the back stays clean.
     let up = length(model[1].xyz);
     let high = (model[3].y - world.y) / max(up, 1e-4);
-    out.snow = vec4<f32>(fract(pose[5].x) / 0.98, pose[6].x * (1.0 - smoothstep(0.7, 1.7, high)), pose[6].y, 0.0);
+    out.snow = vec4<f32>(fract(pose[5].x) / 0.98, pose[6].x * (1.0 - smoothstep(0.7, 1.7, high)), pose[6].y, pose[6].z);
     out.tint = pose[5].yzw;
     out.nscale = 1.0;
     // bits 24-29: the texture's number; bit 30: the face texture (Timeless XI, SkinMesh::build) -> piece bit 8.
@@ -1267,16 +1267,21 @@ fn vein_glow(base: vec3<f32>, uv: vec2<f32>, g: f32) -> vec3<f32> {
     return vec3<f32>(0.22, 0.55, 0.16) * green * vary * g;
 }
 
-fn mud_coat(rgb: vec3<f32>, lit: vec3<f32>, n: vec3<f32>, uv: vec2<f32>, m: f32) -> vec3<f32> {
+fn mud_coat(rgb: vec3<f32>, lit: vec3<f32>, n: vec3<f32>, uv: vec2<f32>, m: f32, dry: f32) -> vec3<f32> {
     if (m <= 0.002) {
         return rgb;
     }
     let up = clamp(-n.y, 0.0, 1.0);
     let g = grain(floor(uv * 48.0)) * 0.5 + grain(floor(uv * 20.0) + vec2<f32>(5.0, 11.0)) * 0.5;
-    let dens = m * (1.0 - 0.6 * up);
-    let cover = smoothstep(1.0 - dens * 1.15, 1.08 - dens * 1.15, g) * 0.85 + 0.15 * dens;
-    let mud = clamp(lit * vec3<f32>(0.34, 0.25, 0.17), vec3<f32>(0.0), vec3<f32>(1.0));
-    let sheen = vec3<f32>(0.06, 0.055, 0.045) * cover * smoothstep(0.6, 1.0, max(max(lit.r, lit.g), lit.b));
+    // Drying, it flakes off here and there and cracks into small plates.
+    let dens = m * (1.0 - 0.6 * up) * (1.0 - 0.35 * dry);
+    var cover = smoothstep(1.0 - dens * 1.15, 1.08 - dens * 1.15, g) * 0.85 + 0.15 * dens;
+    let crack = step(0.8, grain(floor(uv * 96.0) + vec2<f32>(3.0, 7.0)));
+    cover = cover * (1.0 - 0.8 * dry * crack);
+    // Wet: dark and glossy; dry: pale and dull.
+    let tone = mix(vec3<f32>(0.34, 0.25, 0.17), vec3<f32>(0.62, 0.54, 0.44), dry);
+    let mud = clamp(lit * tone, vec3<f32>(0.0), vec3<f32>(1.0));
+    let sheen = vec3<f32>(0.06, 0.055, 0.045) * cover * smoothstep(0.6, 1.0, max(max(lit.r, lit.g), lit.b)) * (1.0 - dry);
     return mix(rgb, mud, clamp(cover, 0.0, 1.0)) + sheen;
 }
 
@@ -1363,7 +1368,7 @@ fn lit_actor(in: VertexOut, t: vec4<f32>, ff: bool) -> vec4<f32> {
     let em = select(0.0, max(mf - 1.5, 0.0), cloth);
     let lit = clamp((ga + 0.5 * mf * (color * ndl + in.point)) * in.tint * warm(ndl, s) + em, vec3<f32>(0.0), vec3<f32>(1.0));
     var rgb = clamp(to_gamma(t.rgb) * lit * 2.0, vec3<f32>(0.0), vec3<f32>(1.0));
-    rgb = mud_coat(rgb, lit, normalize(in.normal), in.uv, in.snow.y);
+    rgb = mud_coat(rgb, lit, normalize(in.normal), in.uv, in.snow.y, in.snow.w);
     rgb = rgb + vein_glow(to_gamma(t.rgb), in.uv, in.snow.z);
     rgb = snow_dust(rgb, lit, normalize(in.normal), in.uv, in.snow.x);
     let f = clamp((fog.y - in.depth) / (fog.y - fog.x), 0.0, 1.0);
