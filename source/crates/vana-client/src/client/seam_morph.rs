@@ -714,6 +714,7 @@ pub fn morph(zone: u16, scene: &mut ZoneScene) {
         let mut new_meshes: Vec<Mmb> = Vec::new();
         let mut new_places: Vec<(crate::dat::zone::Placement, Vec<u32>)> = Vec::new();
         let mut made = 0;
+        let mut force_hi: Vec<usize> = Vec::new();
         // Ground decals in the band (small meshes, every model blended): laid for this zone's ground, they showed as
         // patches over the shared surface. Hidden; the surface covers that ground.
         if common.is_some() && std::env::var_os("FFXI_KEEP_DECALS").is_none() {
@@ -969,6 +970,7 @@ pub fn morph(zone: u16, scene: &mut ZoneScene) {
                 }
                 new_meshes.push(Mmb { name, min: (lo - mid).to_array(), max: (hi - mid).to_array(), models, animated: false, mesh_type: 0 });
             }
+            force_hi.push(pi);
             let mut np = p.clone();
             np.name = if levels.len() == 1 { format!("{base}0") } else { format!("{base}h") };
             np.translate = mid.to_array();
@@ -979,6 +981,16 @@ pub fn morph(zone: u16, scene: &mut ZoneScene) {
             new_places.push((np, lists_of.get(pi).cloned().unwrap_or_default()));
         }
         scene.meshes.extend(new_meshes);
+        // The ground under a skin always draws its detailed level, the one the skin was built from. In game the
+        // simpler distance level drew instead past its LOD distance and the two surfaces poked through each other in
+        // triangles that came and went as the player moved (owner 12-16: sawtooth patches, jitter). Off with
+        // FFXI_SKIN_LOD=1.
+        if std::env::var_os("FFXI_SKIN_LOD").is_none() {
+            for &i in &force_hi {
+                scene.placements[i].lod = [f32::MAX, f32::MAX];
+            }
+            log::info!("seam morph {}: zone {zone}: {} skinned placements held at their detailed level", b.name, force_hi.len());
+        }
         for (np, ls) in new_places {
             let i = scene.placements.len() as u32;
             scene.placements.push(np);

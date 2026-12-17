@@ -1542,6 +1542,11 @@ pub fn weather(w: &World) -> Option<u16> {
 /// The clock the director holds (the hour, the time-lapse, the moon), if it holds one; the lighting and the sky's
 /// effects read it as they read an event's held clock.
 pub fn clock(w: &World) -> Option<super::super::event::HeldClock> {
+    // Test recordings: FFXI_HOUR=H holds the clock at that hour (local only; the server's time is untouched).
+    static FIXED: std::sync::OnceLock<Option<f32>> = std::sync::OnceLock::new();
+    if let Some(h) = *FIXED.get_or_init(|| std::env::var("FFXI_HOUR").ok().and_then(|v| v.parse().ok())) {
+        return Some(super::super::event::HeldClock { day: None, minute: (h * 60.0) as u32 % 1440, moon: false });
+    }
     let d = &w.director;
     let s = &d.prefs.scene;
     if !d.open || !(s.time_on || s.moon_on) {
