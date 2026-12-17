@@ -108,7 +108,17 @@ fn own_cell(w: vec3<f32>) -> i32 {
     if (i < 0.0 || j < 0.0 || i >= u.own_dims.x || j >= u.own_dims.y) {
         return -1;
     }
-    let k = u32(i) * u32(u.own_dims.y) + u32(j);
+    var k = u32(i) * u32(u.own_dims.y) + u32(j);
+    // Two bits a cell (own_dims.w): the first says the grid rules the cell (only one zone has ground there), the
+    // second which zone draws it; elsewhere the face's cut (with its margins) applies.
+    if (u.own_dims.w > 0.5) {
+        k = k * 2u;
+        let vw = u.own_bits[k / 128u][(k / 32u) % 4u];
+        if (((vw >> (k % 32u)) & 1u) == 0u) {
+            return -1;
+        }
+        k = k + 1u;
+    }
     let word = u.own_bits[k / 128u][(k / 32u) % 4u];
     let bit = (word >> (k % 32u)) & 1u;
     return select(0, 1, (bit == 1u) == (u.own_dims.z > 0.5));

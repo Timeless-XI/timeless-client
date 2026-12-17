@@ -396,6 +396,8 @@ pub struct OwnCut {
     /// A set bit means the frame zone draws the cell; `mine` is whether this zone is the frame zone.
     pub mine: bool,
     pub bits: &'static [u32],
+    /// Two bits a cell: valid (the grid rules it), then the frame zone draws it.
+    pub two: bool,
 }
 
 impl OwnCut {
@@ -409,9 +411,16 @@ impl OwnCut {
         if i < 0.0 || j < 0.0 || i >= self.na as f32 || j >= self.ns as f32 {
             return None;
         }
-        let k = i as usize * self.ns as usize + j as usize;
-        let bit = self.bits.get(k / 32).is_some_and(|w| w >> (k % 32) & 1 == 1);
-        Some(bit == self.mine)
+        let mut k = i as usize * self.ns as usize + j as usize;
+        let get = |k: usize| self.bits.get(k / 32).is_some_and(|w| w >> (k % 32) & 1 == 1);
+        if self.two {
+            k *= 2;
+            if !get(k) {
+                return None;
+            }
+            k += 1;
+        }
+        Some(get(k) == self.mine)
     }
 }
 
@@ -4355,7 +4364,7 @@ impl ZoneRenderer {
         if let Some(o) = self.seam.and_then(|c| c.own).filter(|o| o.bits.len() <= OWN_WORDS * 4) {
             u.own_frame = [o.origin.x, o.origin.y, o.along.x, o.along.y];
             u.own_grid = [o.start[0], o.start[1], o.step, 1.0];
-            u.own_dims = [o.na as f32, o.ns as f32, o.mine as u32 as f32, 0.0];
+            u.own_dims = [o.na as f32, o.ns as f32, o.mine as u32 as f32, o.two as u32 as f32];
             for (k, w) in o.bits.iter().enumerate() {
                 u.own_bits[k / 4][k % 4] = *w;
             }

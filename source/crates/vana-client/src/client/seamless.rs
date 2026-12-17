@@ -86,6 +86,9 @@ pub struct Own {
     pub ns: u32,
     /// Row-major (along, then across), a set bit: `zone` draws the cell.
     pub bits: Vec<u32>,
+    /// Two bits a cell (coverage grid, 12-17): valid, then `zone` draws it. Invalid cells keep the face's cut.
+    #[serde(default)]
+    pub two: bool,
     #[serde(skip)]
     leaked: std::sync::OnceLock<&'static [u32]>,
 }
@@ -443,6 +446,7 @@ impl Border {
             ns: o.ns,
             mine: zone == o.zone,
             bits,
+            two: o.two,
         })
     }
 

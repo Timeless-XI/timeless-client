@@ -1446,8 +1446,9 @@ mod veil_survey {
         let (na, ns) = (((al[1] - al[0]) / step).round() as usize + 1, ((sd[1] - sd[0]) / step).round() as usize + 1);
         assert!(na * ns <= crate::render::OWN_WORDS * 128, "grid too large: {na}x{ns}");
         let start = [al[0], sd[0]];
-        let gd = raster(&load_other(d).unwrap(), Mat4::IDENTITY, pf, n, start, step, na, ns, 24.0);
-        let go = raster(&load_other(other).unwrap(), m_od, pf, n, start, step, na, ns, 24.0);
+        let prop: f32 = std::env::var("OWN_PROP").ok().and_then(|v| v.parse().ok()).unwrap_or(24.0);
+        let gd = raster(&load_other(d).unwrap(), Mat4::IDENTITY, pf, n, start, step, na, ns, prop);
+        let go = raster(&load_other(other).unwrap(), m_od, pf, n, start, step, na, ns, prop);
         // 0 none, 1 agree, 2 differ, 3 door zone only, 4 other only.
         let kind: Vec<u8> = (0..na * ns)
             .map(|k| match (gd[k], go[k]) {
@@ -1539,7 +1540,23 @@ mod veil_survey {
         }
         let total = g.max_flow(src, snk);
         let reach = g.reach(src);
-        let own: Vec<bool> = (0..na * ns).map(|k| reach[k]).collect();
+        // OWN_RULE=cover (12-17): no min cut. Where both zones have ground each draws its own side of the face (the
+        // switch runs along the face itself, as the cut does at the door); where only one has ground that one draws
+        // it (no sky where the other has none). Extends the door's cut along the whole line without holes.
+        let cover = std::env::var("OWN_RULE").as_deref() == Ok("cover");
+        let own: Vec<bool> = (0..na * ns)
+            .map(|k| {
+                if !cover {
+                    return reach[k];
+                }
+                let a = start[0] + (k / ns) as f32 * step;
+                match kind[k] {
+                    3 => true,
+                    4 => false,
+                    _ => a < 0.0,
+                }
+            })
+            .collect();
         let mut patches: Vec<(usize, usize, bool)> = Vec::new();
         let seam_cells: Vec<u8> = (0..na * ns)
             .filter(|&k| {
@@ -1558,6 +1575,18 @@ mod veil_survey {
                 bits[k / 32] |= 1 << (k % 32);
             }
         }
+        // Coverage grid: two bits a cell, valid only where exactly one zone has ground there.
+        if cover {
+            bits = vec![0u32; (2 * na * ns).div_ceil(32)];
+            for k in 0..na * ns {
+                if matches!(kind[k], 3 | 4) {
+                    bits[(2 * k) / 32] |= 1 << ((2 * k) % 32);
+                    if kind[k] == 3 {
+                        bits[(2 * k + 1) / 32] |= 1 << ((2 * k + 1) % 32);
+                    }
+                }
+            }
+        }
         if std::env::var_os("OWN_ROWS").is_some() {
             for i in (0..na).step_by(5) {
                 let mut dys: Vec<f32> = (0..ns).filter_map(|j| Some(go[i * ns + j]?.0 - gd[i * ns + j]?.0)).collect();
@@ -1572,7 +1601,7 @@ mod veil_survey {
         let _ = other;
         let json = serde_json::json!({
             "zone": d, "origin": pf.to_array(), "along": n.to_array(), "step": step, "start": start,
-            "na": na, "ns": ns, "bits": bits,
+            "na": na, "ns": ns, "bits": bits, "two": cover,
         });
         std::fs::write("/tmp/own.json", serde_json::to_string(&json).unwrap()).unwrap();
         // Top view: owner tint (door zone blue, other orange), darker where the cell's grounds differ.
