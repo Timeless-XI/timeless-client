@@ -9360,7 +9360,7 @@
   },
   {
    "name": "Southern San d'Oria <-> East Ronfaure",
-   "_comment": "12-17, built the Windurst way: the same gate tunnel in both zones (about 10 wide; floors y 0 in Southern San d'Oria, -62 in East Ronfaure), seam at the lines, walk-out (0.71, -0.71) on both sides (yaw 0), transform from the line centres, heights from the floors.",
+   "_comment": "12-17, built the Windurst way: the same gate tunnel in both zones (about 10 wide; floors y 0 in Southern San d'Oria, -62 in East Ronfaure), seam at the lines, walk-out (0.71, -0.71) on both sides (yaw 0), transform from the line centres, heights from the floors. r2c67 (owner: get rid of the small wall, make the gate wall complete up to the smaller gate): the face moved to 6.1 into San d'Oria, at its portcullis (6.2 wide), so East Ronfaure's own wide hall runs all the way there (San d'Oria's 12-wide hall, the small walls, and its lamps fall past the face); East Ronfaure's back wall closes the hall flat at the portcullis; door 2.9 / 2.95, just inside the portcullis's walls (wider, rays slipped behind them and showed the city through their backs), top 8.3 up (the hall's ceiling). across_margin 0.3 (Windurst's): with 1.5 East Ronfaure's back wall, just short of the face, was hidden under San d'Oria's overlap.",
    "a": 230,
    "a_line": "z6e0",
    "a_centre": [
@@ -9393,20 +9393,20 @@
    "a_cut": {
     "radius": 14.0,
     "margin": 0.0,
-    "across_margin": 1.5
+    "across_margin": 0.3
    },
    "b_cut": {
     "radius": 14.0,
     "margin": 0.0,
-    "across_margin": 1.5
+    "across_margin": 0.3
    },
    "door": {
     "zone": 101,
-    "half_width": 9.0,
-    "top": -75.0,
+    "half_width": 2.9,
+    "top": -70.3,
     "bottom": -59.0,
-    "face": 2.0,
-    "open_half_width": 9.0
+    "face": 6.1,
+    "open_half_width": 3.35
    },
    "cross_at_face": true,
    "props_by_base": false,
@@ -10039,11 +10039,11 @@
      "mesh": "san_gate_in_m",
      "model": 0,
      "from": [
-      1.9,
-      5.95
+      5.95,
+      2.8
      ],
      "to": [
-      1.9,
+      5.95,
       9.2
      ],
      "bottom": -0.2,
@@ -10060,15 +10060,36 @@
      "mesh": "san_gate_in_m",
      "model": 0,
      "from": [
-      1.9,
-      -5.95
+      5.95,
+      -2.8
      ],
      "to": [
-      1.9,
+      5.95,
       -9.2
      ],
      "bottom": -0.2,
      "top": 8.6,
+     "per": 0.07,
+     "rgb": [
+      128,
+      128,
+      128
+     ]
+    },
+    {
+     "zone": 101,
+     "mesh": "san_gate_in_m",
+     "model": 0,
+     "from": [
+      5.95,
+      2.9
+     ],
+     "to": [
+      5.95,
+      -2.9
+     ],
+     "bottom": 7.9,
+     "top": 9.6,
      "per": 0.07,
      "rgb": [
       128,
@@ -10083,8 +10104,8 @@
      "mesh": "san_gate_in_m",
      "model": 2,
      "along": [
-      -1.5,
-      4.5
+      3.5,
+      7.0
      ],
      "side": [
       -8.4,
@@ -10125,8 +10146,8 @@
      "mesh": "san_gate_in_m",
      "model": 2,
      "along": [
-      -1.5,
-      4.5
+      3.5,
+      7.0
      ],
      "side": [
       -8.4,

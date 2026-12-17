@@ -210,9 +210,15 @@ fn seam_cut(w: vec3<f32>) -> bool {
             let side = vec2<f32>(-u.portal.y, u.portal.x);
             let lat = dot(side, vec2<f32>(w.x, w.z) - u.door.xy);
             // Ours (Border::band_up): above the door's top, the band also reaches band_up wider (the arch ceiling's
-            // shoulders; the wall lamps, below the top, stay out of it).
+            // shoulders; the wall lamps, below the top, stay out of it), and no more than 1.5 above the top (else the
+            // other zone's mountain over the gate stood in this zone's sky as a dark column: South Gustaberg, r2c67).
+            // Only its overlap: within 2 of the face (across_margin 1.5 on gate borders; further out it stood in this
+            // zone's sky, far off over the field: South Gustaberg, r2c67).
+            if (sp > 2.0) {
+                return true;
+            }
             let in_door = abs(lat) <= u.door.w && w.y >= u.door_y.x - 0.5 && w.y <= u.door_y.y + 0.5;
-            let in_roof = u.door_y.z > 0.0 && w.y < u.door_y.x + 0.5 + u.door_y.w && abs(lat) <= u.door.w + u.door_y.z;
+            let in_roof = u.door_y.z > 0.0 && w.y < u.door_y.x + 0.5 + u.door_y.w && w.y > u.door_y.x - 1.5 && abs(lat) <= u.door.w + u.door_y.z;
             return !(in_door || in_roof);
         }
         if (sp < 0.0 && se > 0.0) {
@@ -1110,6 +1116,13 @@ fn fs_opaque(in: VertexOut) -> OpaqueOut {
         o.colour = lit_zone(in, textureSample(tex, samp, in.uv));
     } else {
         o.colour = shade(in, textureSample(tex, samp, in.uv) * in.color * 2.0);
+    }
+    if (u.looks.y > 0.5) {
+        if (u.portal.w > 0.5 && u.portal.w < 1.5) {
+            o.colour = vec4<f32>(mix(o.colour.rgb, vec3<f32>(1.0, 0.0, 0.0), 0.5), o.colour.a);
+        } else if (o.depth > 0.99999) {
+            o.colour = vec4<f32>(mix(o.colour.rgb, vec3<f32>(0.0, 0.3, 1.0), 0.5), o.colour.a);
+        }
     }
     return o;
 }

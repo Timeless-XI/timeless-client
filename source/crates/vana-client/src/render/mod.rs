@@ -4592,7 +4592,7 @@ impl ZoneRenderer {
             night: self.night,
             slot_scale: bytemuck::cast(self.slot_scale),
             weather: self.weather,
-            looks: [self.soft_skin as u32 as f32, 0.0, 0.0, 0.0],
+            looks: [self.soft_skin as u32 as f32, seam_tint(), 0.0, 0.0],
             seam: self.seam.map_or([0.0; 4], |c| [c.normal.x, 0.0, c.normal.z, c.d]),
             seam_centre: self.seam.map_or([0.0; 4], |c| [c.centre.x, c.centre.z, c.radius, if c.whole_props { 2.0 } else if c.props_by_base { 3.0 } else { 1.0 }]),
             portal: self.seam.and_then(|c| c.portal).map_or([0.0; 4], |p| [p.normal.x, p.normal.z, p.d, if p.hide_inside { 2.0 } else { 1.0 }]),
@@ -6062,4 +6062,10 @@ mod boost_tests {
         // 0xa0 / 255 -> trunc(0.627 x 128) = 80 bytes: 80 / 255, not 160 / 255.
         assert_eq!(crate::fx::elem::ambient_ref(Vec3::splat(160.0 / 255.0)).x * 255.0, 80.0);
     }
+}
+
+/// Ours (FFXI_SEAM_TINT, for working on a border): the zone across drawn tinted red, the zone you are in's fill blue.
+fn seam_tint() -> f32 {
+    static T: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
+    *T.get_or_init(|| if std::env::var_os("FFXI_SEAM_TINT").is_some() { 1.0 } else { 0.0 })
 }
