@@ -359,7 +359,7 @@ pub fn borders() -> &'static [Border] {
 
 /// FFXI_SEAMLESS_ALL: the borders and dressings marked `off` (not shipped yet) are used too.
 fn all_on() -> bool {
-    std::env::var_os("FFXI_SEAMLESS_ALL").is_some()
+    cfg!(test) || std::env::var_os("FFXI_SEAMLESS_ALL").is_some()
 }
 
 /// The rotation about +Y in the server's sense, as a matrix on (x, y, z).
