@@ -2286,6 +2286,7 @@
 16924803	Volto Oscuro
 16924810	???
 16924815	Mystic Retriever
+16929269	???
 16929271	Achieve Master
 16929273	Unity Master
 16929278	Matter Diffusion Module
@@ -2335,6 +2336,7 @@
 16929374	Moogle
 16929375	ticket_w
 16929376	ticket_r
+16933513	???
 16933515	Achieve Master
 16933517	Unity Master
 16933527	Radiant Aureole
@@ -8859,11 +8861,6 @@
 17187370	Chigoe
 17187371	Chigoe
 17187372	Chigoe
-17187456	Mirthful Ixion
-17187457	Elated Ixion
-17187458	Euphoric Ixion
-17187459	Exultant Ixion
-17187466	Treasure Casket
 17187467	Treasure Casket
 17187468	Treasure Casket
 17187469	Treasure Casket
@@ -8879,36 +8876,36 @@
 17187479	Treasure Casket
 17187480	Treasure Casket
 17187481	Treasure Casket
-17187482	Treasure Coffer
-17187483	Achieve Master
-17187485	Unity Master
-17187490	Aaveleon
-17187491	Palcomondau
-17187492	Zovriace
-17187493	Esca
-17187494	Gachemage
-17187495	Adalefont
-17187496	Colmaie
-17187497	Laillera
-17187498	Chatarre
-17187499	Ramaufont
-17187500	Diadonour
-17187501	Cerite
-17187502	Laette
-17187503	Vilatroire
-17187504	Phairet
-17187505	Signpost
+17187482	Treasure Casket
+17187483	Treasure Coffer
+17187484	Achieve Master
+17187486	Unity Master
+17187491	Aaveleon
+17187492	Palcomondau
+17187493	Zovriace
+17187494	Esca
+17187495	Gachemage
+17187496	Adalefont
+17187497	Colmaie
+17187498	Laillera
+17187499	Chatarre
+17187500	Ramaufont
+17187501	Diadonour
+17187502	Cerite
+17187503	Laette
+17187504	Vilatroire
+17187505	Phairet
 17187506	Signpost
 17187507	Signpost
 17187508	Signpost
 17187509	Signpost
-17187510	???
+17187510	Signpost
 17187511	???
 17187512	???
-17187513	Stone Monument
-17187514	???
-17187515	Knightwell
-17187517	Moogle
+17187513	???
+17187514	Stone Monument
+17187515	???
+17187516	Knightwell
 17187518	Moogle
 17187519	Moogle
 17187520	Moogle
@@ -8916,46 +8913,47 @@
 17187522	Moogle
 17187523	Moogle
 17187524	Moogle
-17187525	Doladepaiton, R.K.
-17187526	Yoshihiro, I.M.
-17187527	Kyanta-Pakyanta, W.W.
-17187532	Ballie, R.K.
-17187533	Molting Moth, I.M.
-17187534	Tottoto, W.W.
-17187535	Harvetour
-17187541	EFFECTER
-17187542	Carbuncle
-17187543	Talking Doll
-17187544	Ramblix
-17187545	Goblin Footprint
-17187547	Camereine
-17187549	Field Manual
+17187525	Moogle
+17187526	Doladepaiton, R.K.
+17187527	Yoshihiro, I.M.
+17187528	Kyanta-Pakyanta, W.W.
+17187533	Ballie, R.K.
+17187534	Molting Moth, I.M.
+17187535	Tottoto, W.W.
+17187536	Harvetour
+17187542	EFFECTER
+17187543	Carbuncle
+17187544	Talking Doll
+17187545	Ramblix
+17187546	Goblin Footprint
+17187548	Camereine
 17187550	Field Manual
-17187551	Field Parchment
-17187552	Mogball-Local
-17187553	Mog-Tablet
-17187554	Planar Rift
+17187551	Field Manual
+17187552	Field Parchment
+17187553	Mogball-Local
+17187554	Mog-Tablet
 17187555	Planar Rift
 17187556	Planar Rift
-17187557	Riftworn Pyxis
+17187557	Planar Rift
 17187558	Riftworn Pyxis
 17187559	Riftworn Pyxis
-17187560	Geomagnetic Fount
-17187561	Survival Guide
-17187562	Summoner
+17187560	Riftworn Pyxis
+17187561	Geomagnetic Fount
+17187562	Survival Guide
 17187563	Summoner
-17187564	Moogle
-17187565	???
+17187564	Summoner
+17187565	Moogle
 17187566	???
 17187567	???
 17187568	???
 17187569	???
-17187570	Saradorial
-17187573	Moogle
+17187570	???
+17187571	Saradorial
 17187574	Moogle
 17187575	Moogle
-17187576	???
-17187577	Magivore Ternion
+17187576	Moogle
+17187577	???
+17187578	Magivore Ternion
 17187580	Moogle
 17187581	Spriggan Sifter
 17187582	Spriggan Crier
@@ -8970,11 +8968,6 @@
 17191380	Chigoe
 17191381	Chigoe
 17191382	Chigoe
-17191474	Gleeful Alicorn
-17191475	Jubilant Alicorn
-17191476	Joyous Alicorn
-17191477	Joyful Alicorn
-17191481	Treasure Casket
 17191482	Treasure Casket
 17191483	Treasure Casket
 17191484	Treasure Casket
@@ -8990,14 +8983,14 @@
 17191494	Treasure Casket
 17191495	Treasure Casket
 17191496	Treasure Casket
-17191497	Treasure Coffer
-17191498	Achieve Master
-17191500	Unity Master
-17191505	Andelain
-17191506	Croteillard
-17191507	Rayochindot
-17191508	Cheval River
-17191509	Signpost
+17191497	Treasure Casket
+17191498	Treasure Coffer
+17191499	Achieve Master
+17191501	Unity Master
+17191506	Andelain
+17191507	Croteillard
+17191508	Rayochindot
+17191509	Cheval River
 17191510	Signpost
 17191511	Signpost
 17191512	Signpost
@@ -9005,7 +8998,7 @@
 17191514	Signpost
 17191515	Signpost
 17191516	Signpost
-17191518	Moogle
+17191517	Signpost
 17191519	Moogle
 17191520	Moogle
 17191521	Moogle
@@ -9013,40 +9006,40 @@
 17191523	Moogle
 17191524	Moogle
 17191525	Moogle
-17191526	Stone Monument
-17191528	Cavernous Maw
-17191530	Logging Point
+17191526	Moogle
+17191527	Stone Monument
+17191529	Cavernous Maw
 17191531	Logging Point
 17191532	Logging Point
 17191533	Logging Point
 17191534	Logging Point
 17191535	Logging Point
-17191536	EFFECTER
-17191537	Carbuncle
-17191538	Talking Doll
-17191539	Field Manual
+17191536	Logging Point
+17191537	EFFECTER
+17191538	Carbuncle
+17191539	Talking Doll
 17191540	Field Manual
-17191541	Field Parchment
-17191542	Ethereal Junction
+17191541	Field Manual
+17191542	Field Parchment
 17191543	Ethereal Junction
 17191544	Ethereal Junction
-17191545	Mogball-Local
-17191546	Mog-Tablet
-17191547	Summoner
+17191545	Ethereal Junction
+17191546	Mogball-Local
+17191547	Mog-Tablet
 17191548	Summoner
-17191549	Moogle
-17191550	???
+17191549	Summoner
+17191550	Moogle
 17191551	???
 17191552	???
 17191553	???
 17191554	???
-17191557	Moogle
+17191555	???
 17191558	Moogle
 17191559	Moogle
-17191560	???
-17191561	Magivore Ternion
-17191562	Stampeding Bison
-17191563	Smile Helper
+17191560	Moogle
+17191561	???
+17191562	Magivore Ternion
+17191563	Stampeding Bison
 17191564	Smile Helper
 17191565	Smile Helper
 17191566	Smile Helper
@@ -9056,15 +9049,16 @@
 17191570	Smile Helper
 17191571	Smile Helper
 17191572	Smile Helper
-17191573	Debug
-17191575	Slabble
-17191577	Planar Rift
+17191573	Smile Helper
+17191574	Debug
+17191576	Slabble
 17191578	Planar Rift
 17191579	Planar Rift
-17191580	Riftworn Pyxis
+17191580	Planar Rift
 17191581	Riftworn Pyxis
 17191582	Riftworn Pyxis
-17191583	Geomantic Reservoir
+17191583	Riftworn Pyxis
+17191584	Geomantic Reservoir
 17195497	VCS Crate
 17195498	VCS Crate
 17195499	VCS Crate
@@ -9124,13 +9118,8 @@
 17195559	Overturned Soil
 17195560	Overturned Soil
 17195561	Overturned Soil
-17195574	Mirthful Ixion
-17195575	Elated Ixion
-17195576	Euphoric Ixion
-17195577	Exultant Ixion
-17195581	???
-17195582	Fallen Egg
-17195583	Treasure Casket
+17195582	???
+17195583	Fallen Egg
 17195584	Treasure Casket
 17195585	Treasure Casket
 17195586	Treasure Casket
@@ -9146,25 +9135,25 @@
 17195596	Treasure Casket
 17195597	Treasure Casket
 17195598	Treasure Casket
-17195599	Treasure Coffer
-17195600	Achieve Master
-17195602	Unity Master
-17195607	rainbow
-17195608	Equesobillot
-17195609	Deaufrain
-17195610	Augevinne
-17195611	Yaucevouchat
-17195612	Tayula
-17195613	Laurisse
-17195614	Narvecaint
-17195615	Galaihaurat
-17195616	Vicorpasse
-17195617	Faurbellant
-17195618	Telepoint
-17195619	Dimensional Portal
-17195620	Shattered Telepoint
-17195621	Stone Monument
-17195623	Moogle
+17195599	Treasure Casket
+17195600	Treasure Coffer
+17195601	Achieve Master
+17195603	Unity Master
+17195608	rainbow
+17195609	Equesobillot
+17195610	Deaufrain
+17195611	Augevinne
+17195612	Yaucevouchat
+17195613	Tayula
+17195614	Laurisse
+17195615	Narvecaint
+17195616	Galaihaurat
+17195617	Vicorpasse
+17195618	Faurbellant
+17195619	Telepoint
+17195620	Dimensional Portal
+17195621	Shattered Telepoint
+17195622	Stone Monument
 17195624	Moogle
 17195625	Moogle
 17195626	Moogle
@@ -9172,40 +9161,40 @@
 17195628	Moogle
 17195629	Moogle
 17195630	Moogle
-17195632	Vauderame
-17195633	Chepelle
-17195634	Linzaza
-17195635	Sneaking Tiger
-17195636	Pauluart
-17195637	Kanika
-17195638	Ulzana
-17195639	Rohemolipaud
-17195640	???
-17195641	Nanaa Mihgo
-17195642	Takarabako
-17195643	Coumaine
-17195645	Zeid
-17195646	Gerwitz
-17195647	Elmemague
-17195648	Vijartal
-17195649	Roido
-17195650	Millechairale
-17195651	EFFECTER
-17195652	Carbuncle
-17195653	???
-17195654	Talking Doll
-17195655	Cermet Headstone
-17195656	Ramblix
-17195657	Goblin Footprint
-17195658	Cid
-17195659	Naji
-17195660	Ayame
-17195661	Wolfgang
-17195662	Chapi Galepilai
-17195667	Cavernous Maw
-17195668	Carbuncle
-17195669	Tenzen
-17195670	???
+17195631	Moogle
+17195633	Vauderame
+17195634	Chepelle
+17195635	Linzaza
+17195636	Sneaking Tiger
+17195637	Pauluart
+17195638	Kanika
+17195639	Ulzana
+17195640	Rohemolipaud
+17195641	???
+17195642	Nanaa Mihgo
+17195643	Takarabako
+17195644	Coumaine
+17195646	Zeid
+17195647	Gerwitz
+17195648	Elmemague
+17195649	Vijartal
+17195650	Roido
+17195651	Millechairale
+17195652	EFFECTER
+17195653	Carbuncle
+17195654	???
+17195655	Talking Doll
+17195656	Cermet Headstone
+17195657	Ramblix
+17195658	Goblin Footprint
+17195659	Cid
+17195660	Naji
+17195661	Ayame
+17195662	Wolfgang
+17195663	Chapi Galepilai
+17195668	Cavernous Maw
+17195669	Carbuncle
+17195670	Tenzen
 17195671	???
 17195672	???
 17195673	???
@@ -9214,32 +9203,32 @@
 17195676	???
 17195677	???
 17195678	???
-17195679	Chocobo Tracks
-17195680	Chocobo
-17195682	Field Manual
+17195679	???
+17195680	Chocobo Tracks
+17195681	Chocobo
 17195683	Field Manual
-17195684	Field Parchment
-17195685	Ethereal Junction
+17195684	Field Manual
+17195685	Field Parchment
 17195686	Ethereal Junction
 17195687	Ethereal Junction
-17195688	Mogball-Local
-17195689	Mog-Tablet
-17195690	Planar Rift
+17195688	Ethereal Junction
+17195689	Mogball-Local
+17195690	Mog-Tablet
 17195691	Planar Rift
 17195692	Planar Rift
-17195693	Riftworn Pyxis
+17195693	Planar Rift
 17195694	Riftworn Pyxis
 17195695	Riftworn Pyxis
-17195696	Summoner
+17195696	Riftworn Pyxis
 17195697	Summoner
-17195698	Moogle
-17195699	???
+17195698	Summoner
+17195699	Moogle
 17195700	???
 17195701	???
 17195702	???
 17195703	???
-17195704	Nickael
-17195705	Smile Helper
+17195704	???
+17195705	Nickael
 17195706	Smile Helper
 17195707	Smile Helper
 17195708	Smile Helper
@@ -9249,24 +9238,24 @@
 17195712	Smile Helper
 17195713	Smile Helper
 17195714	Smile Helper
-17195715	Debug
-17195717	Ragemont
-17195718	Knotty Oak
-17195720	???
-17195724	Geomagnetic Fount
-17195725	Ergon Locus ???
-17195726	Geomantic Reservoir
-17195729	Geomantic Reservoir
-17195732	Survival Guide
-17195734	Iroha
-17195735	Lion
-17195736	Zeid
-17195738	Selh'teus
+17195715	Smile Helper
+17195716	Debug
+17195718	Ragemont
+17195719	Knotty Oak
+17195721	???
+17195725	Geomagnetic Fount
+17195726	Ergon Locus ???
+17195727	Geomantic Reservoir
+17195730	Geomantic Reservoir
+17195733	Survival Guide
+17195735	Iroha
+17195736	Lion
+17195737	Zeid
 17195739	Selh'teus
 17195740	Selh'teus
-17195741	Balamor
-17195742	???
-17195745	Disjoined One
+17195741	Selh'teus
+17195742	Balamor
+17195743	???
 17195746	Disjoined One
 17195747	Disjoined One
 17195748	Disjoined One
@@ -9274,33 +9263,34 @@
 17195750	Disjoined One
 17195751	Disjoined One
 17195752	Disjoined One
-17195755	???
-17195756	Kagero
-17195757	Diabolos
-17195758	Atomos
-17195759	Fenrir
-17195760	Odin
-17195761	Alexander
-17195762	Cait Sith
-17195763	Bahamut
-17195764	Ifrit
-17195765	Shiva
-17195766	Titan
-17195767	Ramuh
-17195768	Garuda
-17195769	Leviathan
-17195770	Moogle Meeting
-17195771	Layer Reserve
-17195773	Kupofried
-17195774	Moogle
-17195775	Nomad Moogle
+17195753	Disjoined One
+17195756	???
+17195757	Kagero
+17195758	Diabolos
+17195759	Atomos
+17195760	Fenrir
+17195761	Odin
+17195762	Alexander
+17195763	Cait Sith
+17195764	Bahamut
+17195765	Ifrit
+17195766	Shiva
+17195767	Titan
+17195768	Ramuh
+17195769	Garuda
+17195770	Leviathan
+17195771	Moogle Meeting
+17195772	Layer Reserve
+17195774	Kupofried
+17195775	Moogle
 17195776	Nomad Moogle
-17195777	Spikehelm Argok
-17195778	Tethys
-17195779	Antican Curule Aedilis
-17195780	Garmatur the Merciless
-17195781	Duke Alloces
-17195784	Garazu-Horeizu
+17195777	Nomad Moogle
+17195778	Spikehelm Argok
+17195779	Tethys
+17195780	Antican Curule Aedilis
+17195781	Garmatur the Merciless
+17195782	Duke Alloces
+17195785	Garazu-Horeizu
 17199605	Barnacled Box
 17199615	VCS Crate
 17199616	VCS Crate
@@ -9334,11 +9324,6 @@
 17199644	VCS Crate
 17199645	VCS Crate
 17199646	VCS Crate
-17199662	Mirthful Ixion
-17199663	Elated Ixion
-17199664	Euphoric Ixion
-17199665	Exultant Ixion
-17199671	Treasure Casket
 17199672	Treasure Casket
 17199673	Treasure Casket
 17199674	Treasure Casket
@@ -9354,15 +9339,15 @@
 17199684	Treasure Casket
 17199685	Treasure Casket
 17199686	Treasure Casket
-17199687	Treasure Coffer
-17199688	Achieve Master
-17199690	Unity Master
-17199695	Song Runes
-17199696	Lewenhart
-17199697	Mertaire
-17199698	Stone Monument
-17199699	???
-17199701	Moogle
+17199687	Treasure Casket
+17199688	Treasure Coffer
+17199689	Achieve Master
+17199691	Unity Master
+17199696	Song Runes
+17199697	Lewenhart
+17199698	Mertaire
+17199699	Stone Monument
+17199700	???
 17199702	Moogle
 17199703	Moogle
 17199704	Moogle
@@ -9370,58 +9355,59 @@
 17199706	Moogle
 17199707	Moogle
 17199708	Moogle
-17199709	Quanteilleron, R.K.
-17199710	Tsunashige, I.M.
-17199711	Nyata-Mobuta, W.W.
-17199716	Prunilla, R.K.
-17199717	Fighting Ant, I.M.
-17199718	Tebubu, W.W.
-17199719	Medicine Axe
-17199725	Signpost
+17199709	Moogle
+17199710	Quanteilleron, R.K.
+17199711	Tsunashige, I.M.
+17199712	Nyata-Mobuta, W.W.
+17199717	Prunilla, R.K.
+17199718	Fighting Ant, I.M.
+17199719	Tebubu, W.W.
+17199720	Medicine Axe
 17199726	Signpost
-17199727	???
-17199728	EFFECTER
-17199729	Carbuncle
-17199730	Talking Doll
-17199731	???
-17199732	Beastmen's Banner
-17199733	Ramblix
-17199734	Goblin Footprint
-17199735	Swirling Vortex
-17199738	Kiteh Nanjyea
-17199740	???
-17199743	Hieroglyphics
-17199744	Ulrich
-17199745	Francmage
-17199746	Iru-Kuiru
-17199747	Yow Rabntah
-17199748	Cornelia
-17199750	Raogrimm
-17199751	???
-17199752	Diabolos
+17199727	Signpost
+17199728	???
+17199729	EFFECTER
+17199730	Carbuncle
+17199731	Talking Doll
+17199732	???
+17199733	Beastmen's Banner
+17199734	Ramblix
+17199735	Goblin Footprint
+17199736	Swirling Vortex
+17199739	Kiteh Nanjyea
+17199741	???
+17199744	Hieroglyphics
+17199745	Ulrich
+17199746	Francmage
+17199747	Iru-Kuiru
+17199748	Yow Rabntah
+17199749	Cornelia
+17199751	Raogrimm
+17199752	???
 17199753	Diabolos
 17199754	Diabolos
-17199755	Field Manual
+17199755	Diabolos
 17199756	Field Manual
 17199757	Field Manual
-17199758	Field Parchment
-17199759	Ethereal Junction
+17199758	Field Manual
+17199759	Field Parchment
 17199760	Ethereal Junction
 17199761	Ethereal Junction
-17199762	Mogball-Local
-17199763	Mog-Tablet
-17199764	Planar Rift
+17199762	Ethereal Junction
+17199763	Mogball-Local
+17199764	Mog-Tablet
 17199765	Planar Rift
 17199766	Planar Rift
-17199767	Riftworn Pyxis
+17199767	Planar Rift
 17199768	Riftworn Pyxis
 17199769	Riftworn Pyxis
-17199770	Summoner
+17199770	Riftworn Pyxis
 17199771	Summoner
-17199772	Cavernous Maw
-17199773	Survival Guide
-17199775	Kuchi Eyjhann
-17199777	???
+17199772	Summoner
+17199773	Cavernous Maw
+17199774	Survival Guide
+17199776	Kuchi Eyjhann
+17199778	???
 17203702	VCS Crate
 17203703	VCS Crate
 17203704	VCS Crate
@@ -9481,11 +9467,6 @@
 17203764	Overturned Soil
 17203765	Overturned Soil
 17203766	Overturned Soil
-17203775	Gleeful Alicorn
-17203776	Jubilant Alicorn
-17203777	Joyous Alicorn
-17203778	Joyful Alicorn
-17203785	Treasure Casket
 17203786	Treasure Casket
 17203787	Treasure Casket
 17203788	Treasure Casket
@@ -9501,39 +9482,39 @@
 17203798	Treasure Casket
 17203799	Treasure Casket
 17203800	Treasure Casket
-17203801	Treasure Coffer
-17203802	Achieve Master
-17203804	Unity Master
-17203809	Signpost
+17203801	Treasure Casket
+17203802	Treasure Coffer
+17203803	Achieve Master
+17203805	Unity Master
 17203810	Signpost
 17203811	Signpost
 17203812	Signpost
-17203813	Alexius
-17203814	Stone Monument
-17203815	Crystwater Spring
-17203816	Ailbeche
-17203817	Exoroche
+17203813	Signpost
+17203814	Alexius
+17203815	Stone Monument
+17203816	Crystwater Spring
+17203817	Ailbeche
 17203818	Exoroche
-17203819	Vilbert
-17203820	Orcish Fighter
-17203821	Millechairale
-17203822	Vijartal
-17203823	Roido
-17203824	???
-17203826	Herald
-17203827	Marshal
-17203828	San d'Orian Pursuivant
-17203829	Bastokan Pursuivant
-17203830	Windurstian Pursuivant
-17203831	Perevie
-17203832	Rook
+17203819	Exoroche
+17203820	Vilbert
+17203821	Orcish Fighter
+17203822	Millechairale
+17203823	Vijartal
+17203824	Roido
+17203825	???
+17203827	Herald
+17203828	Marshal
+17203829	San d'Orian Pursuivant
+17203830	Bastokan Pursuivant
+17203831	Windurstian Pursuivant
+17203832	Perevie
 17203833	Rook
 17203834	Rook
 17203835	Rook
 17203836	Rook
 17203837	Rook
 17203838	Rook
-17203840	Moogle
+17203839	Rook
 17203841	Moogle
 17203842	Moogle
 17203843	Moogle
@@ -9541,82 +9522,83 @@
 17203845	Moogle
 17203846	Moogle
 17203847	Moogle
-17203848	Chaplion, R.K.
-17203849	Takamoto, I.M.
-17203850	Bubchu-Bibinchu, W.W.
-17203855	Taumiale, R.K.
-17203856	Pure Heart, I.M.
-17203857	Geruru, W.W.
-17203858	Mionie
-17203864	Logging Point
+17203848	Moogle
+17203849	Chaplion, R.K.
+17203850	Takamoto, I.M.
+17203851	Bubchu-Bibinchu, W.W.
+17203856	Taumiale, R.K.
+17203857	Pure Heart, I.M.
+17203858	Geruru, W.W.
+17203859	Mionie
 17203865	Logging Point
 17203866	Logging Point
 17203867	Logging Point
 17203868	Logging Point
 17203869	Logging Point
-17203870	Semih Lafihna
-17203871	Shikaree M
-17203872	???
-17203873	Beastmen's Banner
-17203874	EFFECTER
-17203875	Carbuncle
-17203876	Talking Doll
-17203877	Ramblix
-17203878	Goblin Footprint
-17203880	???
-17203882	Palometa
-17203883	Luto Mewrilah
-17203884	???
-17203886	Cavernous Maw
-17203887	Field Manual
+17203870	Logging Point
+17203871	Semih Lafihna
+17203872	Shikaree M
+17203873	???
+17203874	Beastmen's Banner
+17203875	EFFECTER
+17203876	Carbuncle
+17203877	Talking Doll
+17203878	Ramblix
+17203879	Goblin Footprint
+17203881	???
+17203883	Palometa
+17203884	Luto Mewrilah
+17203885	???
+17203887	Cavernous Maw
 17203888	Field Manual
-17203889	Humus-rich Earth
-17203890	Lilisette
-17203891	NM Treant
-17203892	???
-17203895	Field Parchment
-17203896	Ethereal Junction
+17203889	Field Manual
+17203890	Humus-rich Earth
+17203891	Lilisette
+17203892	NM Treant
+17203893	???
+17203896	Field Parchment
 17203897	Ethereal Junction
 17203898	Ethereal Junction
-17203899	Mogball-Local
-17203900	Mog-Tablet
-17203903	Excenmille
-17203904	Bostillette
-17203905	Maxcimille
-17203906	???
-17203907	Alphonimile
-17203908	gare
-17203909	o01
-17203910	o02
-17203911	o03
-17203912	o04
-17203913	e01
-17203914	e02
-17203917	Kingslayer Doggvdegg
-17203918	Pignoit
-17203919	Fransont
-17203920	Orcish Fodder
-17203921	Zogbog
-17203923	Metallic Hodgepodge
-17203927	Summoner
+17203899	Ethereal Junction
+17203900	Mogball-Local
+17203901	Mog-Tablet
+17203904	Excenmille
+17203905	Bostillette
+17203906	Maxcimille
+17203907	???
+17203908	Alphonimile
+17203909	gare
+17203910	o01
+17203911	o02
+17203912	o03
+17203913	o04
+17203914	e01
+17203915	e02
+17203918	Kingslayer Doggvdegg
+17203919	Pignoit
+17203920	Fransont
+17203921	Orcish Fodder
+17203922	Zogbog
+17203924	Metallic Hodgepodge
 17203928	Summoner
-17203929	Moogle
-17203930	???
+17203929	Summoner
+17203930	Moogle
 17203931	???
 17203932	???
 17203933	???
 17203934	???
-17203935	Cavernous Maw
-17203937	Moniquaurie
-17203939	Planar Rift
+17203935	???
+17203936	Cavernous Maw
+17203938	Moniquaurie
 17203940	Planar Rift
 17203941	Planar Rift
-17203942	Riftworn Pyxis
+17203942	Planar Rift
 17203943	Riftworn Pyxis
 17203944	Riftworn Pyxis
-17203945	Ardrick
-17203946	Geomagnetic Fount
-17203947	Survival Guide
+17203945	Riftworn Pyxis
+17203946	Ardrick
+17203947	Geomagnetic Fount
+17203948	Survival Guide
 17207729	Goblin Rider
 17207730	Overturned Soil
 17207731	Overturned Soil
@@ -9646,13 +9628,8 @@
 17207761	Overturned Soil
 17207783	Maat
 17207784	Mumor
-17207788	Mirthful Ixion
-17207789	Elated Ixion
-17207790	Euphoric Ixion
-17207791	Exultant Ixion
-17207797	???
-17207798	Peculiar Footprints
-17207799	Treasure Casket
+17207798	???
+17207799	Peculiar Footprints
 17207800	Treasure Casket
 17207801	Treasure Casket
 17207802	Treasure Casket
@@ -9668,23 +9645,23 @@
 17207812	Treasure Casket
 17207813	Treasure Casket
 17207814	Treasure Casket
-17207815	Treasure Coffer
-17207816	Achieve Master
-17207818	Unity Master
-17207823	Stone Monument
-17207824	???
+17207815	Treasure Casket
+17207816	Treasure Coffer
+17207817	Achieve Master
+17207819	Unity Master
+17207824	Stone Monument
 17207825	???
 17207826	???
-17207827	Monberaux
-17207828	Wolfgang
-17207830	Rochefogne
-17207831	Vauderame
-17207832	Coteaulepoint
+17207827	???
+17207828	Monberaux
+17207829	Wolfgang
+17207831	Rochefogne
+17207832	Vauderame
 17207833	Coteaulepoint
-17207834	Gringey
-17207835	Ohgo Tahwaitsa
-17207836	Eideialc
-17207838	Moogle
+17207834	Coteaulepoint
+17207835	Gringey
+17207836	Ohgo Tahwaitsa
+17207837	Eideialc
 17207839	Moogle
 17207840	Moogle
 17207841	Moogle
@@ -9692,72 +9669,72 @@
 17207843	Moogle
 17207844	Moogle
 17207845	Moogle
-17207847	EFFECTER
-17207848	Carbuncle
-17207849	Talking Doll
-17207850	Ramblix
-17207851	Goblin Footprint
-17207852	???
-17207853	Couvoullie
-17207855	Luck Rune
-17207856	Cavernous Maw
-17207859	Lycopodium
-17207860	???
-17207863	Cavernous Maw
-17207864	Regal Feline
-17207865	Cait Sith
-17207867	Cavernous Maw
-17207868	Larzos
-17207869	???
+17207846	Moogle
+17207848	EFFECTER
+17207849	Carbuncle
+17207850	Talking Doll
+17207851	Ramblix
+17207852	Goblin Footprint
+17207853	???
+17207854	Couvoullie
+17207856	Luck Rune
+17207857	Cavernous Maw
+17207860	Lycopodium
+17207861	???
+17207864	Cavernous Maw
+17207865	Regal Feline
+17207866	Cait Sith
+17207868	Cavernous Maw
+17207869	Larzos
 17207870	???
-17207871	02
-17207872	03
-17207873	04
-17207874	05
-17207875	Field Manual
+17207871	???
+17207872	02
+17207873	03
+17207874	04
+17207875	05
 17207876	Field Manual
-17207877	Field Parchment
-17207878	Ethereal Junction
+17207877	Field Manual
+17207878	Field Parchment
 17207879	Ethereal Junction
 17207880	Ethereal Junction
-17207881	Mogball-Local
-17207882	Mog-Tablet
-17207884	Lilisette
-17207885	Larzos
-17207886	Ragelise
-17207887	Bukadaemon1
-17207888	Bukadaemon2
-17207889	Bukadaemon3
-17207890	Bukadaemon4
-17207891	Bukadaemon5
-17207892	Tetu01
-17207893	Tetu02
-17207894	Tetu03
-17207895	???
+17207881	Ethereal Junction
+17207882	Mogball-Local
+17207883	Mog-Tablet
+17207885	Lilisette
+17207886	Larzos
+17207887	Ragelise
+17207888	Bukadaemon1
+17207889	Bukadaemon2
+17207890	Bukadaemon3
+17207891	Bukadaemon4
+17207892	Bukadaemon5
+17207893	Tetu01
+17207894	Tetu02
+17207895	Tetu03
 17207896	???
-17207897	Weathered Gravestone
-17207900	Excenmille
-17207901	Jayramus
-17207902	Rahal
-17207903	Cyranuce
-17207904	Bistillot
-17207905	Zogbog
-17207906	Cavernous Maw
+17207897	???
+17207898	Weathered Gravestone
+17207901	Excenmille
+17207902	Jayramus
+17207903	Rahal
+17207904	Cyranuce
+17207905	Bistillot
+17207906	Zogbog
 17207907	Cavernous Maw
-17207908	Bostillette
-17207909	???
-17207910	Maxcimille
-17207911	akaA
-17207912	Alexance
-17207913	Nicephore
-17207914	Leuonard
-17207915	akaE
-17207916	akaF
-17207917	akaG
-17207918	akaH
-17207919	akaI
-17207920	akaJ
-17207921	???
+17207908	Cavernous Maw
+17207909	Bostillette
+17207910	???
+17207911	Maxcimille
+17207912	akaA
+17207913	Alexance
+17207914	Nicephore
+17207915	Leuonard
+17207916	akaE
+17207917	akaF
+17207918	akaG
+17207919	akaH
+17207920	akaI
+17207921	akaJ
 17207922	???
 17207923	???
 17207924	???
@@ -9765,30 +9742,30 @@
 17207926	???
 17207927	???
 17207928	???
-17207929	Bistillot
-17207936	Planar Rift
+17207929	???
+17207930	Bistillot
 17207937	Planar Rift
 17207938	Planar Rift
-17207939	Riftworn Pyxis
+17207939	Planar Rift
 17207940	Riftworn Pyxis
 17207941	Riftworn Pyxis
-17207942	Atmacite Refiner
-17207943	Voidwatch Officer
-17207944	Wotark
-17207946	Burrow Researcher
-17207947	Dungeon_Entrance
-17207948	=TEST= Dungeon Debug
-17207949	Sokrov
-17207950	Summoner
+17207942	Riftworn Pyxis
+17207943	Atmacite Refiner
+17207944	Voidwatch Officer
+17207945	Wotark
+17207947	Burrow Researcher
+17207948	Dungeon_Entrance
+17207949	=TEST= Dungeon Debug
+17207950	Sokrov
 17207951	Summoner
-17207952	Moogle
-17207953	???
+17207952	Summoner
+17207953	Moogle
 17207954	???
 17207955	???
 17207956	???
 17207957	???
-17207958	Acacia
-17207959	Smile Helper
+17207958	???
+17207959	Acacia
 17207960	Smile Helper
 17207961	Smile Helper
 17207962	Smile Helper
@@ -9798,13 +9775,13 @@
 17207966	Smile Helper
 17207967	Smile Helper
 17207968	Smile Helper
-17207969	Debug
-17207970	Geomantic Reservoir
-17207973	Survival Guide
-17207976	???
-17207977	Resume Point
-17207978	Syrillia
-17207987	Raptor's Food
+17207969	Smile Helper
+17207970	Debug
+17207971	Geomantic Reservoir
+17207974	Survival Guide
+17207977	???
+17207978	Resume Point
+17207979	Syrillia
 17207988	Raptor's Food
 17207989	Raptor's Food
 17207990	Raptor's Food
@@ -9812,11 +9789,12 @@
 17207992	Raptor's Food
 17207993	Raptor's Food
 17207994	Raptor's Food
-17207995	Raptor
-17207997	Mumor
+17207995	Raptor's Food
+17207996	Raptor
 17207998	Mumor
-17207999	Maat
-17208001	Goblin Festival Site
+17207999	Mumor
+17208000	Maat
+17208002	Goblin Festival Site
 17211920	Chigoe
 17211921	Chigoe
 17211922	Chigoe
@@ -9827,11 +9805,6 @@
 17211927	Chigoe
 17211928	Chigoe
 17211929	Chigoe
-17212013	Mirthful Ixion
-17212014	Elated Ixion
-17212015	Euphoric Ixion
-17212016	Exultant Ixion
-17212022	Treasure Casket
 17212023	Treasure Casket
 17212024	Treasure Casket
 17212025	Treasure Casket
@@ -9847,15 +9820,15 @@
 17212035	Treasure Casket
 17212036	Treasure Casket
 17212037	Treasure Casket
-17212038	Treasure Coffer
-17212039	Achieve Master
-17212041	Unity Master
-17212046	???
-17212047	Monument
-17212048	Waterfall Base
-17212049	Stone Monument
-17212050	Hunting Bear
-17212052	Moogle
+17212038	Treasure Casket
+17212039	Treasure Coffer
+17212040	Achieve Master
+17212042	Unity Master
+17212047	???
+17212048	Monument
+17212049	Waterfall Base
+17212050	Stone Monument
+17212051	Hunting Bear
 17212053	Moogle
 17212054	Moogle
 17212055	Moogle
@@ -9863,75 +9836,76 @@
 17212057	Moogle
 17212058	Moogle
 17212059	Moogle
-17212060	Ennigreaud, R.K.
-17212061	Shigezane, I.M.
-17212062	Kuuwari-Aori, W.W.
-17212067	Quellebie, R.K.
-17212068	Heavy Fog, I.M.
-17212069	Butsutsu, W.W.
-17212070	Kuleo
-17212075	???
-17212076	Gambilox Wanderling
-17212077	Saltvix
-17212078	Grasswix
-17212079	Eggblix
-17212080	DEBUG_ACTOR
-17212082	EFFECTER
-17212083	Carbuncle
-17212084	Talking Doll
-17212085	Ramblix
-17212086	Goblin Footprint
-17212089	Capacucu
-17212090	Putori-Tutori
-17212091	Kilhwch
-17212092	Mieuseloir
-17212093	Lhu Mhakaracca
-17212094	Xonia
-17212095	Fonove
-17212096	Dzhau Yaam
-17212097	Kupalu-Harupalu
-17212098	Noillurie
-17212099	Umon-Paumon
-17212100	Ghebben
-17212101	Elrica
-17212102	Terounalivet
-17212103	???
-17212104	Cavernous Maw
-17212108	Lycopodium
-17212109	Cavernous Maw
-17212110	Field Manual
+17212060	Moogle
+17212061	Ennigreaud, R.K.
+17212062	Shigezane, I.M.
+17212063	Kuuwari-Aori, W.W.
+17212068	Quellebie, R.K.
+17212069	Heavy Fog, I.M.
+17212070	Butsutsu, W.W.
+17212071	Kuleo
+17212076	???
+17212077	Gambilox Wanderling
+17212078	Saltvix
+17212079	Grasswix
+17212080	Eggblix
+17212081	DEBUG_ACTOR
+17212083	EFFECTER
+17212084	Carbuncle
+17212085	Talking Doll
+17212086	Ramblix
+17212087	Goblin Footprint
+17212090	Capacucu
+17212091	Putori-Tutori
+17212092	Kilhwch
+17212093	Mieuseloir
+17212094	Lhu Mhakaracca
+17212095	Xonia
+17212096	Fonove
+17212097	Dzhau Yaam
+17212098	Kupalu-Harupalu
+17212099	Noillurie
+17212100	Umon-Paumon
+17212101	Ghebben
+17212102	Elrica
+17212103	Terounalivet
+17212104	???
+17212105	Cavernous Maw
+17212109	Lycopodium
+17212110	Cavernous Maw
 17212111	Field Manual
 17212112	Field Manual
-17212113	Field Parchment
-17212114	Mogball-Local
-17212115	Mog-Tablet
-17212116	Planar Rift
+17212113	Field Manual
+17212114	Field Parchment
+17212115	Mogball-Local
+17212116	Mog-Tablet
 17212117	Planar Rift
 17212118	Planar Rift
-17212119	Riftworn Pyxis
+17212119	Planar Rift
 17212120	Riftworn Pyxis
 17212121	Riftworn Pyxis
-17212122	Survival Guide
-17212123	Summoner
+17212122	Riftworn Pyxis
+17212123	Survival Guide
 17212124	Summoner
-17212125	Moogle
-17212126	???
+17212125	Summoner
+17212126	Moogle
 17212127	???
 17212128	???
 17212129	???
 17212130	???
-17212133	Moogle
+17212131	???
 17212134	Moogle
 17212135	Moogle
-17212136	???
-17212137	Magivore Ternion
-17212139	Moogle
-17212140	Spriggan Sifter
-17212141	Spriggan Crier
-17212142	Spriggan Graverobber
-17212144	Rurukaka
-17212146	???
-17212148	Geomagnetic Fount
+17212136	Moogle
+17212137	???
+17212138	Magivore Ternion
+17212140	Moogle
+17212141	Spriggan Sifter
+17212142	Spriggan Crier
+17212143	Spriggan Graverobber
+17212145	Rurukaka
+17212147	???
+17212149	Geomagnetic Fount
 17215958	Goblin Rider
 17215959	Overturned Soil
 17215960	Overturned Soil
@@ -9969,11 +9943,6 @@
 17216036	Chigoe
 17216037	Chigoe
 17216038	Chigoe
-17216130	Gleeful Alicorn
-17216131	Jubilant Alicorn
-17216132	Joyous Alicorn
-17216133	Joyful Alicorn
-17216139	Treasure Casket
 17216140	Treasure Casket
 17216141	Treasure Casket
 17216142	Treasure Casket
@@ -9989,10 +9958,10 @@
 17216152	Treasure Casket
 17216153	Treasure Casket
 17216154	Treasure Casket
-17216155	Treasure Coffer
-17216156	Achieve Master
-17216158	Unity Master
-17216164	Moogle
+17216155	Treasure Casket
+17216156	Treasure Coffer
+17216157	Achieve Master
+17216159	Unity Master
 17216165	Moogle
 17216166	Moogle
 17216167	Moogle
@@ -10000,47 +9969,47 @@
 17216169	Moogle
 17216170	Moogle
 17216171	Moogle
-17216172	???
+17216172	Moogle
 17216173	???
-17216174	Stone Monument
-17216177	EFFECTER
-17216178	Carbuncle
-17216179	Talking Doll
-17216180	Ramblix
-17216181	Goblin Footprint
-17216183	Prishe
-17216184	Azette
-17216186	Field Manual
+17216174	???
+17216175	Stone Monument
+17216178	EFFECTER
+17216179	Carbuncle
+17216180	Talking Doll
+17216181	Ramblix
+17216182	Goblin Footprint
+17216184	Prishe
+17216185	Azette
 17216187	Field Manual
-17216188	Field Parchment
-17216189	Ethereal Junction
+17216188	Field Manual
+17216189	Field Parchment
 17216190	Ethereal Junction
 17216191	Ethereal Junction
-17216192	Mogball-Local
-17216193	Mog-Tablet
-17216194	Planar Rift
+17216192	Ethereal Junction
+17216193	Mogball-Local
+17216194	Mog-Tablet
 17216195	Planar Rift
 17216196	Planar Rift
-17216197	Riftworn Pyxis
+17216197	Planar Rift
 17216198	Riftworn Pyxis
 17216199	Riftworn Pyxis
-17216200	Cavernous Maw
-17216201	Summoner
+17216200	Riftworn Pyxis
+17216201	Cavernous Maw
 17216202	Summoner
-17216203	Moogle
-17216204	???
+17216203	Summoner
+17216204	Moogle
 17216205	???
 17216206	???
 17216207	???
 17216208	???
-17216210	Fish Eyes
-17216212	Moogle
+17216209	???
+17216211	Fish Eyes
 17216213	Moogle
 17216214	Moogle
-17216215	???
-17216216	Magivore Ternion
-17216217	Wandering Cloud
-17216218	Smile Helper
+17216215	Moogle
+17216216	???
+17216217	Magivore Ternion
+17216218	Wandering Cloud
 17216219	Smile Helper
 17216220	Smile Helper
 17216221	Smile Helper
@@ -10050,10 +10019,11 @@
 17216225	Smile Helper
 17216226	Smile Helper
 17216227	Smile Helper
-17216228	Debug
-17216230	Slime Tarou
-17216233	Orgis
-17216235	???
+17216228	Smile Helper
+17216229	Debug
+17216231	Slime Tarou
+17216234	Orgis
+17216236	???
 17220023	VCS Crate
 17220024	VCS Crate
 17220025	VCS Crate
@@ -10113,12 +10083,7 @@
 17220085	Overturned Soil
 17220086	Overturned Soil
 17220087	Overturned Soil
-17220100	Mirthful Ixion
-17220101	Elated Ixion
-17220102	Euphoric Ixion
-17220103	Exultant Ixion
-17220107	???
-17220110	Treasure Casket
+17220108	???
 17220111	Treasure Casket
 17220112	Treasure Casket
 17220113	Treasure Casket
@@ -10134,17 +10099,17 @@
 17220123	Treasure Casket
 17220124	Treasure Casket
 17220125	Treasure Casket
-17220126	Treasure Coffer
-17220127	Achieve Master
-17220129	Unity Master
-17220134	Signpost
+17220126	Treasure Casket
+17220127	Treasure Coffer
+17220128	Achieve Master
+17220130	Unity Master
 17220135	Signpost
 17220136	Signpost
-17220137	???
-17220138	Telepoint
-17220139	Dimensional Portal
-17220140	Shattered Telepoint
-17220142	Moogle
+17220137	Signpost
+17220138	???
+17220139	Telepoint
+17220140	Dimensional Portal
+17220141	Shattered Telepoint
 17220143	Moogle
 17220144	Moogle
 17220145	Moogle
@@ -10152,44 +10117,44 @@
 17220147	Moogle
 17220148	Moogle
 17220149	Moogle
-17220150	Stone Monument
-17220152	Plaiaude
-17220154	Cavernous Maw
-17220155	EFFECTER
-17220156	Carbuncle
-17220157	Talking Doll
-17220158	???
-17220159	Cid
-17220160	Naji
-17220161	Ayame
-17220162	Wolfgang
-17220163	Chapi Galepilai
-17220168	Ramblix
-17220169	Goblin Footprint
-17220170	Field Manual
+17220150	Moogle
+17220151	Stone Monument
+17220153	Plaiaude
+17220155	Cavernous Maw
+17220156	EFFECTER
+17220157	Carbuncle
+17220158	Talking Doll
+17220159	???
+17220160	Cid
+17220161	Naji
+17220162	Ayame
+17220163	Wolfgang
+17220164	Chapi Galepilai
+17220169	Ramblix
+17220170	Goblin Footprint
 17220171	Field Manual
-17220172	Field Parchment
-17220173	Ethereal Junction
+17220172	Field Manual
+17220173	Field Parchment
 17220174	Ethereal Junction
 17220175	Ethereal Junction
-17220176	Mogball-Local
-17220177	Mog-Tablet
-17220178	Planar Rift
+17220176	Ethereal Junction
+17220177	Mogball-Local
+17220178	Mog-Tablet
 17220179	Planar Rift
 17220180	Planar Rift
-17220181	Riftworn Pyxis
+17220181	Planar Rift
 17220182	Riftworn Pyxis
 17220183	Riftworn Pyxis
-17220184	Summoner
+17220184	Riftworn Pyxis
 17220185	Summoner
-17220186	Moogle
-17220187	???
+17220186	Summoner
+17220187	Moogle
 17220188	???
 17220189	???
 17220190	???
 17220191	???
-17220192	Clemaurent
-17220193	Smile Helper
+17220192	???
+17220193	Clemaurent
 17220194	Smile Helper
 17220195	Smile Helper
 17220196	Smile Helper
@@ -10199,22 +10164,22 @@
 17220200	Smile Helper
 17220201	Smile Helper
 17220202	Smile Helper
-17220203	Debug
-17220205	Norrah
-17220207	???
-17220211	Geomagnetic Fount
-17220212	Ergon Locus ???
-17220213	Geomantic Reservoir
-17220216	Survival Guide
-17220218	Iroha
-17220219	Lion
-17220220	Zeid
-17220222	Selh'teus
+17220203	Smile Helper
+17220204	Debug
+17220206	Norrah
+17220208	???
+17220212	Geomagnetic Fount
+17220213	Ergon Locus ???
+17220214	Geomantic Reservoir
+17220217	Survival Guide
+17220219	Iroha
+17220220	Lion
+17220221	Zeid
 17220223	Selh'teus
 17220224	Selh'teus
-17220225	Balamor
-17220226	???
-17220229	Disjoined One
+17220225	Selh'teus
+17220226	Balamor
+17220227	???
 17220230	Disjoined One
 17220231	Disjoined One
 17220232	Disjoined One
@@ -10222,7 +10187,8 @@
 17220234	Disjoined One
 17220235	Disjoined One
 17220236	Disjoined One
-17220239	???
+17220237	Disjoined One
+17220240	???
 17224191	VCS Crate
 17224192	VCS Crate
 17224193	VCS Crate
@@ -10282,11 +10248,6 @@
 17224253	Overturned Soil
 17224254	Overturned Soil
 17224255	Overturned Soil
-17224264	Gleeful Alicorn
-17224265	Jubilant Alicorn
-17224266	Joyous Alicorn
-17224267	Joyful Alicorn
-17224274	Treasure Casket
 17224275	Treasure Casket
 17224276	Treasure Casket
 17224277	Treasure Casket
@@ -10302,28 +10263,28 @@
 17224287	Treasure Casket
 17224288	Treasure Casket
 17224289	Treasure Casket
-17224290	Treasure Coffer
-17224291	Achieve Master
-17224293	Unity Master
-17224298	Naji
-17224299	Ayame
-17224300	Hani
-17224301	Dalzakk
-17224302	Stone Monument
-17224304	Herald
-17224305	Marshal
-17224306	San d'Orian Pursuivant
-17224307	Bastokan Pursuivant
-17224308	Windurstian Pursuivant
-17224309	Meh Nbolo
-17224310	Rook
+17224290	Treasure Casket
+17224291	Treasure Coffer
+17224292	Achieve Master
+17224294	Unity Master
+17224299	Naji
+17224300	Ayame
+17224301	Hani
+17224302	Dalzakk
+17224303	Stone Monument
+17224305	Herald
+17224306	Marshal
+17224307	San d'Orian Pursuivant
+17224308	Bastokan Pursuivant
+17224309	Windurstian Pursuivant
+17224310	Meh Nbolo
 17224311	Rook
 17224312	Rook
 17224313	Rook
 17224314	Rook
 17224315	Rook
 17224316	Rook
-17224318	Moogle
+17224317	Rook
 17224319	Moogle
 17224320	Moogle
 17224321	Moogle
@@ -10331,50 +10292,51 @@
 17224323	Moogle
 17224324	Moogle
 17224325	Moogle
-17224326	Mesachedeau, R.K.
-17224327	Souun, I.M.
-17224328	Mokto-Lankto, W.W.
-17224333	Ioupie, R.K.
-17224334	Sharp Tooth, I.M.
-17224335	Shikoko, W.W.
-17224336	Tahmasp
-17224342	???
-17224343	EFFECTER
-17224344	Carbuncle
-17224345	Talking Doll
-17224346	Beastmen's Banner
-17224347	Ramblix
-17224348	Goblin Footprint
-17224350	Outpost Gate
-17224351	Ulzana
-17224352	Luck Rune
-17224354	Cavernous Maw
-17224355	Field Manual
+17224326	Moogle
+17224327	Mesachedeau, R.K.
+17224328	Souun, I.M.
+17224329	Mokto-Lankto, W.W.
+17224334	Ioupie, R.K.
+17224335	Sharp Tooth, I.M.
+17224336	Shikoko, W.W.
+17224337	Tahmasp
+17224343	???
+17224344	EFFECTER
+17224345	Carbuncle
+17224346	Talking Doll
+17224347	Beastmen's Banner
+17224348	Ramblix
+17224349	Goblin Footprint
+17224351	Outpost Gate
+17224352	Ulzana
+17224353	Luck Rune
+17224355	Cavernous Maw
 17224356	Field Manual
-17224357	Field Parchment
-17224358	Ethereal Junction
+17224357	Field Manual
+17224358	Field Parchment
 17224359	Ethereal Junction
 17224360	Ethereal Junction
-17224361	Mogball-Local
-17224362	Mog-Tablet
-17224363	Summoner
+17224361	Ethereal Junction
+17224362	Mogball-Local
+17224363	Mog-Tablet
 17224364	Summoner
-17224365	Moogle
-17224366	???
+17224365	Summoner
+17224366	Moogle
 17224367	???
 17224368	???
 17224369	???
 17224370	???
-17224371	Planar Rift
+17224371	???
 17224372	Planar Rift
 17224373	Planar Rift
-17224374	Riftworn Pyxis
+17224374	Planar Rift
 17224375	Riftworn Pyxis
 17224376	Riftworn Pyxis
-17224377	Geomagnetic Fount
-17224378	Suspicious Hume
-17224380	Odyssean Passage
-17224381	Survival Guide
+17224377	Riftworn Pyxis
+17224378	Geomagnetic Fount
+17224379	Suspicious Hume
+17224381	Odyssean Passage
+17224382	Survival Guide
 17228268	Goblin Rider
 17228269	Overturned Soil
 17228270	Overturned Soil
@@ -10402,12 +10364,7 @@
 17228298	Overturned Soil
 17228299	Overturned Soil
 17228300	Overturned Soil
-17228312	Mirthful Ixion
-17228313	Elated Ixion
-17228314	Euphoric Ixion
-17228315	Exultant Ixion
-17228320	???
-17228321	Treasure Casket
+17228321	???
 17228322	Treasure Casket
 17228323	Treasure Casket
 17228324	Treasure Casket
@@ -10423,12 +10380,12 @@
 17228334	Treasure Casket
 17228335	Treasure Casket
 17228336	Treasure Casket
-17228337	Treasure Coffer
-17228338	Achieve Master
-17228340	Unity Master
-17228345	Signpost
+17228337	Treasure Casket
+17228338	Treasure Coffer
+17228339	Achieve Master
+17228341	Unity Master
 17228346	Signpost
-17228348	Moogle
+17228347	Signpost
 17228349	Moogle
 17228350	Moogle
 17228351	Moogle
@@ -10436,55 +10393,55 @@
 17228353	Moogle
 17228354	Moogle
 17228355	Moogle
-17228356	Stone Monument
-17228359	EFFECTER
-17228360	Carbuncle
-17228361	Talking Doll
-17228362	Audee
-17228364	Cavernous Maw
-17228365	???
-17228368	Cavernous Maw
-17228369	Regal Feline
-17228370	Cait Sith
-17228372	Cavernous Maw
-17228373	Larzos
-17228374	???
+17228356	Moogle
+17228357	Stone Monument
+17228360	EFFECTER
+17228361	Carbuncle
+17228362	Talking Doll
+17228363	Audee
+17228365	Cavernous Maw
+17228366	???
+17228369	Cavernous Maw
+17228370	Regal Feline
+17228371	Cait Sith
+17228373	Cavernous Maw
+17228374	Larzos
 17228375	???
-17228376	02
-17228377	03
-17228378	04
-17228379	05
-17228380	Ramblix
-17228381	Goblin Footprint
-17228382	Field Manual
+17228376	???
+17228377	02
+17228378	03
+17228379	04
+17228380	05
+17228381	Ramblix
+17228382	Goblin Footprint
 17228383	Field Manual
-17228384	Field Parchment
-17228385	Ethereal Junction
+17228384	Field Manual
+17228385	Field Parchment
 17228386	Ethereal Junction
 17228387	Ethereal Junction
-17228388	Mogball-Local
-17228389	Mog-Tablet
-17228390	Planar Rift
+17228388	Ethereal Junction
+17228389	Mogball-Local
+17228390	Mog-Tablet
 17228391	Planar Rift
 17228392	Planar Rift
-17228393	Riftworn Pyxis
+17228393	Planar Rift
 17228394	Riftworn Pyxis
 17228395	Riftworn Pyxis
-17228396	Atmacite Refiner
-17228397	Voidwatch Officer
-17228398	Saarlan
-17228399	Legion Tome
-17228400	Mayuyu
-17228402	Summoner
+17228396	Riftworn Pyxis
+17228397	Atmacite Refiner
+17228398	Voidwatch Officer
+17228399	Saarlan
+17228400	Legion Tome
+17228401	Mayuyu
 17228403	Summoner
-17228404	Moogle
-17228405	???
+17228404	Summoner
+17228405	Moogle
 17228406	???
 17228407	???
 17228408	???
 17228409	???
-17228410	Marlena
-17228411	Smile Helper
+17228410	???
+17228411	Marlena
 17228412	Smile Helper
 17228413	Smile Helper
 17228414	Smile Helper
@@ -10494,18 +10451,14 @@
 17228418	Smile Helper
 17228419	Smile Helper
 17228420	Smile Helper
-17228421	Debug
-17228423	Geomantic Reservoir
-17228426	Survival Guide
-17228427	Lilisette
-17228430	???
-17228431	Pellio
-17232173	Mirthful Ixion
-17232174	Elated Ixion
-17232175	Euphoric Ixion
-17232176	Exultant Ixion
-17232180	Peculiar Footprints
-17232182	Treasure Casket
+17228421	Smile Helper
+17228422	Debug
+17228424	Geomantic Reservoir
+17228427	Survival Guide
+17228428	Lilisette
+17228431	???
+17228432	Pellio
+17232181	Peculiar Footprints
 17232183	Treasure Casket
 17232184	Treasure Casket
 17232185	Treasure Casket
@@ -10521,12 +10474,12 @@
 17232195	Treasure Casket
 17232196	Treasure Casket
 17232197	Treasure Casket
-17232198	Treasure Coffer
-17232199	Achieve Master
-17232201	Unity Master
-17232206	Mirror Pond
-17232207	Dariah
-17232209	Moogle
+17232198	Treasure Casket
+17232199	Treasure Coffer
+17232200	Achieve Master
+17232202	Unity Master
+17232207	Mirror Pond
+17232208	Dariah
 17232210	Moogle
 17232211	Moogle
 17232212	Moogle
@@ -10534,119 +10487,115 @@
 17232214	Moogle
 17232215	Moogle
 17232216	Moogle
-17232217	Parledaire, R.K.
-17232218	Akane, I.M.
-17232219	Ryunchi-Pauchi, W.W.
-17232224	Leaufetie, R.K.
-17232225	Rattling Rain, I.M.
-17232226	Chopapa, W.W.
-17232227	Gueriette
-17232233	Torino-Samarino
-17232234	Potete
-17232235	Leigon-Moigon
-17232236	Beastmen's Banner
-17232237	EFFECTER
-17232238	Carbuncle
-17232239	Talking Doll
-17232240	Ramblix
-17232241	Goblin Footprint
-17232242	Trail Markings
-17232243	Ulrich
-17232244	Francmage
-17232245	Iru-Kuiru
-17232246	Yow Rabntah
-17232247	Cornelia
-17232249	Raogrimm
-17232250	???
-17232251	Diabolos
+17232217	Moogle
+17232218	Parledaire, R.K.
+17232219	Akane, I.M.
+17232220	Ryunchi-Pauchi, W.W.
+17232225	Leaufetie, R.K.
+17232226	Rattling Rain, I.M.
+17232227	Chopapa, W.W.
+17232228	Gueriette
+17232234	Torino-Samarino
+17232235	Potete
+17232236	Leigon-Moigon
+17232237	Beastmen's Banner
+17232238	EFFECTER
+17232239	Carbuncle
+17232240	Talking Doll
+17232241	Ramblix
+17232242	Goblin Footprint
+17232243	Trail Markings
+17232244	Ulrich
+17232245	Francmage
+17232246	Iru-Kuiru
+17232247	Yow Rabntah
+17232248	Cornelia
+17232250	Raogrimm
+17232251	???
 17232252	Diabolos
 17232253	Diabolos
-17232255	Capacucu
-17232256	Putori-Tutori
-17232257	Kilhwch
-17232258	Mieuseloir
-17232259	Lhu Mhakaracca
-17232260	Xonia
-17232261	Fonove
-17232262	Dzhau Yaam
-17232263	Kupalu-Harupalu
-17232264	Noillurie
-17232265	Umon-Paumon
-17232266	Ghebben
-17232267	Elrica
-17232268	Terounalivet
-17232269	???
-17232271	Iron Grate
+17232254	Diabolos
+17232256	Capacucu
+17232257	Putori-Tutori
+17232258	Kilhwch
+17232259	Mieuseloir
+17232260	Lhu Mhakaracca
+17232261	Xonia
+17232262	Fonove
+17232263	Dzhau Yaam
+17232264	Kupalu-Harupalu
+17232265	Noillurie
+17232266	Umon-Paumon
+17232267	Ghebben
+17232268	Elrica
+17232269	Terounalivet
+17232270	???
 17232272	Iron Grate
 17232273	Iron Grate
 17232274	Iron Grate
 17232275	Iron Grate
 17232276	Iron Grate
-17232277	???
-17232278	Nag'molada
-17232279	Makki-Chebukki
-17232280	Kukki-Chebukki
-17232281	Cherukiki
-17232282	Shikaree Y
-17232283	Ildy-Goldy
-17232284	Luck Rune
-17232287	Mirror Pond
-17232288	???
-17232289	Klafaan
-17232290	Palometa
-17232291	Field Manual
+17232277	Iron Grate
+17232278	???
+17232279	Nag'molada
+17232280	Makki-Chebukki
+17232281	Kukki-Chebukki
+17232282	Cherukiki
+17232283	Shikaree Y
+17232284	Ildy-Goldy
+17232285	Luck Rune
+17232288	Mirror Pond
+17232289	???
+17232290	Klafaan
+17232291	Palometa
 17232292	Field Manual
 17232293	Field Manual
 17232294	Field Manual
-17232295	Field Parchment
-17232296	Ethereal Junction
+17232295	Field Manual
+17232296	Field Parchment
 17232297	Ethereal Junction
 17232298	Ethereal Junction
-17232299	Mogball-Local
-17232300	Mog-Tablet
-17232301	DebugMaster
-17232302	Stooge Moogle
-17232303	Lonely Evergreen
-17232305	Goblin Grenadier
-17232306	Element
-17232307	Northwestern Pip
-17232308	Western Pip
-17232309	Southwestern Pip
-17232310	Northeastern Pip
-17232311	Eastern Pip
-17232312	Southeastern Pip
-17232313	Summoner
+17232299	Ethereal Junction
+17232300	Mogball-Local
+17232301	Mog-Tablet
+17232302	DebugMaster
+17232303	Stooge Moogle
+17232304	Lonely Evergreen
+17232306	Goblin Grenadier
+17232307	Element
+17232308	Northwestern Pip
+17232309	Western Pip
+17232310	Southwestern Pip
+17232311	Northeastern Pip
+17232312	Eastern Pip
+17232313	Southeastern Pip
 17232314	Summoner
-17232315	Planar Rift
+17232315	Summoner
 17232316	Planar Rift
 17232317	Planar Rift
-17232318	Riftworn Pyxis
+17232318	Planar Rift
 17232319	Riftworn Pyxis
 17232320	Riftworn Pyxis
-17232321	Geomantic Reservoir
-17232324	Geomantic Reservoir
-17232327	Survival Guide
-17232330	Excenmille
-17232331	Slackjawed Mukdrom
+17232321	Riftworn Pyxis
+17232322	Geomantic Reservoir
+17232325	Geomantic Reservoir
+17232328	Survival Guide
+17232331	Excenmille
 17232332	Slackjawed Mukdrom
-17232333	Orcish Pikedancer
-17232334	Orcish Woomera
-17232335	Orc 3
-17232336	Orc 4
-17232337	Orc 5
-17232338	Orc 6
-17232339	Orc 7
-17232342	Gloom Phantom
-17232343	Magh Bihu
-17232344	Dazbog
-17232347	Ferric Stench
-17232348	Point of Interest
-17236248	Gleeful Alicorn
-17236249	Jubilant Alicorn
-17236250	Joyous Alicorn
-17236251	Joyful Alicorn
-17236256	Peculiar Footprints
-17236258	Treasure Casket
+17232333	Slackjawed Mukdrom
+17232334	Orcish Pikedancer
+17232335	Orcish Woomera
+17232336	Orc 3
+17232337	Orc 4
+17232338	Orc 5
+17232339	Orc 6
+17232340	Orc 7
+17232343	Gloom Phantom
+17232344	Magh Bihu
+17232345	Dazbog
+17232348	Ferric Stench
+17232349	Point of Interest
+17236257	Peculiar Footprints
 17236259	Treasure Casket
 17236260	Treasure Casket
 17236261	Treasure Casket
@@ -10662,12 +10611,12 @@
 17236271	Treasure Casket
 17236272	Treasure Casket
 17236273	Treasure Casket
-17236274	Treasure Coffer
-17236275	Achieve Master
-17236277	Unity Master
-17236283	???
-17236284	DEBUG BOSS BREAKER
-17236286	Moogle
+17236274	Treasure Casket
+17236275	Treasure Coffer
+17236276	Achieve Master
+17236278	Unity Master
+17236284	???
+17236285	DEBUG BOSS BREAKER
 17236287	Moogle
 17236288	Moogle
 17236289	Moogle
@@ -10675,78 +10624,79 @@
 17236291	Moogle
 17236292	Moogle
 17236293	Moogle
-17236294	Jeantelas, R.K.
-17236295	Kaya, I.M.
-17236296	Magumo-Yagimo, W.W.
-17236301	Pilcha, R.K.
-17236302	Heavy Bear, I.M.
-17236303	Tememe, W.W.
-17236304	Pelogrant
-17236309	Telepoint
-17236310	Dimensional Portal
-17236311	Shattered Telepoint
-17236312	???
+17236294	Moogle
+17236295	Jeantelas, R.K.
+17236296	Kaya, I.M.
+17236297	Magumo-Yagimo, W.W.
+17236302	Pilcha, R.K.
+17236303	Heavy Bear, I.M.
+17236304	Tememe, W.W.
+17236305	Pelogrant
+17236310	Telepoint
+17236311	Dimensional Portal
+17236312	Shattered Telepoint
 17236313	???
 17236314	???
-17236315	Perennial Snow
-17236316	???
+17236315	???
+17236316	Perennial Snow
 17236317	???
-17236318	Semih Lafihna
-17236319	Syu Befrathi
-17236320	Yow Rabntah
-17236321	TIGER
-17236322	???
-17236323	DEBUG_SWITCH
-17236324	EFFECTER
-17236325	Carbuncle
-17236326	Talking Doll
-17236327	Beastmen's Banner
-17236328	Ramblix
-17236329	Goblin Footprint
-17236331	Raogrimm
-17236333	Trail Markings
-17236334	Ulrich
-17236335	Francmage
-17236336	Iru-Kuiru
-17236337	Yow Rabntah
-17236338	Cornelia
-17236340	Raogrimm
-17236341	???
-17236342	Diabolos
+17236318	???
+17236319	Semih Lafihna
+17236320	Syu Befrathi
+17236321	Yow Rabntah
+17236322	TIGER
+17236323	???
+17236324	DEBUG_SWITCH
+17236325	EFFECTER
+17236326	Carbuncle
+17236327	Talking Doll
+17236328	Beastmen's Banner
+17236329	Ramblix
+17236330	Goblin Footprint
+17236332	Raogrimm
+17236334	Trail Markings
+17236335	Ulrich
+17236336	Francmage
+17236337	Iru-Kuiru
+17236338	Yow Rabntah
+17236339	Cornelia
+17236341	Raogrimm
+17236342	???
 17236343	Diabolos
 17236344	Diabolos
-17236346	Luck Rune
-17236347	Cavernous Maw
-17236348	???
-17236351	Schultz
-17236353	Indescript Markings
-17236354	Field Manual
+17236345	Diabolos
+17236347	Luck Rune
+17236348	Cavernous Maw
+17236349	???
+17236352	Schultz
+17236354	Indescript Markings
 17236355	Field Manual
-17236356	Field Parchment
-17236357	Ethereal Junction
+17236356	Field Manual
+17236357	Field Parchment
 17236358	Ethereal Junction
 17236359	Ethereal Junction
-17236360	Mogball-Local
-17236361	Mog-Tablet
-17236362	Stooge Moogle
-17236363	Option One
-17236364	Option Two
-17236365	Option Three
-17236366	Summoner
+17236360	Ethereal Junction
+17236361	Mogball-Local
+17236362	Mog-Tablet
+17236363	Stooge Moogle
+17236364	Option One
+17236365	Option Two
+17236366	Option Three
 17236367	Summoner
-17236369	Alberic
-17236371	Geomantic Reservoir
-17236374	Survival Guide
-17236376	Heroes' Gambit
-17236377	Gloom Phantom
-17236378	Magh Bihu
-17236379	Dazbog
-17236380	Duke Alloces
-17236381	Raebrimm
-17236382	Shadow Lord
-17236383	Dynamis Lord
-17236384	Cornelia
-17236385	Odin
+17236368	Summoner
+17236370	Alberic
+17236372	Geomantic Reservoir
+17236375	Survival Guide
+17236377	Heroes' Gambit
+17236378	Gloom Phantom
+17236379	Magh Bihu
+17236380	Dazbog
+17236381	Duke Alloces
+17236382	Raebrimm
+17236383	Shadow Lord
+17236384	Dynamis Lord
+17236385	Cornelia
+17236386	Odin
 17240443	???
 17240445	Treasure Casket
 17240446	Treasure Casket
@@ -10851,11 +10801,6 @@
 17244579	VCS Crate
 17244580	VCS Crate
 17244581	VCS Crate
-17244585	Gleeful Alicorn
-17244586	Jubilant Alicorn
-17244587	Joyous Alicorn
-17244588	Joyful Alicorn
-17244595	Treasure Casket
 17244596	Treasure Casket
 17244597	Treasure Casket
 17244598	Treasure Casket
@@ -10871,24 +10816,24 @@
 17244608	Treasure Casket
 17244609	Treasure Casket
 17244610	Treasure Casket
-17244611	Treasure Coffer
-17244612	Achieve Master
-17244614	Unity Master
-17244619	Telepoint
-17244620	Dimensional Portal
-17244621	Shattered Telepoint
-17244622	???
-17244623	EFFECTER
-17244624	Carbuncle
-17244625	Talking Doll
-17244627	Eaulevisat, R.K.
-17244628	Lindgard, I.M.
-17244629	Variko-Njariko, W.W.
-17244634	Laimeve, R.K.
-17244635	Daborn, I.M.
-17244636	Sahgygy, W.W.
-17244637	Sowande
-17244643	Moogle
+17244611	Treasure Casket
+17244612	Treasure Coffer
+17244613	Achieve Master
+17244615	Unity Master
+17244620	Telepoint
+17244621	Dimensional Portal
+17244622	Shattered Telepoint
+17244623	???
+17244624	EFFECTER
+17244625	Carbuncle
+17244626	Talking Doll
+17244628	Eaulevisat, R.K.
+17244629	Lindgard, I.M.
+17244630	Variko-Njariko, W.W.
+17244635	Laimeve, R.K.
+17244636	Daborn, I.M.
+17244637	Sahgygy, W.W.
+17244638	Sowande
 17244644	Moogle
 17244645	Moogle
 17244646	Moogle
@@ -10896,22 +10841,23 @@
 17244648	Moogle
 17244649	Moogle
 17244650	Moogle
-17244651	???
-17244652	Beastmen's Banner
-17244654	Eulaclaire
-17244656	Lokpix
-17244657	Field Manual
+17244651	Moogle
+17244652	???
+17244653	Beastmen's Banner
+17244655	Eulaclaire
+17244657	Lokpix
 17244658	Field Manual
 17244659	Field Manual
-17244660	Field Parchment
-17244661	Ethereal Junction
+17244660	Field Manual
+17244661	Field Parchment
 17244662	Ethereal Junction
 17244663	Ethereal Junction
-17244664	Mogball-Local
-17244665	Mog-Tablet
-17244666	Summoner
+17244664	Ethereal Junction
+17244665	Mogball-Local
+17244666	Mog-Tablet
 17244667	Summoner
-17244669	Survival Guide
+17244668	Summoner
+17244670	Survival Guide
 17248663	Chigoe
 17248664	Chigoe
 17248665	Chigoe
@@ -10922,11 +10868,6 @@
 17248670	Chigoe
 17248671	Chigoe
 17248672	Chigoe
-17248760	Mirthful Ixion
-17248761	Elated Ixion
-17248762	Euphoric Ixion
-17248763	Exultant Ixion
-17248769	Treasure Casket
 17248770	Treasure Casket
 17248771	Treasure Casket
 17248772	Treasure Casket
@@ -10942,14 +10883,14 @@
 17248782	Treasure Casket
 17248783	Treasure Casket
 17248784	Treasure Casket
-17248785	Treasure Coffer
-17248786	Achieve Master
-17248788	Unity Master
-17248793	DIRECTOR
-17248794	Ipupu
-17248795	Maata-Ulaata
-17248796	Fuahah
-17248797	Signpost
+17248785	Treasure Casket
+17248786	Treasure Coffer
+17248787	Achieve Master
+17248789	Unity Master
+17248794	DIRECTOR
+17248795	Ipupu
+17248796	Maata-Ulaata
+17248797	Fuahah
 17248798	Signpost
 17248799	Signpost
 17248800	Signpost
@@ -10967,12 +10908,12 @@
 17248812	Signpost
 17248813	Signpost
 17248814	Signpost
-17248815	Twinkle Tree
-17248816	Paore-Kuore
-17248817	Kolapo-Oilapo
-17248818	Stone Monument
-17248820	Battle_Royal
-17248822	Moogle
+17248815	Signpost
+17248816	Twinkle Tree
+17248817	Paore-Kuore
+17248818	Kolapo-Oilapo
+17248819	Stone Monument
+17248821	Battle_Royal
 17248823	Moogle
 17248824	Moogle
 17248825	Moogle
@@ -10980,91 +10921,92 @@
 17248827	Moogle
 17248828	Moogle
 17248829	Moogle
-17248830	Naguipeillont, R.K.
-17248831	Ryokei, I.M.
-17248832	Roshina-Kuleshuna, W.W.
-17248837	Banege, R.K.
-17248838	Slow Axe, I.M.
-17248839	Darumomo, W.W.
-17248840	Mahien-Uhien
-17248846	Harvesting Point
+17248830	Moogle
+17248831	Naguipeillont, R.K.
+17248832	Ryokei, I.M.
+17248833	Roshina-Kuleshuna, W.W.
+17248838	Banege, R.K.
+17248839	Slow Axe, I.M.
+17248840	Darumomo, W.W.
+17248841	Mahien-Uhien
 17248847	Harvesting Point
 17248848	Harvesting Point
 17248849	Harvesting Point
 17248850	Harvesting Point
 17248851	Harvesting Point
-17248852	EFFECTER
-17248853	Carbuncle
-17248854	Talking Doll
-17248856	Cavernous Maw
-17248857	Field Manual
+17248852	Harvesting Point
+17248853	EFFECTER
+17248854	Carbuncle
+17248855	Talking Doll
+17248857	Cavernous Maw
 17248858	Field Manual
 17248859	Field Manual
-17248860	Field Parchment
-17248861	Mogball-Local
-17248862	Mog-Tablet
-17248863	Ramblix
-17248864	Goblin Footprint
-17248866	???
-17248868	Moogle
-17248869	Shantotto
-17248870	1
-17248871	2
-17248872	3
-17248873	Summoner
+17248860	Field Manual
+17248861	Field Parchment
+17248862	Mogball-Local
+17248863	Mog-Tablet
+17248864	Ramblix
+17248865	Goblin Footprint
+17248867	???
+17248869	Moogle
+17248870	Shantotto
+17248871	1
+17248872	2
+17248873	3
 17248874	Summoner
-17248875	Moogle
-17248876	???
+17248875	Summoner
+17248876	Moogle
 17248877	???
 17248878	???
 17248879	???
 17248880	???
-17248883	Moogle
+17248881	???
 17248884	Moogle
 17248885	Moogle
-17248886	???
-17248887	Magivore Ternion
-17248889	Moogle
-17248890	Spriggan Sifter
-17248891	Spriggan Crier
-17248892	Spriggan Graverobber
-17248896	Khoto Rokkorah
-17248897	Tihk Rhumyie
-17248898	Kuppo-Pippo
-17248899	Karanka-Tonka
-17248900	Noh Ramyoh
-17248901	Cotta-Lotta
-17248902	Tacca-Picca
-17248903	Rahmi Yamilahto
-17248904	Babban Ny Mheillea
-17248906	Abenzio
-17248907	Bryher
-17248908	Camlin
-17248909	Darach
-17248914	Planar Rift
+17248886	Moogle
+17248887	???
+17248888	Magivore Ternion
+17248890	Moogle
+17248891	Spriggan Sifter
+17248892	Spriggan Crier
+17248893	Spriggan Graverobber
+17248897	Khoto Rokkorah
+17248898	Tihk Rhumyie
+17248899	Kuppo-Pippo
+17248900	Karanka-Tonka
+17248901	Noh Ramyoh
+17248902	Cotta-Lotta
+17248903	Tacca-Picca
+17248904	Rahmi Yamilahto
+17248905	Babban Ny Mheillea
+17248907	Abenzio
+17248908	Bryher
+17248909	Camlin
+17248910	Darach
 17248915	Planar Rift
 17248916	Planar Rift
-17248917	Riftworn Pyxis
+17248917	Planar Rift
 17248918	Riftworn Pyxis
 17248919	Riftworn Pyxis
-17248920	Geomagnetic Fount
-17248921	Survival Guide
-17248926	Kohlo-Lakolo
-17248927	Papo-Hopo
-17248928	Gomada-Vulmada
-17248929	Pichichi
+17248920	Riftworn Pyxis
+17248921	Geomagnetic Fount
+17248922	Survival Guide
+17248927	Kohlo-Lakolo
+17248928	Papo-Hopo
+17248929	Gomada-Vulmada
 17248930	Pichichi
-17248931	Yafa Yaa
-17248932	Pyo Nzon
-17248933	Honoi-Gomoi
+17248931	Pichichi
+17248932	Yafa Yaa
+17248933	Pyo Nzon
 17248934	Honoi-Gomoi
-17248935	Chepelle
-17248936	Morzivold
-17248937	Wassert
-17248938	Yagudo Vicar
-17248939	Yagudo Centurion
-17248940	Yagudo Underling
-17248941	Secluded Spot
+17248935	Honoi-Gomoi
+17248936	Chepelle
+17248937	Morzivold
+17248938	Wassert
+17248939	Yagudo Vicar
+17248940	Yagudo Centurion
+17248941	Yagudo Underling
+17248942	Secluded Spot
 17252819	Goblin Rider
 17252820	Overturned Soil
 17252821	Overturned Soil
@@ -11102,11 +11044,6 @@
 17252897	Chigoe
 17252898	Chigoe
 17252899	Chigoe
-17252996	Gleeful Alicorn
-17252997	Jubilant Alicorn
-17252998	Joyous Alicorn
-17252999	Joyful Alicorn
-17253005	Treasure Casket
 17253006	Treasure Casket
 17253007	Treasure Casket
 17253008	Treasure Casket
@@ -11122,10 +11059,10 @@
 17253018	Treasure Casket
 17253019	Treasure Casket
 17253020	Treasure Casket
-17253021	Treasure Coffer
-17253022	Achieve Master
-17253024	Unity Master
-17253030	Moogle
+17253021	Treasure Casket
+17253022	Treasure Coffer
+17253023	Achieve Master
+17253025	Unity Master
 17253031	Moogle
 17253032	Moogle
 17253033	Moogle
@@ -11133,13 +11070,13 @@
 17253035	Moogle
 17253036	Moogle
 17253037	Moogle
-17253038	Quh Berhuja
-17253039	Pore-Ohre
-17253040	Ace of Cups
-17253041	Ace of Wands
-17253042	Ace of Swords
-17253043	Sama Gohjima
-17253044	Signpost
+17253038	Moogle
+17253039	Quh Berhuja
+17253040	Pore-Ohre
+17253041	Ace of Cups
+17253042	Ace of Wands
+17253043	Ace of Swords
+17253044	Sama Gohjima
 17253045	Signpost
 17253046	Signpost
 17253047	Signpost
@@ -11157,53 +11094,53 @@
 17253059	Signpost
 17253060	Signpost
 17253061	Signpost
-17253062	Taby Canatahey
-17253063	Heih Porhiaap
-17253064	Stone Monument
-17253066	EFFECTER
-17253067	Carbuncle
-17253068	Talking Doll
-17253069	Ramblix
-17253070	Goblin Footprint
-17253071	Lake Tepokalipuka
-17253072	Orlaine
-17253074	Field Manual
+17253062	Signpost
+17253063	Taby Canatahey
+17253064	Heih Porhiaap
+17253065	Stone Monument
+17253067	EFFECTER
+17253068	Carbuncle
+17253069	Talking Doll
+17253070	Ramblix
+17253071	Goblin Footprint
+17253072	Lake Tepokalipuka
+17253073	Orlaine
 17253075	Field Manual
 17253076	Field Manual
-17253077	Field Parchment
-17253078	Ethereal Junction
+17253077	Field Manual
+17253078	Field Parchment
 17253079	Ethereal Junction
 17253080	Ethereal Junction
-17253081	Mogball-Local
-17253082	Mog-Tablet
-17253084	???
-17253086	Moogle
-17253087	Shantotto
-17253088	1
-17253089	2
-17253090	3
-17253091	Planar Rift
+17253081	Ethereal Junction
+17253082	Mogball-Local
+17253083	Mog-Tablet
+17253085	???
+17253087	Moogle
+17253088	Shantotto
+17253089	1
+17253090	2
+17253091	3
 17253092	Planar Rift
 17253093	Planar Rift
-17253094	Riftworn Pyxis
+17253094	Planar Rift
 17253095	Riftworn Pyxis
 17253096	Riftworn Pyxis
-17253097	Summoner
+17253097	Riftworn Pyxis
 17253098	Summoner
-17253099	Moogle
-17253100	???
+17253099	Summoner
+17253100	Moogle
 17253101	???
 17253102	???
 17253103	???
 17253104	???
-17253106	Kesha Shopehllok
-17253108	Moogle
+17253105	???
+17253107	Kesha Shopehllok
 17253109	Moogle
 17253110	Moogle
-17253111	???
-17253112	Magivore Ternion
-17253113	Whispering Tortoise
-17253114	Smile Helper
+17253111	Moogle
+17253112	???
+17253113	Magivore Ternion
+17253114	Whispering Tortoise
 17253115	Smile Helper
 17253116	Smile Helper
 17253117	Smile Helper
@@ -11213,14 +11150,15 @@
 17253121	Smile Helper
 17253122	Smile Helper
 17253123	Smile Helper
-17253124	Debug
-17253126	Sline
-17253129	Yagudo Vicar
-17253130	Yagudo Centurion
-17253131	Yagudo Underling
+17253124	Smile Helper
+17253125	Debug
+17253127	Sline
+17253130	Yagudo Vicar
+17253131	Yagudo Centurion
 17253132	Yagudo Underling
-17253133	King of Spades
-17253134	Disturbed Earth
+17253133	Yagudo Underling
+17253134	King of Spades
+17253135	Disturbed Earth
 17256922	VCS Crate
 17256923	VCS Crate
 17256924	VCS Crate
@@ -11280,13 +11218,8 @@
 17256984	Overturned Soil
 17256985	Overturned Soil
 17256986	Overturned Soil
-17256999	Mirthful Ixion
-17257000	Elated Ixion
-17257001	Euphoric Ixion
-17257002	Exultant Ixion
-17257005	???
 17257006	???
-17257007	Treasure Casket
+17257007	???
 17257008	Treasure Casket
 17257009	Treasure Casket
 17257010	Treasure Casket
@@ -11302,12 +11235,12 @@
 17257020	Treasure Casket
 17257021	Treasure Casket
 17257022	Treasure Casket
-17257023	Treasure Coffer
-17257024	Achieve Master
-17257026	Unity Master
-17257031	DIRECTOR
-17257032	Tahrongi Cacti
-17257033	Signpost
+17257023	Treasure Casket
+17257024	Treasure Coffer
+17257025	Achieve Master
+17257027	Unity Master
+17257032	DIRECTOR
+17257033	Tahrongi Cacti
 17257034	Signpost
 17257035	Signpost
 17257036	Signpost
@@ -11315,10 +11248,10 @@
 17257038	Signpost
 17257039	Signpost
 17257040	Signpost
-17257041	Telepoint
-17257042	Dimensional Portal
-17257043	Shattered Telepoint
-17257045	Moogle
+17257041	Signpost
+17257042	Telepoint
+17257043	Dimensional Portal
+17257044	Shattered Telepoint
 17257046	Moogle
 17257047	Moogle
 17257048	Moogle
@@ -11326,51 +11259,51 @@
 17257050	Moogle
 17257051	Moogle
 17257052	Moogle
-17257053	Stone Monument
-17257055	Excavation Point
+17257053	Moogle
+17257054	Stone Monument
 17257056	Excavation Point
 17257057	Excavation Point
 17257058	Excavation Point
 17257059	Excavation Point
 17257060	Excavation Point
-17257061	Pucotte
-17257063	EFFECTER
-17257064	Carbuncle
-17257065	Talking Doll
-17257066	Cid
-17257067	Naji
-17257068	Ayame
-17257069	Wolfgang
-17257070	Chapi Galepilai
-17257075	Ramblix
-17257076	Goblin Footprint
-17257077	Cavernous Maw
-17257078	Luck Rune
-17257079	Field Manual
+17257061	Excavation Point
+17257062	Pucotte
+17257064	EFFECTER
+17257065	Carbuncle
+17257066	Talking Doll
+17257067	Cid
+17257068	Naji
+17257069	Ayame
+17257070	Wolfgang
+17257071	Chapi Galepilai
+17257076	Ramblix
+17257077	Goblin Footprint
+17257078	Cavernous Maw
+17257079	Luck Rune
 17257080	Field Manual
 17257081	Field Manual
-17257082	Field Parchment
-17257083	Ethereal Junction
+17257082	Field Manual
+17257083	Field Parchment
 17257084	Ethereal Junction
 17257085	Ethereal Junction
-17257086	Mogball-Local
-17257087	Mog-Tablet
-17257088	Planar Rift
+17257086	Ethereal Junction
+17257087	Mogball-Local
+17257088	Mog-Tablet
 17257089	Planar Rift
 17257090	Planar Rift
-17257091	Riftworn Pyxis
+17257091	Planar Rift
 17257092	Riftworn Pyxis
 17257093	Riftworn Pyxis
-17257094	Summoner
+17257094	Riftworn Pyxis
 17257095	Summoner
-17257096	Moogle
-17257097	???
+17257096	Summoner
+17257097	Moogle
 17257098	???
 17257099	???
 17257100	???
 17257101	???
-17257102	Yvantoine
-17257103	Smile Helper
+17257102	???
+17257103	Yvantoine
 17257104	Smile Helper
 17257105	Smile Helper
 17257106	Smile Helper
@@ -11380,22 +11313,22 @@
 17257110	Smile Helper
 17257111	Smile Helper
 17257112	Smile Helper
-17257113	Debug
-17257115	Kocchi-Arocchi
-17257117	???
-17257121	Geomagnetic Fount
-17257122	Ergon Locus ???
-17257123	Geomantic Reservoir
-17257126	Survival Guide
-17257128	Iroha
-17257129	Lion
-17257130	Zeid
-17257132	Selh'teus
+17257113	Smile Helper
+17257114	Debug
+17257116	Kocchi-Arocchi
+17257118	???
+17257122	Geomagnetic Fount
+17257123	Ergon Locus ???
+17257124	Geomantic Reservoir
+17257127	Survival Guide
+17257129	Iroha
+17257130	Lion
+17257131	Zeid
 17257133	Selh'teus
 17257134	Selh'teus
-17257135	Balamor
-17257136	???
-17257139	Disjoined One
+17257135	Selh'teus
+17257136	Balamor
+17257137	???
 17257140	Disjoined One
 17257141	Disjoined One
 17257142	Disjoined One
@@ -11403,7 +11336,8 @@
 17257144	Disjoined One
 17257145	Disjoined One
 17257146	Disjoined One
-17257149	???
+17257147	Disjoined One
+17257150	???
 17261035	Jade Etui
 17261036	Jade Etui
 17261037	Jade Etui
@@ -11441,11 +11375,6 @@
 17261082	VCS Crate
 17261083	VCS Crate
 17261084	VCS Crate
-17261102	Gleeful Alicorn
-17261103	Jubilant Alicorn
-17261104	Joyous Alicorn
-17261105	Joyful Alicorn
-17261112	Treasure Casket
 17261113	Treasure Casket
 17261114	Treasure Casket
 17261115	Treasure Casket
@@ -11461,14 +11390,14 @@
 17261125	Treasure Casket
 17261126	Treasure Casket
 17261127	Treasure Casket
-17261128	Treasure Coffer
-17261129	Achieve Master
-17261131	Unity Master
-17261137	Song Runes
-17261138	Lewenhart
-17261139	Five of Spades
-17261140	Stone Monument
-17261142	Moogle
+17261128	Treasure Casket
+17261129	Treasure Coffer
+17261130	Achieve Master
+17261132	Unity Master
+17261138	Song Runes
+17261139	Lewenhart
+17261140	Five of Spades
+17261141	Stone Monument
 17261143	Moogle
 17261144	Moogle
 17261145	Moogle
@@ -11476,65 +11405,66 @@
 17261147	Moogle
 17261148	Moogle
 17261149	Moogle
-17261150	Bonbavour, R.K.
-17261151	Ishin, I.M.
-17261152	Ganemu-Punnemu, W.W.
-17261157	Craigine, R.K.
-17261158	Wise Turtle, I.M.
-17261159	Mashasha, W.W.
-17261160	Lobho Ukipturi
-17261165	Signpost
+17261150	Moogle
+17261151	Bonbavour, R.K.
+17261152	Ishin, I.M.
+17261153	Ganemu-Punnemu, W.W.
+17261158	Craigine, R.K.
+17261159	Wise Turtle, I.M.
+17261160	Mashasha, W.W.
+17261161	Lobho Ukipturi
 17261166	Signpost
 17261167	Signpost
 17261168	Signpost
 17261169	Signpost
 17261170	Signpost
 17261171	Signpost
-17261172	z024_Warp
-17261175	Logging Point
+17261172	Signpost
+17261173	z024_Warp
 17261176	Logging Point
 17261177	Logging Point
 17261178	Logging Point
 17261179	Logging Point
 17261180	Logging Point
-17261181	EFFECTER
-17261182	Carbuncle
-17261183	Talking Doll
-17261184	Beastmen's Banner
-17261185	Ramblix
-17261186	Goblin Footprint
-17261187	???
-17261191	Hieroglyphics
-17261192	Ulrich
-17261193	Francmage
-17261194	Iru-Kuiru
-17261195	Yow Rabntah
-17261196	Cornelia
-17261198	Raogrimm
-17261199	???
-17261200	Diabolos
+17261181	Logging Point
+17261182	EFFECTER
+17261183	Carbuncle
+17261184	Talking Doll
+17261185	Beastmen's Banner
+17261186	Ramblix
+17261187	Goblin Footprint
+17261188	???
+17261192	Hieroglyphics
+17261193	Ulrich
+17261194	Francmage
+17261195	Iru-Kuiru
+17261196	Yow Rabntah
+17261197	Cornelia
+17261199	Raogrimm
+17261200	???
 17261201	Diabolos
 17261202	Diabolos
-17261203	Field Manual
+17261203	Diabolos
 17261204	Field Manual
-17261205	Field Parchment
-17261206	Ethereal Junction
+17261205	Field Manual
+17261206	Field Parchment
 17261207	Ethereal Junction
 17261208	Ethereal Junction
-17261209	Mogball-Local
-17261210	Mog-Tablet
-17261211	Summoner
+17261209	Ethereal Junction
+17261210	Mogball-Local
+17261211	Mog-Tablet
 17261212	Summoner
-17261213	Cavernous Maw
-17261215	Reinhard
-17261217	???
-17261219	Planar Rift
+17261213	Summoner
+17261214	Cavernous Maw
+17261216	Reinhard
+17261218	???
 17261220	Planar Rift
 17261221	Planar Rift
-17261222	Riftworn Pyxis
+17261222	Planar Rift
 17261223	Riftworn Pyxis
 17261224	Riftworn Pyxis
-17261225	Survival Guide
+17261225	Riftworn Pyxis
+17261226	Survival Guide
 17265136	VCS Crate
 17265137	VCS Crate
 17265138	VCS Crate
@@ -11594,11 +11524,6 @@
 17265198	Overturned Soil
 17265199	Overturned Soil
 17265200	Overturned Soil
-17265209	Gleeful Alicorn
-17265210	Jubilant Alicorn
-17265211	Joyous Alicorn
-17265212	Joyful Alicorn
-17265218	Treasure Casket
 17265219	Treasure Casket
 17265220	Treasure Casket
 17265221	Treasure Casket
@@ -11614,28 +11539,28 @@
 17265231	Treasure Casket
 17265232	Treasure Casket
 17265233	Treasure Casket
-17265234	Treasure Coffer
-17265235	Achieve Master
-17265237	Unity Master
-17265242	Stone Monument
-17265243	???
-17265244	Rahal
-17265245	Cyranuce
-17265246	Yachemidot
-17265249	Herald
-17265250	Marshal
-17265251	San d'Orian Pursuivant
-17265252	Bastokan Pursuivant
-17265253	Windurstian Pursuivant
-17265254	Muzeze
-17265255	Rook
+17265234	Treasure Casket
+17265235	Treasure Coffer
+17265236	Achieve Master
+17265238	Unity Master
+17265243	Stone Monument
+17265244	???
+17265245	Rahal
+17265246	Cyranuce
+17265247	Yachemidot
+17265250	Herald
+17265251	Marshal
+17265252	San d'Orian Pursuivant
+17265253	Bastokan Pursuivant
+17265254	Windurstian Pursuivant
+17265255	Muzeze
 17265256	Rook
 17265257	Rook
 17265258	Rook
 17265259	Rook
 17265260	Rook
 17265261	Rook
-17265263	Moogle
+17265262	Rook
 17265264	Moogle
 17265265	Moogle
 17265266	Moogle
@@ -11643,45 +11568,46 @@
 17265268	Moogle
 17265269	Moogle
 17265270	Moogle
-17265271	Chegourt, R.K.
-17265272	Akane, I.M.
-17265273	Donmo-Boronmo, W.W.
-17265278	Buliame, R.K.
-17265279	Three Steps, I.M.
-17265280	Daruru, W.W.
-17265281	Mushosho
-17265287	Beastmen's Banner
-17265288	EFFECTER
-17265289	Carbuncle
-17265290	Talking Doll
-17265291	Ramblix
-17265292	Goblin Footprint
-17265294	Cavernous Maw
-17265295	Field Manual
+17265271	Moogle
+17265272	Chegourt, R.K.
+17265273	Akane, I.M.
+17265274	Donmo-Boronmo, W.W.
+17265279	Buliame, R.K.
+17265280	Three Steps, I.M.
+17265281	Daruru, W.W.
+17265282	Mushosho
+17265288	Beastmen's Banner
+17265289	EFFECTER
+17265290	Carbuncle
+17265291	Talking Doll
+17265292	Ramblix
+17265293	Goblin Footprint
+17265295	Cavernous Maw
 17265296	Field Manual
 17265297	Field Manual
-17265298	Field Parchment
-17265299	Ethereal Junction
+17265298	Field Manual
+17265299	Field Parchment
 17265300	Ethereal Junction
 17265301	Ethereal Junction
-17265302	Mogball-Local
-17265303	Mog-Tablet
-17265307	Summoner
+17265302	Ethereal Junction
+17265303	Mogball-Local
+17265304	Mog-Tablet
 17265308	Summoner
-17265309	Moogle
-17265310	???
+17265309	Summoner
+17265310	Moogle
 17265311	???
 17265312	???
 17265313	???
 17265314	???
-17265315	Planar Rift
+17265315	???
 17265316	Planar Rift
 17265317	Planar Rift
-17265318	Riftworn Pyxis
+17265318	Planar Rift
 17265319	Riftworn Pyxis
 17265320	Riftworn Pyxis
-17265321	Geomagnetic Fount
-17265322	Survival Guide
+17265321	Riftworn Pyxis
+17265322	Geomagnetic Fount
+17265323	Survival Guide
 17269133	Goblin Rider
 17269134	Overturned Soil
 17269135	Overturned Soil
@@ -11709,12 +11635,7 @@
 17269163	Overturned Soil
 17269164	Overturned Soil
 17269165	Overturned Soil
-17269182	Mirthful Ixion
-17269183	Elated Ixion
-17269184	Euphoric Ixion
-17269185	Exultant Ixion
-17269191	???
-17269192	Treasure Casket
+17269192	???
 17269193	Treasure Casket
 17269194	Treasure Casket
 17269195	Treasure Casket
@@ -11730,10 +11651,10 @@
 17269205	Treasure Casket
 17269206	Treasure Casket
 17269207	Treasure Casket
-17269208	Treasure Coffer
-17269209	Achieve Master
-17269211	Unity Master
-17269217	Moogle
+17269208	Treasure Casket
+17269209	Treasure Coffer
+17269210	Achieve Master
+17269212	Unity Master
 17269218	Moogle
 17269219	Moogle
 17269220	Moogle
@@ -11741,67 +11662,67 @@
 17269222	Moogle
 17269223	Moogle
 17269224	Moogle
-17269225	Stone Monument
-17269227	Tiger Bones
-17269228	DIRECTOR
-17269230	Linzaza
-17269231	???
+17269225	Moogle
+17269226	Stone Monument
+17269228	Tiger Bones
+17269229	DIRECTOR
+17269231	Linzaza
 17269232	???
 17269233	???
 17269234	???
 17269235	???
 17269236	???
-17269237	EFFECTER
-17269238	Carbuncle
-17269239	Talking Doll
-17269240	Ramblix
-17269241	Goblin Footprint
-17269242	Narsha
-17269244	Cavernous Maw
-17269245	Vrednev
-17269247	Dungeon Shop
-17269248	Dungeon_Entrance
-17269249	=TEST= Dungeon Debug
-17269250	Burrow Researcher
-17269251	Utrig
-17269252	???
-17269255	Cavernous Maw
-17269256	Regal Feline
-17269257	Cait Sith
-17269259	Cavernous Maw
-17269260	Larzos
-17269261	???
+17269237	???
+17269238	EFFECTER
+17269239	Carbuncle
+17269240	Talking Doll
+17269241	Ramblix
+17269242	Goblin Footprint
+17269243	Narsha
+17269245	Cavernous Maw
+17269246	Vrednev
+17269248	Dungeon Shop
+17269249	Dungeon_Entrance
+17269250	=TEST= Dungeon Debug
+17269251	Burrow Researcher
+17269252	Utrig
+17269253	???
+17269256	Cavernous Maw
+17269257	Regal Feline
+17269258	Cait Sith
+17269260	Cavernous Maw
+17269261	Larzos
 17269262	???
-17269263	02
-17269264	03
-17269265	04
-17269266	05
-17269267	Field Manual
+17269263	???
+17269264	02
+17269265	03
+17269266	04
+17269267	05
 17269268	Field Manual
-17269269	Field Parchment
-17269270	Ethereal Junction
+17269269	Field Manual
+17269270	Field Parchment
 17269271	Ethereal Junction
 17269272	Ethereal Junction
-17269273	Mogball-Local
-17269274	Mog-Tablet
-17269275	Planar Rift
+17269273	Ethereal Junction
+17269274	Mogball-Local
+17269275	Mog-Tablet
 17269276	Planar Rift
 17269277	Planar Rift
-17269278	Riftworn Pyxis
+17269278	Planar Rift
 17269279	Riftworn Pyxis
 17269280	Riftworn Pyxis
-17269281	Atmacite Refiner
-17269282	Voidwatch Officer
-17269283	Summoner
+17269281	Riftworn Pyxis
+17269282	Atmacite Refiner
+17269283	Voidwatch Officer
 17269284	Summoner
-17269285	Moogle
-17269286	???
+17269285	Summoner
+17269286	Moogle
 17269287	???
 17269288	???
 17269289	???
 17269290	???
-17269291	Neriss
-17269292	Smile Helper
+17269291	???
+17269292	Neriss
 17269293	Smile Helper
 17269294	Smile Helper
 17269295	Smile Helper
@@ -11811,17 +11732,13 @@
 17269299	Smile Helper
 17269300	Smile Helper
 17269301	Smile Helper
-17269302	Debug
-17269304	Geomantic Reservoir
-17269307	Survival Guide
-17269308	Lilisette
-17269311	???
-17273327	Gleeful Alicorn
-17273328	Jubilant Alicorn
-17273329	Joyous Alicorn
-17273330	Joyful Alicorn
-17273334	???
-17273337	Treasure Casket
+17269302	Smile Helper
+17269303	Debug
+17269305	Geomantic Reservoir
+17269308	Survival Guide
+17269309	Lilisette
+17269312	???
+17273335	???
 17273338	Treasure Casket
 17273339	Treasure Casket
 17273340	Treasure Casket
@@ -11837,20 +11754,20 @@
 17273350	Treasure Casket
 17273351	Treasure Casket
 17273352	Treasure Casket
-17273353	Treasure Coffer
-17273354	Achieve Master
-17273356	Unity Master
-17273362	EFFECTER
-17273363	Carbuncle
-17273364	Talking Doll
-17273365	Credaurion, R.K.
-17273366	Calliope, I.M.
-17273367	Ajimo-Majimo, W.W.
-17273372	Limion, R.K.
-17273373	Dedden, I.M.
-17273374	Ochocho, W.W.
-17273375	Kasim
-17273381	Moogle
+17273353	Treasure Casket
+17273354	Treasure Coffer
+17273355	Achieve Master
+17273357	Unity Master
+17273363	EFFECTER
+17273364	Carbuncle
+17273365	Talking Doll
+17273366	Credaurion, R.K.
+17273367	Calliope, I.M.
+17273368	Ajimo-Majimo, W.W.
+17273373	Limion, R.K.
+17273374	Dedden, I.M.
+17273375	Ochocho, W.W.
+17273376	Kasim
 17273382	Moogle
 17273383	Moogle
 17273384	Moogle
@@ -11858,49 +11775,50 @@
 17273386	Moogle
 17273387	Moogle
 17273388	Moogle
-17273390	Cermet Headstone
-17273391	ScenarioBoss
-17273394	???
+17273389	Moogle
+17273391	Cermet Headstone
+17273392	ScenarioBoss
 17273395	???
 17273396	???
-17273397	Carmelo
-17273398	Dariah
-17273399	Beastmen's Banner
-17273400	Ramblix
-17273401	Goblin Footprint
-17273403	Capacucu
-17273404	Putori-Tutori
-17273405	Kilhwch
-17273406	Mieuseloir
-17273407	Lhu Mhakaracca
-17273408	Xonia
-17273409	Fonove
-17273410	Dzhau Yaam
-17273411	Kupalu-Harupalu
-17273412	Noillurie
-17273413	Umon-Paumon
-17273414	Ghebben
-17273415	Elrica
-17273416	Terounalivet
-17273417	???
-17273419	Ferreous Coffin
-17273421	Field Manual
+17273397	???
+17273398	Carmelo
+17273399	Dariah
+17273400	Beastmen's Banner
+17273401	Ramblix
+17273402	Goblin Footprint
+17273404	Capacucu
+17273405	Putori-Tutori
+17273406	Kilhwch
+17273407	Mieuseloir
+17273408	Lhu Mhakaracca
+17273409	Xonia
+17273410	Fonove
+17273411	Dzhau Yaam
+17273412	Kupalu-Harupalu
+17273413	Noillurie
+17273414	Umon-Paumon
+17273415	Ghebben
+17273416	Elrica
+17273417	Terounalivet
+17273418	???
+17273420	Ferreous Coffin
 17273422	Field Manual
-17273423	Field Parchment
-17273424	Ethereal Junction
+17273423	Field Manual
+17273424	Field Parchment
 17273425	Ethereal Junction
 17273426	Ethereal Junction
-17273427	Mogball-Local
-17273428	Mog-Tablet
-17273429	Planar Rift
+17273427	Ethereal Junction
+17273428	Mogball-Local
+17273429	Mog-Tablet
 17273430	Planar Rift
 17273431	Planar Rift
-17273432	Riftworn Pyxis
+17273432	Planar Rift
 17273433	Riftworn Pyxis
 17273434	Riftworn Pyxis
-17273435	Survival Guide
-17273436	Summoner
+17273435	Riftworn Pyxis
+17273436	Survival Guide
 17273437	Summoner
+17273438	Summoner
 17277169	???
 17277171	Treasure Casket
 17277172	Treasure Casket
@@ -12003,11 +11921,6 @@
 17281544	VCS Crate
 17281545	VCS Crate
 17281546	VCS Crate
-17281548	Mirthful Ixion
-17281549	Elated Ixion
-17281550	Euphoric Ixion
-17281551	Exultant Ixion
-17281558	Treasure Casket
 17281559	Treasure Casket
 17281560	Treasure Casket
 17281561	Treasure Casket
@@ -12023,35 +11936,35 @@
 17281571	Treasure Casket
 17281572	Treasure Casket
 17281573	Treasure Casket
-17281574	Treasure Coffer
-17281575	Achieve Master
-17281577	Unity Master
-17281582	Firebloom Tree Root
+17281574	Treasure Casket
+17281575	Treasure Coffer
+17281576	Achieve Master
+17281578	Unity Master
 17281583	Firebloom Tree Root
 17281584	Firebloom Tree Root
 17281585	Firebloom Tree Root
-17281586	Blue Rafflesia
+17281586	Firebloom Tree Root
 17281587	Blue Rafflesia
 17281588	Blue Rafflesia
-17281589	???
+17281589	Blue Rafflesia
 17281590	???
-17281591	Ildy-Goldy
-17281592	1
-17281593	2
-17281594	3
-17281595	4
-17281596	5
-17281597	EFFECTER
-17281598	Carbuncle
-17281599	Talking Doll
-17281600	Zorchorevi, R.K.
-17281601	Mahol, I.M.
-17281602	Uphra-Kophra, W.W.
-17281607	Mupia, R.K.
-17281608	Bammiro, I.M.
-17281609	Richacha, W.W.
-17281610	Robino-Mobino
-17281616	Moogle
+17281591	???
+17281592	Ildy-Goldy
+17281593	1
+17281594	2
+17281595	3
+17281596	4
+17281597	5
+17281598	EFFECTER
+17281599	Carbuncle
+17281600	Talking Doll
+17281601	Zorchorevi, R.K.
+17281602	Mahol, I.M.
+17281603	Uphra-Kophra, W.W.
+17281608	Mupia, R.K.
+17281609	Bammiro, I.M.
+17281610	Richacha, W.W.
+17281611	Robino-Mobino
 17281617	Moogle
 17281618	Moogle
 17281619	Moogle
@@ -12059,24 +11972,24 @@
 17281621	Moogle
 17281622	Moogle
 17281623	Moogle
-17281625	Cermet Headstone
-17281626	OpoopoA
-17281627	OpoopoB
-17281628	OpoopoC
-17281630	Logging Point
+17281624	Moogle
+17281626	Cermet Headstone
+17281627	OpoopoA
+17281628	OpoopoB
+17281629	OpoopoC
 17281631	Logging Point
 17281632	Logging Point
 17281633	Logging Point
 17281634	Logging Point
 17281635	Logging Point
-17281636	Harvesting Point
+17281636	Logging Point
 17281637	Harvesting Point
 17281638	Harvesting Point
-17281639	Beastmen's Banner
-17281640	Peddlestox
-17281641	Casket
+17281639	Harvesting Point
+17281640	Beastmen's Banner
+17281641	Peddlestox
 17281642	Casket
-17281643	???
+17281643	Casket
 17281644	???
 17281645	???
 17281646	???
@@ -12084,36 +11997,37 @@
 17281648	???
 17281649	???
 17281650	???
-17281651	Ramblix
-17281652	Goblin Footprint
-17281654	Marilleune
-17281656	LuckRune
-17281657	Field Manual
+17281651	???
+17281652	Ramblix
+17281653	Goblin Footprint
+17281655	Marilleune
+17281657	LuckRune
 17281658	Field Manual
 17281659	Field Manual
 17281660	Field Manual
-17281661	Field Parchment
-17281662	Ethereal Junction
+17281661	Field Manual
+17281662	Field Parchment
 17281663	Ethereal Junction
 17281664	Ethereal Junction
-17281665	Mogball-Local
-17281666	Mog-Tablet
-17281667	Planar Rift
+17281665	Ethereal Junction
+17281666	Mogball-Local
+17281667	Mog-Tablet
 17281668	Planar Rift
 17281669	Planar Rift
-17281670	Riftworn Pyxis
+17281670	Planar Rift
 17281671	Riftworn Pyxis
 17281672	Riftworn Pyxis
-17281673	Summoner
+17281673	Riftworn Pyxis
 17281674	Summoner
-17281675	Survival Guide
-17281677	Siren
+17281675	Summoner
+17281676	Survival Guide
 17281678	Siren
-17281679	Volto Oscuro
-17281680	Zeid
-17281682	???
-17281683	
-17281684	???
+17281679	Siren
+17281680	Volto Oscuro
+17281681	Zeid
+17281683	???
+17281684	
+17281685	???
 17285573	VCS Crate
 17285574	VCS Crate
 17285575	VCS Crate
@@ -12147,12 +12061,7 @@
 17285603	VCS Crate
 17285604	VCS Crate
 17285607	Woodland Mender
-17285608	Gleeful Alicorn
-17285609	Jubilant Alicorn
-17285610	Joyous Alicorn
-17285611	Joyful Alicorn
-17285616	???
-17285618	Treasure Casket
+17285617	???
 17285619	Treasure Casket
 17285620	Treasure Casket
 17285621	Treasure Casket
@@ -12168,24 +12077,24 @@
 17285631	Treasure Casket
 17285632	Treasure Casket
 17285633	Treasure Casket
-17285634	Treasure Coffer
-17285635	Achieve Master
-17285637	Unity Master
-17285643	EFFECTER
-17285644	Carbuncle
-17285645	Talking Doll
-17285646	???
-17285647	Telepoint
-17285648	Dimensional Portal
-17285649	Shattered Telepoint
-17285650	Ilieumort, R.K.
-17285651	Mintoo, I.M.
-17285652	Etaj-Pohtaj, W.W.
-17285657	Emila, R.K.
-17285658	Guddal, I.M.
-17285659	Ghantata, W.W.
-17285660	Mugha Dovajaiho
-17285666	Moogle
+17285634	Treasure Casket
+17285635	Treasure Coffer
+17285636	Achieve Master
+17285638	Unity Master
+17285644	EFFECTER
+17285645	Carbuncle
+17285646	Talking Doll
+17285647	???
+17285648	Telepoint
+17285649	Dimensional Portal
+17285650	Shattered Telepoint
+17285651	Ilieumort, R.K.
+17285652	Mintoo, I.M.
+17285653	Etaj-Pohtaj, W.W.
+17285658	Emila, R.K.
+17285659	Guddal, I.M.
+17285660	Ghantata, W.W.
+17285661	Mugha Dovajaiho
 17285667	Moogle
 17285668	Moogle
 17285669	Moogle
@@ -12193,21 +12102,21 @@
 17285671	Moogle
 17285672	Moogle
 17285673	Moogle
-17285675	Logging Point
+17285674	Moogle
 17285676	Logging Point
 17285677	Logging Point
 17285678	Logging Point
 17285679	Logging Point
 17285680	Logging Point
-17285681	Harvesting Point
+17285681	Logging Point
 17285682	Harvesting Point
 17285683	Harvesting Point
-17285684	???
-17285685	Beastmen's Banner
-17285686	Peddlestox
-17285687	Casket
+17285684	Harvesting Point
+17285685	???
+17285686	Beastmen's Banner
+17285687	Peddlestox
 17285688	Casket
-17285689	???
+17285689	Casket
 17285690	???
 17285691	???
 17285692	???
@@ -12215,20 +12124,21 @@
 17285694	???
 17285695	???
 17285696	???
-17285698	Kiteh Nanjyea
-17285700	Paurelde
-17285702	Field Manual
+17285697	???
+17285699	Kiteh Nanjyea
+17285701	Paurelde
 17285703	Field Manual
 17285704	Field Manual
-17285705	Field Parchment
-17285706	Ethereal Junction
+17285705	Field Manual
+17285706	Field Parchment
 17285707	Ethereal Junction
 17285708	Ethereal Junction
-17285709	Mogball-Local
-17285710	Mog-Tablet
-17285711	Summoner
+17285709	Ethereal Junction
+17285710	Mogball-Local
+17285711	Mog-Tablet
 17285712	Summoner
-17285713	Survival Guide
+17285713	Summoner
+17285714	Survival Guide
 17289679	VCS Crate
 17289680	VCS Crate
 17289681	VCS Crate
@@ -12261,13 +12171,8 @@
 17289708	VCS Crate
 17289709	VCS Crate
 17289710	VCS Crate
-17289712	Mirthful Ixion
-17289713	Elated Ixion
-17289714	Euphoric Ixion
-17289715	Exultant Ixion
-17289719	???
-17289721	Peculiar Footprints
-17289722	Treasure Casket
+17289720	???
+17289722	Peculiar Footprints
 17289723	Treasure Casket
 17289724	Treasure Casket
 17289725	Treasure Casket
@@ -12283,20 +12188,20 @@
 17289735	Treasure Casket
 17289736	Treasure Casket
 17289737	Treasure Casket
-17289738	Treasure Coffer
-17289739	Achieve Master
-17289741	Unity Master
-17289747	Altepa Gate
-17289752	Ruby Column
-17289753	Topaz Column
-17289754	Emerald Column
-17289755	Sapphire Column
-17289756	EFFECTER
-17289757	Carbuncle
-17289758	Talking Doll
-17289759	Dreamrose
-17289760	???
-17289762	Moogle
+17289738	Treasure Casket
+17289739	Treasure Coffer
+17289740	Achieve Master
+17289742	Unity Master
+17289748	Altepa Gate
+17289753	Ruby Column
+17289754	Topaz Column
+17289755	Emerald Column
+17289756	Sapphire Column
+17289757	EFFECTER
+17289758	Carbuncle
+17289759	Talking Doll
+17289760	Dreamrose
+17289761	???
 17289763	Moogle
 17289764	Moogle
 17289765	Moogle
@@ -12304,11 +12209,11 @@
 17289767	Moogle
 17289768	Moogle
 17289769	Moogle
-17289771	Cermet Headstone
-17289772	Peddlestox
-17289773	Casket
+17289770	Moogle
+17289772	Cermet Headstone
+17289773	Peddlestox
 17289774	Casket
-17289775	???
+17289775	Casket
 17289776	???
 17289777	???
 17289778	???
@@ -12316,47 +12221,43 @@
 17289780	???
 17289781	???
 17289782	???
-17289784	Capacucu
-17289785	Putori-Tutori
-17289786	Kilhwch
-17289787	Mieuseloir
-17289788	Lhu Mhakaracca
-17289789	Xonia
-17289790	Fonove
-17289791	Dzhau Yaam
-17289792	Kupalu-Harupalu
-17289793	Noillurie
-17289794	Umon-Paumon
-17289795	Ghebben
-17289796	Elrica
-17289797	Terounalivet
-17289798	???
-17289799	Ramblix
-17289800	Goblin Footprint
-17289801	Field Manual
+17289783	???
+17289785	Capacucu
+17289786	Putori-Tutori
+17289787	Kilhwch
+17289788	Mieuseloir
+17289789	Lhu Mhakaracca
+17289790	Xonia
+17289791	Fonove
+17289792	Dzhau Yaam
+17289793	Kupalu-Harupalu
+17289794	Noillurie
+17289795	Umon-Paumon
+17289796	Ghebben
+17289797	Elrica
+17289798	Terounalivet
+17289799	???
+17289800	Ramblix
+17289801	Goblin Footprint
 17289802	Field Manual
 17289803	Field Manual
-17289804	Field Parchment
-17289805	Ethereal Junction
+17289804	Field Manual
+17289805	Field Parchment
 17289806	Ethereal Junction
 17289807	Ethereal Junction
-17289808	Mogball-Local
-17289809	Mog-Tablet
-17289810	Planar Rift
+17289808	Ethereal Junction
+17289809	Mogball-Local
+17289810	Mog-Tablet
 17289811	Planar Rift
 17289812	Planar Rift
-17289813	Riftworn Pyxis
+17289813	Planar Rift
 17289814	Riftworn Pyxis
 17289815	Riftworn Pyxis
-17289816	Summoner
+17289816	Riftworn Pyxis
 17289817	Summoner
-17289819	Survival Guide
-17293672	Gleeful Alicorn
-17293673	Jubilant Alicorn
-17293674	Joyous Alicorn
-17293675	Joyful Alicorn
-17293681	Peculiar Footprints
-17293683	Treasure Casket
+17289818	Summoner
+17289820	Survival Guide
+17293682	Peculiar Footprints
 17293684	Treasure Casket
 17293685	Treasure Casket
 17293686	Treasure Casket
@@ -12372,14 +12273,14 @@
 17293696	Treasure Casket
 17293697	Treasure Casket
 17293698	Treasure Casket
-17293699	Treasure Coffer
-17293700	Achieve Master
-17293702	Unity Master
-17293708	Nightflowers
-17293709	Dietmund
-17293710	Chocobo
-17293711	Swirling Vortex
-17293714	Moogle
+17293699	Treasure Casket
+17293700	Treasure Coffer
+17293701	Achieve Master
+17293703	Unity Master
+17293709	Nightflowers
+17293710	Dietmund
+17293711	Chocobo
+17293712	Swirling Vortex
 17293715	Moogle
 17293716	Moogle
 17293717	Moogle
@@ -12387,94 +12288,95 @@
 17293719	Moogle
 17293720	Moogle
 17293721	Moogle
-17293722	Pitoire, R.K.
-17293723	Sasa, I.M.
-17293724	Tsonga-Hoponga, W.W.
-17293729	Matica, R.K.
-17293730	Singing Blade, I.M.
-17293731	Numumu, W.W.
-17293732	Jiwon
-17293738	Volker
-17293739	Iron Eater
-17293740	Naji
-17293741	Wolfgang
-17293742	Pherimociel
-17293743	Neraf-Najiruf
-17293744	Auchefort
-17293745	Chapi Galepilai
-17293746	Crooked Arrow
-17293752	Beastmen's Banner
-17293753	Ramblix
-17293754	Goblin Footprint
-17293755	Luck Rune
-17293758	Giant Footprint
-17293763	Hieroglyphics
-17293764	Ulrich
-17293765	Francmage
-17293766	Iru-Kuiru
-17293767	Yow Rabntah
-17293768	Cornelia
-17293770	Raogrimm
-17293771	???
-17293772	Diabolos
+17293722	Moogle
+17293723	Pitoire, R.K.
+17293724	Sasa, I.M.
+17293725	Tsonga-Hoponga, W.W.
+17293730	Matica, R.K.
+17293731	Singing Blade, I.M.
+17293732	Numumu, W.W.
+17293733	Jiwon
+17293739	Volker
+17293740	Iron Eater
+17293741	Naji
+17293742	Wolfgang
+17293743	Pherimociel
+17293744	Neraf-Najiruf
+17293745	Auchefort
+17293746	Chapi Galepilai
+17293747	Crooked Arrow
+17293753	Beastmen's Banner
+17293754	Ramblix
+17293755	Goblin Footprint
+17293756	Luck Rune
+17293759	Giant Footprint
+17293764	Hieroglyphics
+17293765	Ulrich
+17293766	Francmage
+17293767	Iru-Kuiru
+17293768	Yow Rabntah
+17293769	Cornelia
+17293771	Raogrimm
+17293772	???
 17293773	Diabolos
 17293774	Diabolos
-17293775	Trodden Snow
-17293777	Aldo
-17293778	Young Aldo
-17293779	Seed Mandragora
+17293775	Diabolos
+17293776	Trodden Snow
+17293778	Aldo
+17293779	Young Aldo
 17293780	Seed Mandragora
 17293781	Seed Mandragora
 17293782	Seed Mandragora
 17293783	Seed Mandragora
 17293784	Seed Mandragora
-17293785	???
-17293787	Field Manual
+17293785	Seed Mandragora
+17293786	???
 17293788	Field Manual
-17293789	Field Parchment
-17293790	???
-17293791	Ethereal Junction
+17293789	Field Manual
+17293790	Field Parchment
+17293791	???
 17293792	Ethereal Junction
 17293793	Ethereal Junction
-17293794	Mogball-Local
-17293795	Mog-Tablet
-17293797	Shantotto
-17293798	1
-17293799	2
-17293800	3
-17293801	4
-17293802	5
-17293803	6
-17293804	7
-17293805	8
-17293806	9
-17293807	10
-17293808	Planar Rift
+17293794	Ethereal Junction
+17293795	Mogball-Local
+17293796	Mog-Tablet
+17293798	Shantotto
+17293799	1
+17293800	2
+17293801	3
+17293802	4
+17293803	5
+17293804	6
+17293805	7
+17293806	8
+17293807	9
+17293808	10
 17293809	Planar Rift
 17293810	Planar Rift
-17293811	Riftworn Pyxis
+17293811	Planar Rift
 17293812	Riftworn Pyxis
 17293813	Riftworn Pyxis
-17293814	Atmacite Refiner
-17293815	Voidwatch Officer
-17293816	Transcendental Radiance
-17293819	Geomantic Reservoir
-17293822	Survival Guide
-17293823	Summoner
+17293814	Riftworn Pyxis
+17293815	Atmacite Refiner
+17293816	Voidwatch Officer
+17293817	Transcendental Radiance
+17293820	Geomantic Reservoir
+17293823	Survival Guide
 17293824	Summoner
+17293825	Summoner
 17293827	Iroha
-17293828	
-17293830	
+17293828	Lion
+17293830	???
 17293833	Undulating Confluence
 17293834	Home Point #1
 17293835	Home Point #2
 17293836	Home Point #3
 17293837	Home Point #4
-17293838	
+17293838	Home Point #5
 17293840	Gloom Phantom
 17293841	Magh Bihu
 17293842	Dazbog
-17293843	
+17293843	Echion
 17293845	Before Delkfutt's Tower
 17297459	???
 17297460	Treasure Casket
@@ -16910,7 +16812,7 @@
 17526911	Legion Portal
 17526912	Legion Portal
 17526913	Legion Tome
-17526914	
+17526914	Legion Libretto
 17526915	monthly_master
 17526917	Moogle
 17526918	Moogle
@@ -20707,32 +20609,33 @@
 17723781	Fashionista
 17723782	Fashionista
 17723783	Fashionista
-17723785	
+17723784	Charmealaut
+17723806	Moogle
 17723807	Moogle
 17723808	Moogle
 17723809	Moogle
 17723810	Moogle
 17723811	Moogle
-17723812	
-17723815	Lilisette
+17723814	Lilisette
+17723815	Bertenont
 17723816	Bertenont
-17723817	Bertenont
-17723818	Suspicious Elvaan
-17723819	Odyssean Passage
-17723820	Trisvain
-17723821	Phantom gems Box
-17723822	Excenmille
-17723823	Achieve Master
-17723825	Survival Guide
-17723826	
-17723828	Iroha
-17723829	Lion
-17723830	
+17723817	Suspicious Elvaan
+17723818	Odyssean Passage
+17723819	Trisvain
+17723820	Phantom gems Box
+17723821	Excenmille
+17723822	Achieve Master
+17723824	Survival Guide
+17723825	Unity Master
+17723827	Iroha
+17723828	Lion
+17723829	Zeid
+17723831	Selh'teus
 17723832	Selh'teus
 17723833	Selh'teus
-17723834	Selh'teus
+17723834	Balamor
 17723835	???
-17723836	
+17723838	Disjoined One
 17723839	Disjoined One
 17723840	Disjoined One
 17723841	Disjoined One
@@ -20740,15 +20643,14 @@
 17723843	Disjoined One
 17723844	Disjoined One
 17723845	Disjoined One
-17723846	
+17723848	Ephemeral Moogle
 17723849	Ephemeral Moogle
-17723850	Ephemeral Moogle
-17723851	Luren
-17723852	Ore Guzzler
-17723853	A.M.A.N. Liaison
-17723854	Linkshell Concierge
-17723855	
-17723858	Tales' Beginning
+17723850	Luren
+17723851	Ore Guzzler
+17723852	A.M.A.N. Liaison
+17723853	Linkshell Concierge
+17723854	Chat Manual
+17723857	Tales' Beginning
 17727489	Trion
 17727490	Pieuje
 17727491	Claidie
@@ -22557,8 +22459,9 @@
 17756368	Wahboud
 17756369	Mumor
 17756370	Mumor
-17756386	
-17756388	
+17756385	Babban Ny Mheillea
+17756387	Mandragora Assistant
+17756443	Shard of Sunlight
 17756444	Shard of Sunlight
 17756445	Shard of Sunlight
 17756446	Shard of Sunlight
@@ -22576,26 +22479,26 @@
 17756458	Shard of Sunlight
 17756459	Shard of Sunlight
 17756460	Shard of Sunlight
-17756461	Shard of Sunlight
-17756462	Abenzio
-17756463	Bryher
-17756464	Camlin
-17756465	Darach
+17756461	Abenzio
+17756462	Bryher
+17756463	Camlin
+17756464	Darach
+17756465	Babban's Progeny
 17756466	Babban's Progeny
 17756467	Babban's Progeny
 17756468	Babban's Progeny
-17756469	Babban's Progeny
-17756470	Greeter Moogle
-17756471	Achieve Master
-17756473	
-17756475	Iroha
-17756476	Lion
-17756477	
+17756469	Greeter Moogle
+17756470	Achieve Master
+17756472	Unity Master
+17756474	Iroha
+17756475	Lion
+17756476	Zeid
+17756478	Selh'teus
 17756479	Selh'teus
 17756480	Selh'teus
-17756481	Selh'teus
+17756481	Balamor
 17756482	???
-17756483	
+17756485	Disjoined One
 17756486	Disjoined One
 17756487	Disjoined One
 17756488	Disjoined One
@@ -22603,21 +22506,20 @@
 17756490	Disjoined One
 17756491	Disjoined One
 17756492	Disjoined One
-17756493	
-17756497	
-17756500	Enigmatic Footprints #1
-17756501	Enigmatic Footprints #2
-17756502	
-17756504	Memorian
-17756505	Karaha-Baruha
-17756506	Shantotto
-17756507	
-17756509	A.M.A.N. Liaison
-17756510	Linkshell Concierge
-17756511	
-17756513	Tales' Beginning
-17756514	Ancestry Moogle
-17756516	Previous Race
+17756496	Tenzen
+17756499	Enigmatic Footprints #1
+17756500	Enigmatic Footprints #2
+17756501	Layer Reserve
+17756503	Memorian
+17756504	Karaha-Baruha
+17756505	Shantotto
+17756506	Talking Doll
+17756508	A.M.A.N. Liaison
+17756509	Linkshell Concierge
+17756510	Chat Manual
+17756512	Tales' Beginning
+17756513	Ancestry Moogle
+17756515	Previous Race
 17760257	DIRECTOR
 17760258	warp01
 17760259	warp02
@@ -23514,41 +23416,41 @@
 17772783	Magian MoogleHood
 17772784	Magian Moogle
 17772785	Chacharoon
-17772789	Mandragora Assistant
-17772833	Artisan Moogle
-17772836	Fabien
-17772837	Vincent
-17772838	Voidwatch Purveyor
-17772842	???
-17772843	Anastase
-17772844	Proto-Waypoint
-17772845	Home Point #1
-17772846	Home Point #2
-17772847	Home Point #3
-17772848	Home Point #4
-17772849	Home Point #5
-17772850	Achieve Master
-17772852	Jamal
-17772853	Marjory
-17772854	Syndella
-17772855	Survival Guide
-17772856	Unity Master
-17772857	Resume Point
-17772858	???
-17772859	Iroha
-17772860	Tenzen
-17772861	Kagero
-17772862	???
-17772864	Mystic Retriever
-17772865	???
-17772866	Aurix
-17772868	Enigmatic Footprints #1
-17772869	Enigmatic Footprints #2
-17772870	Layer Reserve
-17772872	Shami
-17772873	Shemo
-17772874	Mumor
-17772875	Maat
+17772791	Mandragora Assistant
+17772835	Artisan Moogle
+17772838	Fabien
+17772839	Vincent
+17772840	Voidwatch Purveyor
+17772844	???
+17772845	Anastase
+17772846	Proto-Waypoint
+17772847	Home Point #1
+17772848	Home Point #2
+17772849	Home Point #3
+17772850	Home Point #4
+17772851	Home Point #5
+17772852	Achieve Master
+17772854	Jamal
+17772855	Marjory
+17772856	Syndella
+17772857	Survival Guide
+17772858	Unity Master
+17772859	Resume Point
+17772860	???
+17772861	Iroha
+17772862	Tenzen
+17772863	Kagero
+17772864	???
+17772866	Mystic Retriever
+17772867	???
+17772868	Aurix
+17772870	Enigmatic Footprints #1
+17772871	Enigmatic Footprints #2
+17772872	Layer Reserve
+17772874	Shami
+17772875	Shemo
+17772876	Mumor
+17772877	Maat
 17776641	Monberaux
 17776642	Rosaline
 17776643	Souren
@@ -24022,12 +23924,13 @@
 17781016	Fhara Mashuhba
 17781017	Festering Wound
 17781018	Flasco-Rasco
-17781023	Achieve Master
-17781025	Unity Master
-17781026	
-17781028	Mumor
-17781029	Kupolietta
-17781030	Mumor
+17781022	Achieve Master
+17781024	Unity Master
+17781025	Susuroon
+17781027	Mumor
+17781028	Kupolietta
+17781029	Mumor
+17781030	kotatsu1
 17781031	kotatsu2
 17781032	kotatsu3
 17781033	kagu1
@@ -24059,11 +23962,10 @@
 17781059	kagu27
 17781060	kagu28
 17781061	kagu29
-17781062	
-17781069	Gloom Phantom
-17781070	Magh Bihu
-17781071	
-17781073	Tales' Beginning
+17781068	Gloom Phantom
+17781069	Magh Bihu
+17781070	Dazbog
+17781072	Tales' Beginning
 17784833	Rinzei
 17784834	Gekko
 17784835	Leyla
@@ -25670,94 +25572,94 @@
 17830252	Gloom Phantom
 17830253	Magh Bihu
 17830254	Dazbog
-17834153	JGL_BUILD_MASTER_0
-17834154	JGL_BUILD_MASTER_1
-17834155	JGL_BUILD_MASTER_2
-17834156	JGL_BUILD_MASTER_3
-17834157	JGL_BUILD_MASTER_4
-17834158	JGL_BUILD_MASTER_5
-17834187	Soul Pyre
-17834188	Soul Pyre
+17834155	JGL_BUILD_MASTER_0
+17834156	JGL_BUILD_MASTER_1
+17834157	JGL_BUILD_MASTER_2
+17834158	JGL_BUILD_MASTER_3
+17834159	JGL_BUILD_MASTER_4
+17834160	JGL_BUILD_MASTER_5
 17834189	Soul Pyre
 17834190	Soul Pyre
 17834191	Soul Pyre
 17834192	Soul Pyre
-17834194	Peculiar Footprints
-17834195	Achieve Master
-17834197	Unity Master
-17834268	dmat
-17834269	Adrienaure
-17834270	Alluring Plant
-17834271	Alluring Plant
-17834272	Alluring Plant
-17834273	Erisa
-17834274	Kyff
-17834275	Dworvigg
-17834277	Aristide
-17834279	Ilney
-17834280	Flaviria
-17834281	Pagnelle
-17834282	Zenngar
-17834286	Moogle
-17834287	Moogle
-17834288	Moogle
-17834289	Moogle
+17834193	Soul Pyre
+17834194	Soul Pyre
+17834196	Peculiar Footprints
+17834197	Achieve Master
+17834199	Unity Master
+17834272	dmat
+17834273	Adrienaure
+17834274	Alluring Plant
+17834275	Alluring Plant
+17834276	Alluring Plant
+17834277	Erisa
+17834278	Kyff
+17834279	Dworvigg
+17834281	Aristide
+17834283	Ilney
+17834284	Flaviria
+17834285	Pagnelle
+17834286	Zenngar
 17834290	Moogle
 17834291	Moogle
 17834292	Moogle
 17834293	Moogle
-17834295	Augural Conveyor
-17834297	Entrance: Coliseum
-17834298	Antiquated Sluice Gate
-17834300	Mathais
-17834301	Lohvi Rashiibo
-17834302	Risto-Fristo
-17834303	Bezetep
-17834304	Chalvava
-17834305	Faomahd
-17834306	Trentain
-17834307	Sivalda
-17834308	Kyairah Mochaafa
-17834309	Obolt
-17834310	Jaroney-Baroney
-17834311	Relentless Storm
-17834312	Soltargan
-17834313	Yeggha Dolashi
-17834314	Sainene
-17834315	Stout Weir
-17834316	Waterways Overlook
-17834317	???
-17834318	Sluice Gate
-17834319	Sluice Gate
-17834320	Sluice Gate
-17834321	Sluice Gate
+17834294	Moogle
+17834295	Moogle
+17834296	Moogle
+17834297	Moogle
+17834299	Augural Conveyor
+17834301	Entrance: Coliseum
+17834302	Antiquated Sluice Gate
+17834304	Mathais
+17834305	Lohvi Rashiibo
+17834306	Risto-Fristo
+17834307	Bezetep
+17834308	Chalvava
+17834309	Faomahd
+17834310	Trentain
+17834311	Sivalda
+17834312	Kyairah Mochaafa
+17834313	Obolt
+17834314	Jaroney-Baroney
+17834315	Relentless Storm
+17834316	Soltargan
+17834317	Yeggha Dolashi
+17834318	Sainene
+17834319	Stout Weir
+17834320	Waterways Overlook
+17834321	???
 17834322	Sluice Gate
-17834323	Saldinor
-17834325	Tomato Vantage Point
-17834329	???
-17834331	Margret
-17834332	Mufeh Hajrrha
-17834333	The Keeper
-17834334	The Briars
-17834335	Reginald
-17834336	Tuffle-Buffle
-17834337	Musto-Rusto
-17834338	Pupadi Dollmohr
-17834339	Celestin
-17834340	Fabioso
-17834343	???
-17834346	Sluice Gate
-17834347	Sluice Gate
-17834348	Storage Container
-17834349	Arciela
-17834350	Arciela
-17834351	Melvien
-17834352	Hildebert
-17834353	Svenja
-17834354	Gratzigg
-17834371	Royal Sepulcher
-17834376	???
-17834377	Inconspicuous Barrel
+17834323	Sluice Gate
+17834324	Sluice Gate
+17834325	Sluice Gate
+17834326	Sluice Gate
+17834327	Saldinor
+17834329	Tomato Vantage Point
+17834333	???
+17834335	Margret
+17834336	Mufeh Hajrrha
+17834337	The Keeper
+17834338	The Briars
+17834339	Reginald
+17834340	Tuffle-Buffle
+17834341	Musto-Rusto
+17834342	Pupadi Dollmohr
+17834343	Celestin
+17834344	Fabioso
+17834347	???
+17834350	Sluice Gate
+17834351	Sluice Gate
+17834352	Storage Container
+17834353	Arciela
+17834354	Arciela
+17834355	Melvien
+17834356	Hildebert
+17834357	Svenja
+17834358	Gratzigg
+17834375	Royal Sepulcher
+17834380	???
+17834381	Inconspicuous Barrel
 17838317	Achieve Master
 17838324	Exit:Coliseum
 17838391	Noetic Ascension
@@ -26521,127 +26423,125 @@
 17871258	Veil
 17871259	???
 17871260	???
-17875249	JGL_BUILD_MASTER_0
-17875250	JGL_BUILD_MASTER_1
-17875251	JGL_BUILD_MASTER_2
-17875252	JGL_BUILD_MASTER_3
-17875253	JGL_BUILD_MASTER_4
-17875254	JGL_BUILD_MASTER_5
-17875283	Mining Point
-17875284	Mining Point
+17875251	JGL_BUILD_MASTER_0
+17875252	JGL_BUILD_MASTER_1
+17875253	JGL_BUILD_MASTER_2
+17875254	JGL_BUILD_MASTER_3
+17875255	JGL_BUILD_MASTER_4
+17875256	JGL_BUILD_MASTER_5
 17875285	Mining Point
 17875286	Mining Point
 17875287	Mining Point
 17875288	Mining Point
-17875289	Harvesting Point
-17875290	Harvesting Point
+17875289	Mining Point
+17875290	Mining Point
 17875291	Harvesting Point
 17875292	Harvesting Point
 17875293	Harvesting Point
 17875294	Harvesting Point
-17875295	Soul Pyre
-17875296	Soul Pyre
+17875295	Harvesting Point
+17875296	Harvesting Point
 17875297	Soul Pyre
 17875298	Soul Pyre
 17875299	Soul Pyre
 17875300	Soul Pyre
-17875302	Achieve Master
-17875304	Unity Master
-17875305	???
-17875315	Foreboding Presence
-17875316	Shla Kheefid
-17875318	Bilp
-17875319	Eamonn
-17875320	Lhe Lhangavo
-17875321	???
-17875322	???
-17875323	Midras
-17875324	Hektor
-17875326	Ramblix
-17875327	Goblin Footprint
-17875328	Ergon Locus
-17875329	Ergon Locus
-17875330	Ergon Locus
-17875331	Ergon Locus
-17875332	Lost Article
-17875334	Delivery Specialist
-17875335	Castoff Point
-17875336	Castoff Point
-17875340	???
-17875348	Moogle
-17875349	Moogle
-17875350	Moogle
-17875351	Moogle
+17875301	Soul Pyre
+17875302	Soul Pyre
+17875304	Achieve Master
+17875306	Unity Master
+17875307	???
+17875319	Foreboding Presence
+17875320	Shla Kheefid
+17875322	Bilp
+17875323	Eamonn
+17875324	Lhe Lhangavo
+17875325	???
+17875326	???
+17875327	Midras
+17875328	Hektor
+17875330	Ramblix
+17875331	Goblin Footprint
+17875332	Ergon Locus
+17875333	Ergon Locus
+17875334	Ergon Locus
+17875335	Ergon Locus
+17875336	Lost Article
+17875338	Delivery Specialist
+17875339	Castoff Point
+17875340	Castoff Point
+17875344	???
 17875352	Moogle
 17875353	Moogle
 17875354	Moogle
 17875355	Moogle
-17875356	Scalable Area
-17875357	Scalable Area
-17875358	Scalable Area
-17875359	Scalable Area
-17875360	???
-17875361	???
-17875362	???
-17875363	???
+17875356	Moogle
+17875357	Moogle
+17875358	Moogle
+17875359	Moogle
+17875360	Scalable Area
+17875361	Scalable Area
+17875362	Scalable Area
+17875363	Scalable Area
 17875364	???
-17879339	JGL_BUILD_MASTER_0
-17879340	JGL_BUILD_MASTER_1
-17879341	JGL_BUILD_MASTER_2
-17879342	JGL_BUILD_MASTER_3
-17879343	JGL_BUILD_MASTER_4
-17879344	JGL_BUILD_MASTER_5
-17879373	Mining Point
-17879374	Mining Point
+17875365	???
+17875366	???
+17875367	???
+17875368	???
+17879341	JGL_BUILD_MASTER_0
+17879342	JGL_BUILD_MASTER_1
+17879343	JGL_BUILD_MASTER_2
+17879344	JGL_BUILD_MASTER_3
+17879345	JGL_BUILD_MASTER_4
+17879346	JGL_BUILD_MASTER_5
 17879375	Mining Point
 17879376	Mining Point
 17879377	Mining Point
 17879378	Mining Point
-17879379	Soul Pyre
-17879380	Soul Pyre
+17879379	Mining Point
+17879380	Mining Point
 17879381	Soul Pyre
 17879382	Soul Pyre
 17879383	Soul Pyre
 17879384	Soul Pyre
-17879386	Achieve Master
-17879388	Unity Master
-17879389	???
-17879400	Molten Rift
-17879402	Staumarth
-17879404	???
-17879416	Magma Vein
-17879417	Ergon Locus
-17879418	Ergon Locus
-17879419	Ergon Locus
-17879420	Ergon Locus
-17879421	Lost Article
-17879424	Moogle
-17879425	Moogle
-17879426	Moogle
-17879427	Moogle
+17879385	Soul Pyre
+17879386	Soul Pyre
+17879388	Achieve Master
+17879390	Unity Master
+17879391	???
+17879404	Molten Rift
+17879406	Staumarth
+17879408	???
+17879420	Magma Vein
+17879421	Ergon Locus
+17879422	Ergon Locus
+17879423	Ergon Locus
+17879424	Ergon Locus
+17879425	Lost Article
 17879428	Moogle
 17879429	Moogle
 17879430	Moogle
 17879431	Moogle
-17879432	Scalable Area
-17879433	Scalable Area
-17879434	Scalable Area
-17879435	Scalable Area
-17879436	Ramblix
-17879437	Goblin Footprint
-17879438	???
-17879439	???
-17879440	???
-17879441	???
+17879432	Moogle
+17879433	Moogle
+17879434	Moogle
+17879435	Moogle
+17879436	Scalable Area
+17879437	Scalable Area
+17879438	Scalable Area
+17879439	Scalable Area
+17879440	Ramblix
+17879441	Goblin Footprint
 17879442	???
-17883765	JGL_BUILD_MASTER_0
-17883766	JGL_BUILD_MASTER_1
-17883767	JGL_BUILD_MASTER_2
-17883768	JGL_BUILD_MASTER_3
-17883769	JGL_BUILD_MASTER_4
-17883770	JGL_BUILD_MASTER_5
-17883799	Mining Point
-17883800	Mining Point
+17879443	???
+17879444	???
+17879445	???
+17879446	???
+17883767	JGL_BUILD_MASTER_0
+17883768	JGL_BUILD_MASTER_1
+17883769	JGL_BUILD_MASTER_2
+17883770	JGL_BUILD_MASTER_3
+17883771	JGL_BUILD_MASTER_4
+17883772	JGL_BUILD_MASTER_5
 17883801	Mining Point
 17883802	Mining Point
 17883803	Mining Point
@@ -26652,70 +26552,72 @@
 17883808	Mining Point
 17883809	Mining Point
 17883810	Mining Point
-17883811	Soul Pyre
-17883812	Soul Pyre
+17883811	Mining Point
+17883812	Mining Point
 17883813	Soul Pyre
 17883814	Soul Pyre
 17883815	Soul Pyre
 17883816	Soul Pyre
-17883818	Achieve Master
-17883820	Unity Master
-17883821	???
-17883900	Moogle
-17883901	Moogle
-17883902	Moogle
-17883903	Moogle
+17883817	Soul Pyre
+17883818	Soul Pyre
+17883820	Achieve Master
+17883822	Unity Master
+17883823	???
 17883904	Moogle
 17883905	Moogle
 17883906	Moogle
 17883907	Moogle
-17883909	Augural Conveyor
-17883911	Wavering Flux
-17883913	Ergon Locus
-17883914	Ergon Locus
-17883915	Ergon Locus
-17883916	Ergon Locus
-17883917	Lost Article
-17883919	Castoff Point
-17883920	Castoff Point
-17883922	DIRECTOR by yaeko
-17883923	Sylvie
-17883924	Overgrown Grave
-17883925	???
-17883926	???
-17883927	???
-17883929	Arciela
-17883943	Resume Point
-17883944	Ramblix
-17883945	Goblin Footprint
-17883946	Scalable Area
-17883947	Scalable Area
-17883948	Scalable Area
-17883949	Scalable Area
+17883908	Moogle
+17883909	Moogle
+17883910	Moogle
+17883911	Moogle
+17883913	Augural Conveyor
+17883915	Wavering Flux
+17883917	Ergon Locus
+17883918	Ergon Locus
+17883919	Ergon Locus
+17883920	Ergon Locus
+17883921	Lost Article
+17883923	Castoff Point
+17883924	Castoff Point
+17883926	DIRECTOR by yaeko
+17883927	Sylvie
+17883928	Overgrown Grave
+17883929	???
+17883930	???
+17883931	???
+17883933	Arciela
+17883947	Resume Point
+17883948	Ramblix
+17883949	Goblin Footprint
 17883950	Scalable Area
 17883951	Scalable Area
 17883952	Scalable Area
 17883953	Scalable Area
 17883954	Scalable Area
 17883955	Scalable Area
-17883957	???
-17883960	Mnemonic Pool
-17883969	Congregation Site
-17883970	Nashu
-17883971	Soraa Ishakal
-17883972	Zunmimi
-17883973	Melisandra
-17883974	Brezit-Kyorgul
-17883976	Vortimere
-17883977	Araustoix
-17883978	Cilmad
-17883979	Mligni-Vorgut
-17883980	Hiding Place
-17883981	???
-17883982	???
-17883983	???
-17883984	???
+17883956	Scalable Area
+17883957	Scalable Area
+17883958	Scalable Area
+17883959	Scalable Area
+17883961	???
+17883964	Mnemonic Pool
+17883973	Congregation Site
+17883974	Nashu
+17883975	Soraa Ishakal
+17883976	Zunmimi
+17883977	Melisandra
+17883978	Brezit-Kyorgul
+17883980	Vortimere
+17883981	Araustoix
+17883982	Cilmad
+17883983	Mligni-Vorgut
+17883984	Hiding Place
 17883985	???
+17883986	???
+17883987	???
+17883988	???
+17883989	???
 17888106	Achieve Master
 17888189	Noetic Ascension
 17888190	Noetic Ascension
@@ -26756,111 +26658,111 @@
 17888238	Rusted Transmitter
 17888239	Rusted Transmitter
 17888240	Rusted Transmitter
-17891644	JGL_BUILD_MASTER_0
-17891645	JGL_BUILD_MASTER_1
-17891646	JGL_BUILD_MASTER_2
-17891647	JGL_BUILD_MASTER_3
-17891648	JGL_BUILD_MASTER_4
-17891649	JGL_BUILD_MASTER_5
-17891678	Mining Point
-17891679	Mining Point
+17891646	JGL_BUILD_MASTER_0
+17891647	JGL_BUILD_MASTER_1
+17891648	JGL_BUILD_MASTER_2
+17891649	JGL_BUILD_MASTER_3
+17891650	JGL_BUILD_MASTER_4
+17891651	JGL_BUILD_MASTER_5
 17891680	Mining Point
 17891681	Mining Point
 17891682	Mining Point
 17891683	Mining Point
-17891684	Soul Pyre
-17891685	Soul Pyre
+17891684	Mining Point
+17891685	Mining Point
 17891686	Soul Pyre
 17891687	Soul Pyre
 17891688	Soul Pyre
 17891689	Soul Pyre
-17891691	Achieve Master
-17891693	Unity Master
-17891694	???
-17891704	Ergon Locus
-17891705	Ergon Locus
-17891706	Ergon Locus
-17891707	Ergon Locus
-17891708	Lost Article
-17891711	Moogle
-17891712	Moogle
-17891713	Moogle
-17891714	Moogle
+17891690	Soul Pyre
+17891691	Soul Pyre
+17891693	Achieve Master
+17891695	Unity Master
+17891696	???
+17891708	Ergon Locus
+17891709	Ergon Locus
+17891710	Ergon Locus
+17891711	Ergon Locus
+17891712	Lost Article
 17891715	Moogle
 17891716	Moogle
 17891717	Moogle
 17891718	Moogle
-17891720	Scalable Area
-17891721	Scalable Area
-17891722	Scalable Area
-17891723	Scalable Area
-17891724	???
-17891725	Ramblix
-17891726	Goblin Footprint
-17891727	Rocky Outcrop
-17891728	Nashu
-17891729	Soraa Ishakal
-17891730	Brezit-Kyorgul
-17891731	Mligni-Vorgut
-17891736	Araustoix
-17891738	Inlet of Whispers
-17891740	???
-17891752	Water of Whispers
-17891754	???
-17891755	???
-17891756	???
-17891757	???
+17891719	Moogle
+17891720	Moogle
+17891721	Moogle
+17891722	Moogle
+17891724	Scalable Area
+17891725	Scalable Area
+17891726	Scalable Area
+17891727	Scalable Area
+17891728	???
+17891729	Ramblix
+17891730	Goblin Footprint
+17891731	Rocky Outcrop
+17891732	Nashu
+17891733	Soraa Ishakal
+17891734	Brezit-Kyorgul
+17891735	Mligni-Vorgut
+17891740	Araustoix
+17891742	Inlet of Whispers
+17891744	???
+17891756	Water of Whispers
 17891758	???
-17895803	JGL_BUILD_MASTER_0
-17895804	JGL_BUILD_MASTER_1
-17895805	JGL_BUILD_MASTER_2
-17895806	JGL_BUILD_MASTER_3
-17895807	JGL_BUILD_MASTER_4
-17895808	JGL_BUILD_MASTER_5
-17895837	Mining Point
-17895838	Mining Point
+17891759	???
+17891760	???
+17891761	???
+17891762	???
+17895805	JGL_BUILD_MASTER_0
+17895806	JGL_BUILD_MASTER_1
+17895807	JGL_BUILD_MASTER_2
+17895808	JGL_BUILD_MASTER_3
+17895809	JGL_BUILD_MASTER_4
+17895810	JGL_BUILD_MASTER_5
 17895839	Mining Point
 17895840	Mining Point
 17895841	Mining Point
 17895842	Mining Point
-17895843	Soul Pyre
-17895844	Soul Pyre
+17895843	Mining Point
+17895844	Mining Point
 17895845	Soul Pyre
 17895846	Soul Pyre
 17895847	Soul Pyre
 17895848	Soul Pyre
-17895850	Achieve Master
-17895852	Unity Master
-17895853	???
-17895863	Ergon Locus
-17895864	Ergon Locus
-17895865	Ergon Locus
-17895866	Ergon Locus
-17895867	Lost Article
-17895870	Moogle
-17895871	Moogle
-17895872	Moogle
-17895873	Moogle
+17895849	Soul Pyre
+17895850	Soul Pyre
+17895852	Achieve Master
+17895854	Unity Master
+17895855	???
+17895867	Ergon Locus
+17895868	Ergon Locus
+17895869	Ergon Locus
+17895870	Ergon Locus
+17895871	Lost Article
 17895874	Moogle
 17895875	Moogle
 17895876	Moogle
 17895877	Moogle
-17895879	Scalable Area
-17895880	Scalable Area
-17895881	Liseran Door: Entrance
-17895882	Dummy
-17895883	Arciela
-17895894	Large Animal Track
-17895895	???
-17895898	???
-17895899	Ramblix
-17895900	Goblin Footprint
-17895901	Darkened Crevice
-17895903	???
-17895904	???
-17895905	???
-17895906	???
+17895878	Moogle
+17895879	Moogle
+17895880	Moogle
+17895881	Moogle
+17895883	Scalable Area
+17895884	Scalable Area
+17895885	Liseran Door: Entrance
+17895886	Dummy
+17895887	Arciela
+17895898	Large Animal Track
+17895899	???
+17895902	???
+17895903	Ramblix
+17895904	Goblin Footprint
+17895905	Darkened Crevice
 17895907	???
+17895908	???
+17895909	???
+17895910	???
+17895911	???
 17899875	JGL_BUILD_MASTER_0
 17899876	JGL_BUILD_MASTER_1
 17899877	JGL_BUILD_MASTER_2
@@ -27335,11 +27237,11 @@
 17944601	Achieve Master
 17944603	Unity Master
 17952888	Achieve Master
-17952889	.
+17952889	
 17952895	Legion Portal
 17952896	Legion Portal
 17952897	Legion Tome
-17952898	
+17952898	Legion Libretto
 17952899	monthly_master
 17952901	Moogle
 17952902	Moogle
