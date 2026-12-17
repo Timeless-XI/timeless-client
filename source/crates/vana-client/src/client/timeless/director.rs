@@ -665,6 +665,10 @@ pub fn shots_dir() -> PathBuf {
 
 /// Where videos and photos go: Videos / Pictures \ Timeless XI.
 pub fn video_dir() -> PathBuf {
+    // Test recordings: FFXI_VIDEO_DIR puts takes elsewhere (local test only).
+    if let Some(d) = std::env::var_os("FFXI_VIDEO_DIR") {
+        return PathBuf::from(d);
+    }
     dirs::video_dir().unwrap_or_else(crate::config::data_dir).join("Timeless XI")
 }
 pub fn photo_dir() -> PathBuf {
@@ -1542,15 +1546,14 @@ pub fn weather(w: &World) -> Option<u16> {
 /// The clock the director holds (the hour, the time-lapse, the moon), if it holds one; the lighting and the sky's
 /// effects read it as they read an event's held clock.
 pub fn clock(w: &World) -> Option<super::super::event::HeldClock> {
-    // Test recordings: FFXI_HOUR=H holds the clock at that hour (local only; the server's time is untouched).
-    static FIXED: std::sync::OnceLock<Option<f32>> = std::sync::OnceLock::new();
-    if let Some(h) = *FIXED.get_or_init(|| std::env::var("FFXI_HOUR").ok().and_then(|v| v.parse().ok())) {
-        return Some(super::super::event::HeldClock { day: None, minute: (h * 60.0) as u32 % 1440, moon: false });
-    }
     let d = &w.director;
     let s = &d.prefs.scene;
     if !d.open || !(s.time_on || s.moon_on) {
-        return None;
+        // Test recordings: FFXI_HOUR=H holds the clock at that hour when the director holds none (local only).
+        static FIXED: std::sync::OnceLock<Option<f32>> = std::sync::OnceLock::new();
+        return FIXED
+            .get_or_init(|| std::env::var("FFXI_HOUR").ok().and_then(|v| v.parse().ok()))
+            .map(|h| super::super::event::HeldClock { day: None, minute: (h * 60.0) as u32 % 1440, moon: false });
     }
     let minute = if s.time_on {
         (d.lapse_hour.rem_euclid(24.0) * 60.0) as u32 % 1440
