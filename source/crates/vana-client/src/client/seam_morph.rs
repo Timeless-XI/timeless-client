@@ -61,9 +61,30 @@ pub struct Common {
     pub floor_c: Option<u32>,
     #[serde(default)]
     pub rock_c: Option<u32>,
+    /// Ours (geometry morph): each zone's top ground height (y, down) over the grid: `hd` the frame zone's, `ho` the
+    /// other's; null where it has none.
+    #[serde(default)]
+    pub hd: Vec<Option<f32>>,
+    #[serde(default)]
+    pub ho: Vec<Option<f32>>,
 }
 
 impl Common {
+    /// A height grid's value under frame point (along, side), bilinear (None if a corner has none).
+    fn height(&self, g: &[Option<f32>], a: f32, sd: f32) -> Option<f32> {
+        let fi = (a - self.start[0]) / self.step;
+        let fj = (sd - self.start[1]) / self.step;
+        let (i0, j0) = (fi.floor(), fj.floor());
+        if i0 < 0.0 || j0 < 0.0 || i0 + 1.0 >= self.na as f32 || j0 + 1.0 >= self.ns as f32 {
+            return None;
+        }
+        let (i0, j0) = (i0 as usize, j0 as usize);
+        let (ti, tj) = (fi - i0 as f32, fj - j0 as f32);
+        let at = |i: usize, j: usize| *g.get(i * self.ns + j)?;
+        let (a00, a10, a01, a11) = (at(i0, j0)?, at(i0 + 1, j0)?, at(i0, j0 + 1)?, at(i0 + 1, j0 + 1)?);
+        Some((a00 * (1.0 - ti) + a10 * ti) * (1.0 - tj) + (a01 * (1.0 - ti) + a11 * ti) * tj)
+    }
+
     /// The mixed colour under frame point (along, side), bilinear over the cells that have one.
     fn colour(&self, a: f32, sd: f32) -> Option<[f32; 4]> {
         let fi = (a - self.start[0]) / self.step;
@@ -361,8 +382,14 @@ pub fn morph(zone: u16, scene: &mut ZoneScene) {
         let zmap = edge_map(b, zone, scene, mo.width, 0.0);
         // Our ground and rock: the textures that make up most of our edge (props' textures are a few percent).
         let ztotal: f32 = zmap.iter().map(|e| e.area).sum::<f32>().max(1e-6);
-        let terrain: std::collections::HashSet<String> =
-            zmap.iter().filter(|e| e.area / ztotal > 0.08).map(|e| e.name.clone()).collect();
+        // Every texture of the large meshes (ground and rock pieces, not props) at the edge: a second rock texture
+        // under 8% of the edge (Jugner's jag_w01c) was left out, and its rock kept the line in bands.
+        let terrain: std::collections::HashSet<String> = {
+            let mut t: std::collections::HashSet<String> =
+                edge_map(b, zone, scene, mo.width + 5.0, mo.prop_size).into_iter().map(|e| e.name).collect();
+            t.extend(zmap.iter().filter(|e| e.area / ztotal > 0.08).map(|e| e.name.clone()));
+            t
+        };
         log::info!("seam morph {}: zone {zone}'s ground / rock textures {:?}", b.name, terrain);
         let ratio = |floor: bool| -> [f32; 3] {
             let mz = zmap.iter().find(|e| e.floor == floor).or_else(|| zmap.first()).map(|e| e.color);
@@ -395,6 +422,166 @@ pub fn morph(zone: u16, scene: &mut ZoneScene) {
             }
             log::info!("seam morph lod: zone {zone}: {with} placements near with levels of detail, {without} without");
         }
+        // Geometry morph (owner: "morph the two"): within `width` of the face, this zone's ground and rock bend
+        // toward the mean of both zones' top surfaces, fully at the face, so both zones' surfaces meet at one height
+        // there (no step, no crease); its placements there are copied with the placement baked in (meshes are
+        // shared) and the originals hidden. Collision is the zone's own (its MZB): under a yalm or two near the face.
+        if let Some(cm) = mo.common.as_ref().filter(|c| !c.hd.is_empty() && !c.ho.is_empty() && std::env::var_os("FFXI_NO_GEO").is_none()) {
+            let to_frame = if zone == cm.zone { Mat4::IDENTITY } else { b.from(zone).map(|x| x.1).unwrap_or(Mat4::IDENTITY) };
+            let from_frame = to_frame.inverse();
+            let (own_g, oth_g) = if zone == cm.zone { (&cm.hd, &cm.ho) } else { (&cm.ho, &cm.hd) };
+            let o = Vec3::from(cm.origin);
+            let dd = Vec3::from(cm.along).normalize();
+            let sv = Vec3::new(-dd.z, 0.0, dd.x);
+            let by_name: std::collections::HashMap<String, usize> =
+                scene.meshes.iter().enumerate().map(|(i, m)| (m.name.clone(), i)).collect();
+            let mut add_meshes: Vec<Mmb> = Vec::new();
+            let mut add_places: Vec<(crate::dat::zone::Placement, Vec<u32>)> = Vec::new();
+            let mut hide: Vec<usize> = Vec::new();
+            let mut moved = 0usize;
+            for (pi, p) in scene.placements.iter().enumerate() {
+                if !p.drawn() || p.world || p.name.starts_with('_') || p.name.starts_with("seam_") {
+                    continue;
+                }
+                let names = p.lod_names(|x| by_name.contains_key(x));
+                let Some(&hi) = by_name.get(names[2].as_ref()) else { continue };
+                if !scene.meshes[hi].models.iter().any(|m| terrain.contains(&m.texture)) {
+                    continue;
+                }
+                let m = Mat4::from_cols_array_2d(&p.matrix());
+                // Any corner of its detailed mesh within the band?
+                let near = scene.meshes[hi].models.iter().flat_map(|md| md.vertices.iter()).any(|v| {
+                    let q = m.transform_point3(Vec3::from(v.pos));
+                    ((q - pf).dot(n)).abs() < w && ((q - pf) - n * (q - pf).dot(n)).length() < 140.0
+                });
+                if !near {
+                    continue;
+                }
+                let t_ = Vec3::from(p.translate);
+                let single = names[0] == names[2] && names[1] == names[2];
+                let last = p.name.chars().last().unwrap_or('0');
+                let base = format!("seam_geo{bi}_{pi}_");
+                // The detailed level only, at every distance: the skins over it are made from it (a coarser level drawn
+                // under them hid them in streaks).
+                let _ = single;
+                let levels: Vec<(String, String)> = vec![(names[2].to_string(), format!("{base}0"))];
+                for (src, dst) in &levels {
+                    let Some(&mi) = by_name.get(src) else { continue };
+                    let srcm = &scene.meshes[mi];
+                    let mut models = Vec::new();
+                    let (mut lo, mut hi_) = (Vec3::MAX, Vec3::MIN);
+                    for md in &srcm.models {
+                        let idx = if md.strip { strip_list(&md.indices) } else { md.indices.clone() };
+                        let bend = terrain.contains(&md.texture);
+                        // World corners; triangles near the band cut to 2 yalms or less (attributes interpolated).
+                        let lerp_v = |x: &Vertex, y: &Vertex, t: f32| -> Vertex {
+                            let l3 = |p: [f32; 3], q: [f32; 3]| std::array::from_fn::<f32, 3, _>(|k| p[k] + (q[k] - p[k]) * t);
+                            let cx = x.color.to_le_bytes();
+                            let cy = y.color.to_le_bytes();
+                            let c: [u8; 4] = std::array::from_fn(|k| (cx[k] as f32 + (cy[k] as f32 - cx[k] as f32) * t).round() as u8);
+                            Vertex { pos: l3(x.pos, y.pos), normal: l3(x.normal, y.normal), color: u32::from_le_bytes(c), uv: [x.uv[0] + (y.uv[0] - x.uv[0]) * t, x.uv[1] + (y.uv[1] - x.uv[1]) * t], delta: x.delta }
+                        };
+                        let mut tris: Vec<[Vertex; 3]> = Vec::new();
+                        for t3 in idx.chunks_exact(3) {
+                            let Some(v) = (|| Some([*md.vertices.get(t3[0] as usize)?, *md.vertices.get(t3[1] as usize)?, *md.vertices.get(t3[2] as usize)?]))() else { continue };
+                            let mut wv = v.map(|x| { let mut y = x; y.pos = m.transform_point3(Vec3::from(x.pos)).to_array(); y.normal = m.transform_vector3(Vec3::from(x.normal)).normalize_or_zero().to_array(); y });
+                            // A mirrored placement's triangles turn round when baked: keep them facing out.
+                            if m.determinant() < 0.0 {
+                                wv.swap(1, 2);
+                            }
+                            let near_band = |t: &[Vertex; 3]| {
+                                let ss = t.map(|x| (Vec3::from(x.pos) - pf).dot(n));
+                                let (mn, mx) = (ss.iter().cloned().fold(f32::MAX, f32::min), ss.iter().cloned().fold(f32::MIN, f32::max));
+                                mx > -w && mn < w
+                            };
+                            let mut stack = vec![wv];
+                            while let Some(t) = stack.pop() {
+                                let l = [0, 1, 2].map(|i| (Vec3::from(t[i].pos) - Vec3::from(t[(i + 1) % 3].pos)).length());
+                                let (i, mxl) = l.iter().enumerate().fold((0, 0.0f32), |a, (i, &x)| if x > a.1 { (i, x) } else { a });
+                                if bend && mxl > 2.0 && near_band(&t) && tris.len() + stack.len() < 60_000 {
+                                    let (a, bq, cq) = (t[i], t[(i + 1) % 3], t[(i + 2) % 3]);
+                                    let mid = lerp_v(&a, &bq, 0.5);
+                                    stack.push([a, mid, cq]);
+                                    stack.push([mid, bq, cq]);
+                                } else {
+                                    tris.push(t);
+                                }
+                            }
+                        }
+                        // Bend each corner, then back to the placement's frame (translation only).
+                        let mut verts: Vec<Vertex> = Vec::with_capacity(tris.len() * 3);
+                        for t in &tris {
+                            for x in t {
+                                let mut q = Vec3::from(x.pos);
+                                let sdist = (q - pf).dot(n);
+                                if bend && sdist.abs() < w {
+                                    let qf = to_frame.transform_point3(q);
+                                    let (fa, fs) = ((qf - o).dot(dd), (qf - o).dot(sv));
+                                    if let (Some(ho), Some(hx)) = (cm.height(own_g, fa, fs), cm.height(oth_g, fa, fs)) {
+                                        if (qf.y - ho).abs() < 3.0 && (ho - hx).abs() < 12.0 {
+                                            let wgt = smooth(1.0 - sdist.abs() / w);
+                                            let mut qf2 = qf;
+                                            qf2.y = qf.y + wgt * ((ho + hx) * 0.5 - ho);
+                                            q = from_frame.transform_point3(qf2);
+                                            moved += 1;
+                                        }
+                                    }
+                                }
+                                let mut y = *x;
+                                y.pos = (q - t_).to_array();
+                                lo = lo.min(q - t_);
+                                hi_ = hi_.max(q - t_);
+                                verts.push(y);
+                            }
+                        }
+                        for chunk in verts.chunks(65_535 - 65_535 % 3) {
+                            let indices: Vec<u16> = (0..chunk.len() as u16).collect();
+                            models.push(Model { texture: md.texture.clone(), blending: md.blending, vertices: chunk.to_vec(), indices, strip: false });
+                        }
+                    }
+                    let mut mesh = Mmb { name: dst.clone(), min: lo.to_array(), max: hi_.to_array(), models, animated: false, mesh_type: srcm.mesh_type };
+                    if lo.x > hi_.x {
+                        mesh.min = srcm.min;
+                        mesh.max = srcm.max;
+                    }
+                    add_meshes.push(mesh);
+                }
+                let _ = last;
+                let mut np = p.clone();
+                np.name = format!("{base}0");
+                np.lod = [f32::MAX, f32::MAX];
+                np.rotate = [0.0; 3];
+                np.scale = [1.0; 3];
+                add_places.push((np, lists_of.get(pi).cloned().unwrap_or_default()));
+                hide.push(pi);
+            }
+            for i in hide {
+                scene.placements[i].id = 0xffff_ff01;
+            }
+            scene.meshes.extend(add_meshes);
+            for (np, ls) in add_places {
+                let i = scene.placements.len() as u32;
+                scene.placements.push(np);
+                for l in &ls {
+                    if let Some(cl) = scene.camera_lists.get_mut(l) {
+                        cl.push(i);
+                    }
+                }
+            }
+            log::info!("seam morph {}: zone {zone}: {moved} corners bent toward the shared surface", b.name);
+        }
+        // The camera lists again (the bent copies were added to them).
+        let lists_of: Vec<Vec<u32>> = {
+            let mut v = vec![Vec::new(); scene.placements.len()];
+            for (k, l) in &scene.camera_lists {
+                for &i in l {
+                    if let Some(x) = v.get_mut(i as usize) {
+                        x.push(*k);
+                    }
+                }
+            }
+            v
+        };
         // Per placement and per level of detail: a skin mesh for each of its levels, placed with the same level
         // distances under sibling names (…h / …m / …l), so the skin drawn is always the level drawn under it.
         let by_name: std::collections::HashMap<String, usize> =
@@ -403,7 +590,7 @@ pub fn morph(zone: u16, scene: &mut ZoneScene) {
         let mut new_places: Vec<(crate::dat::zone::Placement, Vec<u32>)> = Vec::new();
         let mut made = 0;
         for (pi, p) in scene.placements.iter().enumerate() {
-            if !p.drawn() || p.world || p.name.starts_with('_') {
+            if !p.drawn() || p.world || p.name.starts_with('_') || std::env::var_os("FFXI_NO_SKIN").is_some() {
                 continue;
             }
             let names = p.lod_names(|x| by_name.contains_key(x));
@@ -441,6 +628,7 @@ pub fn morph(zone: u16, scene: &mut ZoneScene) {
                         // showed the backs of rock through the ground: dark slabs).
                         let two = if model.blending & 0x2000 != 0 { 1.0f32 } else { 0.0 };
                         let col = v.map(|x| x.color.to_le_bytes().map(|q| q as f32));
+                        let (wt, col) = if m.determinant() < 0.0 { ([wt[0], wt[2], wt[1]], [col[0], col[2], col[1]]) } else { (wt, col) };
                         let mut stack = vec![[(wt[0], col[0]), (wt[1], col[1]), (wt[2], col[2])]];
                         let mut pieces = Vec::new();
                         while let Some(t) = stack.pop() {
@@ -507,6 +695,12 @@ pub fn morph(zone: u16, scene: &mut ZoneScene) {
                                             Some(k) => k.to_le_bytes().map(|x| x as f32),
                                             None => cm.colour(fa, fs).unwrap_or(*cc),
                                         };
+                                        // FFXI_MORPH_DEBUG: zone colours (frame zone red, the other blue) to see coverage.
+                                        let c4 = if std::env::var_os("FFXI_MORPH_DEBUG").is_some() {
+                                            if zone == cm.zone { [0.0, 0.0, 255.0, 128.0] } else { [255.0, 0.0, 0.0, 128.0] }
+                                        } else {
+                                            c4
+                                        };
                                         let ch = |k: usize| (c4[k].round().clamp(0.0, 255.0)) as u32;
                                         let al = ((a * 0.5) * 255.0).round().clamp(0.0, 255.0) as u32;
                                         let color = (al << 24) | (ch(2) << 16) | (ch(1) << 8) | ch(0);
@@ -561,7 +755,8 @@ pub fn morph(zone: u16, scene: &mut ZoneScene) {
                     made += vs.len() / 3;
                     let indices: Vec<u16> = (0..vs.len() as u16).collect();
                     let bl = common.as_ref().map_or(*blend, |(_, _, bl, _)| *bl);
-                    models.push(Model { texture: tn.to_string(), blending: (bl & 0x0fff) | 0x8000 | if two { 0x2000 } else { 0 }, vertices: vs, indices, strip: false });
+                    let opaque = std::env::var_os("FFXI_MORPH_OPAQUE").is_some();
+                    models.push(Model { texture: tn.to_string(), blending: (bl & 0x0fff) | if opaque { 0 } else { 0x8000 } | if two { 0x2000 } else { 0 }, vertices: vs, indices, strip: false });
                 }
                 new_meshes.push(Mmb { name, min: (lo - mid).to_array(), max: (hi - mid).to_array(), models, animated: false, mesh_type: 0 });
             }
@@ -1213,7 +1408,38 @@ mod veil_survey {
         let json = serde_json::json!({
             "zone": d, "origin": pf.to_array(), "along": n.to_array(), "step": step, "start": start, "na": na, "ns": ns,
             "c": c, "tex_zone": d, "tex": top.name.trim(), "per": top.per, "floor_c": floor_c, "rock_c": rock_c,
+            "hd": gd.iter().map(|x| x.map(|v| v.0)).collect::<Vec<_>>(), "ho": go.iter().map(|x| x.map(|v| v.0)).collect::<Vec<_>>(),
         });
         std::fs::write("/tmp/common.json", serde_json::to_string(&json).unwrap()).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod morph_check {
+    use super::*;
+    /// MCHECK=zone: after the morph, each skin's bounds against its source copy's (they should coincide).
+    #[test]
+    #[ignore]
+    fn morph_check() {
+        let z: u16 = std::env::var("MCHECK").unwrap().parse().unwrap();
+        let mut sc = load_other(z).unwrap();
+        morph(z, &mut sc);
+        let mut shown = 0;
+        for p in sc.placements.iter().filter(|p| p.name.starts_with("seam_mk")) {
+            let mesh = sc.meshes.iter().find(|m| m.name == p.name).unwrap();
+            let t = Vec3::from(p.translate);
+            let pts: Vec<Vec3> = mesh.models.iter().flat_map(|m| m.vertices.iter()).map(|v| Vec3::from(v.pos) + t).collect();
+            let (lo, hi) = pts.iter().fold((Vec3::MAX, Vec3::MIN), |(a, b), q| (a.min(*q), b.max(*q)));
+            // The copy at the same translate.
+            let src = sc.placements.iter().find(|q| q.name.starts_with("seam_geo") && q.translate == p.translate && q.drawn());
+            let sb = src.map(|q| {
+                let m = sc.meshes.iter().find(|m| m.name == q.name).unwrap();
+                (Vec3::from(m.min) + Vec3::from(q.translate), Vec3::from(m.max) + Vec3::from(q.translate))
+            });
+            if shown < 8 {
+                println!("{} lo {lo:.1} hi {hi:.1} | src {:?} | {:?}", p.name, sb, src.map(|q| q.name.clone()));
+                shown += 1;
+            }
+        }
     }
 }
