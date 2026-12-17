@@ -2717,3 +2717,62 @@ mod place_probe {
         }
     }
 }
+
+#[cfg(test)]
+mod tex_probe {
+    /// TEXPROBE="zone,mesh;...": each model of the mesh, its texture name, triangle count and bounds.
+    #[test]
+    #[ignore]
+    fn tex_probe() {
+        let cfg = crate::config::Config::load();
+        let index = crate::dat::DatIndex::open(&cfg.ffxi_dir()).unwrap();
+        let dll = std::fs::read(crate::dat::ffximain(&cfg.ffxi_dir())).unwrap();
+        let keys = crate::dat::zone::Keys::from_ffximain(&dll).unwrap();
+        for p in std::env::var("TEXPROBE").unwrap().split(';') {
+            let (z, name) = p.split_once(',').unwrap();
+            let file = index.read(crate::dat::zone::file_id(z.parse().unwrap())).unwrap();
+            let scene = crate::dat::zone::load_scene(&keys, &file).unwrap();
+            for m in scene.meshes.iter().filter(|m| m.name.trim() == name) {
+                println!("zone {z} mesh {:?} bounds {:?}..{:?}", m.name, m.min, m.max);
+                for (i, md) in m.models.iter().enumerate() {
+                    let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
+                    for v in &md.vertices { for k in 0..3 { lo[k] = lo[k].min(v.pos[k]); hi[k] = hi[k].max(v.pos[k]); } }
+                    println!("  model {i} tex {:?} verts {} lo {:?} hi {:?}", md.texture, md.vertices.len(), lo, hi);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod box_probe {
+    /// BOXPROBE="zone,x0,x1,y0,y1,z0,z1": every placement's model with any vertex inside the box: mesh, model,
+    /// texture, how many vertices inside.
+    #[test]
+    #[ignore]
+    fn box_probe() {
+        let cfg = crate::config::Config::load();
+        let index = crate::dat::DatIndex::open(&cfg.ffxi_dir()).unwrap();
+        let dll = std::fs::read(crate::dat::ffximain(&cfg.ffxi_dir())).unwrap();
+        let keys = crate::dat::zone::Keys::from_ffximain(&dll).unwrap();
+        for p in std::env::var("BOXPROBE").unwrap().split(';') {
+            let v: Vec<f32> = p.split(',').map(|x| x.parse().unwrap()).collect();
+            let file = index.read(crate::dat::zone::file_id(v[0] as u32)).unwrap();
+            let scene = crate::dat::zone::load_scene(&keys, &file).unwrap();
+            println!("zone {} box {:?}", v[0], &v[1..]);
+            for (pi, pl) in scene.placements.iter().enumerate() {
+                let Some(m) = scene.meshes.iter().find(|m| m.name == pl.name) else { continue };
+                let mat = glam::Mat4::from_cols_array_2d(&pl.matrix());
+                for (mi, md) in m.models.iter().enumerate() {
+                    let n = md.vertices.iter().filter(|vx| {
+                        let w = mat.transform_point3(glam::Vec3::from(vx.pos));
+                        w.x >= v[1] && w.x <= v[2] && w.y >= v[3] && w.y <= v[4] && w.z >= v[5] && w.z <= v[6]
+                    }).count();
+                    if n > 0 {
+                        println!("  pl {pi} {:?} model {mi} tex {:?} {n}/{}", pl.name, md.texture, md.vertices.len());
+                    }
+                }
+            }
+        }
+    }
+}

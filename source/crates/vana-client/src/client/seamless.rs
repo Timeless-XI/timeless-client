@@ -1597,6 +1597,10 @@ pub struct Dress {
     /// A mesh of the zone's ground whose grass colour the pieces' feet are shaded toward (they draw from copies).
     #[serde(default)]
     pub ground: Option<String>,
+    /// Ours (12-17): models of this zone's meshes drawn with another zone's texture (the gate tunnel's half in this
+    /// zone in the other zone's stone, so both halves look alike: owner, Bastok Mines / South Gustaberg).
+    #[serde(default)]
+    pub reskin: Vec<Reskin>,
     /// Smooth grass laid over where the pieces meet the old ground (rounding the creases), walked on.
     #[serde(default)]
     pub fillets: Vec<Fillet>,
@@ -1669,6 +1673,18 @@ pub struct Clear {
     pub names: Vec<String>,
     pub along: [f32; 2],
     pub side: [f32; 2],
+}
+
+/// One model of `mesh` (only as `placement` places it: the mesh is copied for it) drawn with the texture of model
+/// `from_model` of `from_mesh` in zone `from_zone`.
+#[derive(Clone, Debug, Deserialize)]
+pub struct Reskin {
+    pub mesh: String,
+    pub placement: Option<u32>,
+    pub models: Vec<usize>,
+    pub from_zone: u16,
+    pub from_mesh: String,
+    pub from_model: usize,
 }
 
 /// A raised floor over `along` x `side` at `top` up; each edge named in `slopes` ("a0", "a1", "s0", "s1": the low or
@@ -1974,6 +1990,39 @@ pub fn dress(zone: u16, scene: &mut crate::dat::zone::ZoneScene) {
                 let (a, sd) = (w.dot(dd), w.dot(sv));
                 if (c.along[0]..=c.along[1]).contains(&a) && (c.side[0]..=c.side[1]).contains(&sd) {
                     p.id = 0xffff_ff01;
+                }
+            }
+        }
+        for rs in &d.reskin {
+            let Some((mut tex, _, _)) = borrowed(rs.from_zone, &rs.from_mesh, rs.from_model) else { continue };
+            let tname = format!("seam {} {}", rs.from_zone, tex.name.trim());
+            if !scene.textures.iter().any(|t| t.name == tname) {
+                tex.name = tname.clone();
+                scene.textures.push(tex);
+            }
+            let Some(mi) = scene.meshes.iter().position(|m| m.name == rs.mesh) else {
+                log::warn!("seamless: dress {zone}: no mesh {} to reskin", rs.mesh);
+                continue;
+            };
+            let mi = match rs.placement {
+                Some(pi) => {
+                    let name = format!("{}~seam{pi}", rs.mesh);
+                    let i = scene.meshes.iter().position(|m| m.name == name).unwrap_or_else(|| {
+                        let mut m = scene.meshes[mi].clone();
+                        m.name = name.clone();
+                        scene.meshes.push(m);
+                        scene.meshes.len() - 1
+                    });
+                    if let Some(p) = scene.placements.get_mut(pi as usize) {
+                        p.name = name;
+                    }
+                    i
+                }
+                None => mi,
+            };
+            for &k in &rs.models {
+                if let Some(md) = scene.meshes[mi].models.get_mut(k) {
+                    md.texture = tname.clone();
                 }
             }
         }

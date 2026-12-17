@@ -9970,6 +9970,38 @@
      ]
     }
    ]
+  },
+  {
+   "_tag": "bastok_reskin",
+   "_comment": "12-17 owner: one look through the Bastok Mines / South Gustaberg gate tunnel. South Gustaberg's half of the tunnel walls (iriguti00_m model 4, gate_k01) drawn in Bastok Mines' tunnel stone (guard01 model 0, kabe2_h); its two lamps by the face hidden (Bastok Mines' own stand there: they showed double).",
+   "zone": 107,
+   "origin": [
+    580.03,
+    -3.225,
+    -301.76
+   ],
+   "along": [
+    0.0,
+    0.0,
+    -1.0
+   ],
+   "like": 254,
+   "hide": [
+    1618,
+    1620
+   ],
+   "reskin": [
+    {
+     "mesh": "iriguti00_m",
+     "placement": 254,
+     "models": [
+      4
+     ],
+     "from_zone": 234,
+     "from_mesh": "guard01",
+     "from_model": 0
+    }
+   ]
   }
  ]
 }
