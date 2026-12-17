@@ -371,6 +371,8 @@ fn typing_elsewhere(w: &World) -> bool {
         || w.ctx_menu_open
         || event::input(w).is_some()
         || w.map.as_ref().is_some_and(|m| m.typing())
+        // Timeless XI: the Timeless map's search box, once clicked (or Ctrl+F).
+        || modern::tlmap::search_typing(w)
         || post::typing(w)
         || searchmenu::typing(w)
         || linkshell::typing(w)
