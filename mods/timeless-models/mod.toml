@@ -1,0 +1,5 @@
+name = "Timeless Models"
+version = "1.0.0"
+authors = ["Timeless XI"]
+description = "Timeless XI's own monsters' models and sounds, made for the server: the Barkback Boar of the Ronfaure woods (his model, animations and voice). Nothing to set: the client (build 55 and later) reads them from this folder. Without it, these monsters can't be seen or heard."
+permissions = []

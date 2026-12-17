@@ -206,10 +206,129 @@ ok(next(L) == nil and next(Z) == nil, "Original lighting: the game's own lamps")
 modern = true
 H.run(0.3)
 
+-- 1.4: Bastok's forges: the gauge, the Town window's section, the hammering and the furnaces' glow by heat
+local gauge = require("lib.gauge")
+H.line("TL1|F|82|2|120|250")
+ok(town.model.forge and town.model.forge.level == 82 and town.model.forge.band == 2, "the forge line: heat 82, roaring")
+ok(H.hud.tlg_title and H.hud.tlg_title.text == "Bastok forges: Roaring 82", "the gauge: " .. tostring(H.hud.tlg_title and H.hud.tlg_title.text))
+ok(H.hud.tlg_bar and math.abs(H.hud.tlg_bar.value - 0.82) < 0.001 and H.hud.tlg_bar.colour[1] == 255, "its bar, in roaring red")
+ok(H.hud.tlg_week and H.hud.tlg_week.text == "Week 120 / 250", "and the week's goal")
+local _, metTxt = gauge.text({ level = 50, band = 1, week = 260, target = 250 })
+ok(metTxt == "Week's goal met (260)", "the goal met")
+-- The furnaces glow with Modern lighting while the forges are hot; none while cold
+H.run(0.3)
+local glow = 0
+for id in pairs(L) do if id:sub(1, 3) == "tlf" then glow = glow + 1 end end
+ok(glow >= 1, "the furnaces glow while the forges roar")
+-- Hammering: quick and loud while roaring, silent while cold
+for i, sc in pairs(town.model.scenery) do if sc.kind == "hammer" then sc.pos = { x = 0, y = 0, z = 0 } end end
+H.sounds = {}
+H.player.pos = { x = 0, y = 0, z = 0 }
+H.run(6)
+local hammers = 0
+for _, snd in ipairs(H.sounds) do if snd.path:find("hammer", 1, true) then hammers = hammers + 1 end end
+H.line("TL1|F|10|0|120|250")
+ok(H.hud.tlg_title.text == "Bastok forges: Cold 10" and H.hud.tlg_bar.colour[3] == 230, "cold: the gauge in blue")
+H.run(0.3)
+glow = 0
+for id in pairs(L) do if id:sub(1, 3) == "tlf" then glow = glow + 1 end end
+ok(glow == 0, "cold forges: no glow")
+H.sounds = {}
+H.run(12)
+local coldHammers = 0
+for _, snd in ipairs(H.sounds) do if snd.path:find("hammer", 1, true) then coldHammers = coldHammers + 1 end end
+ok(hammers >= 1 and coldHammers == 0, "roaring: hammering (" .. hammers .. "); cold: silence (" .. coldHammers .. ")")
+-- The Town window's forge section
+H.line("TL1|T|forge|The forges are cold: heat 10 of 100.")
+H.line("TL1|E")
+town.toggle()
+H.run(0.2)
+local twin = H.windows[town.WIN]
+local ttexts = {}
+for _, d in ipairs(twin.el.town.draw or {}) do if d.type == "text" then ttexts[#ttexts + 1] = d.text end end
+ttexts = table.concat(ttexts, " | ")
+ok(ttexts:find("The Forges", 1, true) and ttexts:find("heat 10 of 100", 1, true), "the Town window's forge section")
+town.toggle()
+-- The setting: off hides it
+settings.get = function(k) if k == "forge_gauge" then return false end end
+H.line("TL1|F|50|1|120|250")
+ok(H.hud.tlg_title == nil, "Forge Gauge off: no gauge")
+settings.get = nil
+H.line("TL1|F|50|1|120|250")
+ok(H.hud.tlg_title ~= nil, "back on")
+
+-- 1.5: lights after dark: windows, campfires, outposts, the tavern while the bard plays; fading in and out
+local function glowCount() local c = 0 for id in pairs(L) do if id:sub(1, 3) == "tlg" then c = c + 1 end end return c end
+H.player.pos = { x = -190, y = -6, z = -78 }
+ok(H.line("TL1|G|-") == false, "a glow line is hidden from chat")
+H.line("TL1|G|window|-181.6,-4.0,-72.0")
+H.line("TL1|G|window|-202.9,-6.0,-65.6")
+H.line("TL1|G|camp|-150.0,-4.0,-60.0")
+H.line("TL1|G|bogus|-150.0,-4.0,-60.0")
+H.run(0.4)
+local w = L["tlgwindow__202_9__6_0__65_6"]
+ok(w and w.night_only and w.height > 1 and w.intensity > 0 and w.intensity < world.GLOW.window.intensity, "a window starts to fade on")
+ok(glowCount() == 3, "three glows (an unknown kind is ignored): " .. glowCount())
+H.run(2)
+w = L["tlgwindow__202_9__6_0__65_6"]
+ok(w and math.abs(w.intensity - world.GLOW.window.intensity) < 0.01, "fully on")
+ok(L["tlgcamp__150_0__4_0__60_0"].range > w.range, "a campfire lights further than a window")
+-- 1.6.1: the campfire is drawn under its light (owner: "there is nothing for the light to hang on"): a fire pit flat on
+-- the ground and flames turned to the camera, flickering through their frames; set on the floor under the spot
+local pit, flame = H.draws["tlcpcamp__150_0__4_0__60_0"], H.draws["tlcfcamp__150_0__4_0__60_0"]
+ok(pit and pit.kind == "image" and pit.facing == "ground" and pit.path == world.FIRE.pit, "a fire pit under the campfire")
+ok(flame and flame.facing == "camera" and flame.at.y < pit.at.y and flame.colour[4] > 200, "flames over it")
+local frames = {}
+for _ = 1, 12 do H.run(0.2) frames[H.draws["tlcfcamp__150_0__4_0__60_0"].path] = true end
+local nf = 0
+for _ in pairs(frames) do nf = nf + 1 end
+ok(nf >= 3, "the flames flicker: " .. nf .. " frames")
+ok(H.draws["tlcpwindow__202_9__6_0__65_6"] == nil and H.draws["tlcfwindow__202_9__6_0__65_6"] == nil, "no fire at a window")
+game.floor = function(x, z, y) return -3.5 end
+H.line("TL1|G|camp|-160.0,-4.0,-62.0")
+H.run(2)
+ok(math.abs(L["tlgcamp__160_0__4_0__62_0"].y + 3.5) < 1e-6 and math.abs(H.draws["tlcpcamp__160_0__4_0__62_0"].at.y + 3.53) < 1e-6,
+  "set on the ground under the spot")
+game.floor = nil
+-- The full list again without one window: it fades out and goes
+H.line("TL1|G|-")
+H.line("TL1|G|window|-202.9,-6.0,-65.6")
+H.line("TL1|G|camp|-150.0,-4.0,-60.0")
+H.run(0.4)
+ok(L["tlgwindow__181_6__4_0__72_0"] and L["tlgwindow__181_6__4_0__72_0"].intensity < world.GLOW.window.intensity, "a window going dark fades")
+ok(math.abs(L["tlgwindow__202_9__6_0__65_6"].intensity - world.GLOW.window.intensity) < 0.01, "the others stay lit through the resend")
+H.run(2)
+ok(L["tlgwindow__181_6__4_0__72_0"] == nil and glowCount() == 2, "and is gone")
+-- The tavern glows while its music plays
+H.line("TL1|S|9|music|-170.0,-6.0,-90.0|30")
+H.line("TL1|O|9|1")
+H.run(2)
+ok(L["tlgtavern_9"] and L["tlgtavern_9"].night_only, "the tavern glows while the bard plays")
+H.line("TL1|O|9|0")
+H.run(2)
+ok(L["tlgtavern_9"] == nil, "and goes dark at closing")
+-- Only the nearest within reach
+H.line("TL1|G|post|4000.0,0.0,4000.0")
+H.run(2)
+ok(L["tlgpost_4000_0_0_0_4000_0"] == nil, "too far away: not lit")
+-- The setting
+settings.get = function(k) if k == "glow" then return false end return nil end
+H.run(2)
+ok(glowCount() == 0, "Lights After Dark off: none")
+ok(H.draws["tlcpcamp__150_0__4_0__60_0"] == nil and H.draws["tlcfcamp__150_0__4_0__60_0"] == nil, "and no fires")
+settings.get = nil
+H.run(2)
+ok(glowCount() == 2, "back on")
+local gm = protocol.new_model()
+protocol.feed(gm, "TL1|G|embers|1.0,2.0,3.0", 0)
+ok(gm.glow["embers@1.0,2.0,3.0"].pos.z == 3, "the glow line parsed")
+ok(protocol.feed(gm, "TL1|G|-", 0) == "glow" and next(gm.glow) == nil, "G|- forgets them")
+
 -- A new zone: everything forgotten, a fresh snapshot asked for
 H.fire("zone_change")
 H.run(0.3)
 ok(H.draws.lamp1 == nil and #town.model.rows == 0, "zone change clears the town")
+ok(H.hud.tlg_title == nil and town.model.forge == nil, "and the forge gauge (outside Bastok until the server says)")
 ok(next(L) == nil and next(Z) == nil, "and its lights")
 H.run(3)
 ok(H.take_sent()[1] == "tl on", "and asks again in the new zone")
@@ -221,6 +340,40 @@ ok(card.title == "Town" and card.open == "//town", "a card on the Timeless menu"
 -- Unload
 H.fire("unload")
 ok(H.take_sent()[1] == "tl off", "tl off on unload")
+
+-- The shift whistle: one, two or three blasts of the game's steam whistle, a pause between, loudest in the Metalworks
+local function blasts_heard()
+  local n, vol = 0, nil
+  for _, snd in ipairs(H.sounds) do if snd.se == world.WHISTLE_SE then n, vol = n + 1, snd.volume end end
+  return n, vol
+end
+H.sounds = {}
+H.line("TL1|C|237|Bastok Metalworks")
+H.line("TL1|H|3|18")
+H.run(0.3)
+local n1, v1 = blasts_heard()
+ok(n1 == 1 and v1 == 1.0, "the evening whistle: the first blast at once, full in the Metalworks")
+H.run(4.5)
+ok(blasts_heard() == 2, "the second after a pause")
+H.run(5)
+ok(blasts_heard() == 3, "and the third")
+H.run(10)
+ok(blasts_heard() == 3, "and no more")
+H.sounds = {}
+H.line("TL1|C|236|Port Bastok")
+H.line("TL1|H|1|6")
+H.run(0.3)
+local n2, v2 = blasts_heard()
+ok(n2 == 1 and v2 < 0.7, "one long blast in the morning, softer down at the port")
+settings.get = function(k) if k == "whistle" then return false end return nil end
+H.sounds = {}
+H.line("TL1|H|2|12")
+H.run(6)
+ok(blasts_heard() == 0, "the setting turns it off")
+settings.get = nil
+local wm = protocol.new_model()
+ok(protocol.feed(wm, "TL1|H|9|6", 0) == "whistle" and wm.whistle.blasts == 3, "never more than three blasts")
+ok(protocol.feed(wm, "TL1|H|x", 0) == true, "a bad whistle line is ignored")
 
 -- The protocol on its own
 local pm = protocol.new_model()

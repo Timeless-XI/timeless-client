@@ -1,0 +1,5 @@
+-- Timeless Models: no code. This mod only carries files the client reads itself (dat/custom_model.rs `find_file`,
+-- the `timeless-models` mod's custom_models folder, client build 55 and later):
+--   custom_models/barkback_boar.glb             the Barkback Boar (model 0xF001): mesh, skin, texture and motions
+--   custom_models/sounds/barkback/<name>_<n>.wav  his steps, voice, combat and moves (client/timeless/beast_sounds.rs)
+-- All original work for Timeless XI (modelled in Blender; sounds made with ElevenLabs).
