@@ -127,6 +127,8 @@ pub use status::key as status_key;
 pub use storage::key as storage_key;
 use theme::{Art, LABEL, NAME, SERIF, STRONG};
 pub use theme::{Theme, frame_image, sprite_pixels};
+/// Timeless XI: the zone title's faces (client/zonetitle.rs).
+pub use theme::{SERIF as TITLE_SERIF, ZONE_CAPS};
 
 pub use crate::config::{ModernDock as Dock, ModernLayout as Layout, ModernPlace as Place};
 use std::collections::HashMap;
@@ -444,8 +446,12 @@ impl Modern {
         });
         *self.retail.borrow_mut() =
             w.retail_frames.iter().map(|r| Rect::from_min_size(pos2(r[0], r[1]), vec2(r[2], r[3]))).collect();
-        topbar::draw(self, ctx, &w.hud_top.view);
-        pointers(self, ctx, w);
+        // Ours (FFXI_FILM=plates, marketing takes): with the interface hidden only the minimap draws.
+        let only = MINIMAP_ONLY.load(std::sync::atomic::Ordering::Relaxed);
+        if !only {
+            topbar::draw(self, ctx, &w.hud_top.view);
+            pointers(self, ctx, w);
+        }
         let focus = focus_panel(w);
         let mode = modes::current(w, &self.engaged_at, focus);
         let mod_windows = w.lua.mode_windows();
@@ -456,7 +462,9 @@ impl Modern {
         }
         // The Lua mods' HUD elements, under every panel, as the modern layer draws its elements (each HUD window faded by
         // the mode as a panel is).
-        hudmods::draw(self, ctx, gu, w, &vis);
+        if !only {
+            hudmods::draw(self, ctx, gu, w, &vis);
+        }
         self.prune_images(ctx);
         // Places per display: this window size and UI scale's layout, else the character's last one (the
         // template); a change saves both. A display shown the template for 2 s keeps it as its layout, so a change on
@@ -494,6 +502,10 @@ impl Modern {
             placed: w.lua.placed(),
             opacity: w.lua.window_opacities(&w.window_opacity),
         };
+        if only {
+            tlmap::update(&p, w);
+            tlmap::draw_mini(&mut p, w);
+        } else {
         // The chat window first: what sits on it places by this frame's height.
         self.chat_edge.set(None);
         chat::panel(&mut p, w);
@@ -570,6 +582,7 @@ impl Modern {
         event_input(&mut p, w);
         if modes::editor(&mut p, &mut w.uimodes_open, &mut cfg.modern_modes, mode, &mod_windows) {
             *p.changed = true;
+        }
         }
         // Timeless XI: the close X's clicked (close_x): a HUD panel closes until UI Modes (/uimodes) brings it back; a
         // window closes as Escape closes it, pressed for it a frame apart until no window is left up.
@@ -2791,3 +2804,6 @@ mod slant_tests {
         }
     }
 }
+
+/// Ours (FFXI_FILM=plates): the interface is hidden but for the minimap (set by client/mod.rs each frame).
+pub static MINIMAP_ONLY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);

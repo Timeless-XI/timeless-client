@@ -24,6 +24,8 @@ use std::f32::consts::{PI, TAU};
 use std::time::Instant;
 
 pub const MINI: &str = "tl_minimap";
+/// Ours: the minimap's cross-fade after a seamless crossing, seconds (owner 2026-12-13: 3 s).
+const MINI_FADE: f32 = 3.0;
 pub const FULL: &str = "tl_fullmap";
 /// The feed's lines.
 pub const MARK: &str = "MF1|";
@@ -126,6 +128,10 @@ pub struct State {
     /// The minimap's span: map pixels across.
     pub span: f32,
     pub layers: u32,
+    /// Ours (seamless zoning): the minimap's last zone and image (with its map scale), and a cross-fade from the old
+    /// zone's map after a seamless crossing: its image, scale, the new-to-old transform and when it began.
+    pub(crate) mini_last: (u16, Option<(MapImage, f32)>),
+    pub(crate) mini_fade: Option<(MapImage, f32, glam::Mat4, f64)>,
 }
 
 impl Default for State {
@@ -147,6 +153,8 @@ impl Default for State {
             full: None,
             span: 150.0,
             layers: L_NMS | L_ROE | L_GATHER | L_TRAIL | L_EXITS,
+            mini_last: (0, None),
+            mini_fade: None,
         }
     }
 }
@@ -784,7 +792,7 @@ fn arrow(p: &egui::Painter, c: Pos2, angle: f32, size: f32, colour: Color32) {
 // The minimap.
 
 pub(super) fn draw_mini(p: &mut Panels, w: &mut World) {
-    if !w.tlmap_mini || !super::timeless_now() || w.ui_hidden || w.pos_zone == 0 || event::active(w) {
+    if !w.tlmap_mini || !super::timeless_now() || (w.ui_hidden && !super::MINIMAP_ONLY.load(std::sync::atomic::Ordering::Relaxed)) || w.pos_zone == 0 || event::active(w) {
         return;
     }
     // No minimap where the game has no map (a Mog House, a map-locked area): it would put us on the wrong map.
@@ -794,10 +802,42 @@ pub(super) fn draw_mini(p: &mut Panels, w: &mut World) {
     let m = p.m;
     let img = w.tlmap.overlay.as_mut().and_then(|o| o.modern_image()).filter(|i| i.marker);
     let tex = img.as_ref().map(|i| super::extras::map_texture(m, p.ctx, i));
-    let s = scale_of(img.as_ref());
     let d = [170.0, 210.0, 250.0][w.tlmap_size.min(2) as usize];
-    let me = map_px(s, w.pos.x, w.pos.z);
     let turn = if w.tlmap_north { 0.0 } else { -camera_heading(w) };
+    // A seamless crossing (client/seamless.rs): the old zone's map fades out over MINI_FADE as the new one fades in,
+    // turned and placed so its ground lies where the new map's does.
+    let now = p.ctx.input(|i| i.time);
+    if w.pos_zone != w.tlmap.mini_last.0 {
+        w.tlmap.mini_fade = match (crate::client::seamless::recent(w.pos_zone, 1.0), w.tlmap.mini_last.1.take()) {
+            (Some(c), Some((old, os))) if c.from == w.tlmap.mini_last.0 => Some((old, os, c.xf.inverse(), now)),
+            _ => None,
+        };
+        w.tlmap.mini_last = (w.pos_zone, None);
+    }
+    // Until the new zone's map is in, the overlay still hands back the old one: not drawn as the new zone's (it turned
+    // with the new zone's bearings before the fade).
+    let img = img.filter(|i| w.tlmap.mini_fade.as_ref().is_none_or(|f| f.0.name != i.name));
+    let tex = if img.is_some() { tex } else { None };
+    let s = scale_of(img.as_ref());
+    let me = map_px(s, w.pos.x, w.pos.z);
+    if let Some(i) = img.as_ref() {
+        w.tlmap.mini_last.1 = Some((i.clone(), s));
+    }
+    let fade_k = w.tlmap.mini_fade.as_ref().map(|f| ((now - f.3) as f32 / MINI_FADE).clamp(0.0, 1.0));
+    if fade_k.is_some_and(|k| k >= 1.0) {
+        w.tlmap.mini_fade = None;
+    }
+    let old_map = w.tlmap.mini_fade.as_ref().map(|(oi, os, to_old, _)| {
+        let p_old = to_old.transform_point3(w.pos);
+        let c = super::super::App::camera(w);
+        let (f_new, f_old) = (c.target - c.eye, to_old.transform_vector3(c.target - c.eye));
+        let (h_new, h_old) = (f_new.x.atan2(f_new.z), f_old.x.atan2(f_old.z));
+        // North up: the old map stays as it was (north up), not turned by the crossing (it snapped round 30 degrees
+        // before fading). Turning with the camera: the bearing it had in its own zone.
+        let oturn = if w.tlmap_north { 0.0 } else { turn + h_new - h_old };
+        (oi.clone(), *os, map_px(*os, p_old.x, p_old.z), oturn)
+    });
+    let old_tex = old_map.as_ref().map(|o| super::extras::map_texture(m, p.ctx, &o.0));
     let ds = dots(w, false);
     let trail: Vec<(f32, f32)> = w.tlmap.trail.iter().map(|t| (t.1, t.2)).collect();
     let wp = wp_target(w).map(|t| (t.0, t.1, t.2));
@@ -829,8 +869,14 @@ pub(super) fn draw_mini(p: &mut Panels, w: &mut World) {
         painter.circle_filled(c, rad, Color32::from_rgb(0x1c, 0x21, 0x1a));
         let zoom = d / span.max(20.0);
         let v = View { centre: c, at: me, zoom, turn };
+        let opacity = w.map_opacity.clamp(0.2, 1.0);
+        let k = fade_k.filter(|_| old_map.is_some()).map_or(1.0, |k| k * k * (3.0 - 2.0 * k));
+        if let (Some(tex), Some((oi, _, at, oturn))) = (old_tex, old_map.as_ref()) {
+            let ov = View { centre: c, at: *at, zoom, turn: *oturn };
+            paint_image(painter, tex, oi, &ov, disc, true, opacity * (1.0 - k));
+        }
         if let (Some(tex), Some(img)) = (tex, img.as_ref()) {
-            paint_image(painter, tex, img, &v, disc, true, w.map_opacity.clamp(0.2, 1.0));
+            paint_image(painter, tex, img, &v, disc, true, opacity * k);
         }
         let clip = painter.with_clip_rect(disc);
         let inside = |q: Pos2| (q - c).length() <= rad - 4.0;

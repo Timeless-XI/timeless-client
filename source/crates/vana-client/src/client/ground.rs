@@ -753,6 +753,35 @@ impl Ground {
     /// FUN_10169140: the camera's segment test. A segment of 4 or more goes in 1 + trunc(len / 4) equal pieces, tested
     /// in order; the first piece with a hit gives its point.
     pub fn cam_ray(&self, from: Vec3, to: Vec3) -> Option<Vec3> {
+        // Ours (seamless zoning): scenery hidden at a seamless border (not drawn: the zone across is there) does not
+        // stop the camera, or it bumps in and out on what the player can't see (client/seamless.rs).
+        let dir = (to - from).normalize_or_zero();
+        let mut start = from;
+        let mut own = None;
+        for _ in 0..8 {
+            let Some(hit) = self.cam_ray_drawn(start, to) else { break };
+            if !super::seamless::cam_hidden(hit, to) {
+                own = Some(hit);
+                break;
+            }
+            start = hit + dir * 0.05;
+            if (to - start).dot(dir) <= 0.0 {
+                break;
+            }
+        }
+        // The zone across's drawn walls too, while the camera steps (seamless.rs set_cam_across): the nearer.
+        match (own, super::seamless::cam_ray_across(self, from, to)) {
+            (Some(a), Some(b)) => Some(if (a - from).length_squared() <= (b - from).length_squared() { a } else { b }),
+            (a, b) => a.or(b),
+        }
+    }
+
+    /// cam_ray_drawn for the seamless border's zone across.
+    pub fn cam_ray_drawn_pub(&self, from: Vec3, to: Vec3) -> Option<Vec3> {
+        self.cam_ray_drawn(from, to)
+    }
+
+    fn cam_ray_drawn(&self, from: Vec3, to: Vec3) -> Option<Vec3> {
         let g = self.grid.as_ref()?;
         let n = 1 + ((to - from).length() * 0.25) as usize;
         (0..n).find_map(|k| {
@@ -1557,5 +1586,1269 @@ mod tests {
         assert!((got.x - top.x).abs() < 0.2 && got.y.abs() < 0.1, "ramp up {got}");
         let got = g.walk(top, bottom, 1.2);
         assert!((got.x - bottom.x).abs() < 0.2 && (got.y - 3.0).abs() < 0.1, "ramp down {got}");
+    }
+}
+
+#[cfg(test)]
+mod seam_probe {
+    use super::*;
+    /// Rolanberry's terrain around Jeuno's gate, top-down in the line's frame (along into Jeuno, side, up): per yalm
+    /// the highest drawn piece and its placement, and the collision's top floor. Written to /tmp/rolmap.txt.
+    /// Rolanberry's terrain tile meshes (pl_moa*, fo_*) in their own frame: per yalm the top, to /tmp/tile_<name>.txt,
+    /// and each tile placement's rotation and scale.
+    /// Walks around Jeuno's gate in Rolanberry with the dressing (borders.json `dress`): the funnel's walls hold.
+    /// Where a player can walk from in front of Jeuno's gate in Rolanberry with the dressing: a flood over a 1-yalm
+    /// grid by real walks between neighbours; each reached cell with its height and the top floor over it, to
+    /// /tmp/rolreach.txt.
+
+    /// Lower Jeuno's ground at the gatehouse's mouth with its dressing: no stepping out of the door sideways.
+    /// The game's own rule from Rolanberry's side: inside the drawn gatehouse's footprint we walk on Lower Jeuno's
+    /// ground (seamless::floor_ground), else Rolanberry's; the door's width at the line is the crossing (stop there).
+    /// A flood from the funnel over 0.5-yalm cells; reached cells to /tmp/rolreach2.txt (along side up ground).
+    /// Lower Jeuno's low square pieces (platforms like the guidestone's base): name, place, size, each model's texture.
+    /// Lower Jeuno's floor at the gatehouse's mouth: the models of b_low01 / gete02 and their textures and uv spans.
+    /// The dressed scene's slab: its model's texture name, the texture found, written to /tmp/slabtex.png.
+    #[test]
+    #[ignore]
+    fn slab_texture() {
+        let cfg = crate::config::Config::load();
+        let index = crate::dat::DatIndex::open(&cfg.ffxi_dir()).unwrap();
+        let dll = std::fs::read(crate::dat::ffximain(&cfg.ffxi_dir())).unwrap();
+        let keys = crate::dat::zone::Keys::from_ffximain(&dll).unwrap();
+        let mut sc = crate::dat::zone::load_scene(&keys, &index.read(crate::dat::zone::file_id(110)).unwrap()).unwrap();
+        crate::client::seamless::dress(110, &mut sc);
+        let m = sc.meshes.iter().find(|m| m.name == "seam_slab0").unwrap();
+        let md = &m.models[0];
+        println!("slab tex '{}' verts {} idx {} color {:08x} uv0 {:?}", md.texture, md.vertices.len(), md.indices.len(), md.vertices[0].color, md.vertices[0].uv);
+        let t = sc.textures.iter().find(|t| t.name == md.texture).unwrap();
+        println!("found {} {}x{} fmt {}", t.name, t.width, t.height, t.format);
+        let px = t.rgba();
+        std::fs::write("/tmp/slabtex.rgba", px).unwrap();
+        println!("rgba {}x{}", t.width, t.height);
+        let p = sc.placements.iter().find(|p| p.name == "seam_slab0").unwrap();
+        println!("placement id {:x} drawn {}", p.id, p.drawn());
+    }
+
+    #[test]
+    #[ignore]
+    fn jeuno_mouth_textures() {
+        let cfg = crate::config::Config::load();
+        let index = crate::dat::DatIndex::open(&cfg.ffxi_dir()).unwrap();
+        let dll = std::fs::read(crate::dat::ffximain(&cfg.ffxi_dir())).unwrap();
+        let keys = crate::dat::zone::Keys::from_ffximain(&dll).unwrap();
+        let sc = crate::dat::zone::load_scene(&keys, &index.read(crate::dat::zone::file_id(245)).unwrap()).unwrap();
+        for n in ["b_low01", "b_low01a", "gete02", "annai"] {
+            let Some(m) = sc.meshes.iter().find(|x| x.name == n) else { continue };
+            for (k, md) in m.models.iter().enumerate() {
+                let (mut lo, mut hi) = (glam::Vec2::splat(1e9), glam::Vec2::splat(-1e9));
+                let (mut pl, mut ph) = (Vec3::splat(1e9), Vec3::splat(-1e9));
+                let mut flat = 0;
+                for v in &md.vertices { lo = lo.min(v.uv.into()); hi = hi.max(v.uv.into()); pl = pl.min(v.pos.into()); ph = ph.max(v.pos.into()); if v.normal[1] < -0.9 { flat += 1; } }
+                println!("{n} model {k} '{}' blend {} verts {} up-facing {} uv {lo}..{hi} pos {pl}..{ph}", md.texture, md.blending, md.vertices.len(), flat);
+            }
+        }
+        for t in &sc.textures { if t.name.contains("yuka") || t.name.contains("ishi") || t.name.contains("stone") || t.name.contains("road") || t.name.contains("floor") { println!("tex '{}' {}x{} fmt {}", t.name, t.width, t.height, t.format); } }
+    }
+
+    #[test]
+    #[ignore]
+    fn jeuno_platforms() {
+        let cfg = crate::config::Config::load();
+        let index = crate::dat::DatIndex::open(&cfg.ffxi_dir()).unwrap();
+        let dll = std::fs::read(crate::dat::ffximain(&cfg.ffxi_dir())).unwrap();
+        let keys = crate::dat::zone::Keys::from_ffximain(&dll).unwrap();
+        let sc = crate::dat::zone::load_scene(&keys, &index.read(crate::dat::zone::file_id(245)).unwrap()).unwrap();
+        let mut seen = std::collections::HashSet::new();
+        for (i, p) in sc.placements.iter().enumerate() {
+            let Some(m) = sc.meshes.iter().find(|x| x.name == p.name) else { continue };
+            let sz = (Vec3::from(m.max) - Vec3::from(m.min)) * Vec3::from(p.scale).abs();
+            if sz.y < 3.0 && sz.x > 3.0 && sz.z > 3.0 && sz.x < 30.0 && sz.z < 30.0 {
+                let tex: Vec<&str> = m.models.iter().map(|x| x.texture.as_str()).collect();
+                if p.name == "annai" && seen.contains("annai") == false {
+                    for md in &m.models {
+                        println!("annai model {} blend {} verts {} idx {} strip {}", md.texture, md.blending, md.vertices.len(), md.indices.len(), md.strip);
+                        for v in &md.vertices { println!("  v {:?} n {:?} uv {:?} c {:08x}", v.pos, v.normal, v.uv, v.color); }
+                    }
+                    println!("annai rotate {:?} scale {:?}", p.rotate, p.scale);
+                }
+                if seen.insert(p.name.clone()) || std::env::var("ALL").is_ok() {
+                    println!("{i:5} {:14} at {:?} size {:.1},{:.1},{:.1} tex {:?}", p.name, p.translate, sz.x, sz.y, sz.z, tex);
+                }
+            }
+        }
+    }
+
+    #[test]
+    #[ignore]
+    fn rol_gate_reach_both() {
+        let cfg = crate::config::Config::load();
+        let index = crate::dat::DatIndex::open(&cfg.ffxi_dir()).unwrap();
+        let dll = std::fs::read(crate::dat::ffximain(&cfg.ffxi_dir())).unwrap();
+        let keys = crate::dat::zone::Keys::from_ffximain(&dll).unwrap();
+        let mut r = crate::dat::zone::load_scene(&keys, &index.read(crate::dat::zone::file_id(110)).unwrap()).unwrap();
+        let mut j = crate::dat::zone::load_scene(&keys, &index.read(crate::dat::zone::file_id(245)).unwrap()).unwrap();
+        crate::client::seamless::dress(110, &mut r);
+        crate::client::seamless::dress(245, &mut j);
+        let (gr, gj) = (Ground::build(&r), Ground::build(&j));
+        let xf = crate::client::seamless::crossing(Some(110), 245).unwrap();
+        let ix = xf.inverse();
+        let d = crate::client::seamless::dressings()[0].clone();
+        let o = Vec3::from(d.origin);
+        let dd = Vec3::from(d.along).normalize();
+        let sv = Vec3::new(-dd.z, 0.0, dd.x);
+        let frame = |p: Vec3| ((p - o).dot(dd), (p - o).dot(sv));
+        let step = |from: Vec3, to: Vec3| -> Vec3 {
+            if crate::client::seamless::in_footprint(Some(110), from) {
+                let (a, b) = (xf.transform_point3(from), xf.transform_point3(to));
+                let p = crate::client::seamless::onto_floor(&gj, gj.walk_player(a, b, STEP_TICKS, None));
+                ix.transform_point3(p)
+            } else {
+                gr.walk_player(from, to, STEP_TICKS, None)
+            }
+        };
+        let h = 0.5f32;
+        let mut seen: HashMap<(i32, i32), Vec3> = HashMap::new();
+        let st = d.point(-30.0, 0.0, 0.0);
+        let st = Vec3::new(st.x, gr.settle(st.x, st.z, st.y - 3.0).unwrap(), st.z);
+        let key = |p: Vec3| { let (a, s) = frame(p); ((a / h).round() as i32, (s / h).round() as i32) };
+        let mut q = std::collections::VecDeque::new();
+        let mut parent: HashMap<(i32, i32), (i32, i32)> = HashMap::new();
+        seen.insert(key(st), st);
+        q.push_back(st);
+        let mut n = 0;
+        while let Some(p) = q.pop_front() {
+            n += 1;
+            if n > 400000 { break; }
+            let (a, s) = frame(p);
+            if a >= -0.5 && s.abs() <= 7.0 { continue; } // the crossing
+            for (da, ds) in [(h, 0.0), (-h, 0.0), (0.0, h), (0.0, -h)] {
+                let (na, ns) = (((a + da) / h).round() * h, ((s + ds) / h).round() * h);
+                if na < -140.0 || na > 100.0 || ns.abs() > 100.0 { continue; }
+                let k = ((na / h).round() as i32, (ns / h).round() as i32);
+                if seen.contains_key(&k) { continue; }
+                let t = d.point(na, ns, 0.0);
+                let mut c = p;
+                for i in 1..=4 {
+                    let u = p + (Vec3::new(t.x, p.y, t.z) - p) * (i as f32 / 4.0);
+                    c = step(c, Vec3::new(u.x, c.y, u.z));
+                }
+                let (ca, cs) = frame(c);
+                if (ca - na).abs() < 0.2 && (cs - ns).abs() < 0.2 {
+                    seen.insert(k, c);
+                    parent.insert(k, key(p));
+                    q.push_back(c);
+                }
+            }
+        }
+        let mut out = String::new();
+        for p in seen.values() {
+            let (a, s) = frame(*p);
+            out += &format!("{a:.1} {s:.1} {:.2} {}\n", o.y - p.y, crate::client::seamless::in_footprint(Some(110), *p) as u8);
+        }
+        std::fs::write("/tmp/rolreach2.txt", out).unwrap();
+        let beside: Vec<_> = seen.values().map(|p| frame(*p)).filter(|(a, s)| *a > -8.0 && s.abs() > 7.0).collect();
+        println!("reached {}, beside the gatehouse {}", seen.len(), beside.len());
+        for (a, s) in beside.iter().take(5) { println!("  {a:.1} {s:.1}"); }
+        // The path to the first cell beside it, from the funnel, by the cells' keys.
+        if let Some(&(a, s)) = beside.iter().min_by(|x, y| (x.0 - 0.0).abs().total_cmp(&(y.0 - 0.0).abs())) {
+            let mut k = ((a / h).round() as i32, (s / h).round() as i32);
+            let mut path = vec![k];
+            while let Some(&pk) = parent.get(&k) { path.push(pk); k = pk; if path.len() > 200000 { break; } }
+            path.reverse();
+            let pts: Vec<String> = path.iter().map(|(x, y)| format!("({:.1},{:.1}{})", *x as f32 * h, *y as f32 * h, if crate::client::seamless::in_footprint(Some(110), seen[&(*x, *y)]) { "F" } else { "" })).collect();
+            println!("path: {}", pts.iter().step_by(6).cloned().collect::<Vec<_>>().join(" "));
+        }
+    }
+
+    #[test]
+    #[ignore]
+    fn jeuno_mouth_walls() {
+        let cfg = crate::config::Config::load();
+        let index = crate::dat::DatIndex::open(&cfg.ffxi_dir()).unwrap();
+        let dll = std::fs::read(crate::dat::ffximain(&cfg.ffxi_dir())).unwrap();
+        let keys = crate::dat::zone::Keys::from_ffximain(&dll).unwrap();
+        let mut sc = crate::dat::zone::load_scene(&keys, &index.read(crate::dat::zone::file_id(245)).unwrap()).unwrap();
+        if std::env::var("NODRESS").is_err() {
+            crate::client::seamless::dress(245, &mut sc);
+        }
+        let g = Ground::build(&sc);
+        let d = crate::client::seamless::dressings().iter().find(|d| d.zone == 245).unwrap().clone();
+        let walk = |pts: &[(f32, f32)]| {
+            let p0 = d.point(pts[0].0, pts[0].1, 0.0);
+            let mut p = Vec3::new(p0.x, g.settle(p0.x, p0.z, p0.y - 3.0).unwrap_or(p0.y), p0.z);
+            for &(a1, s1) in &pts[1..] {
+                let to = d.point(a1, s1, 0.0);
+                for _ in 0..400 {
+                    let dir = Vec3::new(to.x - p.x, 0.0, to.z - p.z);
+                    if dir.length() < 0.3 { break; }
+                    let next = p + dir.normalize() * 0.25;
+                    let q = g.walk_player(p, next, STEP_TICKS, None);
+                    if (q - p).length() < 0.01 { break; }
+                    p = q;
+                }
+            }
+            let o = p - Vec3::from(d.origin);
+            let dd = Vec3::from(d.along).normalize();
+            println!("{pts:?}: ended at along {:.1} side {:.1} up {:.1}", o.dot(dd), o.dot(Vec3::new(-dd.z, 0.0, dd.x)), -o.y);
+        };
+        walk(&[(0.0, 0.0), (-8.7, 0.0), (-8.7, 14.0), (5.0, 14.0)]);
+        walk(&[(0.0, 0.0), (-8.7, 0.0), (-8.7, -14.0), (5.0, -14.0)]);
+        walk(&[(0.0, 0.0), (-7.6, 0.0), (-7.6, 14.0), (5.0, 14.0)]);
+        walk(&[(0.0, 0.0), (-7.6, 0.0), (-7.6, -14.0), (5.0, -14.0)]);
+        walk(&[(0.0, 0.0), (-12.0, 0.0)]);
+        walk(&[(0.0, 0.0), (-8.7, 5.0), (-8.7, 8.0), (-4.0, 8.0)]);
+        walk(&[(0.0, 0.0), (-8.5, 7.5), (-8.0, 7.5), (-4.0, 7.5)]);
+        walk(&[(0.0, 0.0), (-8.5, -7.5), (-8.0, -7.5), (-4.0, -7.5)]);
+    }
+
+    #[test]
+    #[ignore]
+    fn rol_gate_reach() {
+        let cfg = crate::config::Config::load();
+        let index = crate::dat::DatIndex::open(&cfg.ffxi_dir()).unwrap();
+        let dll = std::fs::read(crate::dat::ffximain(&cfg.ffxi_dir())).unwrap();
+        let keys = crate::dat::zone::Keys::from_ffximain(&dll).unwrap();
+        let mut sc = crate::dat::zone::load_scene(&keys, &index.read(crate::dat::zone::file_id(110)).unwrap()).unwrap();
+        if std::env::var("NODRESS").is_err() {
+            crate::client::seamless::dress(110, &mut sc);
+        }
+        let g = Ground::build(&sc);
+        let d = crate::client::seamless::dressings()[0].clone();
+        let o = Vec3::from(d.origin);
+        let dd = Vec3::from(d.along).normalize();
+        let sv = Vec3::new(-dd.z, 0.0, dd.x);
+        let (a0, a1, s0, s1) = (-140i32, 100i32, -100i32, 100i32);
+        let mut seen: HashMap<(i32, i32), f32> = HashMap::new();
+        let start = d.point(-30.0, 0.0, 0.0);
+        let y = g.settle(start.x, start.z, start.y - 3.0).unwrap();
+        let mut q = std::collections::VecDeque::new();
+        seen.insert((-30, 0), y);
+        q.push_back((-30i32, 0i32, y));
+        while let Some((a, s, y)) = q.pop_front() {
+            for (da, ds) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                let (na, ns) = (a + da, s + ds);
+                if na < a0 || na > a1 || ns < s0 || ns > s1 || seen.contains_key(&(na, ns)) {
+                    continue;
+                }
+                // Through the door is Jeuno's tunnel (its own ground, then the crossing): not this flood's.
+                if na >= -8 && ns.abs() <= 14 {
+                    continue;
+                }
+                let from = d.point(a as f32, s as f32, 0.0);
+                let mut p = Vec3::new(from.x, y, from.z);
+                let to = d.point(na as f32, ns as f32, 0.0);
+                for k in 1..=4 {
+                    let t = from + (to - from) * (k as f32 / 4.0);
+                    p = g.walk_player(p, Vec3::new(t.x, p.y, t.z), STEP_TICKS, None);
+                }
+                let w = p - o;
+                if (w.dot(dd) - na as f32).abs() < 0.3 && (w.dot(sv) - ns as f32).abs() < 0.3 {
+                    seen.insert((na, ns), p.y);
+                    q.push_back((na, ns, p.y));
+                }
+            }
+        }
+        let mut out = String::new();
+        for ((a, s), y) in &seen {
+            let p = d.point(*a as f32, *s as f32, 0.0);
+            let top = g.floors(p.x, p.z).into_iter().fold(f32::MAX, f32::min);
+            out += &format!("{a} {s} {:.2} {:.2}\n", o.y - y, o.y - top);
+        }
+        std::fs::write("/tmp/rolreach.txt", out).unwrap();
+        println!("reached {}", seen.len());
+    }
+
+    #[test]
+    #[ignore]
+    fn rol_gate_walls() {
+        let cfg = crate::config::Config::load();
+        let index = crate::dat::DatIndex::open(&cfg.ffxi_dir()).unwrap();
+        let dll = std::fs::read(crate::dat::ffximain(&cfg.ffxi_dir())).unwrap();
+        let keys = crate::dat::zone::Keys::from_ffximain(&dll).unwrap();
+        let mut sc = crate::dat::zone::load_scene(&keys, &index.read(crate::dat::zone::file_id(110)).unwrap()).unwrap();
+        crate::client::seamless::dress(110, &mut sc);
+        let g = Ground::build(&sc);
+        let d = &crate::client::seamless::dressings()[0];
+        let walk = |a0: f32, s0: f32, a1: f32, s1: f32| {
+            let p0 = d.point(a0, s0, 0.0);
+            let mut p = Vec3::new(p0.x, g.settle(p0.x, p0.z, p0.y - 3.0).unwrap_or(p0.y), p0.z);
+            let to = d.point(a1, s1, 0.0);
+            for _ in 0..400 {
+                let dir = Vec3::new(to.x - p.x, 0.0, to.z - p.z);
+                if dir.length() < 0.3 {
+                    break;
+                }
+                let next = p + dir.normalize() * 0.25;
+                p = g.walk_player(p, next, STEP_TICKS, None);
+            }
+            let o = p - Vec3::from(d.origin);
+            let dd = Vec3::from(d.along).normalize();
+            println!(
+                "({a0},{s0}) -> ({a1},{s1}): ended at along {:.1} side {:.1} up {:.1}",
+                o.dot(dd),
+                o.dot(Vec3::new(-dd.z, 0.0, dd.x)),
+                -o.y
+            );
+        };
+        walk(-20.0, 0.0, -20.0, 50.0);
+        walk(-20.0, 0.0, -20.0, -50.0);
+        walk(-12.0, 9.0, 10.0, 20.0);
+        walk(-12.0, -9.0, 10.0, -20.0);
+        walk(-15.0, 10.0, 5.0, 10.0);
+        walk(-15.0, -10.0, 5.0, -10.0);
+        walk(-35.0, 20.0, -35.0, 60.0);
+        walk(-35.0, -20.0, -35.0, -60.0);
+        walk(-40.0, 0.0, -9.0, 0.0);
+        walk(-20.0, 5.0, -9.0, 5.0);
+    }
+
+    #[test]
+    #[ignore]
+    fn rol_tiles() {
+        let cfg = crate::config::Config::load();
+        let index = crate::dat::DatIndex::open(&cfg.ffxi_dir()).unwrap();
+        let dll = std::fs::read(crate::dat::ffximain(&cfg.ffxi_dir())).unwrap();
+        let keys = crate::dat::zone::Keys::from_ffximain(&dll).unwrap();
+        let sc = crate::dat::zone::load_scene(&keys, &index.read(crate::dat::zone::file_id(110)).unwrap()).unwrap();
+        for i in [
+            500usize, 590, 591, 592, 593, 678, 680, 701, 702, 705, 707, 708, 709, 711, 714, 715, 716, 720, 721, 722,
+            723, 724, 802,
+        ] {
+            let p = &sc.placements[i];
+            println!("{i} {} t {:?} r {:?} s {:?} lod {:?}", p.name, p.translate, p.rotate, p.scale, p.lod);
+        }
+        let mut names: Vec<&str> = sc
+            .meshes
+            .iter()
+            .map(|m| m.name.as_str())
+            .filter(|n| n.starts_with("pl_moa") || n.starts_with("fo_sla") || n.starts_with("pl_mo"))
+            .collect();
+        names.sort();
+        names.dedup();
+        for n in names {
+            let mesh = sc.meshes.iter().find(|x| x.name == n).unwrap();
+            println!("mesh {n} min {:?} max {:?} models {}", mesh.min, mesh.max, mesh.models.len());
+            let (x0, z0) = (mesh.min[0].floor() as i32, mesh.min[2].floor() as i32);
+            let (w, h) = ((mesh.max[0].ceil() as i32 - x0 + 1) as usize, (mesh.max[2].ceil() as i32 - z0 + 1) as usize);
+            let mut top = vec![f32::MIN; w * h];
+            for md in &mesh.models {
+                for t in crate::client::furniture::model_tris_pub(md) {
+                    let lo = t[0].min(t[1]).min(t[2]);
+                    let hi = t[0].max(t[1]).max(t[2]);
+                    for zz in lo.z.floor() as i32..=hi.z.ceil() as i32 {
+                        for xx in lo.x.floor() as i32..=hi.x.ceil() as i32 {
+                            let (px, pz) = (xx as f32, zz as f32);
+                            let (ax, az, bx, bz, cx, cz) = (t[0].x, t[0].z, t[1].x, t[1].z, t[2].x, t[2].z);
+                            let den = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz);
+                            if den.abs() < 1e-6 {
+                                continue;
+                            }
+                            let u = ((bz - cz) * (px - cx) + (cx - bx) * (pz - cz)) / den;
+                            let v = ((cz - az) * (px - cx) + (ax - cx) * (pz - cz)) / den;
+                            if u < -1e-4 || v < -1e-4 || u + v > 1.0001 {
+                                continue;
+                            }
+                            let y = -(u * t[0].y + v * t[1].y + (1.0 - u - v) * t[2].y);
+                            let (ix, iz) = ((xx - x0) as usize, (zz - z0) as usize);
+                            if ix < w && iz < h && y > top[iz * w + ix] {
+                                top[iz * w + ix] = y;
+                            }
+                        }
+                    }
+                }
+            }
+            let mut out = format!("{x0} {z0} {w} {h}\n");
+            for v in top {
+                out += &format!("{v:.2}\n");
+            }
+            std::fs::write(format!("/tmp/tile_{n}.txt"), out).unwrap();
+        }
+    }
+
+    /// Windurst Woods (241) vs East Sarutabaruta (116) across their line: floor heights and wall sides along x.
+    #[test]
+    #[ignore]
+    fn woods_saruta_profile() {
+        let cfg = crate::config::Config::load();
+        let index = crate::dat::DatIndex::open(&cfg.ffxi_dir()).unwrap();
+        let dll = std::fs::read(crate::dat::ffximain(&cfg.ffxi_dir())).unwrap();
+        let keys = crate::dat::zone::Keys::from_ffximain(&dll).unwrap();
+        let load = |z: u32| {
+            Ground::build(&crate::dat::zone::load_scene(&keys, &index.read(crate::dat::zone::file_id(z)).unwrap()).unwrap())
+        };
+        let (w, s) = (load(241), load(116));
+        let off = Vec3::new(-254.818, 0.0, -480.037);
+        let wl = Vec3::new(126.748, -9.457, -39.977);
+        println!(" along   woods_y   saruta_y   diff   | woods walls z-/z+   saruta walls z-/z+");
+        let walls = |g: &Ground, x: f32, z0: f32, y: f32| {
+            // first z either side where the floor is gone or jumps by more than 1.5 (a wall)
+            let mut lo = f32::NAN;
+            let mut hi = f32::NAN;
+            for k in 1..60 {
+                let d = k as f32 * 0.25;
+                let a = g.nearest(x, z0 - d, y, 1.5);
+                if lo.is_nan() && a.is_none() { lo = -d; }
+                let b = g.nearest(x, z0 + d, y, 1.5);
+                if hi.is_nan() && b.is_none() { hi = d; }
+            }
+            (lo, hi)
+        };
+        for k in (-24..=24).step_by(4) {
+            let a = k as f32;
+            let pw = Vec3::new(wl.x + a, -12.5, wl.z);
+            let ps = pw + off + Vec3::new(0.0, 1.0, 0.0);
+            let up = |g: &Ground, p: Vec3| g.cam_ray(p, p + Vec3::new(0.0, -40.0, 0.0)).map_or(f32::NAN, |h| p.y - h.y);
+            let side = |g: &Ground, p: Vec3, s: f32| g.cam_ray(p, p + Vec3::new(0.0, 0.0, s * 20.0)).map_or(f32::NAN, |h| h.z - p.z);
+            println!(
+                "ceil along {a:5.1}: woods {:6.2} saruta {:6.2}  side woods {:6.2}/{:6.2} saruta {:6.2}/{:6.2}",
+                up(&w, pw), up(&s, ps), side(&w, pw, -1.0), side(&w, pw, 1.0), side(&s, ps, -1.0), side(&s, ps, 1.0)
+            );
+        }
+        for k in -30..=30 {
+            let a = k as f32;
+            let pw = wl + Vec3::new(a, 0.0, 0.0);
+            let ps = pw + off;
+            let yw = w.nearest(pw.x, pw.z, wl.y + 5.0, 3.0);
+            let ys = s.nearest(ps.x, ps.z, -7.903 + 5.0, 3.0);
+            let (wa, wb) = yw.map_or((f32::NAN, f32::NAN), |y| walls(&w, pw.x, pw.z, y));
+            let (sa, sb) = ys.map_or((f32::NAN, f32::NAN), |y| walls(&s, ps.x, ps.z, y));
+            println!(
+                "{a:6.1} {:9.3} {:9.3} {:7.3} | {wa:6.2} {wb:6.2}   {sa:6.2} {sb:6.2}",
+                yw.unwrap_or(f32::NAN),
+                ys.unwrap_or(f32::NAN),
+                ys.zip(yw).map_or(f32::NAN, |(a, b)| a - b)
+            );
+        }
+    }
+
+    /// The zone lines of zones PROBE_ZONES (comma list): name, centre, rotation, scale (by hand).
+    #[test]
+    #[ignore]
+    fn zone_line_list() {
+        let cfg = crate::config::Config::load();
+        let index = crate::dat::DatIndex::open(&cfg.ffxi_dir()).unwrap();
+        let dll = std::fs::read(crate::dat::ffximain(&cfg.ffxi_dir())).unwrap();
+        let keys = crate::dat::zone::Keys::from_ffximain(&dll).unwrap();
+        let zones = std::env::var("PROBE_ZONES").unwrap_or_else(|_| "241,116".into());
+        for z in zones.split(',').filter_map(|z| z.trim().parse::<u32>().ok()) {
+            let sc = crate::dat::zone::load_scene(&keys, &index.read(crate::dat::zone::file_id(z)).unwrap()).unwrap();
+            for r in sc.regions.iter().filter(|r| r.name.starts_with('z')) {
+                println!(
+                    "zone {z} {} pos {:.3},{:.3},{:.3} rot {:.4},{:.4},{:.4} scale {:.2},{:.2},{:.2}",
+                    r.name, r.pos[0], r.pos[1], r.pos[2], r.rot[0], r.rot[1], r.rot[2], r.scale[0], r.scale[1], r.scale[2]
+                );
+            }
+        }
+    }
+
+    #[test]
+    #[ignore]
+    fn rol_gate_map() {
+        let cfg = crate::config::Config::load();
+        let index = crate::dat::DatIndex::open(&cfg.ffxi_dir()).unwrap();
+        let dll = std::fs::read(crate::dat::ffximain(&cfg.ffxi_dir())).unwrap();
+        let keys = crate::dat::zone::Keys::from_ffximain(&dll).unwrap();
+        let mut sc = crate::dat::zone::load_scene(&keys, &index.read(crate::dat::zone::file_id(110)).unwrap()).unwrap();
+        if std::env::var("DRESS").is_ok() {
+            crate::client::seamless::dress(110, &mut sc);
+        }
+        let g = Ground::build(&sc);
+        let xf = crate::client::seamless::crossing(Some(110), 245).unwrap().inverse();
+        let line = xf.transform_point3(Vec3::new(-123.0, 0.0, -200.5));
+        let d = xf.transform_vector3(Vec3::new(0.5, 0.0, 0.866));
+        let s = Vec3::new(-d.z, 0.0, d.x);
+        let (a0, a1, s0, s1) = (-140i32, 100i32, -100i32, 100i32);
+        let (w, h) = ((s1 - s0 + 1) as usize, (a1 - a0 + 1) as usize);
+        let mut top = vec![f32::MIN; w * h];
+        let mut id = vec![u32::MAX; w * h];
+        for (i, p) in sc.placements.iter().enumerate() {
+            if !p.drawn() {
+                continue;
+            }
+            let Some(mesh) = sc.meshes.iter().find(|x| x.name == p.name) else { continue };
+            if (Vec3::from(mesh.max) - Vec3::from(mesh.min)).max_element() * p.scale[0].abs().max(p.scale[2].abs())
+                < 15.0
+            {
+                continue;
+            }
+            let m = glam::Mat4::from_cols_array_2d(&p.matrix());
+            for md in &mesh.models {
+                for t in crate::client::furniture::model_tris_pub(md) {
+                    let l = t.map(|v| {
+                        let w = m.transform_point3(v) - line;
+                        Vec3::new(w.dot(s), -w.y, w.dot(d))
+                    });
+                    let lo = l[0].min(l[1]).min(l[2]);
+                    let hi = l[0].max(l[1]).max(l[2]);
+                    for sa in (lo.z.floor() as i32).max(a0)..=(hi.z.ceil() as i32).min(a1) {
+                        for ss in (lo.x.floor() as i32).max(s0)..=(hi.x.ceil() as i32).min(s1) {
+                            let (px, pz) = (ss as f32, sa as f32);
+                            let (x0, z0, x1, z1, x2, z2) = (l[0].x, l[0].z, l[1].x, l[1].z, l[2].x, l[2].z);
+                            let den = (z1 - z2) * (x0 - x2) + (x2 - x1) * (z0 - z2);
+                            if den.abs() < 1e-6 {
+                                continue;
+                            }
+                            let u = ((z1 - z2) * (px - x2) + (x2 - x1) * (pz - z2)) / den;
+                            let v = ((z2 - z0) * (px - x2) + (x0 - x2) * (pz - z2)) / den;
+                            if u < -1e-4 || v < -1e-4 || u + v > 1.0001 {
+                                continue;
+                            }
+                            let y = u * l[0].y + v * l[1].y + (1.0 - u - v) * l[2].y;
+                            let k = (sa - a0) as usize * w + (ss - s0) as usize;
+                            if y > top[k] {
+                                top[k] = y;
+                                id[k] = i as u32;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let mut out = String::new();
+        for sa in a0..=a1 {
+            for ss in s0..=s1 {
+                let k = (sa - a0) as usize * w + (ss - s0) as usize;
+                let p = line + d * sa as f32 + s * ss as f32;
+                let c = g.floors(p.x, p.z).into_iter().fold(f32::MAX, f32::min);
+                out += &format!(
+                    "{sa} {ss} {:.2} {} {:.2}\n",
+                    top[k],
+                    id[k] as i64,
+                    if c == f32::MAX { -999.0 } else { -c + line.y }
+                );
+            }
+        }
+        std::fs::write("/tmp/rolmap.txt", out).unwrap();
+        println!("line {line} d {d}");
+    }
+
+    #[test]
+    #[ignore]
+    fn jeuno_gate_pieces() {
+        let cfg = crate::config::Config::load();
+        let index = crate::dat::DatIndex::open(&cfg.ffxi_dir()).unwrap();
+        let dll = std::fs::read(crate::dat::ffximain(&cfg.ffxi_dir())).unwrap();
+        let keys = crate::dat::zone::Keys::from_ffximain(&dll).unwrap();
+        for zone in [245u16, 110] {
+            let sc = crate::dat::zone::load_scene(&keys, &index.read(crate::dat::zone::file_id(zone as u32)).unwrap()).unwrap();
+            let (line, d) = if zone == 245 {
+                (Vec3::new(-123.0, 0.0, -200.5), Vec3::new(0.5, 0.0, 0.866))
+            } else {
+                // Rolanberry's line, by the border transform's inverse of Jeuno's.
+                let xf = crate::client::seamless::crossing(Some(110), 245).unwrap().inverse();
+                (xf.transform_point3(Vec3::new(-123.0, 0.0, -200.5)), xf.transform_vector3(Vec3::new(0.5, 0.0, 0.866)))
+            };
+            let s = Vec3::new(-d.z, 0.0, d.x);
+            println!("zone {zone}: line {line} in {d}");
+            for (i, p) in sc.placements.iter().enumerate() {
+                let m = glam::Mat4::from_cols_array_2d(&p.matrix());
+                let Some(mesh) = sc.meshes.iter().find(|x| x.name == p.name) else { continue };
+                let (lo, hi) = (Vec3::from(mesh.min), Vec3::from(mesh.max));
+                let mut amin = Vec3::splat(f32::MAX);
+                let mut amax = Vec3::splat(f32::MIN);
+                for k in 0..8 {
+                    let c = Vec3::new(if k & 1 != 0 { hi.x } else { lo.x }, if k & 2 != 0 { hi.y } else { lo.y }, if k & 4 != 0 { hi.z } else { lo.z });
+                    let w = m.transform_point3(c) - line;
+                    let l = Vec3::new(w.dot(d), -w.y, w.dot(s));
+                    amin = amin.min(l);
+                    amax = amax.max(l);
+                }
+                if zone == 245 && std::env::var("PROBE_SLIVER").is_ok() {
+                    if amin.x < -7.0 && amax.x > -12.0 && amax.z.abs().max(amin.z.abs()) > 10.0 && amin.z.abs().min(amax.z.abs()).min(if amin.z < 0.0 && amax.z > 0.0 { 0.0 } else { 99.0 }) < 17.0 && amin.y < 2.0 && amax.y > -2.0 {
+                        println!("{i:5} {:16} along {:7.1}..{:7.1} side {:7.1}..{:7.1} up {:6.1}..{:6.1}", p.name, amin.x, amax.x, amin.z, amax.z, amin.y, amax.y);
+                    }
+                    continue;
+                }
+                if zone == 245 && std::env::var("PROBE_PAST").is_ok() {
+                    if amin.x < -9.0 && (amax - amin).max_element() > 8.0 {
+                        println!("{i:5} {:16} along {:7.1}..{:7.1} side {:7.1}..{:7.1} up {:6.1}..{:6.1}", p.name, amin.x, amax.x, amin.z, amax.z, amin.y, amax.y);
+                    }
+                    continue;
+                }
+                let far = std::env::var("PROBE_FAR").is_ok();
+                if far {
+                    if zone != 110 || amax.x < 10.0 || amin.x > 700.0 || amax.z < -300.0 || amin.z > 300.0 || (amax - amin).max_element() < 15.0 || p.name.starts_with("pl_") {
+                        continue;
+                    }
+                } else if amax.x < -100.0
+                    || amin.x > 140.0
+                    || amax.z < -100.0
+                    || amin.z > 100.0
+                    || (zone == 110 && !((amax.y - amin.y) > 10.0 && (amax.x - amin.x) < 8.0))
+                {
+                    continue;
+                }
+                println!("{i:5} {:16} along {:7.1}..{:7.1} side {:7.1}..{:7.1} up {:6.1}..{:6.1}", p.name, amin.x, amax.x, amin.z, amax.z, amin.y, amax.y);
+            }
+        }
+    }
+
+    #[test]
+    #[ignore]
+    fn jeuno_gate_heights() {
+        let cfg = crate::config::Config::load();
+        let index = crate::dat::DatIndex::open(&cfg.ffxi_dir()).unwrap();
+        let dll = std::fs::read(crate::dat::ffximain(&cfg.ffxi_dir())).unwrap();
+        let keys = crate::dat::zone::Keys::from_ffximain(&dll).unwrap();
+        let j = Ground::build(&crate::dat::zone::load_scene(&keys, &index.read(crate::dat::zone::file_id(245)).unwrap()).unwrap());
+        let line = Vec3::new(-123.0, 0.0, -200.5);
+        let d = Vec3::new(0.5, 0.0, 0.866); // into Jeuno
+        let s = Vec3::new(-0.866, 0.0, 0.5);
+        print!("along\\side");
+        for k in -14..=14 { print!("{:>4}", k * 2); }
+        println!();
+        for a in (-40..=10).rev().step_by(2) {
+            print!("{a:>10}");
+            for k in -14..=14 {
+                let p = line + d * a as f32 + s * (k * 2) as f32;
+                let top = j.cam_ray_drawn_pub(Vec3::new(p.x, -60.0, p.z), Vec3::new(p.x, 60.0, p.z)).map(|h| h.y);
+                match top { Some(y) => print!("{:>4.0}", -y), None => print!("   ."), }
+            }
+            println!();
+        }
+    }
+}
+
+/// Seamless border auto-fit (ours, 2026-12-16): for each pair of zone lines in SEAM_PAIRS (a file of lines
+/// "zoneA tagA zoneB tagB"), find the transform A -> B (b = rotY(yaw) * a + offset, x' = x cos - z sin,
+/// z' = x sin + z cos) two ways: from the line boxes (yaw from their rotations, offset from their centres) and by
+/// votes of meshes placed near both lines (same name, same relative turn); then score each on the ground: A's floor
+/// on a grid within 40 of its line, carried into B, against B's floor there. Prints one block per pair and a TSV
+/// row to SEAM_FIT_OUT (default /tmp/seam_fit.tsv). `cargo test --release seam_fit -- --ignored --nocapture`.
+#[cfg(test)]
+mod seam_fit {
+    use super::*;
+    use std::collections::HashMap;
+
+    struct Side {
+        scene: crate::dat::zone::ZoneScene,
+        ground: Ground,
+    }
+
+    fn rot(yaw: f32, p: Vec3) -> Vec3 {
+        let (s, c) = yaw.sin_cos();
+        Vec3::new(p.x * c - p.z * s, p.y, p.x * s + p.z * c)
+    }
+
+    fn wrap(a: f32) -> f32 {
+        let t = std::f32::consts::TAU;
+        let mut a = a.rem_euclid(t);
+        if a > std::f32::consts::PI {
+            a -= t;
+        }
+        a
+    }
+
+    /// The top walkable floor under (x, z) within 60 of y0 (Y down: smaller is higher).
+    fn floor(g: &Ground, x: f32, z: f32, y0: f32) -> Option<f32> {
+        let from = Vec3::new(x, y0 - 30.0, z);
+        let to = Vec3::new(x, y0 + 40.0, z);
+        g.cam_ray_drawn_pub(from, to).map(|h| h.y)
+    }
+
+    /// Agreement of a transform inside the passage: A's floor on a band 30 either side of its line and its box's
+    /// width, carried into B, and the walls either side (horizontal rays 1.5 over the floor).
+    /// (floor samples, median |dy - mean|, share within 0.3, mean dy, wall samples, median wall miss).
+    fn band_score(a: &Side, b: &Side, ra: &crate::dat::zone::Region, along: Vec3, yaw: f32, off: Vec3) -> (usize, f32, f32, f32, usize, f32) {
+        let ca = Vec3::from(ra.pos);
+        let side = Vec3::new(-along.z, 0.0, along.x);
+        let hw = (ra.scale[2] * 0.5).clamp(3.0, 12.0);
+        let mut d = Vec::new();
+        let mut w = Vec::new();
+        for i in -30..=30 {
+            let base = ca + along * i as f32;
+            let mut s = -hw;
+            while s <= hw + 1e-3 {
+                let p = base + side * s;
+                if let Some(ya) = floor(&a.ground, p.x, p.z, ca.y) {
+                    let pb = rot(yaw, Vec3::new(p.x, ya, p.z)) + off;
+                    if let Some(yb) = floor(&b.ground, pb.x, pb.z, pb.y) {
+                        d.push(yb - pb.y);
+                    }
+                }
+                s += 1.0;
+            }
+            if let Some(ya) = floor(&a.ground, base.x, base.z, ca.y) {
+                let o = Vec3::new(base.x, ya - 1.5, base.z);
+                for dir in [side, -side] {
+                    let ha = a.ground.cam_ray_drawn_pub(o, o + dir * 25.0).map(|h| (h - o).length());
+                    let ob = rot(yaw, o) + off;
+                    let hb = b.ground.cam_ray_drawn_pub(ob, ob + rot(yaw, dir) * 25.0).map(|h| (h - ob).length());
+                    if let (Some(x), Some(y)) = (ha, hb) {
+                        w.push((x - y).abs());
+                    }
+                }
+            }
+        }
+        let med = |v: &mut Vec<f32>| {
+            if v.is_empty() {
+                return f32::NAN;
+            }
+            v.sort_by(|p, q| p.partial_cmp(q).unwrap());
+            v[v.len() / 2]
+        };
+        let wn = w.len();
+        let wm = med(&mut w);
+        if d.is_empty() {
+            return (0, f32::NAN, 0.0, f32::NAN, wn, wm);
+        }
+        let mut sorted = d.clone();
+        let mean = med(&mut sorted);
+        let mut ad: Vec<f32> = d.iter().map(|v| (v - mean).abs()).collect();
+        let within = ad.iter().filter(|v| **v < 0.3).count() as f32 / ad.len() as f32;
+        (d.len(), med(&mut ad), within, mean, wn, wm)
+    }
+
+    /// One number to rank fits by: floor share within 0.3, less the wall miss (capped), needing samples.
+    fn rank(sc: &(usize, f32, f32, f32, usize, f32)) -> f32 {
+        if sc.0 < 20 {
+            return -10.0;
+        }
+        let wall = if sc.5.is_nan() { 1.0 } else { (sc.5 / 3.0).min(1.0) };
+        sc.2 - 0.5 * wall
+    }
+
+    /// Mesh votes: same-name placements within `r` of each line; each A/B pair proposes a yaw (both sign
+    /// conventions) and offset; the biggest cluster wins. (votes, yaw, offset, names in it).
+    #[allow(dead_code)]
+    fn mesh_votes(a: &Side, b: &Side, ca: Vec3, cb: Vec3, r: f32) -> Vec<(usize, f32, Vec3, Vec<String>)> {
+        let near = |s: &Side, c: Vec3| -> HashMap<String, Vec<(Vec3, f32)>> {
+            let mut m: HashMap<String, Vec<(Vec3, f32)>> = HashMap::new();
+            for p in &s.scene.placements {
+                let t = Vec3::from(p.translate);
+                if glam::Vec2::new(t.x - c.x, t.z - c.z).length() <= r {
+                    m.entry(p.name.clone()).or_default().push((t, p.rotate[1]));
+                }
+            }
+            m
+        };
+        let (na, nb) = (near(a, ca), near(b, cb));
+        let mut cands: Vec<(f32, Vec3, String)> = Vec::new();
+        for (name, pa) in &na {
+            let Some(pb) = nb.get(name) else { continue };
+            if pa.len() * pb.len() > 400 {
+                continue; // tiles everywhere: no information
+            }
+            for (ta, ra) in pa {
+                for (tb, rb) in pb {
+                    for yaw in [wrap(rb - ra), wrap(ra - rb)] {
+                        cands.push((yaw, *tb - rot(yaw, *ta), name.clone()));
+                    }
+                }
+            }
+        }
+        // cluster: yaw within 0.02, offset within 0.75
+        let mut out: Vec<(usize, f32, Vec3, Vec<String>)> = Vec::new();
+        for (yaw, off, _) in &cands {
+            let members: Vec<&(f32, Vec3, String)> = cands
+                .iter()
+                .filter(|(y2, o2, _)| wrap(y2 - yaw).abs() < 0.02 && (*o2 - *off).length() < 0.75)
+                .collect();
+            let mut names: Vec<String> = members.iter().map(|m| m.2.clone()).collect();
+            names.sort();
+            names.dedup();
+            if out.iter().any(|(_, y, o, _)| wrap(y - yaw).abs() < 0.02 && (*o - *off).length() < 0.75) {
+                continue;
+            }
+            out.push((members.len(), *yaw, *off, names));
+        }
+        out.sort_by(|p, q| q.0.cmp(&p.0).then(q.3.len().cmp(&p.3.len())));
+        out.truncate(3);
+        out
+    }
+
+    /// The DAT paths of zones SEAM_ZONES (comma list), relative to the game folder, one per line to /tmp/zone_dats.txt.
+    #[test]
+    #[ignore]
+    fn zone_dat_paths() {
+        let cfg = crate::config::Config::load();
+        let index = crate::dat::DatIndex::open(&cfg.ffxi_dir()).unwrap();
+        let mut out = String::new();
+        for z in std::env::var("SEAM_ZONES").unwrap().split(',').filter_map(|z| z.trim().parse::<u32>().ok()) {
+            if let Some(p) = index.path(crate::dat::zone::file_id(z)) {
+                let rel = p.strip_prefix(index.game_dir()).unwrap_or(&p).to_string_lossy().replace('/', "\\");
+                out += &format!("{z}\t{rel}\n");
+            }
+        }
+        std::fs::write("/tmp/zone_dats.txt", out).unwrap();
+    }
+
+    /// PROBE="zone,x,z;...": the collision heights under each point and on a 5-yalm grid around it.
+    #[test]
+    #[ignore]
+    fn floor_probe() {
+        let cfg = crate::config::Config::load();
+        let index = crate::dat::DatIndex::open(&cfg.ffxi_dir()).unwrap();
+        let dll = std::fs::read(crate::dat::ffximain(&cfg.ffxi_dir())).unwrap();
+        let keys = crate::dat::zone::Keys::from_ffximain(&dll).unwrap();
+        for p in std::env::var("PROBE").unwrap().split(';') {
+            let v: Vec<f32> = p.split(',').map(|x| x.trim().parse().unwrap()).collect();
+            let file = index.read(crate::dat::zone::file_id(v[0] as u32)).unwrap();
+            let scene = crate::dat::zone::load_scene(&keys, &file).unwrap();
+            let g = Ground::build(&scene);
+            println!("zone {} at {},{}:", v[0], v[1], v[2]);
+            for dz in [-10.0f32, -5.0, 0.0, 5.0, 10.0] {
+                let row: Vec<String> = [-10.0f32, -5.0, 0.0, 5.0, 10.0]
+                    .iter()
+                    .map(|dx| {
+                        let h: Vec<String> = g.hits(v[1] + dx, v[2] + dz).map(|h| format!("{:.1}", h.0)).collect();
+                        if h.is_empty() { "-".into() } else { h.join("/") }
+                    })
+                    .collect();
+                println!("  dz {dz:+}: {}", row.join(" | "));
+            }
+        }
+    }
+
+    #[test]
+    #[ignore]
+    fn seam_fit() {
+        let cfg = crate::config::Config::load();
+        let index = crate::dat::DatIndex::open(&cfg.ffxi_dir()).unwrap();
+        let dll = std::fs::read(crate::dat::ffximain(&cfg.ffxi_dir())).unwrap();
+        let keys = crate::dat::zone::Keys::from_ffximain(&dll).unwrap();
+        let mut cache: HashMap<u32, Option<std::rc::Rc<Side>>> = HashMap::new();
+        let mut load = |z: u32| -> Option<std::rc::Rc<Side>> {
+            cache
+                .entry(z)
+                .or_insert_with(|| {
+                    let file = index.read(crate::dat::zone::file_id(z)).ok()?;
+                    let scene = crate::dat::zone::load_scene(&keys, &file).ok()?;
+                    let ground = Ground::build(&scene);
+                    Some(std::rc::Rc::new(Side { scene, ground }))
+                })
+                .clone()
+        };
+        let path = std::env::var("SEAM_PAIRS").unwrap_or_else(|_| "/tmp/seam_pairs.txt".into());
+        let out_path = std::env::var("SEAM_FIT_OUT").unwrap_or_else(|_| "/tmp/seam_fit.tsv".into());
+        let mut tsv = String::from(
+            "a\ttag_a\tb\ttag_b\tverdict\tyaw\tline_offset\tfloors\tfloor_med\tfloor_in\twall_med\tshift\tshift_offset\tshift_floors\tshift_in\tshift_wall\twidth_a\twidth_b\tnames\tcentre_a\tcentre_b\ta_out\tb_in\tface\tface_q\n",
+        );
+        for l in std::fs::read_to_string(&path).unwrap().lines() {
+            let f: Vec<&str> = l.split_whitespace().collect();
+            if f.len() < 6 || l.starts_with('#') {
+                continue;
+            }
+            let (za, ta, zb, tb) = (f[0].parse::<u32>().unwrap(), f[1], f[2].parse::<u32>().unwrap(), f[3]);
+            let (Some(a), Some(b)) = (load(za), load(zb)) else {
+                println!("\n{za} {ta} <-> {zb} {tb}: zone files not readable here");
+                tsv += &format!("{za}\t{ta}\t{zb}\t{tb}\tNO-DATA\n");
+                continue;
+            };
+            let ra = a.scene.regions.iter().find(|r| r.name.get(..4) == Some(ta));
+            let rb = b.scene.regions.iter().find(|r| r.name.get(..4) == Some(tb));
+            let (Some(ra), Some(rb)) = (ra, rb) else {
+                println!("{za} {ta} <-> {zb} {tb}: line box missing");
+                continue;
+            };
+            let (ca, cb) = (Vec3::from(ra.pos), Vec3::from(rb.pos));
+            // Walk directions from the arrival points: into A at A's line (from B), into B at B's line (from A).
+            let v3 = |s: &str| {
+                let v: Vec<f32> = s.split(',').map(|x| x.parse().unwrap()).collect();
+                Vec3::new(v[0], v[1], v[2])
+            };
+            let (at_a, at_b) = (v3(f[4]), v3(f[5]));
+            let flat = |v: Vec3| Vec3::new(v.x, 0.0, v.z).normalize_or_zero();
+            // The line's plane from its box (the thin axis), its sign from the arrival point: the arrival points sit off
+            // to the side often enough to turn the estimate by 0.1-0.4 (East / West Sarutabaruta).
+            let box_normal = |r: &crate::dat::zone::Region, hint: Vec3| -> Vec3 {
+                let (sn, cs) = r.rot[1].sin_cos();
+                let (lx, lz) = (Vec3::new(cs, 0.0, -sn), Vec3::new(sn, 0.0, cs));
+                let n = if (r.scale[0] - r.scale[2]).abs() < 0.25 {
+                    return hint;
+                } else if r.scale[0] < r.scale[2] {
+                    lx
+                } else {
+                    lz
+                };
+                if n.dot(hint) < 0.0 { -n } else { n }
+            };
+            let a_out = box_normal(ra, -flat(at_a - ca));
+            let b_in = box_normal(rb, flat(at_b - cb));
+            let ang = |v: Vec3| v.z.atan2(v.x);
+            let yaw = wrap(ang(b_in) - ang(a_out));
+            let off0 = cb - rot(yaw, ca);
+            println!(
+                "\n{za} {ta} <-> {zb} {tb} {}: A line {:.1},{:.1},{:.1} out {:.2},{:.2} width {:.1} | B line {:.1},{:.1},{:.1} in {:.2},{:.2} width {:.1} | yaw {yaw:.4}",
+                f.get(7).copied().unwrap_or(""), ca.x, ca.y, ca.z, a_out.x, a_out.z, ra.scale[2], cb.x, cb.y, cb.z, b_in.x, b_in.z, rb.scale[2]
+            );
+            // SEAM_TRY=yaw,ox,oy,oz: score one given transform on this pair's band and print it
+            if let Ok(t) = std::env::var("SEAM_TRY") {
+                let v: Vec<f32> = t.split(',').filter_map(|x| x.parse().ok()).collect();
+                if v.len() == 4 {
+                    let sc = band_score(&a, &b, ra, a_out, v[0], Vec3::new(v[1], v[2], v[3]));
+                    let land = rot(v[0], ca) + Vec3::new(v[1], v[2], v[3]);
+                    println!(
+                        "  TRY yaw {} off {},{},{}: floors {} med {:.2} in {:.0}% dy {:.2} walls {}/{:.2}; A's line lands {:+.1} along B's way in",
+                        v[0], v[1], v[2], v[3], sc.0, sc.1, sc.2 * 100.0, sc.3, sc.4, sc.5, (land - cb).dot(b_in)
+                    );
+                    continue;
+                }
+            }
+            // floors' height difference at the line itself, then a scan along the passage
+            let at0 = band_score(&a, &b, ra, a_out, yaw, off0);
+            let mut off = off0;
+            if at0.3.is_finite() {
+                off.y += at0.3;
+            }
+            let mut scan = Vec::new();
+            let mut deep_best: Option<(f32, Vec3, f32)> = None; // (yaw, offset at shift 0, rank)
+            for k in -40..=40 {
+                let s = k as f32;
+                let mut o = off + b_in * s;
+                let sc = band_score(&a, &b, ra, a_out, yaw, o);
+                if sc.3.is_finite() {
+                    o.y += sc.3;
+                }
+                let sc = band_score(&a, &b, ra, a_out, yaw, o);
+                scan.push((s, o, sc));
+            }
+            // SEAM_DEEP: the turn and the shift searched together (yaw +-0.15 in 0.01, shift +-40 in 2): the walking
+            // directions from the arrival points can be off by 0.06 (Rolanberry: -0.463 vs -0.524).
+            if std::env::var_os("SEAM_DEEP").is_some() {
+                let pivot0 = rot(yaw, ca) + off;
+                for j in -15..=15 {
+                    let y = yaw + j as f32 * 0.01;
+                    if j == 0 {
+                        continue;
+                    }
+                    let base = pivot0 - rot(y, ca);
+                    for k in (-40..=40).step_by(2) {
+                        let mut o = base + rot(y - yaw, b_in) * k as f32;
+                        let sc = band_score(&a, &b, ra, a_out, y, o);
+                        if sc.3.is_finite() {
+                            o.y += sc.3;
+                        }
+                        let sc = band_score(&a, &b, ra, a_out, y, o);
+                        if rank(&sc) > rank(&scan.iter().map(|x| x.2.clone()).max_by(|p, q| rank(p).partial_cmp(&rank(q)).unwrap()).unwrap()) {
+                            println!("  deep: yaw {y:.4} shift {k:+} floors {} in {:.0}% walls {:.2}", sc.0, sc.2 * 100.0, sc.5);
+                            deep_best = Some((y, o - rot(y - yaw, b_in) * k as f32, rank(&sc)));
+                            scan.push((k as f32, o, sc));
+                        }
+                    }
+                }
+            }
+            let zero = scan.iter().find(|x| x.0 == 0.0).cloned().unwrap();
+            let best = scan.iter().cloned().max_by(|p, q| rank(&p.2).partial_cmp(&rank(&q.2)).unwrap()).unwrap();
+            // the deep search's turn won: go on from it
+            let (yaw, off) = match deep_best {
+                Some((y, o, r)) if (r - rank(&best.2)).abs() < 1e-6 => (y, o),
+                _ => (yaw, off),
+            };
+            // fine shift around the best, 0.1 steps
+            let mut fine = best.clone();
+            for k in -10..=10 {
+                let s = best.0 + k as f32 * 0.1;
+                let mut o = off + b_in * s;
+                let sc = band_score(&a, &b, ra, a_out, yaw, o);
+                if sc.3.is_finite() {
+                    o.y += sc.3;
+                }
+                let sc = band_score(&a, &b, ra, a_out, yaw, o);
+                if rank(&sc) > rank(&fine.2) {
+                    fine = (s, o, sc);
+                }
+            }
+            // the turn: pivot on where A's line lands, +-0.06 in 0.004 steps, then the shift again +-2
+            let pivot = rot(yaw, ca) + fine.1;
+            let mut tuned = (yaw, fine.1, fine.2.clone());
+            for k in -15..=15 {
+                let y = yaw + k as f32 * 0.004;
+                let mut o = pivot - rot(y, ca);
+                let sc = band_score(&a, &b, ra, a_out, y, o);
+                if sc.3.is_finite() {
+                    o.y += sc.3;
+                }
+                let sc = band_score(&a, &b, ra, a_out, y, o);
+                if rank(&sc) > rank(&tuned.2) + 1e-4 {
+                    tuned = (y, o, sc);
+                }
+            }
+            for k in -20..=20 {
+                let o0 = tuned.1 + rot(tuned.0, a_out) * (k as f32 * 0.1);
+                let mut o = o0;
+                let sc = band_score(&a, &b, ra, a_out, tuned.0, o);
+                if sc.3.is_finite() {
+                    o.y += sc.3;
+                }
+                let sc = band_score(&a, &b, ra, a_out, tuned.0, o);
+                if rank(&sc) > rank(&tuned.2) + 1e-4 {
+                    tuned = (tuned.0, o, sc);
+                }
+            }
+            // the same coordinates on both sides? (always tried: East / West Ronfaure share theirs)
+            let ident = band_score(&a, &b, ra, a_out, 0.0, Vec3::ZERO);
+            println!("  identity floors {} in {:.0}% walls {}/{:.2}", ident.0, ident.2 * 100.0, ident.4, ident.5);
+            if rank(&ident) > rank(&tuned.2) + 0.05 {
+                tuned = (0.0, Vec3::ZERO, ident.clone());
+            }
+            if rank(&ident) >= rank(&tuned.2) - 0.02 && tuned.0.abs() < 0.05 && glam::Vec2::new(tuned.1.x, tuned.1.z).length() < 6.0 {
+                tuned = (0.0, Vec3::ZERO, ident);
+            }
+            // Snap to the clean numbers the game's builders used (East / West Ronfaure: identity; North / South
+            // Gustaberg: (0, 0, 160); Rolanberry / Jeuno: -30 degrees): yaw to a multiple of 15 degrees, the offset
+            // to whole yalms (y to 0.5), kept when it scores no worse.
+            {
+                let step = std::f32::consts::PI / 12.0;
+                let y = (tuned.0 / step).round() * step;
+                if (y - tuned.0).abs() < 0.03 {
+                    let o0 = tuned.1;
+                    let mut best_snap: Option<(f32, Vec3, (usize, f32, f32, f32, usize, f32))> = None;
+                    for dx in [-1.0f32, 0.0, 1.0] {
+                        for dz in [-1.0f32, 0.0, 1.0] {
+                            let o = Vec3::new((o0.x).round() + dx, (o0.y * 2.0).round() / 2.0, (o0.z).round() + dz);
+                            let sc = band_score(&a, &b, ra, a_out, y, o);
+                            if best_snap.as_ref().map_or(true, |b| rank(&sc) > rank(&b.2)) {
+                                best_snap = Some((y, o, sc));
+                            }
+                        }
+                    }
+                    if let Some(bs) = best_snap {
+                        if rank(&bs.2) >= rank(&tuned.2) - 0.01 {
+                            println!("  snapped yaw {:.4} off {:.1},{:.1},{:.1}", bs.0, bs.1.x, bs.1.y, bs.1.z);
+                            tuned = bs;
+                        }
+                    }
+                }
+            }
+            // the shift implied by the tuned fit: where A's line lands, along B's way in, from B's line
+            let shift_t = (rot(tuned.0, ca) + tuned.1 - cb).dot(b_in);
+            println!(
+                "  tuned yaw {:.4} off {:.3},{:.3},{:.3} shift {shift_t:+.1} floors {} med {:.2} in {:.0}% walls {}/{:.2}",
+                tuned.0, tuned.1.x, tuned.1.y, tuned.1.z, tuned.2 .0, tuned.2 .1, tuned.2 .2 * 100.0, tuned.2 .4, tuned.2 .5
+            );
+            // Where along the overlap the two floors agree best: the face goes there (Batallia / Jugner agree on
+            // average but differ by 3 yalms mid-overlap: the crossing there popped us up 3 yalms). Per yalm along A's
+            // way out (t from A's line), the median |dy| across the line's width; best within the overlap.
+            let (lo, hi) = if shift_t > 2.0 { (-shift_t, 0.0) } else if shift_t < -2.0 { (0.0, -shift_t) } else { (-4.0, 4.0) };
+            let side = Vec3::new(-a_out.z, 0.0, a_out.x);
+            let hw = (ra.scale[2] * 0.5).clamp(3.0, 12.0);
+            let mut face_t = (lo + hi) / 2.0;
+            let mut face_q = f32::MAX;
+            let mut prof = Vec::new();
+            let mut t = lo;
+            while t <= hi + 1e-3 {
+                let mut d = Vec::new();
+                let mut k = -hw;
+                while k <= hw {
+                    let p = ca + a_out * t + side * k;
+                    if let Some(ya) = floor(&a.ground, p.x, p.z, ca.y) {
+                        let pb = rot(tuned.0, Vec3::new(p.x, ya, p.z)) + tuned.1;
+                        if let Some(yb) = floor(&b.ground, pb.x, pb.z, pb.y) {
+                            d.push((yb - pb.y).abs());
+                        }
+                    }
+                    k += 1.0;
+                }
+                if d.len() >= 3 {
+                    d.sort_by(|p, q| p.partial_cmp(q).unwrap());
+                    let q = d[d.len() / 2] + 0.25 * d[d.len() * 9 / 10] + 0.002 * (t - (lo + hi) / 2.0).abs();
+                    prof.push(format!("{t:.0}:{:.2}", d[d.len() / 2]));
+                    if q < face_q {
+                        face_q = q;
+                        face_t = t;
+                    }
+                }
+                t += 1.0;
+            }
+            // the face in B's terms: along B's way out (towards A) from B's line
+            let pf = rot(tuned.0, ca + a_out * face_t) + tuned.1;
+            let face_b = (pf - cb).dot(-b_in);
+            println!("  floor |dy| by t: {}", prof.join(" "));
+            println!("  FACE at t {face_t:+.1} from A's line (median |dy| + tail {face_q:.2}); door face {face_b:+.2} past B's line");
+            let fine = (shift_t, tuned.1, tuned.2.clone());
+            let yaw_t = tuned.0;
+            let good = |sc: &(usize, f32, f32, f32, usize, f32)| sc.0 >= 40 && sc.2 >= 0.7 && sc.5 < 0.75;
+            let verdict = if good(&zero.2) {
+                "COINCIDENT".to_string()
+            } else if good(&fine.2) {
+                format!("SHIFTED {:+.1}", fine.0)
+            } else if fine.2 .0 >= 40 && fine.2 .2 >= 0.4 {
+                format!("PARTIAL {:+.1}", fine.0)
+            } else {
+                "NONE".to_string()
+            };
+            let pr = |n: &str, s: f32, o: Vec3, sc: &(usize, f32, f32, f32, usize, f32)| {
+                println!(
+                    "  {n:5} shift {s:+6.1} off {:9.3},{:7.3},{:9.3} floors {:4} med {:5.2} in {:3.0}% walls {:3}/{:5.2}",
+                    o.x, o.y, o.z, sc.0, sc.1, sc.2 * 100.0, sc.4, sc.5
+                );
+            };
+            pr("line", 0.0, zero.1, &zero.2);
+            pr("best", fine.0, fine.1, &fine.2);
+            let curve: Vec<String> = scan.iter().step_by(4).map(|x| format!("{:.0}", x.2 .2 * 100.0)).collect();
+            println!("  floor match % by shift -40..40 step 4: {}", curve.join(" "));
+            println!("  VERDICT {verdict}");
+            let (src, byaw, boff, sc) = (format!("{verdict}"), yaw_t, zero.1, zero.2.clone());
+            let shift = fine.0;
+            // each line's width across the way through: its box's extent along the side axis
+            let width = |r: &crate::dat::zone::Region, out: Vec3| {
+                let (sn, cs) = r.rot[1].sin_cos();
+                let (lx, lz) = (Vec3::new(cs, 0.0, -sn), Vec3::new(sn, 0.0, cs));
+                let side = Vec3::new(-out.z, 0.0, out.x);
+                side.dot(lx).abs() * r.scale[0] + side.dot(lz).abs() * r.scale[2]
+            };
+            let (wa, wb) = (width(ra, a_out), width(rb, b_in));
+            let (fsc, foff) = (fine.2.clone(), fine.1);
+            tsv += &format!(
+                "{za}\t{ta}\t{zb}\t{tb}\t{src}\t{byaw:.4}\t{:.3},{:.3},{:.3}\t{}\t{:.2}\t{:.2}\t{:.2}\t{shift:.1}\t{:.3},{:.3},{:.3}\t{}\t{:.2}\t{:.2}\t{:.1}\t{:.1}\t{}\t{:.3},{:.3},{:.3}\t{:.3},{:.3},{:.3}\t{:.4},{:.4}\t{:.4},{:.4}\t{face_b:.2}\t{face_q:.2}\n",
+                boff.x, boff.y, boff.z, sc.0, sc.1, sc.2, sc.5, foff.x, foff.y, foff.z, fsc.0, fsc.2, fsc.5, wa, wb, f.get(7).copied().unwrap_or(""),
+                ca.x, ca.y, ca.z, cb.x, cb.y, cb.z, a_out.x, a_out.z, b_in.x, b_in.z
+            );
+            std::fs::write(&out_path, &tsv).unwrap();
+        }
+    }
+}
+
+#[cfg(test)]
+mod place_probe {
+    /// PLACES="zone,x,z,r;...": placements within r of (x, z), with their mesh size.
+    #[test]
+    #[ignore]
+    fn place_probe() {
+        let cfg = crate::config::Config::load();
+        let index = crate::dat::DatIndex::open(&cfg.ffxi_dir()).unwrap();
+        let dll = std::fs::read(crate::dat::ffximain(&cfg.ffxi_dir())).unwrap();
+        let keys = crate::dat::zone::Keys::from_ffximain(&dll).unwrap();
+        for p in std::env::var("PLACES").unwrap().split(';') {
+            let v: Vec<f32> = p.split(',').map(|x| x.trim().parse().unwrap()).collect();
+            let file = index.read(crate::dat::zone::file_id(v[0] as u32)).unwrap();
+            let scene = crate::dat::zone::load_scene(&keys, &file).unwrap();
+            println!("zone {} near {},{} r {}:", v[0], v[1], v[2], v[3]);
+            for (i, pl) in scene.placements.iter().enumerate() {
+                let (dx, dz) = (pl.translate[0] - v[1], pl.translate[2] - v[2]);
+                if (dx * dx + dz * dz).sqrt() > v[3] {
+                    continue;
+                }
+                let size = scene.meshes.iter().find(|m| m.name == pl.name).map_or(-1.0, |m| {
+                    (glam::Vec3::from(m.max) - glam::Vec3::from(m.min)).length()
+                });
+                println!("  {i} {:?} at {:.1},{:.1},{:.1} size {:.1} id {:x}", pl.name, pl.translate[0], pl.translate[1], pl.translate[2], size, pl.id);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tex_probe {
+    /// TEXPROBE="zone,mesh;...": each model of the mesh, its texture name, triangle count and bounds.
+    #[test]
+    #[ignore]
+    fn tex_probe() {
+        let cfg = crate::config::Config::load();
+        let index = crate::dat::DatIndex::open(&cfg.ffxi_dir()).unwrap();
+        let dll = std::fs::read(crate::dat::ffximain(&cfg.ffxi_dir())).unwrap();
+        let keys = crate::dat::zone::Keys::from_ffximain(&dll).unwrap();
+        for p in std::env::var("TEXPROBE").unwrap().split(';') {
+            let (z, name) = p.split_once(',').unwrap();
+            let file = index.read(crate::dat::zone::file_id(z.parse().unwrap())).unwrap();
+            let scene = crate::dat::zone::load_scene(&keys, &file).unwrap();
+            for m in scene.meshes.iter().filter(|m| m.name.trim() == name) {
+                println!("zone {z} mesh {:?} bounds {:?}..{:?}", m.name, m.min, m.max);
+                for (i, md) in m.models.iter().enumerate() {
+                    let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
+                    for v in &md.vertices { for k in 0..3 { lo[k] = lo[k].min(v.pos[k]); hi[k] = hi[k].max(v.pos[k]); } }
+                    // Texture repeats a yalm (median over neighbouring vertices) and the mean colour of upright faces.
+                    let mut r: Vec<f32> = md.vertices.windows(2).filter_map(|w| {
+                        let dp = glam::Vec3::from(w[0].pos).distance(glam::Vec3::from(w[1].pos));
+                        let du = glam::Vec2::from(w[0].uv).distance(glam::Vec2::from(w[1].uv));
+                        (dp > 0.3 && du > 0.0).then_some(du / dp)
+                    }).collect();
+                    r.sort_by(|a, b| a.partial_cmp(b).unwrap());
+                    let per = r.get(r.len() / 2).copied().unwrap_or(0.0);
+                    let (mut acc, mut n) = ([0f32; 4], 0f32);
+                    for v in md.vertices.iter().filter(|v| v.normal[1].abs() < 0.3) {
+                        for (k, b) in v.color.to_le_bytes().iter().enumerate() { acc[k] += *b as f32; }
+                        n += 1.0;
+                    }
+                    let col = acc.map(|a| (a / n.max(1.0)).round());
+                    println!("  model {i} tex {:?} verts {} lo {:?} hi {:?} per {per:.3} wallcol {col:?}", md.texture, md.vertices.len(), lo, hi);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod box_probe {
+    /// BOXPROBE="zone,x0,x1,y0,y1,z0,z1": every placement's model with any vertex inside the box: mesh, model,
+    /// texture, how many vertices inside.
+    #[test]
+    #[ignore]
+    fn box_probe() {
+        let cfg = crate::config::Config::load();
+        let index = crate::dat::DatIndex::open(&cfg.ffxi_dir()).unwrap();
+        let dll = std::fs::read(crate::dat::ffximain(&cfg.ffxi_dir())).unwrap();
+        let keys = crate::dat::zone::Keys::from_ffximain(&dll).unwrap();
+        for p in std::env::var("BOXPROBE").unwrap().split(';') {
+            let v: Vec<f32> = p.split(',').map(|x| x.parse().unwrap()).collect();
+            let file = index.read(crate::dat::zone::file_id(v[0] as u32)).unwrap();
+            let scene = crate::dat::zone::load_scene(&keys, &file).unwrap();
+            println!("zone {} box {:?}", v[0], &v[1..]);
+            for (pi, pl) in scene.placements.iter().enumerate() {
+                let Some(m) = scene.meshes.iter().find(|m| m.name == pl.name) else { continue };
+                let mat = glam::Mat4::from_cols_array_2d(&pl.matrix());
+                for (mi, md) in m.models.iter().enumerate() {
+                    let n = md.vertices.iter().filter(|vx| {
+                        let w = mat.transform_point3(glam::Vec3::from(vx.pos));
+                        w.x >= v[1] && w.x <= v[2] && w.y >= v[3] && w.y <= v[4] && w.z >= v[5] && w.z <= v[6]
+                    }).count();
+                    if n > 0 {
+                        println!("  pl {pi} {:?} model {mi} tex {:?} {n}/{}", pl.name, md.texture, md.vertices.len());
+                    }
+                }
+            }
+        }
+    }
+
+    /// Ours (12-17): wall distances across a gate's hallway: SLICE="zone,ox,oy,oz,ax,az,a0,a1,astep;..." (origin, the
+    /// along direction, the along range): at each along, for heights 1..10 above the origin, the first collision
+    /// hit to the left (+side) and right of the axis.
+    #[test]
+    #[ignore]
+    fn slice_probe() {
+        let cfg = crate::config::Config::load();
+        let index = crate::dat::DatIndex::open(&cfg.ffxi_dir()).unwrap();
+        let dll = std::fs::read(crate::dat::ffximain(&cfg.ffxi_dir())).unwrap();
+        let keys = crate::dat::zone::Keys::from_ffximain(&dll).unwrap();
+        use glam::Vec3;
+        let hit = |o: Vec3, d: Vec3, t: &[Vec3; 3]| -> Option<f32> {
+            let (e1, e2) = (t[1] - t[0], t[2] - t[0]);
+            let p = d.cross(e2);
+            let det = e1.dot(p);
+            if det.abs() < 1e-7 { return None; }
+            let inv = 1.0 / det;
+            let s = o - t[0];
+            let u = s.dot(p) * inv;
+            if !(0.0..=1.0).contains(&u) { return None; }
+            let q = s.cross(e1);
+            let v = d.dot(q) * inv;
+            if v < 0.0 || u + v > 1.0 { return None; }
+            let k = e2.dot(q) * inv;
+            (k > 0.0).then_some(k)
+        };
+        for p in std::env::var("SLICE").unwrap().split(';') {
+            let v: Vec<f32> = p.split(',').map(|x| x.parse().unwrap()).collect();
+            let file = index.read(crate::dat::zone::file_id(v[0] as u32)).unwrap();
+            let scene = crate::dat::zone::load_scene(&keys, &file).unwrap();
+            let tris = scene.collision.as_ref().map(|c| c.tris.clone()).unwrap_or_default();
+            let o = Vec3::new(v[1], v[2], v[3]);
+            let al = Vec3::new(v[4], 0.0, v[5]).normalize();
+            let side = Vec3::new(-al.z, 0.0, al.x);
+            println!("zone {} slice (left +side, right -side) by height 1..10 up", v[0]);
+            let mut a = v[6];
+            while a <= v[7] + 1e-3 {
+                let mut row = format!("  along {a:6.1}:");
+                for h in [1.0f32, 3.0, 5.0, 7.0, 9.0, 11.0] {
+                    let c = o + al * a + Vec3::new(0.0, -h, 0.0);
+                    let l = tris.iter().filter_map(|t| hit(c, side, t)).fold(f32::INFINITY, f32::min);
+                    let r = tris.iter().filter_map(|t| hit(c, -side, t)).fold(f32::INFINITY, f32::min);
+                    let up = tris.iter().filter_map(|t| hit(c, Vec3::NEG_Y, t)).fold(f32::INFINITY, f32::min);
+                    row += &format!(" h{h:.0} {l:5.1}/{r:5.1}{}", if up < 30.0 { format!("^{:.0}", up + h) } else { String::new() });
+                }
+                println!("{row}");
+                a += v[8];
+            }
+        }
     }
 }

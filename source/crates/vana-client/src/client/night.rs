@@ -90,9 +90,13 @@ pub struct State {
     /// Each lamp slot's level as faded (the mods' lamp zones).
     levels: HashMap<u32, f32>,
     /// The player's own light, faded in and out (0..1).
-    own: f32,
+    /// The player's own light, eased 0..1 (pub: seamless_fx starts the zone across's from this zone's).
+    pub own: f32,
     /// This frame's placed lights with their slots.
     pub placed: Vec<Placed>,
+    /// Ours: the player's own light's slot this frame (the first placed light), kept off the scenery's light places:
+    /// the renderer lights it per pixel (render ZoneRenderer::own_light).
+    pub own_slot: Option<u32>,
     /// The lamps and placed lights for the actors (lamps::offer).
     pub offer: Vec<Lamp>,
     pub halos: Vec<Halo>,
@@ -105,6 +109,9 @@ pub struct State {
     pub upload: Option<(Vec<(Vec3, u32, u32, u32)>, Vec<Placed>)>,
     /// Seconds since the client started, for the flicker.
     pub clock: f32,
+    /// Ours (seamless zoning): the zone across a border wants the player's own light, so it carries over the line
+    /// (both sides of a crossing lit alike, no light switching on as you cross).
+    pub carried: bool,
 }
 
 fn smoothstep(a: f32, b: f32, x: f32) -> f32 {
@@ -216,17 +223,25 @@ pub struct Frame<'a> {
 pub type Scenery = Option<(Vec<(Vec3, u32)>, bool)>;
 
 impl State {
+    /// Whether this zone's sky asks for the player's own light: at night outdoors, always in a dungeon (lit, not
+    /// outdoors, not an interior).
+    pub fn wants_own(&self) -> bool {
+        let sky = self.sky;
+        (sky.lit && !sky.outdoor && !sky.fixed) || (sky.outdoor && sky.amount > 0.45)
+    }
+
     /// The frame's placed lights, levels, halos and scale; returns what the scenery takes, if it changed.
     pub fn frame(&mut self, f: &Frame) -> Scenery {
         self.clock = (self.clock + f.dt) % 3600.0;
         let sky = self.sky;
         // The player's own light: at night outdoors, always in a dungeon (lit, not outdoors, not an interior).
-        let dungeon = sky.lit && !sky.outdoor && !sky.fixed;
-        let want = if f.on && f.own_light && (dungeon || (sky.outdoor && sky.amount > 0.45)) { 1.0 } else { 0.0 };
+        let want = if f.on && f.own_light && (self.wants_own() || self.carried) { 1.0 } else { 0.0 };
         self.own += (want - self.own).clamp(-f.dt, f.dt);
         let mut lights: Vec<Light> = Vec::new();
+        let mut has_own = false;
         if f.on {
             if let Some(me) = f.me.filter(|_| self.own > 0.01) {
+                has_own = true;
                 // Above the head (y points down), warm and soft.
                 lights.push(Light {
                     pos: me + Vec3::new(0.0, -2.2, 0.0),
@@ -256,6 +271,7 @@ impl State {
         }
         // Slots after the lamps', while there are any.
         let first = f.lamps.iter().map(|l| l.slot + 1).max().unwrap_or(f.first);
+        self.own_slot = (has_own && first <= LAST).then_some(first);
         self.placed.clear();
         let mut placed_halos = Vec::new();
         for (next, l) in (first..=LAST).zip(lights) {
@@ -332,8 +348,13 @@ impl State {
             self.upload = Some((lamps, self.placed.clone()));
         }
         // The scenery's slots: the lamps' changes at once, a moving light now and then.
-        let all: Vec<(Vec3, u32)> =
-            f.lamps.iter().map(|l| (l.pos, l.slot)).chain(self.placed.iter().map(|p| (p.pos, p.slot))).collect();
+        let own_slot = self.own_slot;
+        let all: Vec<(Vec3, u32)> = f
+            .lamps
+            .iter()
+            .map(|l| (l.pos, l.slot))
+            .chain(self.placed.iter().filter(|p| Some(p.slot) != own_slot).map(|p| (p.pos, p.slot)))
+            .collect();
         self.sent_age += f.dt;
         if f.new_lamps {
             self.sent = all.clone();
@@ -449,7 +470,10 @@ mod tests {
         assert_eq!(s.placed.len(), 2);
         assert_eq!((s.placed[0].slot, s.placed[1].slot), (12, 13));
         assert!((s.placed[0].intensity - 2.0).abs() < 1e-4);
-        assert_eq!(sc.0.len(), 4);
+        // The own light is lit per pixel (render own_light), not on the scenery's light places.
+        assert_eq!(s.own_slot, Some(12));
+        assert_eq!(sc.0.len(), 3);
+        assert!(sc.0.iter().all(|l| l.1 != 12));
         // The zone puts lamp 10 out at once (first seen), lamp 11 stays lit and brighter at night.
         assert_eq!(s.scale[10], 0.0);
         assert!((s.scale[11] - 1.6).abs() < 1e-4);
@@ -466,11 +490,11 @@ mod tests {
         s.frame(&f);
         assert!(s.frame(&f).is_none());
         assert!(s.upload.is_none());
-        // The player walks: their light follows, to the scenery a quarter second later at most.
+        // The player walks: their light follows in the effects' table (actors), the scenery has nothing new.
         f.me = Some(Vec3::new(12.0, 0.0, 0.0));
         let moved = s.frame(&f);
         assert!(s.upload.is_some());
-        assert!(moved.is_some_and(|m| m.1), "a moving light's resend is quiet");
+        assert!(moved.is_none(), "the own light is not on the scenery's places");
         // Original: no placed lights, no halos, every slot as it is.
         f.on = false;
         f.new_lamps = true;

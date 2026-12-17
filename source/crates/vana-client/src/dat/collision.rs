@@ -256,6 +256,60 @@ impl Collision {
         }
     }
 
+    /// Ours (seamless zoning's dressing, client/seamless.rs): adds world triangles as one object, each with its
+    /// normal in the zone's sense (along (c - a) x (b - a); y < 0 faces up), in entries of nearby faces so the sweep
+    /// only tests those near it.
+    /// `cam_pass`: the camera's rays go through them (a wall not drawn).
+    pub fn add_tris(&mut self, tris: &[[Vec3; 3]], cam_pass: bool) {
+        if tris.is_empty() {
+            return;
+        }
+        let (w, h) = self.grid;
+        let (lo, hi) = tris.iter().flatten().fold((Vec3::MAX, Vec3::MIN), |(a, b), v| (a.min(*v), b.max(*v)));
+        let obj = self.objects.len() as u32;
+        self.objects.push(Object {
+            flags: 0,
+            y_range: (lo.y, hi.y),
+            area: 0,
+            lights: [0; 4],
+            link: 0,
+            door: 0,
+            vis: 0,
+        });
+        let cell = |x: f32, z: f32| {
+            (((x + w as f32 * 2.0) * 0.25).floor() as isize, ((z + h as f32 * 2.0) * 0.25).floor() as isize)
+        };
+        let mut groups: std::collections::BTreeMap<(isize, isize), Vec<[Vec3; 3]>> = Default::default();
+        for t in tris {
+            let c = (t[0] + t[1] + t[2]) / 3.0;
+            groups.entry(cell(c.x, c.z)).or_default().push(*t);
+        }
+        for (_, g) in groups {
+            let first = self.tris.len() as u32;
+            for t in &g {
+                let n = (t[2] - t[0]).cross(t[1] - t[0]).normalize_or_zero();
+                self.tris.push(*t);
+                self.normals.push(if n == Vec3::ZERO { Vec3::new(0.0, 1e-6, 0.0) } else { n });
+                self.flags.push(0);
+                self.cam_pass.push(cam_pass);
+                self.decal.push(n.y <= 0.0 && !cam_pass);
+                self.kinds.push(0);
+                self.object.push(obj);
+            }
+            let entry = self.entries.len() as u32;
+            self.entries.push(Entry { first, count: g.len() as u32, object: obj });
+            let (lo, hi) = g.iter().flatten().fold((Vec3::MAX, Vec3::MIN), |(a, b), v| (a.min(*v), b.max(*v)));
+            let ((x0, z0), (x1, z1)) = (cell(lo.x, lo.z), cell(hi.x, hi.z));
+            for z in z0..=z1 {
+                for x in x0..=x1 {
+                    if x >= 0 && z >= 0 && (x as usize) < w && (z as usize) < h {
+                        self.cells[z as usize * w + x as usize].push(entry);
+                    }
+                }
+            }
+        }
+    }
+
     pub fn empty(grid: (usize, usize)) -> Collision {
         Collision {
             tris: Vec::new(),

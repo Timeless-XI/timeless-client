@@ -301,6 +301,43 @@ pub struct Uniforms {
     weather: [f32; 4],
     /// Timeless XI (`/look` "Soft skin lighting"): x 1 on (zone.wgsl `soft_skin`), yzw 0.
     looks: [f32; 4],
+    /// Ours (seamless zoning, client/seamless.rs): scenery past the border is not drawn. plane (nx, 0, nz, d): a
+    /// point is cut where nx x + nz z + d > 0; centre (x, z, radius, 1 on): only within radius of the line.
+    seam: [f32; 4],
+    seam_centre: [f32; 4],
+    /// Ours: the opening a zone across a border is seen through. portal (nx, nz, d, 1 on): the line's plane, past it
+    /// where nx x + nz z + d < 0; door (x, z, half width, 0); door_y (top, bottom, 0, 0).
+    portal: [f32; 4],
+    door: [f32; 4],
+    door_y: [f32; 4],
+    /// Ours (seamless zoning): the door zone's gatehouse box (Keep): (centre x, z, inward x, z), (depth, half side,
+    /// top y, floor y), (1 draw it whole as the zone across / 2 hide this zone's own inside it above the floor, 0 off).
+    keep_a: [f32; 4],
+    keep_b: [f32; 4],
+    keep_c: [f32; 4],
+    /// Ours (seamless zoning, BorderLights): the face plane (n out of this zone, d), the centre (x, y, z, lateral
+    /// reach), (count, blend reach, 0, 0) and the lights: (pos, range), (rgb, intensity).
+    border_face: [f32; 4],
+    border_c: [f32; 4],
+    border_info: [f32; 4],
+    border: [[f32; 4]; 2 * BORDER_LIGHTS],
+    own_a: [f32; 4],
+    own_b: [f32; 4],
+    /// Ours (seamless OwnCut): frame (origin x, z, along x, z), grid (start along, start side, step, 1 on), dims (cells
+    /// along, across, 1 when a set bit is this zone's, 0), bits.
+    own_frame: [f32; 4],
+    own_grid: [f32; 4],
+    own_dims: [f32; 4],
+    own_bits: [[u32; 4]; OWN_WORDS],
+    /// Ours (LightBlend): plane (nx, nz, d, width; width 0 off), the other zone's sun, sun colour, ambient, fog colour,
+    /// fog (start, end), two lights.
+    lb_plane: [f32; 4],
+    lb_sun: [f32; 4],
+    lb_sun_color: [f32; 4],
+    lb_ambient: [f32; 4],
+    lb_fog_color: [f32; 4],
+    lb_fog: [f32; 4],
+    lb_two: [[f32; 4]; 4],
     /// Timeless XI (Settings' Weather Modern, client/storm.rs): x how wet the ground is, y the rain falling, z seconds.
     wet: [f32; 4],
     /// Timeless XI (Settings' Water Caustics, client/timeless/daylight.rs): x how many `water` spots, y seconds,
@@ -316,6 +353,154 @@ pub struct Uniforms {
     /// Timeless XI (Ronfaure looks, client/timeless/daylight.rs `land`): x the clouds' shadows (0 none), y the meadow
     /// on green ground (0 off), z the wind's waves across it, w seconds.
     land: [f32; 4],
+}
+
+/// Ours: the most lights one border's shared light holds.
+pub const BORDER_LIGHTS: usize = 12;
+
+/// Ours (seamless zoning, client/seamless.rs): near a tunnel border both zones' scenery is lit per pixel by one and
+/// the same set of lights (both zones' lamps near the face and the player's own), instead of each by its own lamps
+/// per vertex: their meshes meet at the face, and two meshes lit per vertex by different lights showed a hard line
+/// across the floor and walls there. Blended back to the zone's own lighting over `blend` yalms from the face.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct BorderLights {
+    pub normal: Vec3,
+    pub point: Vec3,
+    /// How far along the face (sideways) it applies.
+    pub reach: f32,
+    pub blend: f32,
+    /// (position, range, colour, intensity).
+    pub lights: Vec<(Vec3, f32, [f32; 3], f32)>,
+}
+
+/// A seamless border's cut in a zone's own coordinates (client/seamless.rs): scenery on the plane's positive side
+/// and within `radius` of `centre` is not drawn.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Seam {
+    pub normal: Vec3,
+    pub d: f32,
+    pub centre: Vec3,
+    pub radius: f32,
+    /// For the zone across: past its line it is drawn only where the eye sees it through this opening.
+    pub portal: Option<Portal>,
+    /// The door zone's gatehouse (seamless.rs Gate).
+    pub keep: Option<Keep>,
+    /// Ours (2026-12-16): who draws where near the border, by column (seamless.rs Own).
+    pub own: Option<OwnCut>,
+    /// Ours (12-17): props (trees, rocks, decals: the draws with an anchor) are never cut, whole wherever they stand.
+    /// The zone across on a union border: it is pushed back in depth and shows only where the zone you are in has
+    /// nothing, so a prop both zones have hides behind yours, and one only it has (Gustaberg's rim trees) stays on
+    /// both sides of the crossing instead of vanishing as you cross.
+    pub whole_props: bool,
+    /// Ours (12-17): props stand or go whole by their base (r2c53). Not on the hand-built gate borders (Windurst
+    /// Woods / East Sarutabaruta, Rolanberry / Lower Jeuno): their tunnel and gate pieces are props by size, and by
+    /// their base each zone's copy went whole to the other side of the face, so both were hidden (a hole of sky in
+    /// the tunnel).
+    pub props_by_base: bool,
+}
+
+/// Ours (seamless, 2026-12-16): near a border the scenery's light is blended per pixel with the other zone's: by the
+/// distance past the face plane (nx, nz, d: past where nx x + nz z + d > 0) over `width` each side, half at the face.
+/// The other zone does the same from its side, so at any point both zones' scenery is lit alike (each zone lit by
+/// its own light met at the face as a hard edge of colour on a mountain).
+#[derive(Clone, Copy, Debug)]
+pub struct LightBlend {
+    pub plane: [f32; 4],
+    pub other: crate::dat::weather::Lighting,
+}
+
+/// Most cells an ownership mask holds (OWN_WORDS x 128 bits, one vec4<u32> each).
+pub const OWN_WORDS: usize = 256;
+
+/// A border's ownership mask in one zone's coordinates (seamless.rs Own): a grid of cells laid along `along` from
+/// `origin` (columns: x / z only), each drawn by one zone. Inside it this zone's scenery is drawn only in its own
+/// cells (both as the zone you are in and as the zone across); outside it the other cuts apply.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct OwnCut {
+    pub origin: glam::Vec2,
+    pub along: glam::Vec2,
+    pub start: [f32; 2],
+    pub step: f32,
+    pub na: u32,
+    pub ns: u32,
+    /// A set bit means the frame zone draws the cell; `mine` is whether this zone is the frame zone.
+    pub mine: bool,
+    pub bits: &'static [u32],
+    /// Two bits a cell: valid (the grid rules it), then the frame zone draws it.
+    pub two: bool,
+}
+
+impl OwnCut {
+    /// Whether this zone draws the column at `p` (None outside the grid): zone.wgsl seam_cut on the CPU.
+    pub fn mine_at(&self, p: Vec3) -> Option<bool> {
+        let o = glam::Vec2::new(p.x, p.z) - self.origin;
+        let a = o.dot(self.along);
+        let sd = o.dot(glam::Vec2::new(-self.along.y, self.along.x));
+        let i = ((a - self.start[0]) / self.step).round();
+        let j = ((sd - self.start[1]) / self.step).round();
+        if i < 0.0 || j < 0.0 || i >= self.na as f32 || j >= self.ns as f32 {
+            return None;
+        }
+        let mut k = i as usize * self.ns as usize + j as usize;
+        let get = |k: usize| self.bits.get(k / 32).is_some_and(|w| w >> (k % 32) & 1 == 1);
+        if self.two {
+            k *= 2;
+            if !get(k) {
+                return None;
+            }
+            k += 1;
+        }
+        Some(get(k) == self.mine)
+    }
+}
+
+/// A seamless border's gatehouse as a box from the door's face into the door zone, `half_side` across the face's
+/// centre, from `top` to `floor` (y points down). `draw`: the zone across's scenery inside it is drawn whole (not only
+/// through the opening); else the zone you are in's is hidden inside it above the floor.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Keep {
+    pub centre: Vec3,
+    pub inward: Vec3,
+    pub depth: f32,
+    pub half_side: f32,
+    pub top: f32,
+    pub floor: f32,
+    pub draw: bool,
+    /// Drawn from the other zone: how far across the door zone's yalm past the face is kept (the other zone's walked-on
+    /// footprint, where its paving is walked on; beyond it the other zone's own grass is, and paving over it looked
+    /// like sinking into the floor).
+    pub apron: f32,
+    /// The gatehouse's own half width (`half_side` may be a narrower cut for the zone you are in): beside it, past the
+    /// face and short of its back, the zone you are in is not hidden through the opening (depth sorts it behind the
+    /// tunnel's walls; hiding it showed gaps that moved as the camera turned).
+    pub outer: f32,
+    /// Drawn from the other zone: the door zone's strip from the face this deep is cut outside `apron` across (its
+    /// floor's corner pieces in front of the gatehouse's towers; the other zone's own stone floor is built there).
+    pub wing: f32,
+}
+
+/// The opening at a seamless border: the line's plane (`normal` towards the zone you are in, `d` its offset), centred
+/// on `centre`, `half_width` across, from `top` to `bottom` (y points down).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Portal {
+    pub normal: Vec3,
+    pub d: f32,
+    pub centre: Vec3,
+    pub half_width: f32,
+    pub top: f32,
+    pub bottom: f32,
+    /// The zone you are in: hidden where seen through the opening (the zone across is drawn there), not outside it.
+    pub hide_inside: bool,
+    /// Ours (12-17): the zone across, short of the face (its overlap of `across_margin`), only within the opening's
+    /// width and height (else its scenery crossing the face plane anywhere along it showed as slivers in the sky:
+    /// Bastok Mines' mountain over South Gustaberg).
+    pub band_in_door: bool,
+    /// Its half width (the walkable door's: the wall lamps stand just outside it); 0 off.
+    pub band_half: f32,
+    /// How far above the top that band reaches (Border::band_up).
+    pub band_up: f32,
+    /// From how far below the top it widens (Border::band_down).
+    pub band_down: f32,
 }
 
 /// Windowed mode's light boost (FUN_1000be50, the SetLight wrapper FUN_1000bf30's helper; only while config 0034 !=
@@ -485,6 +670,11 @@ pub struct ZoneRenderer {
     /// Settings' Light Shading (ours): false Retail (the scenery's point lights per vertex, hard cut at the range),
     /// true Smooth (per pixel, soft edge; not retail).
     pub smooth_lights: bool,
+    /// Ours (seamless zoning): the border's shared light (BorderLights).
+    pub border_lights: Option<BorderLights>,
+    /// Ours: the player's own light (position, range, colour, intensity), lit per pixel on the scenery (zone.wgsl
+    /// own_point) instead of through its per-vertex light places.
+    pub own_light: Option<(Vec3, f32, [f32; 3], f32)>,
     /// Timeless XI (`/look` "Light both sides"): characters' back faces lit by their flipped normal (zone.wgsl
     /// `actor_normal`); retail lights them by the front normal only (the inside of a mane goes near black).
     pub two_sided_actors: bool,
@@ -530,6 +720,8 @@ pub struct ZoneRenderer {
     inst_lights: Vec<[u32; 4]>,
     spheres: Vec<[f32; 4]>,
     lamp_patch: HashMap<u32, [u32; 4]>,
+    /// Ours (seamless zoning): the next lamp placing keeps no lamp in its old place (forget_lamp_places).
+    lamp_forget: bool,
     lamps_wanted: Option<Vec<(Vec3, u32)>>,
     /// The lamps last applied (a sub-area loading after them takes them too).
     lamps_last: Vec<(Vec3, u32)>,
@@ -541,6 +733,8 @@ pub struct ZoneRenderer {
     leak: Option<leak::LeakState>,
     /// The list in force and, beyond retail's draw distance, the reach past which unlisted placements draw (ours).
     camera_list: (u32, Option<f32>),
+    /// Ours (seamless zoning): placements not drawn (another zone's stand-in for what the zone across draws itself).
+    seam_hidden: std::collections::HashSet<u32>,
     /// Per placement its variant group and whether it is the group's simplest mesh (ZoneScene::variant_groups).
     variants: Vec<Option<(u32, bool)>>,
     /// All scenery in one vertex and one index buffer, uploaded once; draws keep the file order.
@@ -624,8 +818,14 @@ pub struct ZoneRenderer {
     pub fog_color: [f32; 3],
     /// Clear the colour target to the fog colour first (off to draw over something, e.g. the lobby art).
     pub clear_color: bool,
+    /// False draws over the depth already there (ours: a seamless border's neighbour zone, client/seamless.rs).
+    pub clear_depth: bool,
+    /// Ours: the seamless border's cut (scenery past it is not drawn), None off.
+    pub seam: Option<Seam>,
     /// Retail D3D8 lighting from the zone's weather keys; None keeps the placeholder shading.
     pub lighting: Option<crate::dat::weather::Lighting>,
+    /// Ours: the other zone's light blended in near a seamless border (LightBlend).
+    pub light_blend: Option<LightBlend>,
     /// Posed actor points read back (footsteps).
     pub points: points::Points,
     /// The actors' occlusion test (FUN_1006c280), for the target keys.
@@ -2644,6 +2844,8 @@ impl ZoneGeometry {
                 let at = m.transform_point3(c);
                 spheres.push([at.x, at.y, at.z, h.length() * k]);
             }
+            // Ours (seamless): a mesh under 60 yalms across (a prop: trees are 30-50) is kept whole by where its origin stands.
+            let small = (Vec3::from(mesh.max) - Vec3::from(mesh.min)).length() < 60.0 && !mesh.name.starts_with("seam_");
             for (mi, model) in mesh.models.iter().enumerate() {
                 let indices = if model.strip { strip_to_list(&model.indices) } else { model.indices.clone() };
                 // Timeless XI (Trees): vertex flag 4 marks a tree's leaves, the only part whose vertices flutter in the
@@ -2683,9 +2885,11 @@ impl ZoneGeometry {
                             let t = corner_tangent(&a, &b, &c);
                             deltas.push([t.x, t.y, t.z, 0.0]);
                             let [bb, g, r, al] = a.color.to_le_bytes();
+                            // Ours: bit 8 a prop (seamless: drawn or cut whole by its anchor); bit 4 is the leaves' (cut).
                             let flags = (model.blending & 0x1000 != 0) as u32
                                 | 2
                                 | cut(tri[k] as usize)
+                                | (small as u32) << 3
                                 | (deltas.len() as u32) << 8;
                             all_indices.push((all_verts.len() as i32 - base_vertex) as u16);
                             all_verts.push(GpuVertex {
@@ -2717,7 +2921,7 @@ impl ZoneGeometry {
                     .enumerate()
                     .map(|(vi, v)| {
                         let [b, g, r, a] = v.color.to_le_bytes();
-                        let mut flags = (model.blending & 0x1000 != 0) as u32 | cut(vi);
+                        let mut flags = (model.blending & 0x1000 != 0) as u32 | cut(vi) | (small as u32) << 3;
                         if sways && v.delta != [0.0; 3] && deltas.len() < 0xff_ffff {
                             deltas.push([v.delta[0], v.delta[1], v.delta[2], 0.0]);
                             flags |= (deltas.len() as u32) << 8;
@@ -2826,7 +3030,12 @@ fn with_lamps(resolved: [u32; 4], own: [u32; 4], patch: Option<[u32; 4]>) -> [u3
 
 /// Each instance's free light places filled with the nearest lamps within LAMP_REACH of its sphere (instance -> slots,
 /// only the instances that take any).
-fn lamp_slots(own: &[[u32; 4]], spheres: &[[f32; 4]], lamps: &[(Vec3, u32)]) -> HashMap<u32, [u32; 4]> {
+fn lamp_slots(
+    own: &[[u32; 4]],
+    spheres: &[[f32; 4]],
+    lamps: &[(Vec3, u32)],
+    prev: &HashMap<u32, [u32; 4]>,
+) -> HashMap<u32, [u32; 4]> {
     let mut next = HashMap::new();
     for (i, (own, s)) in own.iter().zip(spheres).enumerate() {
         let c = Vec3::new(s[0], s[1], s[2]);
@@ -2839,8 +3048,19 @@ fn lamp_slots(own: &[[u32; 4]], spheres: &[[f32; 4]], lamps: &[(Vec3, u32)]) -> 
             continue;
         }
         near.sort_by(|a, b| a.0.total_cmp(&b.0));
+        // Ours: the lamps this instance had stay while still in reach, in the places they had; only the places left
+        // free take the nearest of the rest. Else a moving light (Carry a Light) passing nearer or further than a
+        // lamp swapped them in a full instance's last place every few steps: a wall lit, dark, lit as you walked.
         let mut l = *own;
-        let mut more = near.into_iter();
+        if let Some(p) = prev.get(&(i as u32)) {
+            for (k, was) in l.iter_mut().zip(p) {
+                if *k == 0 && *was != 0 && near.iter().any(|(_, slot)| slot + 1 == *was) {
+                    *k = *was;
+                }
+            }
+        }
+        let kept = l;
+        let mut more = near.into_iter().filter(|(_, slot)| !kept.contains(&(slot + 1)));
         for k in l.iter_mut().filter(|k| **k == 0) {
             if let Some((_, slot)) = more.next() {
                 *k = slot + 1;
@@ -2914,7 +3134,8 @@ impl ZoneRenderer {
         let lights = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("point lights"),
             size: (LIGHTS * 32) as u64,
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            // COPY_SRC: a seamless crossing hands a zone's lamplight on to its next renderer (client/seamless.rs).
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC,
             mapped_at_creation: false,
         });
         let areas = device.create_buffer(&wgpu::BufferDescriptor {
@@ -3009,8 +3230,8 @@ impl ZoneRenderer {
         };
         // The culling reads the instances as storage.
         let instances = buffer("instances", m, wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::STORAGE);
-        let cull = cull::Cull::new(gpu, &p.cull_layout, &geo.cull, &instances);
-        let sway = sway::Sway::new(gpu, &geo.sway_insts, &geo.sway_curves, &instances);
+        let cull = crate::client::perf::timed(|| "renderer: cull".into(), || cull::Cull::new(gpu, &p.cull_layout, &geo.cull, &instances));
+        let sway = crate::client::perf::timed(|| "renderer: sway".into(), || sway::Sway::new(gpu, &geo.sway_insts, &geo.sway_curves, &instances));
         // Config 0017: the normal maps, uploaded at once (few and small).
         if !geo.bumps.is_empty() {
             log::info!(
@@ -3041,6 +3262,9 @@ impl ZoneRenderer {
             bump_groups,
             bump_mode: true,
             smooth_lights: false,
+            border_lights: None,
+            light_blend: None,
+            own_light: None,
             two_sided_actors: false,
             debug_pieces: false,
             soft_skin: false,
@@ -3086,6 +3310,7 @@ impl ZoneRenderer {
             inst_lights: geo.matrices.iter().map(|m| m.lights).collect(),
             spheres: geo.spheres.clone(),
             lamp_patch: HashMap::new(),
+            lamp_forget: false,
             lamps_wanted: None,
             lamps_last: Vec::new(),
             inst_placement: geo.inst_placement.clone(),
@@ -3093,6 +3318,7 @@ impl ZoneRenderer {
             list_base: geo.list_base,
             leak: geo.leak.clone().map(leak::LeakState::new),
             camera_list: (0, None),
+            seam_hidden: Default::default(),
             variants: geo.variants.clone(),
             lights,
             light_keys: geo.light_keys.clone(),
@@ -3147,6 +3373,8 @@ impl ZoneRenderer {
             encode_gamma: !color_format.is_srgb(),
             fog_color: [0.55, 0.65, 0.8],
             clear_color: true,
+            clear_depth: true,
+            seam: None,
             lighting: None,
             points: points::Points::new(gpu),
             occl: occlusion::Occlusion::new(gpu),
@@ -3238,6 +3466,25 @@ impl ZoneRenderer {
     /// `far` (ours, Draw Distance past Retail): beyond that distance, where retail draws nothing, the unlisted
     /// placements draw too, but of a variant group (ZoneScene::variant_groups) only its simplest mesh, and none when
     /// the list holds another of its variants: two variants at one spot fight for depth.
+    /// Ours (seamless zoning, client/seamless.rs): these placements are not drawn (a stand-in for the zone across, which
+    /// is drawn in its own place); empty: all are again.
+    pub fn set_seam_hidden(&mut self, gpu: &Gpu, list: &[u32]) {
+        let set: std::collections::HashSet<u32> = list.iter().copied().collect();
+        if set == self.seam_hidden {
+            return;
+        }
+        self.seam_hidden = set;
+        let (l, far) = self.camera_list;
+        // Again with the list in force (or none), now leaving these out.
+        self.camera_list = (u32::MAX, None);
+        self.set_camera_list(gpu, l, far);
+    }
+
+    /// Ours: the `far` of the camera list in force (seamless.rs: the zone across takes the same).
+    pub fn camera_far(&self) -> Option<f32> {
+        self.camera_list.1
+    }
+
     pub fn set_camera_list(&mut self, gpu: &Gpu, list: u32, far: Option<f32>) {
         let same = |a: Option<f32>, b: Option<f32>| match (a, b) {
             (Some(a), Some(b)) => (a - b).abs() <= a.max(b) * 0.01,
@@ -3262,8 +3509,11 @@ impl ZoneRenderer {
                 let variant = |p: u32| self.variants.get(p as usize).copied().flatten();
                 let groups: std::collections::HashSet<u32> =
                     l.iter().filter_map(|&p| variant(p)).map(|v| v.0).collect();
-                let allowed: Vec<bool> =
-                    self.inst_placement.iter().map(|p| *p == u32::MAX || *p < base || listed.contains(p)).collect();
+                let allowed: Vec<bool> = self
+                    .inst_placement
+                    .iter()
+                    .map(|p| (*p == u32::MAX || *p < base || listed.contains(p)) && !self.seam_hidden.contains(p))
+                    .collect();
                 let beyond: Vec<bool> = match far {
                     Some(_) => self
                         .inst_placement
@@ -3278,8 +3528,19 @@ impl ZoneRenderer {
                 };
                 c.set_mask(gpu, Some((&allowed, &beyond, far.unwrap_or(0.0))));
             }
-            None => c.set_mask(gpu, None),
+            None if self.seam_hidden.is_empty() => c.set_mask(gpu, None),
+            None => {
+                let allowed: Vec<bool> = self.inst_placement.iter().map(|p| !self.seam_hidden.contains(p)).collect();
+                c.set_mask(gpu, Some((&allowed, &[], 0.0)));
+            }
         }
+    }
+
+    /// Ours (seamless zoning): its lamps are driven from the other side now (the zone across's copy or the zone you
+    /// are in): the next placing starts afresh (a kept place held another side's slot number: the player's own light
+    /// found no free place under its feet until one came free).
+    pub fn forget_lamp_places(&mut self) {
+        self.lamp_forget = true;
     }
 
     /// Ours (the Lamp Lights setting, client/lamps.rs): the lamps' lights (position, table slot) go into the free light
@@ -3296,7 +3557,11 @@ impl ZoneRenderer {
     fn apply_lamps(&mut self, gpu: &Gpu) {
         let Some(lamps) = self.lamps_wanted.take() else { return };
         let level = if std::mem::take(&mut self.lamps_quiet) { log::Level::Debug } else { log::Level::Info };
-        let next = lamp_slots(&self.inst_lights, &self.spheres, &lamps);
+        // Ours: after another side drove its lamps (seamless zoning: the zone across's copy vs the zone you are in,
+        // each numbering its table slots its own way), no lamp keeps a place by its old number.
+        let forget = std::mem::take(&mut self.lamp_forget);
+        let none = HashMap::new();
+        let next = lamp_slots(&self.inst_lights, &self.spheres, &lamps, if forget { &none } else { &self.lamp_patch });
         let full = self
             .inst_lights
             .iter()
@@ -3308,7 +3573,7 @@ impl ZoneRenderer {
             .count();
         // A sub-area's instances (its buffer) take them the same way.
         if let Some(sub) = &mut self.sub {
-            let snext = lamp_slots(&sub.inst_lights, &sub.spheres, &lamps);
+            let snext = lamp_slots(&sub.inst_lights, &sub.spheres, &lamps, if forget { &none } else { &sub.lamp_patch });
             let put = |i: u32, l: &[u32; 4]| {
                 gpu.queue.put(&sub.instances, i as u64 * INSTANCE_BYTES + 64, bytemuck::cast_slice(l))
             };
@@ -3901,6 +4166,19 @@ impl ZoneRenderer {
         }
     }
 
+    /// Seamless zoning (client/seamless.rs): a model's and its motion files' animations put up ahead in this
+    /// renderer (the zone across), so the first frames after it takes over don't pose from words not up yet.
+    pub fn warm_anims(
+        &mut self,
+        ch: &std::sync::Arc<crate::dat::character::Character>,
+        files: &[std::sync::Arc<crate::dat::motionfile::MotionFile>],
+    ) {
+        self.anim.register(ch);
+        for f in files {
+            self.anim.register_file(f);
+        }
+    }
+
     /// All of a streamed zone is on the GPU with its mips.
     pub fn ready(&self, gpu: &Gpu) -> bool {
         self.geo_pending.is_none() && self.pending.is_empty() && gpu.mips_done() >= self.mips_seq
@@ -4315,6 +4593,31 @@ impl ZoneRenderer {
             slot_scale: bytemuck::cast(self.slot_scale),
             weather: self.weather,
             looks: [self.soft_skin as u32 as f32, 0.0, 0.0, 0.0],
+            seam: self.seam.map_or([0.0; 4], |c| [c.normal.x, 0.0, c.normal.z, c.d]),
+            seam_centre: self.seam.map_or([0.0; 4], |c| [c.centre.x, c.centre.z, c.radius, if c.whole_props { 2.0 } else if c.props_by_base { 3.0 } else { 1.0 }]),
+            portal: self.seam.and_then(|c| c.portal).map_or([0.0; 4], |p| [p.normal.x, p.normal.z, p.d, if p.hide_inside { 2.0 } else { 1.0 }]),
+            door: self.seam.and_then(|c| c.portal).map_or([0.0; 4], |p| [p.centre.x, p.centre.z, p.half_width, p.band_half]),
+            door_y: self.seam.and_then(|c| c.portal).map_or([0.0; 4], |p| [p.top, p.bottom, p.band_up, p.band_down]),
+            keep_a: self.seam.and_then(|c| c.keep).map_or([0.0; 4], |k| [k.centre.x, k.centre.z, k.inward.x, k.inward.z]),
+            keep_b: self.seam.and_then(|c| c.keep).map_or([0.0; 4], |k| [k.depth, k.half_side, k.top, k.floor]),
+            keep_c: self.seam.and_then(|c| c.keep).map_or([0.0; 4], |k| [if k.draw { 1.0 } else { 2.0 }, k.apron, k.outer, k.wing]),
+            border_face: [0.0; 4],
+            border_c: [0.0; 4],
+            border_info: [0.0; 4],
+            border: [[0.0; 4]; 2 * BORDER_LIGHTS],
+            own_a: self.own_light.map_or([0.0; 4], |(p, r, _, _)| [p.x, p.y, p.z, r]),
+            own_b: self.own_light.map_or([0.0; 4], |(_, _, c, i)| [c[0], c[1], c[2], i]),
+            own_frame: [0.0; 4],
+            own_grid: [0.0; 4],
+            own_dims: [0.0; 4],
+            own_bits: [[0; 4]; OWN_WORDS],
+            lb_plane: [0.0; 4],
+            lb_sun: [0.0; 4],
+            lb_sun_color: [0.0; 4],
+            lb_ambient: [0.0; 4],
+            lb_fog_color: [0.0; 4],
+            lb_fog: [0.0; 4],
+            lb_two: [[0.0; 4]; 4],
             wet: self.wet,
             caustic: self.caustic,
             water: self.water,
@@ -4322,6 +4625,34 @@ impl ZoneRenderer {
             canopy: self.canopy,
             land: self.land,
         };
+        if let Some(b) = self.light_blend.filter(|_| self.lighting.is_some()) {
+            let o = b.other;
+            u.lb_plane = b.plane;
+            u.lb_sun = v4(o.dir, 1.0);
+            u.lb_sun_color = v4(o.diffuse, 1.0);
+            u.lb_ambient = v4(o.ambient, 1.0);
+            u.lb_fog_color = v4(o.fog, 1.0);
+            u.lb_fog = [o.fog_start, o.fog_end, 0.0, 0.0];
+            u.lb_two = o.two.map(|v| v4(v, 1.0));
+        }
+        if let Some(o) = self.seam.and_then(|c| c.own).filter(|o| o.bits.len() <= OWN_WORDS * 4) {
+            u.own_frame = [o.origin.x, o.origin.y, o.along.x, o.along.y];
+            u.own_grid = [o.start[0], o.start[1], o.step, 1.0];
+            u.own_dims = [o.na as f32, o.ns as f32, o.mine as u32 as f32, o.two as u32 as f32];
+            for (k, w) in o.bits.iter().enumerate() {
+                u.own_bits[k / 4][k % 4] = *w;
+            }
+        }
+        if let Some(b) = self.border_lights.as_ref().filter(|b| !b.lights.is_empty()) {
+            u.border_face = [b.normal.x, b.normal.y, b.normal.z, -b.normal.dot(b.point)];
+            u.border_c = [b.point.x, b.point.y, b.point.z, b.reach];
+            let n = b.lights.len().min(BORDER_LIGHTS);
+            u.border_info = [n as f32, b.blend, 0.0, 0.0];
+            for (k, (p, r, c, i)) in b.lights.iter().take(n).enumerate() {
+                u.border[2 * k] = [p.x, p.y, p.z, *r];
+                u.border[2 * k + 1] = [c[0], c[1], c[2], *i];
+            }
+        }
         let mut clear = self.fog_color;
         if let Some(l) = &self.lighting {
             u.sun = v4(l.dir, 1.0);
@@ -4496,7 +4827,10 @@ impl ZoneRenderer {
             })],
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                 view: depth,
-                depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }),
+                depth_ops: Some(wgpu::Operations {
+                    load: if self.clear_depth { wgpu::LoadOp::Clear(1.0) } else { wgpu::LoadOp::Load },
+                    store: wgpu::StoreOp::Store,
+                }),
                 stencil_ops: None,
             }),
             timestamp_writes: None,
@@ -5602,6 +5936,23 @@ mod furniture_tests {
         assert_eq!(super::with_lamps([0, 0, 0, 0], [0, 0, 0, 0], Some([4, 5, 0, 0])), [4, 5, 0, 0]);
         assert_eq!(super::with_lamps([4, 0, 0, 0], [0, 3, 0, 0], Some([4, 3, 0, 0])), [4, 0, 0, 0]);
         assert_eq!(super::with_lamps([1, 2, 3, 6], [0, 0, 0, 0], Some([4, 5, 7, 8])), [1, 2, 3, 6]);
+    }
+
+    #[test]
+    fn lamp_slots_keep_their_place() {
+        use super::{lamp_slots, HashMap, Vec3};
+        // One free place; a fixed lamp (slot 5) and a moving light (slot 9) passing nearer and further.
+        let own = [[1u32, 2, 3, 0]];
+        let sphere = [[0.0f32, 0.0, 0.0, 1.0]];
+        let lamp = (Vec3::new(6.0, 0.0, 0.0), 5);
+        let mut prev = HashMap::new();
+        for x in [8.0f32, 3.0, 8.0, 2.0] {
+            prev = lamp_slots(&own, &sphere, &[lamp, (Vec3::new(x, 0.0, 0.0), 9)], &prev);
+            assert_eq!(prev.get(&0), Some(&[1, 2, 3, 6]), "moving light at {x}");
+        }
+        // The lamp gone: the moving light takes the place.
+        prev = lamp_slots(&own, &sphere, &[(Vec3::new(3.0, 0.0, 0.0), 9)], &prev);
+        assert_eq!(prev.get(&0), Some(&[1, 2, 3, 10]));
     }
 
     /// FUN_101844c0: l_01 at table slot 0 is light 1; no l_01, no light.

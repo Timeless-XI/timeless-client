@@ -56,6 +56,11 @@ struct DrawU {
     /// The light colour (eased, x the light scale; w = the light count) and AMBIENT (trunc(min(a, 1) x 128) / 255).
     light_col: [f32; 4],
     ambient: [f32; 4],
+    /// Ours (Effects::own_face in view space): the plane (n, d: cut where n.p + d > 0), the centre and reach (w 0:
+    /// off), the up axis.
+    seam: [f32; 4],
+    seam_c: [f32; 4],
+    seam_up: [f32; 4],
 }
 
 /// The ground projections' images: 256x256 (FUN_10044270's DAT_1047bb88).
@@ -1766,7 +1771,19 @@ impl EffectsGpu {
                 let g = crate::fx::elem::ambient_ref(a);
                 [g.x, g.y, g.z, 0.0]
             }),
+            seam: [0.0; 4],
+            seam_c: [0.0; 4],
+            seam_up: [0.0; 4],
         };
+        let mut u = u;
+        if let Some((n, c, r)) = fx.own_face {
+            let nv = view.transform_vector3(n).normalize_or_zero();
+            let cv = view.transform_point3(c);
+            let up = view.transform_vector3(glam::Vec3::Y).normalize_or_zero();
+            u.seam = [nv.x, nv.y, nv.z, -nv.dot(cv)];
+            u.seam_c = [cv.x, cv.y, cv.z, r];
+            u.seam_up = [up.x, up.y, up.z, 0.0];
+        }
         gpu.queue.put(&self.draw_u, 0, bytemuck::bytes_of(&u));
         let mut u_rt = u;
         u_rt.fog[2] = 0.0;
@@ -2882,5 +2899,20 @@ mod lamp_copy_tests {
         wgpu::naga::valid::Validator::new(Default::default(), wgpu::naga::valid::Capabilities::all())
             .validate(&m)
             .expect("valid");
+    }
+}
+
+#[cfg(test)]
+mod wgsl_valid {
+    #[test]
+    fn effects_wgsl_validates() {
+        let consts = crate::fx::elem::wgsl_consts();
+        let (a, b) = include_str!("effects.wgsl").split_once("// ---- Drawing ----").unwrap();
+        for src in [format!("{consts}{a}"), format!("{consts}{b}")] {
+            let m = wgpu::naga::front::wgsl::parse_str(&src).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&src)));
+            wgpu::naga::valid::Validator::new(Default::default(), wgpu::naga::valid::Capabilities::all())
+                .validate(&m)
+                .expect("valid");
+        }
     }
 }

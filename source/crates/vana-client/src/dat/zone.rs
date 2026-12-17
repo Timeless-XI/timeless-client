@@ -136,6 +136,7 @@ pub struct Vertex {
     pub delta: [f32; 3],
 }
 
+#[derive(Clone)]
 pub struct Model {
     pub texture: String,
     pub blending: u16,
@@ -144,6 +145,7 @@ pub struct Model {
     pub strip: bool,
 }
 
+#[derive(Clone)]
 pub struct Mmb {
     pub name: String,
     pub min: [f32; 3],

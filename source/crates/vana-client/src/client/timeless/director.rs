@@ -512,6 +512,8 @@ pub struct Director {
     /// Ctrl+Shift+H: the window tucked away (everything else stays as set); during a take or a playing shot, the
     /// window brought back over it.
     pub panel_hidden: bool,
+    /// Ours: a seamless crossing carried the camera; the next zone change keeps the director's camera.
+    pub carried: bool,
     pub peek: bool,
     pub tab: u8,
     pub mode: u8,
@@ -613,6 +615,7 @@ impl Default for Director {
         Director {
             open: false,
             panel_hidden: false,
+            carried: false,
             peek: false,
             tab: 0,
             mode: GAME,
@@ -665,6 +668,10 @@ pub fn shots_dir() -> PathBuf {
 
 /// Where videos and photos go: Videos / Pictures \ Timeless XI.
 pub fn video_dir() -> PathBuf {
+    // Test recordings: FFXI_VIDEO_DIR puts takes elsewhere (local test only).
+    if let Some(d) = std::env::var_os("FFXI_VIDEO_DIR") {
+        return PathBuf::from(d);
+    }
     dirs::video_dir().unwrap_or_else(crate::config::data_dir).join("Timeless XI")
 }
 pub fn photo_dir() -> PathBuf {
@@ -1228,6 +1235,9 @@ pub fn step(w: &mut World, dt: f32, input: FlyInput) {
     // A new zone: the free camera back where the game camera is, the path stopped.
     if w.director.zone != w.zone {
         w.director.zone = w.zone;
+        if std::mem::take(&mut w.director.carried) {
+            // A seamless crossing: the camera already came with us (carry), the shot goes on.
+        } else {
         w.director.playing = None;
         if let Some(c) = w.last_camera.filter(|_| w.director.mode == GAME) {
             let (fov, roll) = (w.director.rig.fov, w.director.rig.roll);
@@ -1236,6 +1246,7 @@ pub fn step(w: &mut World, dt: f32, input: FlyInput) {
         } else if w.director.mode != GAME {
             w.director.mode = GAME;
             w.director.say("New zone: back to the game camera.");
+        }
         }
         w.director.applied_weather = None;
     }
@@ -1555,7 +1566,11 @@ pub fn clock(w: &World) -> Option<super::super::event::HeldClock> {
     let d = &w.director;
     let s = &d.prefs.scene;
     if !d.open || !(s.time_on || s.moon_on) {
-        return None;
+        // Test recordings: FFXI_HOUR=H holds the clock at that hour when the director holds none (local only).
+        static FIXED: std::sync::OnceLock<Option<f32>> = std::sync::OnceLock::new();
+        return FIXED
+            .get_or_init(|| std::env::var("FFXI_HOUR").ok().and_then(|v| v.parse().ok()))
+            .map(|h| super::super::event::HeldClock { day: None, minute: (h * 60.0) as u32 % 1440, moon: false });
     }
     let minute = if s.time_on {
         (d.lapse_hour.rem_euclid(24.0) * 60.0) as u32 % 1440
@@ -2041,4 +2056,16 @@ fn begin_take(w: &mut World) {
         }
         _ => set_stage(w, Stage::Settling),
     }
+}
+
+/// Ours (seamless zoning, client/seamless.rs): a crossing moves us into the new zone's coordinates; the director's
+/// camera (its eye and view, the orbit's fixed point) goes with us, so a follow or free camera doesn't snap.
+pub fn carry(w: &mut World, xf: glam::Mat4) {
+    let d = &mut w.director;
+    d.carried = true;
+    let turn = |yaw: f32, pitch: f32| angles_of(xf.transform_vector3(dir_of(yaw, pitch)));
+    d.rig.eye = xf.transform_point3(d.rig.eye);
+    (d.rig.yaw, d.rig.pitch) = turn(d.rig.yaw, d.rig.pitch);
+    d.rig.want = turn(d.rig.want.0, d.rig.want.1);
+    d.orbit.point = xf.transform_point3(d.orbit.point);
 }

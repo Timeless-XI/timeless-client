@@ -39,6 +39,42 @@ struct Uniforms {
     weather: vec4<f32>,
     // Timeless XI (`/look` "Soft skin lighting"): x 1 on.
     looks: vec4<f32>,
+    // Ours (seamless zoning): scenery where seam.x x + seam.z z + seam.w > 0 and within seam_centre.z of
+    // seam_centre.xy is not drawn; seam_centre.w = 1 on.
+    seam: vec4<f32>,
+    seam_centre: vec4<f32>,
+    // Ours: the zone across a border, past its line, only where seen through the opening (portal.w = 1 on):
+    // portal = line plane (nx, nz, d), past it where < 0; door = (x, z, half width); door_y = (top, bottom).
+    portal: vec4<f32>,
+    door: vec4<f32>,
+    door_y: vec4<f32>,
+    // Ours: the door zone's gatehouse box: keep_a = (centre x, z, inward x, z), keep_b = (depth, half side, top y,
+    // floor y), keep_c.x = 1 drawn whole as the zone across, 2 the zone you are in hidden inside it above its floor.
+    keep_a: vec4<f32>,
+    keep_b: vec4<f32>,
+    keep_c: vec4<f32>,
+    // Ours (seamless zoning, render BorderLights): near a tunnel border both zones lit per pixel by the same lights.
+    border_face: vec4<f32>,
+    border_c: vec4<f32>,
+    border_info: vec4<f32>,
+    border: array<vec4<f32>, 24>,
+    // Ours: the player's own light, lit per pixel everywhere (pos, range), (rgb, intensity; 0 off).
+    own_a: vec4<f32>,
+    own_b: vec4<f32>,
+    // Ours (seamless OwnCut): frame (origin x, z, along x, z), grid (start along, start side, step, 1 on),
+    // dims (cells along, across, 1 when a set bit is this zone's), bits.
+    own_frame: vec4<f32>,
+    own_grid: vec4<f32>,
+    own_dims: vec4<f32>,
+    own_bits: array<vec4<u32>, 256>,
+    // Ours (LightBlend): plane (nx, nz, d, width; 0 off) and the other zone's light.
+    lb_plane: vec4<f32>,
+    lb_sun: vec4<f32>,
+    lb_sun_color: vec4<f32>,
+    lb_ambient: vec4<f32>,
+    lb_fog_color: vec4<f32>,
+    lb_fog: vec4<f32>,
+    lb_two: array<vec4<f32>, 4>,
     // Timeless XI (Settings' Weather Modern, client/storm.rs): x how wet the ground is (0 dry), y the rain falling
     // (the rings on the puddles), z seconds.
     wet: vec4<f32>,
@@ -57,6 +93,153 @@ struct Uniforms {
     // on green ground (0 off), z the wind's waves across it, w seconds.
     land: vec4<f32>,
 };
+
+// Ours (LightBlend): how much of the other zone's light at w: 0 `width` short of the face, half at it, all past.
+fn lb_w(w: vec3<f32>) -> f32 {
+    if (u.lb_plane.w <= 0.0) {
+        return 0.0;
+    }
+    let s = dot(u.lb_plane.xy, w.xz) + u.lb_plane.z;
+    return smoothstep(-u.lb_plane.w, u.lb_plane.w, s);
+}
+
+// Seamless zoning (client/seamless.rs): this point of the scenery lies past the border.
+// Within the gatehouse box (keep_*), to `top_pad` above its top and `floor_pad` below its floor.
+fn in_keep(w: vec3<f32>, floor_pad: f32) -> bool {
+    let o = vec2<f32>(w.x, w.z) - u.keep_a.xy;
+    let along = dot(o, u.keep_a.zw);
+    let side = dot(o, vec2<f32>(-u.keep_a.w, u.keep_a.z));
+    return along >= 0.0 && along <= u.keep_b.x && abs(side) <= u.keep_b.y && w.y >= u.keep_b.z && w.y <= u.keep_b.w + floor_pad;
+}
+
+// -1 outside the ownership grid, 1 this zone draws the column, 0 the other zone does.
+fn own_cell(w: vec3<f32>) -> i32 {
+    if (u.own_grid.w < 0.5) {
+        return -1;
+    }
+    let o = vec2<f32>(w.x, w.z) - u.own_frame.xy;
+    let a = dot(o, u.own_frame.zw);
+    let sd = dot(o, vec2<f32>(-u.own_frame.w, u.own_frame.z));
+    let i = round((a - u.own_grid.x) / u.own_grid.z);
+    let j = round((sd - u.own_grid.y) / u.own_grid.z);
+    if (i < 0.0 || j < 0.0 || i >= u.own_dims.x || j >= u.own_dims.y) {
+        return -1;
+    }
+    var k = u32(i) * u32(u.own_dims.y) + u32(j);
+    // Two bits a cell (own_dims.w): the first says the grid rules the cell (only one zone has ground there), the
+    // second which zone draws it; elsewhere the face's cut (with its margins) applies.
+    if (u.own_dims.w > 0.5) {
+        k = k * 2u;
+        let vw = u.own_bits[k / 128u][(k / 32u) % 4u];
+        if (((vw >> (k % 32u)) & 1u) == 0u) {
+            return -1;
+        }
+        k = k + 1u;
+    }
+    let word = u.own_bits[k / 128u][(k / 32u) % 4u];
+    let bit = (word >> (k % 32u)) & 1u;
+    return select(0, 1, (bit == 1u) == (u.own_dims.z > 0.5));
+}
+
+fn seam_cut_at(w: vec3<f32>, anchor: vec4<f32>) -> bool {
+    // The zone across on a union border: its props are drawn whole wherever they stand (Seam::whole_props).
+    if (anchor.w > 0.5 && u.seam_centre.w > 1.5 && u.seam_centre.w < 2.5) {
+        return false;
+    }
+    if (u.seam_centre.w > 0.5 && anchor.w > 0.5) {
+        let oa = own_cell(anchor.xyz);
+        if (oa >= 0) {
+            return oa == 0;
+        }
+    }
+    // A prop (tree, banner, rock) stands or goes whole by its base, on every border: a tree across the face was
+    // sliced flat by the cut (owner 12-16, Batallia / Jugner). Not on the gate borders (seam_centre.w 1: Seam::
+    // props_by_base): their tunnel pieces went whole to the other side and left a hole.
+    if (anchor.w > 0.5 && u.seam_centre.w > 1.5) {
+        return seam_cut(anchor.xyz);
+    }
+    return seam_cut(w);
+}
+
+fn seam_cut(w: vec3<f32>) -> bool {
+    if (u.seam_centre.w < 0.5) {
+        return false;
+    }
+    let oc = own_cell(w);
+    if (oc >= 0) {
+        return oc == 0;
+    }
+    // The other zone's gatehouse stands here: none of this zone inside it above its floor.
+    if (u.keep_c.x > 1.5 && in_keep(w, -0.05)) {
+        return true;
+    }
+    // Under it, below its floor, this zone stays: the gatehouse stands on it (a gap of sky beside its paving else).
+    if (u.keep_c.x > 1.5 && w.y > u.keep_b.w + 0.05 && in_keep(w, 1.0e6)) {
+        return false;
+    }
+    // The gatehouse drawn from the other zone: of the door zone short of the face (its margin over this side's
+    // ground), only what is across this zone's walked-on footprint (keep_c.y; its paving there is walked on); else a
+    // yalm-thick slice of whatever stands at the face beside it (Lower Jeuno's bridge: a thin brown pole by the
+    // gatehouse), and paving over this zone's grass at the gatehouse's corners (we seemed to sink into it).
+    if (u.keep_c.x > 0.5 && u.keep_c.x < 1.5) {
+        let ko = vec2<f32>(w.x, w.z) - u.keep_a.xy;
+        let kal = dot(ko, u.keep_a.zw);
+        let low = kal < 0.0 || (kal < u.keep_c.w && w.y > u.keep_b.w - 1.0);
+        if (low && abs(dot(ko, vec2<f32>(-u.keep_a.w, u.keep_a.z))) > u.keep_c.y) {
+            return true;
+        }
+    }
+    let off = vec2<f32>(w.x, w.z) - u.seam_centre.xy;
+    let r2 = u.seam_centre.z * u.seam_centre.z;
+    if (dot(u.seam.xz, vec2<f32>(w.x, w.z)) + u.seam.w > 0.0) {
+        // Within the disc; or anywhere past it with the eye inside the footprint (in the gatehouse, past the face).
+        let eo = u.eye.xz - u.seam_centre.xy;
+        // Ours (12-17, gate borders: door.w set): the disc only up to the door's top (South Gustaberg's mountain
+        // over the gate fell inside it: a hole in the rock).
+        let above = u.door.w > 0.0 && w.y < u.door_y.x - 0.5;
+        if (!above && (dot(off, off) < r2 || (dot(u.seam.xz, u.eye.xz) + u.seam.w > 0.0 && dot(eo, eo) < r2))) {
+            return true;
+        }
+    }
+    if (u.portal.w > 0.5) {
+        // The eye on the near side of the line, this point past it: seen only through the opening.
+        let sp = dot(u.portal.xy, vec2<f32>(w.x, w.z)) + u.portal.z;
+        let se = dot(u.portal.xy, u.eye.xz) + u.portal.z;
+        // Ours (Portal::band_in_door, door.w 1): the zone across, in its overlap short of the face, only in the door.
+        if (sp >= 0.0 && u.door.w > 0.0 && u.portal.w < 1.5) {
+            let side = vec2<f32>(-u.portal.y, u.portal.x);
+            let lat = dot(side, vec2<f32>(w.x, w.z) - u.door.xy);
+            // Ours (Border::band_up): above the door's top, the band also reaches band_up wider (the arch ceiling's
+            // shoulders; the wall lamps, below the top, stay out of it).
+            let in_door = abs(lat) <= u.door.w && w.y >= u.door_y.x - 0.5 && w.y <= u.door_y.y + 0.5;
+            let in_roof = u.door_y.z > 0.0 && w.y < u.door_y.x + 0.5 + u.door_y.w && abs(lat) <= u.door.w + u.door_y.z;
+            return !(in_door || in_roof);
+        }
+        if (sp < 0.0 && se > 0.0) {
+            let x = u.eye.xyz + (w - u.eye.xyz) * (se / (se - sp));
+            let side = vec2<f32>(-u.portal.y, u.portal.x);
+            let lat = dot(side, vec2<f32>(x.x, x.z) - u.door.xy);
+            let inside = abs(lat) <= u.door.z && x.y >= u.door_y.x && x.y <= u.door_y.y;
+            // The gatehouse itself, seen from the other zone: drawn whole, not only through the opening.
+            if (!inside && u.portal.w < 1.5 && u.keep_c.x > 0.5 && u.keep_c.x < 1.5 && in_keep(w, 1.0)) {
+                return false;
+            }
+            // Beside the tunnel (outside the cut box: in the gatehouse's walls, under its floor, beside it), past the face
+            // and short of its back: the zone you are in is not hidden through the opening (the tunnel's walls are
+            // nearer; hiding it there showed gaps that moved as the camera turned).
+            if (inside && u.portal.w > 1.5 && u.keep_c.x > 1.5) {
+                let ko = vec2<f32>(w.x, w.z) - u.keep_a.xy;
+                let kal = dot(ko, u.keep_a.zw);
+                if (kal >= 0.0 && kal <= u.keep_b.x && abs(dot(ko, vec2<f32>(-u.keep_a.w, u.keep_a.z))) > u.keep_b.y) {
+                    return false;
+                }
+            }
+            // portal.w 1: the zone across, drawn only through the opening; 2: the zone you are in, hidden there.
+            return select(!inside, inside, u.portal.w > 1.5);
+        }
+    }
+    return false;
+}
 
 // FUN_1000bf30 -> FUN_1000be50 on every SetLight while windowed: a diffuse colour all of whose parts are below 0.8 is
 // multiplied by the channel factors and capped at 1.
@@ -441,6 +624,52 @@ fn point_lights(lights: vec4<u32>, p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
     return sum;
 }
 
+// Ours (seamless zoning): how much of a point's point lighting is the border's shared light (1 at the face, 0 from
+// border_info.y away; none beyond border_c.w sideways or with no lights).
+fn border_w(p: vec3<f32>) -> f32 {
+    if (u.border_info.x < 0.5) { return 0.0; }
+    let o = p - u.border_c.xyz;
+    let along = dot(o, u.border_face.xyz);
+    let side = o - u.border_face.xyz * along;
+    if (length(side.xz) > u.border_c.w) { return 0.0; }
+    return 1.0 - smoothstep(0.4 * u.border_info.y, u.border_info.y, abs(along));
+}
+
+// The border's shared lights at p, per pixel (as point_lights, Smooth), brighter at night as the lamps' slots are.
+fn border_points(p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
+    var sum = vec3<f32>(0.0);
+    let k = select(1.0, 1.0 + 0.6 * u.night.z, u.night.x > 0.5);
+    let cnt = u32(u.border_info.x + 0.5);
+    for (var i = 0u; i < cnt; i = i + 1u) {
+        let a = u.border[2u * i];
+        let c = u.border[2u * i + 1u];
+        let l = a.xyz - p;
+        let d2 = dot(l, l);
+        let r2 = a.w * a.w;
+        if (d2 >= r2) { continue; }
+        let q = d2 / r2;
+        let win = (1.0 - q * q) * (1.0 - q * q);
+        sum = sum + boost(c.rgb) * c.w * k * max(dot(n, l * inverseSqrt(max(d2, 1e-6))), 0.0) * win / max(d2, 1.0);
+    }
+    return sum;
+}
+
+// Ours: the player's own light at p, per pixel (as border_points): kept off the scenery's per-vertex light places,
+// where on coarse ground (East Sarutabaruta's field) no vertex fell in its range and its pool came and went.
+fn own_point(p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
+    let c = u.own_b;
+    if (c.w <= 0.0) { return vec3<f32>(0.0); }
+    let a = u.own_a;
+    let l = a.xyz - p;
+    let d2 = dot(l, l);
+    let r2 = a.w * a.w;
+    if (d2 >= r2) { return vec3<f32>(0.0); }
+    let k = select(1.0, 1.0 + 0.6 * u.night.z, u.night.x > 0.5);
+    let q = d2 / r2;
+    let win = (1.0 - q * q) * (1.0 - q * q);
+    return boost(c.rgb) * c.w * k * max(dot(n, l * inverseSqrt(max(d2, 1e-6))), 0.0) * win / max(d2, 1.0);
+}
+
 // Retail's fixed function (FUN_1017c9c0, D3D8 POINT lights from the table, FUN_10178530: Att0 = Att1 = 0, Att2 =
 // 1 / I, Diffuse rgb / 128 or 0 when I <= 0), per vertex: C x I x max(N.L, 0) / d^2 with N the world normal as it
 // comes (NORMALIZENORMALS off: `nt`, not unit), none past the range.
@@ -454,7 +683,11 @@ fn ff_points(lights: vec4<u32>, p: vec3<f32>, nt: vec3<f32>) -> vec3<f32> {
         let l = a.xyz - p;
         let d2 = max(dot(l, l), 1e-12);
         if (d2 > a.w * a.w) { continue; }
-        sum = sum + boost(c.rgb) * lw(s, c) * max(dot(nt, l) * inverseSqrt(d2), 0.0) / d2;
+        // Ours: faded out over the last quarter of the range instead of retail's hard cut. Per vertex, the cut lit a
+        // whole wall triangle at once as a corner came in range, so a moving light (Carry a Light) switched big
+        // triangles on and off as you walked.
+        let edge = 1.0 - smoothstep(0.75, 1.0, sqrt(d2) / max(a.w, 1e-3));
+        sum = sum + boost(c.rgb) * lw(s, c) * max(dot(nt, l) * inverseSqrt(d2), 0.0) / d2 * edge;
     }
     return sum;
 }
@@ -484,7 +717,9 @@ fn bump_points(lights: vec4<u32>, v: vec3<f32>, n: vec3<f32>, inv: mat3x3<f32>, 
         let r = (a.xyz - t) * inv - v;
         let d2 = max(dot(r, r), 1e-12);
         if (d2 > a.w * a.w) { continue; }
-        sum = sum + boost(c.rgb) * lw(s, c) * max(dot(r, n) * inverseSqrt(d2) / d2, 0.0);
+        // Ours: faded over the last quarter of the range (see ff_points).
+        let edge = 1.0 - smoothstep(0.75, 1.0, sqrt(d2) / max(a.w, 1e-3));
+        sum = sum + boost(c.rgb) * lw(s, c) * max(dot(r, n) * inverseSqrt(d2) / d2, 0.0) * edge;
     }
     return sum;
 }
@@ -532,6 +767,9 @@ fn vs_main(v: VertexIn) -> VertexOut {
     out.color = v.color;
     out.uv = v.uv;
     out.world = world.xyz;
+    // Ours (seamless OwnCut): scenery's `snow` (actors only otherwise) carries the prop's anchor: small scenery (trees,
+    // banners) is drawn or not whole, by the cell its origin stands in (w 1). (16 varyings at most: no room of its own.)
+    out.snow = select(vec4<f32>(0.0), vec4<f32>((model * vec4<f32>(0.0, 0.0, 0.0, 1.0)).xyz, 1.0), (v.flags & 8u) != 0u);
     // D3D8 lights with the normal through the inverse transpose of the world matrix (its cofactors / det), and with
     // NORMALIZENORMALS off (FUN_1017c9c0 sets it from placement +0xe) uses it as it comes: a placement scaled by s
     // sees N.L / s, and the vertex normal's length counts too.
@@ -835,12 +1073,45 @@ fn shade(in: VertexOut, color: vec4<f32>) -> vec4<f32> {
 }
 
 // Most scenery is opaque; its texture alpha carries something other than coverage.
-@fragment
-fn fs_opaque(in: VertexOut) -> @location(0) vec4<f32> {
-    if (u.sun.w > 0.5) {
-        return lit_zone(in, textureSample(tex, samp, in.uv));
+// Ours (12-17, gate borders: door.w set): the zone you are in, hidden through the opening, just past the face (within
+// 4 yalms of it). Not discarded there but drawn at the back of the depth range: it shows only where the zone across
+// has nothing (the two gates' arches differ in shape; the cut left slivers of sky between them: Bastok Mines).
+fn seam_fill(w: vec3<f32>) -> bool {
+    if (u.portal.w < 1.5 || u.door.w <= 0.0) {
+        return false;
     }
-    return shade(in, textureSample(tex, samp, in.uv) * in.color * 2.0);
+    let sp = dot(u.portal.xy, vec2<f32>(w.x, w.z)) + u.portal.z;
+    let se = dot(u.portal.xy, u.eye.xz) + u.portal.z;
+    if (sp >= 0.0 || sp < -4.0 || se <= 0.0) {
+        return false;
+    }
+    let x = u.eye.xyz + (w - u.eye.xyz) * (se / (se - sp));
+    let side = vec2<f32>(-u.portal.y, u.portal.x);
+    let lat = dot(side, vec2<f32>(x.x, x.z) - u.door.xy);
+    return abs(lat) <= u.door.z && x.y >= u.door_y.x && x.y <= u.door_y.y;
+}
+
+struct OpaqueOut {
+    @location(0) colour: vec4<f32>,
+    @builtin(frag_depth) depth: f32,
+};
+
+@fragment
+fn fs_opaque(in: VertexOut) -> OpaqueOut {
+    var o: OpaqueOut;
+    o.depth = in.clip.z;
+    if (seam_cut_at(in.world, in.snow)) {
+        if (!seam_fill(in.world)) {
+            discard;
+        }
+        o.depth = 0.9999999;
+    }
+    if (u.sun.w > 0.5) {
+        o.colour = lit_zone(in, textureSample(tex, samp, in.uv));
+    } else {
+        o.colour = shade(in, textureSample(tex, samp, in.uv) * in.color * 2.0);
+    }
+    return o;
 }
 
 // Characters carry no baked lighting: shade by the normal. Placeholder until the D3D8 light setup is known.
@@ -976,6 +1247,9 @@ fn fs_faded(in: FadedOut) -> @location(0) vec4<f32> {
 // the texture alpha already doubled).
 @fragment
 fn fs_alpha_test(in: VertexOut) -> @location(0) vec4<f32> {
+    if (seam_cut_at(in.world, in.snow)) {
+        discard;
+    }
     let color = textureSample(tex, samp, in.uv) * in.color * 2.0;
     // Timeless XI (Trees): with Soft Leaf Edges the solid part stops a little inside the edge (the fringe pass,
     // fs_alpha_fringe, blends the rest); a fading tree drops pixels in a dither.
@@ -1032,11 +1306,17 @@ fn blended(in: VertexOut) -> vec4<f32> {
 
 @fragment
 fn fs_blend(in: VertexOut) -> @location(0) vec4<f32> {
+    if (seam_cut_at(in.world, in.snow)) {
+        discard;
+    }
     return blended(in);
 }
 
 @fragment
 fn fs_blend_test(in: VertexOut) -> @location(0) vec4<f32> {
+    if (seam_cut_at(in.world, in.snow)) {
+        discard;
+    }
     let c = blended(in);
     if (c.a <= 96.0 / 255.0) {
         discard;
@@ -1079,6 +1359,14 @@ fn lit_zone(in: VertexOut, t: vec4<f32>) -> vec4<f32> {
         fog_color = a.fog_color.rgb;
         fog = select(a.fog.xy, u.fog.xy, (in.area & 0x8000u) != 0u);
     }
+    let lw = lb_w(in.world);
+    if (lw > 0.0) {
+        sun = normalize(mix(sun, u.lb_sun.xyz, lw));
+        sun_color = mix(sun_color, u.lb_sun_color.rgb, lw);
+        ambient = mix(ambient, u.lb_ambient.rgb, lw);
+        fog_color = mix(fog_color, u.lb_fog_color.rgb, lw);
+        fog = mix(fog, u.lb_fog.xy, lw);
+    }
     let n = normalize(in.normal);
     // Config 0017 (FUN_10174610): on, the one eased light and vertex fog over the eye range; off, the sun and the
     // moon as two lights (the zone's, or the area's) and table fog over the view depth.
@@ -1088,6 +1376,11 @@ fn lit_zone(in: VertexOut, t: vec4<f32>) -> vec4<f32> {
         var two = u.two;
         if (slot != 0u && areas[slot].sun.w > 0.5) {
             two = areas[slot].two;
+        }
+        if (lw > 0.0) {
+            for (var k = 0; k < 4; k++) {
+                two[k] = mix(two[k], u.lb_two[k], lw);
+            }
         }
         direct = boost(two[1].rgb) * max(dot(n, -two[0].xyz), 0.0) + boost(two[3].rgb) * max(dot(n, -two[2].xyz), 0.0);
         d = in.depth;
@@ -1104,7 +1397,12 @@ fn lit_zone(in: VertexOut, t: vec4<f32>) -> vec4<f32> {
         direct = direct * (1.0 - 0.65 * cloud);
     }
     // Every N.L takes the normal's length (NORMALIZENORMALS off).
-    var lit = clamp(in.color.rgb * (ambient_rs(ambient) / 255.0 + in.nscale * (direct + point_lights(in.lights, in.world, n))) + in.point, vec3<f32>(0.0), vec3<f32>(1.0));
+    // Ours (seamless BorderLights / own light) with Timeless XI's leaves and meadow.
+    let bw = border_w(in.world);
+    let own_pts = in.color.rgb * in.nscale * point_lights(in.lights, in.world, n) + in.point;
+    let pts = mix(own_pts, in.color.rgb * in.nscale * border_points(in.world, n), bw)
+        + (1.0 - bw) * in.color.rgb * in.nscale * own_point(in.world, n);
+    var lit = clamp(in.color.rgb * (ambient_rs(ambient) / 255.0 + in.nscale * direct) + pts, vec3<f32>(0.0), vec3<f32>(1.0));
     // Timeless XI (Light Through Leaves): leaves deep in a canopy sit in its shade; with the sun behind them the
     // leaves glow, a warm green, as the light comes through.
     var glow = vec3<f32>(0.0);
@@ -1479,6 +1777,9 @@ fn snow_dust(rgb: vec3<f32>, lit: vec3<f32>, n: vec3<f32>, uv: vec2<f32>, s: f32
 
 @fragment
 fn fs_bump(in: VertexOut) -> @location(0) vec4<f32> {
+    if (seam_cut_at(in.world, in.snow)) {
+        discard;
+    }
     let t0 = textureSample(tex, samp, in.uv);
     let t1 = textureSample(bump_tex, bump_samp, in.uv).rgb;
     var sun_color = u.sun_color.rgb;
@@ -1493,10 +1794,21 @@ fn fs_bump(in: VertexOut) -> @location(0) vec4<f32> {
         fog_color = a.fog_color.rgb;
         fog = select(a.fog.xy, u.fog.xy, (in.area & 0x8000u) != 0u);
     }
+    let lw = lb_w(in.world);
+    if (lw > 0.0) {
+        sun_color = mix(sun_color, u.lb_sun_color.rgb, lw);
+        ambient = mix(ambient, u.lb_ambient.rgb, lw);
+        fog_color = mix(fog_color, u.lb_fog_color.rgb, lw);
+        fog = mix(fog, u.lb_fog.xy, lw);
+    }
     let r1 = clamp(dot(t1 * 2.0 - 1.0, in.tsl * 2.0 - 1.0), 0.0, 1.0);
     let n = normalize(in.normal);
     let t2 = clamp(boost(sun_color) * in.color.rgb, vec3<f32>(0.0), vec3<f32>(1.0));
-    let t3 = clamp((min(boost(ambient), vec3<f32>(1.0)) * 0.5 + point_lights(in.lights, in.world, n)) * in.color.rgb + in.point, vec3<f32>(0.0), vec3<f32>(1.0));
+    let bw = border_w(in.world);
+    let own_pts = point_lights(in.lights, in.world, n) * in.color.rgb + in.point;
+    let pts = mix(own_pts, border_points(in.world, n) * in.color.rgb, bw)
+        + (1.0 - bw) * own_point(in.world, n) * in.color.rgb;
+    let t3 = clamp(min(boost(ambient), vec3<f32>(1.0)) * 0.5 * in.color.rgb + pts, vec3<f32>(0.0), vec3<f32>(1.0));
     var rgb = clamp(2.0 * (r1 * t2 + t3) * to_gamma(t0.rgb), vec3<f32>(0.0), vec3<f32>(1.0));
     rgb = wet_ground(rgb, n, in.world, in.lights);
     rgb = caustics(rgb, n, in.world, 1.0);

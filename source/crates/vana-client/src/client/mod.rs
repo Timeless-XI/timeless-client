@@ -1,6 +1,7 @@
 //! The windowed client: login and character select (in place of PlayOnline), then the world.
 
 mod actmotion;
+mod zonetitle;
 mod border;
 mod chair;
 mod charlnk;
@@ -17,6 +18,9 @@ mod friends;
 mod gm;
 mod gmtell;
 pub mod ground;
+pub mod seam_morph;
+pub mod seamless;
+pub mod seamless_fx;
 mod modern;
 mod moncustom;
 mod monstrosity;
@@ -175,6 +179,8 @@ mod timeless;
 pub(crate) use timeless::aquarium;
 // Timeless XI: the Vanity Mirror's item, for the item and furniture tables (dat/items.rs, dat/furniture.rs).
 pub(crate) use timeless::mirror::{FURN as MIRROR_FURN, ITEM as MIRROR_ITEM, icon_record as mirror_icon};
+// Timeless XI: the pinned game files and the client manifest, for main.rs's game-sync.
+pub(crate) use timeless::{manifest as tl_manifest, pinned as tl_pinned};
 // Timeless XI: the title reel, for main.rs's reel-shot (tlreel.rs).
 pub(crate) use timeless::title as tl_title;
 // Timeless XI: the Select screen's ring, for main.rs's ring-shot.
@@ -230,6 +236,7 @@ impl Task {
             Task::LobbyBack(_) => "lobby back",
             Task::ZoneLoaded(..) => "zone loaded",
             Task::ZonePreloaded(..) => "zone preloaded",
+            Task::AcrossFx(..) => "across effects",
             Task::AreaLoaded(..) => "area loaded",
             Task::SubAreaLoaded(..) => "sub-area loaded",
             Task::CharacterLoaded(..) => "model loaded",
@@ -284,6 +291,8 @@ enum Task {
     ZoneLoaded(u16, u16, Result<Box<ZoneData>>),
     /// A zone a zone line leads to, loaded ahead (client/preload.rs).
     ZonePreloaded(u16, u16, Result<Box<ZoneData>>),
+    /// Seamless zoning: a copy of a preloaded zone's effect library (and DAT 0's) for the zone across (seamless_fx.rs).
+    AcrossFx(u16, Option<crate::fx::lib::Library>, Option<crate::fx::lib::Library>),
     AreaLoaded(
         u16,
         Result<(
@@ -2997,6 +3006,19 @@ fn world_hud(
     // Scroll Lock hid the UI: nothing draws; Esc shows it again (FUN_101202a0 consumes the key).
     if world.ui_hidden {
         gu.clear();
+        // FFXI_FILM=plates (marketing takes): the name plates stay with the rest of the interface hidden.
+        if film_plates() && !world.lua.hides("plates") {
+            name_plates(gu, world, sw, sh, view_proj);
+        }
+        // Timeless XI: Director Mode's Ctrl+Shift keys work with the interface hidden too (its own Cast > Hide the
+        // HUD hides it, and Ctrl+Shift+H / R / P are wanted most then).
+        if !world.typing {
+            for e in &input.events {
+                if let egui::Event::Key { key, physical_key, pressed: true, modifiers, .. } = e {
+                    timeless::director::key(world, physical_key.unwrap_or(*key), *modifiers);
+                }
+            }
+        }
         if input.events.iter().any(|e| matches!(e, egui::Event::Key { key: egui::Key::Escape, pressed: true, .. })) {
             world.ui_hidden = false;
         }
@@ -4616,7 +4638,7 @@ fn world_hud(
     }
     gu.clear();
     gu.modern_skin(world.modern);
-    if !world.lua.hides("plates") {
+    if !world.lua.hides("plates") && (!film_mode() || film_plates()) {
         name_plates(gu, world, sw, sh, view_proj);
     }
     // FUN_101630e0, first in the UI pass: over the plates (the scene's), under every window.
@@ -5741,7 +5763,7 @@ fn world_hud(
     // retail freezes).
     if event::cinema(world) {
         gu.clear();
-        if !world.lua.hides("plates") {
+        if !world.lua.hides("plates") && (!film_mode() || film_plates()) {
             name_plates(gu, world, sw, sh, view_proj);
         }
         // The credits roll is drawn before the windows (FUN_1015f6a0), so cinema mode keeps it.
@@ -8029,11 +8051,15 @@ fn load_zone_data(
 ) -> Result<ZoneData> {
     let file = index.read(crate::dat::zone::file_id(map_no as u32))?;
     let mut scene = zone::load_scene(keys, &file)?;
+    seamless::dress(zone_id, &mut scene);
     if bump {
         scene.bumps =
             crate::dat::bump::parse(&index.read(crate::dat::bump::file_id(map_no as u32)).unwrap_or_default());
     }
     let ground = ground::Ground::build(&scene);
+    // After the ground: the morph's skins are drawn, not walked on.
+    seam_morph::morph(zone_id, &mut scene);
+    seam_morph::veils(zone_id, &mut scene);
     let weather =
         crate::dat::weather::ZoneWeather::parse(&file).map_err(|e| log::warn!("zone {zone_id} weather: {e:#}")).ok();
     let geometry = Arc::new(crate::render::ZoneGeometry::build(&scene));
@@ -8255,6 +8281,17 @@ struct World {
     call_gate: HashMap<u16, Instant>,
     /// The zone behind a near zone line, loading or loaded ahead.
     preload: Option<preload::Preload>,
+    /// Ours (seamless.rs): the zone just left over a seamless border, drawn across it until its preload is ready (no
+    /// blink behind us while it loads again).
+    seam_back: Option<(u16, ZoneRenderer)>,
+    /// Ours (seamless.rs): NPCs kept through a seamless crossing (carried into the new zone's coordinates) until the
+    /// server's update for each comes (under its new index), and when that began: no blink as they're sent again.
+    seam_carried: (HashSet<u32>, Option<Instant>),
+    /// Ours (seamless.rs): the zone just left's ground, walked on inside its drawn gatehouse until its preload is
+    /// ready again (no drop onto this zone's hidden floor under it).
+    seam_ground: Option<(u16, ground::Ground)>,
+    /// Seamless zoning: the zone across's own effects, run while it is drawn (seamless_fx.rs).
+    across_fx: seamless_fx::Across,
     /// The limited-time RoE record last seen in slot 63 this login (DAT_10487eec), and "New Challenge" waiting to play
     /// (DAT_104807ec bit 3).
     roe_timed: u16,
@@ -8471,6 +8508,8 @@ struct World {
     sounds: Vec<u32>,
     /// The zone-in "=== Area: ... ===" line, waiting for the name tables (FUN_100f8730 / FUN_100f87c0).
     area_line: Option<net::AreaLine>,
+    /// Timeless XI: the zone title shown at each zone-in (client/zonetitle.rs).
+    zone_title: zonetitle::ZoneTitle,
     /// The zone our position belongs to, and whether it still has to be put on the ground.
     pos_zone: u16,
     unsettled: bool,
@@ -8694,7 +8733,13 @@ struct World {
     /// FUN_10187720's eased lights: the zone's, each area's (by sub-area or zone, 4cc), and the time not yet stepped
     /// (once a 2-tick retail frame).
     light_ease: crate::dat::weather::LightEase,
+    /// Seamless zoning: the zone across's eased light (swapped with light_ease at a crossing), and the zone just
+    /// left's weather data until its preload has its own (seamless.rs: the zone across under its own light).
+    across_ease: crate::dat::weather::LightEase,
+    seam_weather: Option<(u16, crate::dat::weather::ZoneWeather)>,
     area_ease: HashMap<(bool, u32), crate::dat::weather::LightEase>,
+    /// Seamless zoning: the zone across's areas' eased lights (traded with area_ease at a crossing).
+    across_area_ease: HashMap<(bool, u32), crate::dat::weather::LightEase>,
     light_acc: f32,
     /// Timeless XI (client/timeless/daylight.rs): this frame's light for the shafts and bloom passes.
     daylight: Option<timeless::daylight::Frame>,
@@ -9858,7 +9903,7 @@ impl App {
             updater::tidy();
             updater::start(cfg.ffxi_dir(), uses_playonline(&cfg))
         });
-        let tl_gate = if setup_mode || drive.driven() { modern::Gate::off() } else { modern::Gate::new() };
+        let tl_gate = if setup_mode || drive.driven() { modern::Gate::off() } else { modern::Gate::new(cfg.game_dir.clone()) };
         let whats_new = notes::pending();
         // A test drive asks for the notes only with FFXI_NOTES_CHECK set (or FFXI_UPDATE_CHECK).
         let notes_check = drive_checks || std::env::var_os("FFXI_NOTES_CHECK").is_some();
@@ -10686,7 +10731,7 @@ impl App {
             let _ = self.cfg.save();
         }
         // PlayOnline picked after start: the Viewer's row, for the update the check below may ask for.
-        if let Some(s) = self.updates.as_ref().filter(|s| s.lock().unwrap().viewer.is_none()) {
+        if let Some(s) = self.updates.as_ref().filter(|s| !updater::PINNED && s.lock().unwrap().viewer.is_none()) {
             updater::start_viewer(s);
         }
         let replies = self.start_entry_run();
@@ -11204,6 +11249,10 @@ impl App {
                             soft_zoning: false,
                             call_gate: HashMap::new(),
                             preload: None,
+                            seam_back: None,
+                            seam_carried: Default::default(),
+                            seam_ground: None,
+                            across_fx: Default::default(),
                             roe_timed: 0,
                             new_challenge: false,
                             vis_list: Vec::new(),
@@ -11340,6 +11389,7 @@ impl App {
                             cam_turn: (0.0, 0.0),
                             sounds: Vec::new(),
                             area_line: None,
+                            zone_title: Default::default(),
                             pos_zone: 0,
                             unsettled: false,
                             inv_loaded: 0,
@@ -11468,7 +11518,10 @@ impl App {
                             static_env: None,
                             zone_weather: None,
                             light_ease: Default::default(),
+                            across_ease: Default::default(),
+                            seam_weather: None,
                             area_ease: HashMap::new(),
+                            across_area_ease: HashMap::new(),
                             light_acc: 0.0,
                             daylight: None,
                             fog_glow: 0.0,
@@ -11999,6 +12052,16 @@ impl App {
             }
             Task::ZoneLoaded(zone_id, map_no, result) => self.zone_loaded(zone_id, map_no, result.map(|d| *d), None),
             Task::ZonePreloaded(zone_id, map_no, result) => self.preloaded(zone_id, map_no, result.map(|d| *d)),
+            Task::AcrossFx(zone_id, Some(lib), global) => {
+                let (keys, knock) = (self.keys_table.clone(), self.knock_table);
+                if let Phase::World(w) = &mut self.phase
+                    && (w.preload.as_ref().is_some_and(|p| p.zone == zone_id) || w.zone == Some(zone_id))
+                {
+                    let index = w.index.clone();
+                    w.across_fx.libs(index, keys, knock, zone_id, lib, global);
+                }
+            }
+            Task::AcrossFx(..) => {}
             // Op 1 failed (FUN_1023cb60 LAB_1023d116, then FUN_10241200's -1): the popup of the step's code
             // (FUN_1023d440), then the title menu; FFXI-3331 leaves the lobby. The view link is still up after a
             // refusal or the 0x68, and the next run goes on with it.
@@ -12191,12 +12254,13 @@ impl App {
         match (result, &self.gfx) {
             (Ok((mut scene, ground, weather, geometry, fx)), Some(gfx)) => {
                 let names = scene.textures.iter().map(|t| t.name.clone()).collect();
-                let r = ZoneRenderer::streamed(
+                let r = perf::timed(|| "preloaded: renderer".into(), || ZoneRenderer::streamed(
                     &gfx.gpu,
                     geometry.clone(),
                     std::mem::take(&mut scene.textures),
                     gfx.config.format.remove_srgb_suffix(),
-                );
+                ));
+                seamless::note_stand_ins(zone_id, seamless::stand_ins(zone_id, &scene.placements));
                 log::info!("preload: zone {zone_id} loaded in {ms:.0} ms; streaming to the GPU");
                 p.ready = Some(preload::Ready { data: (scene, ground, weather, geometry, fx), gpu: (r, names) });
             }
@@ -12217,10 +12281,12 @@ impl App {
         pre: Option<(ZoneRenderer, Vec<String>)>,
     ) {
         let Phase::World(world) = &mut self.phase else { return };
+        let mut perf_laps = perf::Laps::new("zone swap");
         world.loading = None;
         world.furniture.reset();
         (world.ships, world.ship_jobs) = (Default::default(), Vec::new());
         world.area = AreaSwitch::default();
+        perf_laps.lap("reset furniture/ships/area");
         match result {
             Ok((mut scene, ground, weather, geometry, (zone_fx, global_fx))) => {
                 let asked = world.sub.asked.take();
@@ -12228,20 +12294,44 @@ impl App {
                     Some((_, names)) => names.clone(),
                     None => scene.textures.iter().map(|t| t.name.clone()).collect(),
                 };
-                world.sub = subarea::SubArea::new(
-                    scene.regions.clone(),
-                    scene.collision.take(),
-                    geometry.light_keys.clone(),
-                    geometry.area_keys.clone(),
-                    names,
+                world.sub = perf::timed(
+                    || "zone swap: sub-areas".into(),
+                    || {
+                        subarea::SubArea::new(
+                            scene.regions.clone(),
+                            scene.collision.take(),
+                            geometry.light_keys.clone(),
+                            geometry.area_keys.clone(),
+                            names,
+                        )
+                    },
                 );
                 world.sub.asked = asked;
-                world.zone_weather = weather;
-                (world.light_ease, world.light_acc) = (Default::default(), 0.0);
-                world.area_ease.clear();
+                seamless::note_stand_ins(zone_id, seamless::stand_ins(zone_id, &scene.placements));
+                perf_laps.lap("sub-areas+names");
+                let old_weather = std::mem::replace(&mut world.zone_weather, weather);
+                perf_laps.lap("weather (old dropped)");
+                // A seamless crossing: the zone just left is now the zone across, under its own light: its weather
+                // data kept until its preload has it, and the two eased lights trade places (seamless.rs).
+                if let Some(c) = seamless::crossing_now() {
+                    world.seam_weather = old_weather.map(|zw| (c.from, zw));
+                    std::mem::swap(&mut world.light_ease, &mut world.across_ease);
+                    std::mem::swap(&mut world.area_ease, &mut world.across_area_ease);
+                } else {
+                    world.seam_weather = None;
+                    world.across_ease = Default::default();
+                    world.across_area_ease.clear();
+                }
+                // A seamless crossing keeps the eased light going (it turns into the new zone's: seamless.rs morph).
+                if seamless::crossing_now().is_none() {
+                    (world.light_ease, world.light_acc) = (Default::default(), 0.0);
+                    world.area_ease.clear();
+                }
+                perf_laps.lap("light ease");
                 if let Some(g) = global_fx {
                     world.effects.set_global(g);
                 }
+                perf_laps.lap("global fx");
                 if let Some(z) = zone_fx {
                     if let Some(keys) = self.keys_table.clone() {
                         world.effects.set_keys(keys);
@@ -12252,9 +12342,28 @@ impl App {
                     if let Some(index) = world.index.clone() {
                         world.effects.set_index(index);
                     }
-                    world.effects.load_zone(z);
-                    world.effects.set_weather(crate::dat::weather::weather_tag(world.weather), 0.0);
+                    // A seamless crossing: the old zone's sky and clouds cross-fade into the new zone's over the light
+                    // morph's time, instead of being swapped at once (seamless.rs).
+                    if let Some(c) = seamless::crossing_now() {
+                        let lit = world.across_fx.crossed(zone_id);
+                        // The crossing's turn about up (its x axis: (cos, 0, sin)).
+                        let x = c.xf.transform_vector3(Vec3::X);
+                        perf::timed(
+                            || "zone swap: effects".into(),
+                            || world.effects.load_zone_keeping_weather(z, x.z.atan2(x.x)),
+                        );
+                        // Ours: lit from across, its copy there fades out as these fade in (seamless_fx.rs); else they
+                        // come on at once.
+                        if !lit {
+                            world.effects.skip_seam_in();
+                        }
+                        world.effects.set_weather(crate::dat::weather::weather_tag(world.weather), seamless::MORPH_SECS);
+                    } else {
+                        world.effects.load_zone(z);
+                        world.effects.set_weather(crate::dat::weather::weather_tag(world.weather), 0.0);
+                    }
                 }
+                perf_laps.lap("zone fx");
                 world.lamps = Default::default();
                 world.zone_lines = scene
                     .regions
@@ -12262,13 +12371,30 @@ impl App {
                     .filter(|r| r.name.starts_with(['z', 'Z']) && r.name.len() == 8)
                     .cloned()
                     .collect();
-                world.lifts = lifts::Lifts::load(&scene.regions);
+                perf_laps.lap("lamps+zone lines");
+                world.lifts = perf::timed(|| "zone swap: lifts".into(), || lifts::Lifts::load(&scene.regions));
                 world.voyage.set_path(&scene.paths);
+                perf_laps.lap("lifts+voyage");
                 // Its geometry and textures go up over the next frames; the indicator stays until then.
                 if let Some(gfx) = &self.gfx {
                     world.effects.reg.light_keys = geometry.light_keys.clone();
+                    // A seamless crossing: the zone left stays drawn across the border meanwhile (seamless.rs).
+                    if pre.is_some()
+                        && let Some(c) = seamless::crossing_now()
+                    {
+                        let old = std::mem::replace(&mut world.seam_back, world.renderer.take().map(|r| (c.from, r)));
+                        seamless::drop_later(old);
+                        let old = std::mem::replace(&mut world.seam_ground, world.ground.take().map(|g| (c.from, g)));
+                        seamless::drop_later(old);
+                    } else {
+                        seamless::drop_later(world.seam_ground.take());
+                    }
                     world.renderer = Some(match pre {
-                        Some((r, _)) => r,
+                        // A seamless border's zone was drawn over another (seamless.rs): it is the main one now.
+                        Some((mut r, _)) => {
+                            (r.clear_color, r.clear_depth) = (true, true);
+                            r
+                        }
                         None => ZoneRenderer::streamed(
                             &gfx.gpu,
                             geometry,
@@ -12278,20 +12404,30 @@ impl App {
                     });
                     world.zone_uploading = Some(Instant::now());
                 }
+                perf_laps.lap("renderer swap");
                 world.ground = Some(ground);
+                perf_laps.lap("ground in");
                 // FUN_10173c10 builds the new zone's door groups solid (+0xf0 = 1); its doors are seen anew.
                 world.doors = Default::default();
+                perf_laps.lap("doors");
                 let old_zone = world.zone.replace(zone_id);
-                world.lua.raise("zone_change", vec![zone_id.into(), old_zone.into()]);
+                perf::timed(|| "zone swap: lua".into(), || world.lua.raise("zone_change", vec![zone_id.into(), old_zone.into()]));
                 world.scene = Some(map_no);
-                world.npc_names = world.index.as_ref().map(|i| npc_names(i, zone_id)).unwrap_or_default();
+                perf_laps.lap("zone set+lua");
+                world.npc_names = perf::timed(
+                    || "zone swap: npc names".into(),
+                    || world.index.as_ref().map(|i| npc_names(i, zone_id)).unwrap_or_default(),
+                );
                 // An NPC that came before the list has the fallback name (retail reads the list before any packet).
                 for (id, e) in world.entities.iter_mut().filter(|(_, e)| e.index < 0x700 && e.name == "NPC") {
                     if let Some(n) = world.npc_names.get(id) {
                         e.name = n.clone();
                     }
                 }
+                perf_laps.lap("npc names");
                 self.status.clear();
+                seamless::drop_later(scene);
+                perf_laps.lap("end");
             }
             Err(e) => {
                 world.downloading = None;
@@ -12552,6 +12688,10 @@ impl App {
             if world.battle.is_some() { std::mem::take(&mut world.held_text) } else { Vec::new() };
         evs.extend(world.net.events.try_iter());
         for ev in evs {
+            let _span = perf::Span::new(|| {
+                let d = format!("{ev:?}");
+                format!("event {}", d.chars().take(48).collect::<String>())
+            });
             if world.battle.is_none()
                 && matches!(
                     ev,
@@ -12595,9 +12735,15 @@ impl App {
                     }
                     self.status = "Zoning...".into();
                     // Its zone-in can come in the same drain, so the hold starts here, not from zoning_since.
-                    zonefade::arm(&mut world.zone_hold, world.last_camera.is_some(), world.fade);
+                    // A seamless crossing (seamless.rs) holds nothing and keeps the HUD: the world stays on screen.
+                    let seam = seamless::crossing_now().is_some();
+                    if !seam {
+                        zonefade::arm(&mut world.zone_hold, world.last_camera.is_some(), world.fade);
+                    }
                     world.zoning_since = Some(Instant::now());
-                    world.downloading = Some(Instant::now());
+                    if !seam {
+                        world.downloading = Some(Instant::now());
+                    }
                 }
                 NetEvent::SelfLook(tbl) => looks.push((world.my_id, look_source(tbl))),
                 NetEvent::ZoneIn {
@@ -12637,11 +12783,15 @@ impl App {
                     // block, the auction parcel store with it: the slots start empty in each zone and come back
                     // through the Sales Status LotChecks.
                     world.ah_slots = Default::default();
+                    // Ours: a seamless crossing (seamless.rs) keeps the plate's marks (the 0x00A leaves the linkshell's
+                    // pearl out until 0x037 brings it back: it blinked off and on over the crossing).
+                    let marks = if seamless::crossing_now().is_some() { world.my_plate.marks } else { plate.marks };
                     world.my_plate = net::SelfPlate {
                         hitbox: world.my_plate.hitbox,
                         monstrosity: world.my_plate.monstrosity,
                         mon_prefix: world.my_plate.mon_prefix,
                         zone_pool: world.my_plate.zone_pool,
+                        marks,
                         ..plate
                     };
                     // The PlayOnline side (xi_profile): signed on and loaded once per session.
@@ -12723,8 +12873,13 @@ impl App {
                     {
                         partyreq::load(world, &dir);
                     }
+                    // Ours: a seamless crossing (seamless.rs) is no game-state change for the player: what was open or
+                    // hidden stays as it was.
+                    let seam_ui = seamless::crossing_now().is_some();
                     // Any game-state change shows the UI again.
-                    world.ui_hidden = false;
+                    if !seam_ui {
+                        world.ui_hidden = false;
+                    }
                     (world.mogdoor, world.leaving_room) = (None, false);
                     (world.moogle, world.mog_pending, world.job_req) = (None, false, None);
                     world.post = post::Session::default();
@@ -12750,20 +12905,31 @@ impl App {
                     world.screen = Default::default();
                     world.self_lock = None;
                     world.rebuild_models = false;
-                    world.map_open = None;
+                    if !seam_ui {
+                        world.map_open = None;
+                        (world.layout, world.layout_view) = (None, 0);
+                    }
                     world.control_lock = None;
                     auction::close(world);
                     world.remodel = None;
-                    (world.layout, world.layout_view) = (None, 0);
                     // FUN_10011a00 state 5 (each zone-in): first person (DAT_10487f80) and autorun (DAT_10487f81) off,
                     // set directly: no "Follow canceled." line.
-                    (world.autorun, world.autorun_dir, world.follow, world.camst.first) =
-                        (false, Vec3::ZERO, None, false);
+                    // Ours: a seamless crossing (seamless.rs) keeps running; the run's way is carried into the new zone.
+                    if let Some(c) = seamless::crossing_now() {
+                        world.autorun_dir = c.xf.transform_vector3(world.autorun_dir);
+                        (world.follow, world.camst.first) = (None, false);
+                    } else {
+                        (world.autorun, world.autorun_dir, world.follow, world.camst.first) =
+                            (false, Vec3::ZERO, None, false);
+                    }
                     world.run_to = None;
                     (world.fishing, world.fish_pending, world.fish_gauge, world.primer) = (None, false, None, None);
                     // FUN_1015ef60 (game mode 0x70 / 0xe0, leaving the field): FUN_10127ea0.
                     event::cancel_queues(world);
-                    world.hud_top.enter();
+                    // FUN_1015e3f0's bars come up at a zone-in; not over a seamless crossing.
+                    if !seam_ui {
+                        world.hud_top.enter();
+                    }
                     // FUN_10095650 at the world start: the Unity chat setting (config 0xb2) and the job master display
                     // (config 0x99 bit 8 clear) go to the server again.
                     let _ = world
@@ -12822,7 +12988,13 @@ impl App {
                     );
                     world.my_motion = motion;
                     looks.push((char_id, look_source(look)));
-                    world.actors.retain(|id, _| *id == char_id);
+    // Ours: over a seamless border the NPCs' models stay (their entities are carried over below).
+                    let seam_npcs: HashSet<u32> = if seamless::crossing_now().is_some_and(|c| c.to == zone) {
+                        world.entities.iter().filter(|(_, x)| x.kind == EntityKind::Npc).map(|(id, _)| *id).collect()
+                    } else {
+                        HashSet::new()
+                    };
+                    world.actors.retain(|id, _| *id == char_id || seam_npcs.contains(id));
                     // Retail makes every actor anew at a zone load (FUN_10093720 clears the table); ours keeps its model,
                     // but its colour (a warp's op 0x29 left it at alpha 0) and the +0x204 scale start over.
                     if let Some(a) = world.actors.get_mut(&char_id) {
@@ -12832,18 +13004,56 @@ impl App {
                         (a.alpha, a.rgb, a.fade, a.event_scale) =
                             (actmotion::OPAQUE, [actmotion::OPAQUE; 3], None, None);
                     }
-                    world.my_init_done = false;
-                    // FUN_1008a350 / a new actor table: no costume until 0x037 sends it again.
-                    world.costume = Default::default();
-                    (world.costumes, world.costume_base) = (HashMap::new(), HashMap::new());
-                    world.effects.reset_equip(char_id);
+                    // Over a seamless border the model goes on as it was: no fresh `init` / `!in?` on it (the
+                    // re-run showed as a jolt of the character just after arriving), its costume and weapon glows kept.
+                    if !seam_ui {
+                        world.my_init_done = false;
+                        // FUN_1008a350 / a new actor table: no costume until 0x037 sends it again.
+                        world.costume = Default::default();
+                        (world.costumes, world.costume_base) = (HashMap::new(), HashMap::new());
+                        world.effects.reset_equip(char_id);
+                    }
                     (world.zoning_since, world.zone_touch) = (None, None);
-                    world.pos = Vec3::from(pos);
+                    // Over a seamless border we arrive on the line back: it waits until we step off (seamless.rs).
+                    let old_zone_for_seam = world.zone;
+                    seamless::zoned(world.zone, zone);
+                    // A seamless crossing: we kept walking meanwhile, so we stand where we are, carried over.
+                    let old_pos = world.pos;
+                    let seam_cross = seamless::arrive(zone);
+                    world.pos = match seam_cross {
+                        Some(c) => seamless::carried_pos(old_pos, c.xf, Vec3::from(pos)),
+                        None => Vec3::from(pos),
+                    };
+                    // The drawn step history and facing carried with us (no jump back to a fresh history, no turn).
+                    if let Some(c) = seam_cross
+                        && world.pos == c.xf.transform_point3(old_pos)
+                    {
+                        let t = |p: Vec3| c.xf.transform_point3(p);
+                        world.step_hist = world.step_hist.map(t);
+                        (world.step_to, world.draw_pos) = (t(world.step_to), t(world.draw_pos));
+                    }
                     world.pos_zone = zone;
                     world.unsettled = true;
                     // The drawn facing starts at the new heading (a zone-in into the zone already loaded settles in
                     // the same frame, before the easing would snap it); the old float facing is the last zone's.
-                    (world.my_draw_yaw, world.my_face) = (None, None);
+                    match seam_cross {
+                        // The eased drawn facing (forward (cos t, 0, -sin t)) turned by the crossing.
+                        Some(c) => {
+                            world.my_draw_yaw = world.my_draw_yaw.map(|t| {
+                                let f = c.xf.transform_vector3(Vec3::new(t.cos(), 0.0, -t.sin()));
+                                (-f.z).atan2(f.x)
+                            });
+                            // Our heading byte and float facing too: they were the old zone's (a 30-degree turn at the
+                            // settle, then back as we stepped on).
+                            if let Ok(mut me) = world.net.me.lock() {
+                                let f0 = world.my_face.filter(|f| f.0 == me.dir).map_or_else(|| forward_from_dir(me.dir), |f| f.1);
+                                let f = c.xf.transform_vector3(f0);
+                                me.dir = dir_from_forward(f);
+                                world.my_face = Some((me.dir, f));
+                            }
+                        }
+                        None => (world.my_draw_yaw, world.my_face) = (None, None),
+                    }
                     swkbd::zone_out(world);
                     log::info!("zone-in: zone {zone} at {:?} dir {dir}", pos);
                     // MsgShift's check of this zone's dialogue file (a read and a hash) off the UI thread, before the
@@ -12857,12 +13067,49 @@ impl App {
                     // is up (below), or at an event end before that.
                     world.sound_reset = false;
                     let f = forward_from_dir(dir);
-                    camera::face(world, f.x.atan2(f.z));
+                    // Over a seamless border the camera keeps looking where it looked, carried into the new zone
+                    // (client/seamless.rs), not swung behind the arrival facing.
+                    let look = world.cam.look - world.cam.eye;
+                    match (seam_cross, seamless::crossing(old_zone_for_seam, zone)) {
+                        // A crossing with no fade: the camera exactly as it was, carried over.
+                        (Some(c), _) => {
+                            camera::carry(world, c.xf);
+                            // Timeless XI: Director Mode's own camera (free, orbit point, follow) carried the same way.
+                            timeless::director::carry(world, c.xf);
+                        }
+                        (None, Some(xf)) if look.x.abs() + look.z.abs() > 1e-3 => {
+                            camera::face(world, seamless::carry_yaw(look.x.atan2(look.z), xf))
+                        }
+                        _ => camera::face(world, f.x.atan2(f.z)),
+                    }
                     world.my_id = char_id;
                     world.name = name;
                     seacom::zone_in(world);
+                    // Ours: a seamless crossing keeps the NPCs, carried into the new zone's coordinates; the server's
+                    // updates take them over under their new indices (the new zone's own, or its ghosts of the zone
+                    // left: seamless_zoning.cpp), and any not sent again within 3 s go.
+                    let carried: Vec<(u32, Entity)> = match seam_cross {
+                        Some(c) => world
+                            .entities
+                            .drain()
+                            .filter(|(id, x)| x.kind == EntityKind::Npc && seam_npcs.contains(id))
+                            .map(|(id, mut x)| {
+                                x.pos = c.xf.transform_point3(x.pos);
+                                x.target = c.xf.transform_point3(x.target);
+                                x.last_pos = c.xf.transform_point3(x.last_pos);
+                                x.slide = c.xf.transform_vector3(x.slide);
+                                (id, x)
+                            })
+                            .collect(),
+                        None => Vec::new(),
+                    };
                     world.entities.clear();
                     world.entity_index.clear();
+                    world.seam_carried = (carried.iter().map(|(id, _)| *id).collect(), Some(Instant::now()));
+                    if !carried.is_empty() {
+                        log::info!("seamless: {} NPCs carried over", carried.len());
+                    }
+                    world.entities.extend(carried);
                     world.new_challenge = false;
                     // FUN_10093b10: the 0x077 list goes with the zone.
                     world.vis_list.clear();
@@ -12921,6 +13168,13 @@ impl App {
                         }
                         continue;
                     }
+                    // Ours: an NPC carried over a seamless crossing takes its new index as it is (no reset, no blink).
+                    if world.seam_carried.0.remove(&e.id)
+                        && let Some(x) = world.entities.get_mut(&e.id)
+                    {
+                        x.index = e.index;
+                        world.entity_index.insert(e.index, e.id);
+                    }
                     // The slot is the index's: another UniqueNo in it resets it, and the slot that held this id
                     // goes too (FUN_10099a40; 0x00D looks for it only with a slot in use or the full mask).
                     let slot = world.entity_index.get(&e.index).copied().filter(|o| *o != e.id && *o != world.my_id);
@@ -12937,7 +13191,18 @@ impl App {
                     }
                     // Any update lifts the despawn mark (+0x124 bit 12, 0x1009b7db / 0x10099c07).
                     event::respawned(world, e.id);
-                    if e.despawn && !reserved {
+                    // Ours: during a seamless crossing, the server's despawns of its cross-border NPC ghosts
+                    // (0x8C0..0x8FF, seamless_zoning.cpp) are ignored: our position is already sent in the new zone's
+                    // coordinates, so it thinks we walked away from the line and takes them down just before the
+                    // zone-in carries them over (every NPC across went, then came back with the new zone's data).
+                    let ghost_kept = e.despawn
+                        && e.kind == EntityKind::Npc
+                        && (0x8C0..0x900).contains(&e.index)
+                        && seamless::crossing_now().is_some();
+                    if ghost_kept {
+                        log::info!("seamless: ghost {:#x} kept through the crossing", e.index);
+                    }
+                    if e.despawn && !reserved && !ghost_kept {
                         // 0x1009b90f: +0x145 = 0 always; the hide bit (+0x120 bit 14) only for an actor no event
                         // holds (bit 8), so a participant stays until the event ends, and must be sent whole again.
                         if event::holds(world, e.id) {
@@ -14081,16 +14346,73 @@ impl App {
                 "preload: zone {zone_id} taken at its zone-in, {:.0} ms after it started",
                 since.elapsed().as_secs_f32() * 1000.0
             );
-            self.zone_loaded(zone_id, map_no, Ok(r.data), Some(r.gpu));
+            perf::timed(|| "zone swap (preloaded) total".into(), || self.zone_loaded(zone_id, map_no, Ok(r.data), Some(r.gpu)));
         }
         let want = match &mut self.phase {
-            Phase::World(w) => preload::step(w, self.cfg.zone_preload),
+            Phase::World(w) => {
+                // The zone just left's ground goes once its preload is back (seamless.rs floor_ground).
+                if let Some((z, _)) = &w.seam_ground
+                    && (w.preload.as_ref().is_some_and(|p| p.zone == *z && p.ready.is_some())
+                        || seamless::crossing_now().is_none() && !seamless::in_footprint(w.zone, w.pos))
+                {
+                    seamless::drop_later(w.seam_ground.take());
+                }
+                preload::step(w, self.cfg.zone_preload)
+            }
             _ => None,
         };
+        // Ours (seamless zoning): a warm copy of the zone you are in's effects, near a border (seamless_fx.rs).
+        let home_want = match &mut self.phase {
+            Phase::World(w) => w.across_fx.take_want(),
+            _ => None,
+        };
+        if let Some(zone_id) = home_want
+            && let Ok((index, keys)) = self.game_data()
+        {
+            self.spawn(move || {
+                let id = crate::dat::zone::file_id(zone_id as u32);
+                let lib = index
+                    .read(id)
+                    .and_then(|f| crate::fx::lib::Library::load(id, f))
+                    .map(|mut l| {
+                        l.prewarm(&keys);
+                        l
+                    })
+                    .map_err(|e| log::warn!("seamless: zone {zone_id}'s effects (warm copy): {e:#}"))
+                    .ok();
+                let global = index.read(0).and_then(|f| crate::fx::lib::Library::load(0, f)).ok();
+                Task::AcrossFx(zone_id, lib, global)
+            });
+        }
         if let Some((zone_id, map_no)) = want {
+            // Seamless zoning: a second copy of a border zone's effects for running it across the border.
+            let across_global = match &self.phase {
+                Phase::World(w) if seamless::near(w.zone.unwrap_or(0), w.pos, |b| b.load).is_some() => {
+                    Some(!w.across_fx.has_global())
+                }
+                _ => None,
+            };
+            if let Some(need) = across_global
+                && let Ok((index, keys)) = self.game_data()
+            {
+                self.spawn(move || {
+                    let id = crate::dat::zone::file_id(map_no as u32);
+                    let lib = index
+                        .read(id)
+                        .and_then(|f| crate::fx::lib::Library::load(id, f))
+                        .map(|mut l| {
+                            l.prewarm(&keys);
+                            l
+                        })
+                        .map_err(|e| log::warn!("seamless: zone {zone_id}'s effects: {e:#}"))
+                        .ok();
+                    let global = need.then(|| index.read(0).and_then(|f| crate::fx::lib::Library::load(0, f)).ok()).flatten();
+                    Task::AcrossFx(zone_id, lib, global)
+                });
+            }
             let need_global = matches!(&self.phase, Phase::World(w) if !w.effects.has_global());
             let bump = self.cfg.tool("0017") != 0 && map_no != 182;
-            if let Ok((index, keys)) = self.game_data() {
+            if let Ok((index, keys)) = perf::timed(|| "preload start: game data".into(), || self.game_data()) {
                 self.spawn(move || {
                     Task::ZonePreloaded(
                         zone_id,
@@ -14141,6 +14463,7 @@ impl App {
     }
 
     fn update_movement(&mut self, dt: f32) {
+        let mut mlaps = perf::Laps::new("movement");
         let Phase::World(world) = &mut self.phase else { return };
         // c2s 0x015's facetarget: the current target's ActIndex.
         let target = world
@@ -14871,6 +15194,7 @@ impl App {
                 );
             }
         }
+        mlaps.lap("to zoning");
         // A refused zone line never brings a zone-in; give up waiting.
         if world.zoning_since.is_some_and(|t| t.elapsed().as_secs_f32() > 8.0) {
             world.zoning_since = None;
@@ -14897,7 +15221,9 @@ impl App {
         world.effects.weather_kin = self.cfg.modern_weather;
         world.effects.ambience = self.cfg.ambience.min(100) as f32 / 100.0;
         let held = world.zone_hold.is_some() && !soft;
-        let target = if ready && !world.unsettled && !held { 0.0 } else { 1.0 };
+        // A seamless crossing (seamless.rs) never fades: the old zone stays drawn until the new one takes over.
+        let crossing = seamless::crossing_now().is_some();
+        let target = if (ready && !world.unsettled && !held) || crossing { 0.0 } else { 1.0 };
         world.fading_in = target == 0.0;
         if target > world.fade {
             world.fade = (world.fade + dt / 0.4).min(1.0);
@@ -14906,22 +15232,48 @@ impl App {
         }
         zonefade::step(
             &mut world.zone_hold,
-            world.zoning_since.is_some(),
+            world.zoning_since.is_some() && !crossing,
             world.last_camera.is_some(),
             world.fade,
             soft,
             world.fading_in,
         );
+        mlaps.lap("zoning+fade");
         if world.unsettled && world.in_scene() {
-            if let Some(y) = world.ground.as_ref().and_then(|g| g.settle(world.pos.x, world.pos.z, world.pos.y)) {
+            // Inside a seamless border's drawn gatehouse we stand on the zone across's floor (the one we see), else on
+            // nothing new: the carried height is already right there (seamless.rs).
+            let across = seamless::in_footprint(world.zone, world.pos);
+            let settled = match seamless::floor_ground(world.zone, world.pos, &world.preload, &world.seam_ground) {
+                Some((ng, xf)) => {
+                    let a = xf.transform_point3(world.pos);
+                    ng.settle(a.x, a.z, a.y).map(|y| xf.inverse().transform_point3(Vec3::new(a.x, y, a.z)).y)
+                }
+                None if across && seamless::crossing_now().is_some() => None,
+                None => world.ground.as_ref().and_then(|g| g.settle(world.pos.x, world.pos.z, world.pos.y)),
+            };
+            if let Some(y) = settled {
                 log::info!("settled from y {:.2} to {:.2}", world.pos.y, y);
+                // Over a seamless border the drawn steps go with it: a settle that moved us at all (into Lower Jeuno
+                // by 0.00001, its paving's floor against the carried height) started the step history over, so our
+                // model was drawn jumping to the stepped spot, standing a frame or few, then easing back to speed
+                // (the jolt of the whole view coming into Jeuno; going out the floor matched to the bit).
+                if seamless::crossing_now().is_some() && world.pos == world.step_to {
+                    let dy = y - world.pos.y;
+                    world.step_hist.iter_mut().for_each(|h| h.y += dy);
+                    world.draw_pos.y += dy;
+                    world.step_to.y = y;
+                }
                 world.pos.y = y;
             }
             world.unsettled = false;
             // The camera placed at zone-in had the old (or no) ground and the server height: again behind the settled
             // player, now that the zone collision is in (ours; retail places it once, FUN_10021680).
-            let yaw = world.yaw;
-            camera::face(world, yaw);
+            // A crossing with no fade keeps its carried camera (seamless.rs).
+            if seamless::crossing_now().is_none() {
+                let yaw = world.yaw;
+                camera::face(world, yaw);
+            }
+            seamless::end_crossing();
         }
         // FUN_1008abe0 (once a zone, DAT_104804c3), at the point the player's model is ready: the ambient to full at
         // once, the world and interface effects over 30 ticks. The stream is left alone. A zone-in cutscene already
@@ -14936,6 +15288,7 @@ impl App {
             world.audio_cmds.push((1, 1.0, 30.0));
             world.audio_cmds.push((2, 1.0, 30.0));
         }
+        mlaps.lap("settle");
         let forward = Vec3::new(world.yaw.sin(), 0.0, world.yaw.cos());
         let right = forward.cross(Vec3::NEG_Y);
         let ticks = dt * 60.0;
@@ -15012,6 +15365,7 @@ impl App {
         // else the camera stick, moves the cursor every frame; we and the camera take neither meanwhile. Ours: the
         // controller's sticks only (the arrows move it through 0xb0..0xb3, once). A new pick ends the cursor
         // (FUN_10159660 clears +0x22), so going back to an earlier pick starts afresh.
+        mlaps.lap("input");
         target::drop_stale_ground_cursor(world);
         if !world.prompt.as_ref().is_some_and(|s| s.ground) {
             world.ground_cursor = None;
@@ -15368,6 +15722,7 @@ impl App {
         if rooted != step {
             (step, world.move_tier) = (rooted, 0.0);
         }
+        mlaps.lap("steer");
         // A zone line walked through with the key held: no steps on the new zone until the zone-in has settled (they
         // ran on its unsettled height and walked us under the floor).
         let stepping = step != Vec3::ZERO && !world.unsettled;
@@ -15413,6 +15768,7 @@ impl App {
         // Timeless XI: the server's HackMove (LSB GM !wallhack): no walls, no floors, no gravity; running while the
         // camera looks well up or down climbs or sinks with it.
         let hack = world.my_plate.hack;
+        mlaps.lap("pre-step");
         let falls = !in_event && !world.unsettled && world.in_scene() && !hack;
         let hack_climb = {
             let d = world.cam.look - world.cam.eye;
@@ -15476,8 +15832,23 @@ impl App {
                     .dot((next - from).normalize_or_zero())
                     .max(0.0);
                 world.pos = next + Vec3::new(0.0, hack_climb * along * fwd, 0.0);
+            } else if next != from
+                && let Some((ng, xf)) = seamless::floor_ground(world.zone, from, &world.preload, &world.seam_ground)
+            {
+                // Inside a seamless border's drawn gatehouse (seamless.rs): we walk on the zone across's floor, the
+                // one we see, not this zone's hidden ground under it.
+                let (a, b) = (xf.transform_point3(from), xf.transform_point3(next));
+                let p = seamless::onto_floor(ng, ng.walk_player(a, b, ground::STEP_TICKS, None));
+                world.pos = xf.inverse().transform_point3(p);
             } else if next != from {
                 world.pos = g.map_or(next, |g| g.walk_player(from, next, ground::STEP_TICKS, Some(&ride)));
+            } else if falls
+                && let Some((ng, xf)) = seamless::floor_ground(world.zone, from, &world.preload, &world.seam_ground)
+            {
+                // Standing in the gatehouse: its floor, not the hidden one under it.
+                let a = xf.transform_point3(from);
+                let p = seamless::onto_floor(ng, ng.walk_player(a, a, ground::STEP_TICKS, None));
+                world.pos = xf.inverse().transform_point3(p);
             } else if falls && let Some(g) = g {
                 // A fall goes on without input.
                 world.pos = g.walk_player(from, from, ground::STEP_TICKS, Some(&ride));
@@ -15487,6 +15858,7 @@ impl App {
             }
             world.step_hist = [world.step_hist[1], world.step_hist[2], world.step_hist[3], world.pos];
         }
+        mlaps.lap("steps");
         // Scheduler op 0x7a on us (FUN_100c63d0): at actor2's point, no collision or ease, facing actor2 + pi; that
         // place goes out in 0x015.
         let pin = world.effects.pinned.get(&world.my_id).copied();
@@ -15532,7 +15904,37 @@ impl App {
         {
             target::step_camera(world, ticks, turn, rise);
         }
+        // The zone across a seamless border: its drawn walls stop the camera too (seamless.rs).
+        // (camera::step changes neither the preload nor seam_ground, which the pointer it keeps reads.)
+        mlaps.lap("after steps");
+        seamless::set_cam_across(world.zone, world.pos, &world.preload, &world.seam_ground);
         camera::step(world, dt, &cam_in);
+        seamless::clear_cam_across();
+        mlaps.lap("camera");
+        // Every frame from a crossing's start until 1.5 s after its zone-in: the camera, in Lower Jeuno's
+        // coordinates both sides of the border (so a jump shows as one), with the state it keeps between frames.
+        if seamless::tracing()
+            && let Some(z) = world.zone
+            && (seamless::crossing_now().is_some() || seamless::recent(z, 1.5).is_some())
+        {
+            let to_j = if z == 110 { seamless::crossing(Some(110), 245).unwrap_or(glam::Mat4::IDENTITY) } else { glam::Mat4::IDENTITY };
+            let (eye, look, me) = (
+                to_j.transform_point3(world.cam.eye),
+                to_j.transform_point3(world.cam.look),
+                to_j.transform_point3(drawn_pos(world)),
+            );
+            let prev = to_j.transform_point3(camera::trace_prev(&world.camst).eye);
+            log::info!(
+                "seamless cam: zone {z} dt {:.1} prev eye {:.3},{:.3},{:.3} eye {:.3},{:.3},{:.3} look {:.3},{:.3},{:.3} me {:.3},{:.3},{:.3} dist {:.3} dy {:.3} yaw {:.4} {}",
+                dt * 1000.0,
+                prev.x, prev.y, prev.z,
+                eye.x, eye.y, eye.z, look.x, look.y, look.z, me.x, me.y, me.z,
+                (eye - look).length(),
+                eye.y - look.y,
+                world.yaw,
+                camera::trace_state(&world.camst)
+            );
+        }
         let in_event = event::active(world);
         // FUN_100adf70: the "Screen shaking" filter is off while the player is busy, not only in an event.
         world.effects.busy = textcmd::busy(world);
@@ -15555,9 +15957,17 @@ impl App {
                 world.camst.first
             );
         }
+        mlaps.lap("camera trace+shake");
         // FUN_1008b100, every frame: a zone line between our position and where we are drawn (an event's pose: Jeuno's
         // Mog House lifts carry us down into theirs) asks the server to move us, once no event runs (LSB refuses it in
         // one). Wait for its answer before asking again.
+        // Ours: carried NPCs the server didn't send again within 3 s of a seamless crossing go.
+        if world.seam_carried.1.is_some_and(|t| t.elapsed().as_secs_f32() > 3.0) {
+            for id in std::mem::take(&mut world.seam_carried.0) {
+                reset_entity(world, id);
+            }
+            world.seam_carried.1 = None;
+        }
         let settled = world.in_scene() && !world.unsettled;
         if settled
             && !world.dead()
@@ -15565,11 +15975,14 @@ impl App {
             && world.zoning_since.is_none_or(|t| t.elapsed().as_secs_f32() > 5.0)
         {
             let (at, drawn) = (world.pos.to_array(), event::own_step(world).unwrap_or(world.pos).to_array());
-            world.zone_touch = world.zone_lines.iter().find(|r| r.touches(at, drawn)).cloned();
+            world.zone_touch =
+                seamless::touching(world.zone, &world.zone_lines, world.pos, |r| r.touches(at, drawn)).cloned();
         }
         if !in_event && let Some(line) = world.zone_touch.take() {
             world.zoning_since = Some(Instant::now());
             log::info!("zone line {}", line.name);
+            // Over a seamless border with the zone across loaded: no fade (client/seamless.rs).
+            seamless::begin(world.zone, &line.name, &world.preload);
             let _ = world.net.commands.send(NetCommand::ZoneLine { tag: line.tag(), pos: world.pos.to_array() });
         }
         if let Ok(mut me) = world.net.me.lock() {
@@ -17165,7 +17578,10 @@ impl App {
                         .updates
                         .as_ref()
                         .is_some_and(|s| matches!(s.lock().unwrap().client, updater::Client::Available(_)));
+                    // Ours: not on a test run (VANA_TIMELESS_MANIFEST, the seamless zoning build): a new release
+                    // installed itself over the test build at its launch.
                     if client_newer
+                        && std::env::var_os("VANA_TIMELESS_MANIFEST").is_none()
                         && !self.client_update_started
                         && self.update_ui.is_none()
                         && let Some(s) = self.updates.clone()
@@ -18566,6 +18982,10 @@ impl App {
                             );
                         });
                 }
+                // Timeless XI: the zone title (client/zonetitle.rs), under every window.
+                // FFXI_FILM (marketing takes): the title stays up with the interface hidden.
+                let title_hidden = (world.ui_hidden && !film_mode()) || event::cinema(world);
+                world.zone_title.draw(ctx, title_hidden);
                 // Voice chat: its window opens or closes, the engine follows its settings.
                 if std::mem::take(&mut self.voice_key) {
                     voicechat::toggle(world);
@@ -18618,8 +19038,10 @@ impl App {
                 }
                 // With the UI hidden (key function 0x56) retail draws no window at all, so the modern layer goes too; in
                 // cinema mode only the event text box (drawn by world_hud).
+                // FFXI_FILM=plates: with the UI hidden the modern layer still draws the minimap alone.
+                modern::MINIMAP_ONLY.store(world.ui_hidden && film_plates(), std::sync::atomic::Ordering::Relaxed);
                 if world.modern
-                    && !world.ui_hidden
+                    && (!world.ui_hidden || film_plates())
                     && !event::cinema(world)
                     && let Some(gu) = self.game_ui.as_ref()
                 {
@@ -21311,6 +21733,15 @@ fn world_uploads(gfx: &Gfx, fg: &mut FrameGpu, w: &mut World, r: &mut ZoneRender
     perf::timed(|| "uploads".into(), || r.upload_step(&gfx.gpu, &mut fg.encoder));
     // A preloaded zone streams in whatever room is left (client/preload.rs).
     if let Some(p) = w.preload.as_mut().and_then(|p| p.ready.as_mut()) {
+        // Over a seamless border our own model's animations go up in it ahead: at the crossing it takes over, and
+        // the 2 MB of our motions went up piece by piece after it, our first frames posed from words not up yet.
+        if let Some(me) = w.actors.get(&w.my_id)
+            && let Some(ch) = me.character.as_ref()
+            && seamless::near(w.zone.unwrap_or(0), w.pos, |b| b.load).is_some()
+        {
+            let files: Vec<_> = me.extra.iter().map(|(_, f)| f.clone()).collect();
+            p.gpu.0.warm_anims(ch, &files);
+        }
         p.gpu.0.upload_step(&gfx.gpu, &mut fg.encoder);
     }
     fg.mark("uploads");
@@ -21473,7 +21904,9 @@ fn world_lighting(cx: &WorldDraw, w: &mut World, r: &mut ZoneRenderer, wf: &Worl
             )
         };
         let static_env = w.static_env;
-        r.lighting = mix(&|t| zw.at(t, minute)).or(static_env).map(|e| step(&mut w.light_ease, &e));
+        // A seamless crossing turns the old zone's light into this one's over 4 s (seamless.rs).
+        seamless::set_sky_share(w.zone, w.pos);
+        r.lighting = seamless::morph(mix(&|t| zw.at(t, minute)).or(static_env)).map(|e| step(&mut w.light_ease, &e));
         // Op 0xc3's yaw turns the sun and moon about x (FUN_10180700: FUN_10026d50 then FUN_100273d0 on both).
         let yaw = w.effects.zone_yaw;
         if let Some(l) = r.lighting.as_mut().filter(|l| yaw != 0 && !l.fixed) {
@@ -21496,6 +21929,25 @@ fn world_lighting(cx: &WorldDraw, w: &mut World, r: &mut ZoneRenderer, wf: &Worl
         // helper strips), as far as at the largest step (3x).
         r.clip = if scale > 0.0 { [d * scale, k * scale * scale] } else { [0.0, k * 9.0] };
         r.retail_reach = d;
+        // Seamless zoning: this zone's draw distance, and the zone across's from its own weather data until it has
+        // been drawn as the zone you are in (seamless.rs: the zone across is drawn at its own).
+        if let Some(z) = w.zone {
+            seamless::note_clip(z, r.clip);
+            seamless::note_reach(z, d);
+        }
+        if let Some(to) = seamless::across(w.zone, w.pos)
+            && let Some(env) = w
+                .preload
+                .as_ref()
+                .filter(|p| p.zone == to)
+                .and_then(|p| p.ready.as_ref())
+                .and_then(|r| r.data.2.as_ref())
+                .and_then(|zw| zw.at(crate::dat::weather::weather_tag(w.weather), minute))
+        {
+            let (d, k) = crate::dat::weather::clipping(env.draw_dist, x, to);
+            seamless::note_reach(to, d);
+            seamless::note_clip(to, if scale > 0.0 { [d * scale, k * scale * scale] } else { [0.0, k * 9.0] });
+        }
         if steps > 0 {
             log::debug!(target: "light", "{minute:.3}: bg dir {:.3} colour {:.4}", w.light_ease.bg.dir, w.light_ease.bg.color);
         }
@@ -21545,6 +21997,58 @@ fn world_lighting(cx: &WorldDraw, w: &mut World, r: &mut ZoneRenderer, wf: &Worl
             for l in lights.iter_mut().flatten() {
                 night::grade(l, k, moon);
             }
+        }
+        if let (Some(z), Some(l)) = (w.zone, r.lighting) {
+            seamless::note_light(z, l);
+        }
+        // Seamless zoning: the zone across under its own light for this hour and weather, eased and graded as this
+        // zone's is; its sky, clear colour and fog are this zone's (the zone you are in draws the sky).
+        let across_light = seamless::across(w.zone, w.pos).and_then(|to| {
+            let zw = w
+                .preload
+                .as_ref()
+                .filter(|p| p.zone == to)
+                .and_then(|p| p.ready.as_ref())
+                .and_then(|r| r.data.2.as_ref())
+                .or_else(|| w.seam_weather.as_ref().filter(|(z, _)| *z == to).map(|(_, zw)| zw))?;
+            let env = mix(&|t| zw.at(t, minute))?;
+            // Ours: under the same mix of the two zones' light as the zone you are in near the line (seamless.rs).
+            let mut l = step(&mut w.across_ease, &seamless::across_shared(to, env));
+            let (outdoor, fixed) = (l.sky.is_some(), l.fixed);
+            let k = night::strength(amount, cx.cfg.night_darkness as f32 / 100.0, outdoor, fixed);
+            if cx.cfg.night_lighting && k > 0.0 {
+                let moon =
+                    night::moon(w.clock.map_or(6, |(t, at)| night::moon_phase(t, at.elapsed().as_secs_f32())));
+                night::grade(&mut l, k, moon);
+            }
+            seamless::set_across_env(Some((to, env)));
+            Some((to, l))
+        });
+        if across_light.is_none() {
+            seamless::set_across_env(None);
+        }
+        seamless::set_across_light(across_light);
+        // Its areas under their own light too (the Lower Jeuno tunnel's own), set on its renderer, eased in their own
+        // eases (traded with this zone's at a crossing): its scenery lit there as it will be once it is this zone.
+        if let Some((to, _)) = across_light
+            && let Some(ready) = w.preload.as_mut().filter(|p| p.zone == to).and_then(|p| p.ready.as_mut())
+            && let Some(zw) = ready.data.2.as_ref()
+        {
+            let keys: Vec<u32> = ready.gpu.0.area_keys().to_vec();
+            let moon = night::moon(w.clock.map_or(6, |(t, at)| night::moon_phase(t, at.elapsed().as_secs_f32())));
+            let mut lights = Vec::with_capacity(keys.len());
+            for k in keys {
+                let e = zw.areas.get(&k).and_then(|a| mix(&|t| a.at(t, minute)));
+                lights.push(e.map(|e| {
+                    let mut l = step(w.across_area_ease.entry((false, k)).or_default(), &e);
+                    let kk = night::strength(amount, cx.cfg.night_darkness as f32 / 100.0, l.sky.is_some(), l.fixed);
+                    if cx.cfg.night_lighting && kk > 0.0 {
+                        night::grade(&mut l, kk, moon);
+                    }
+                    l
+                }));
+            }
+            ready.gpu.0.set_area_lights(lights);
         }
         // Settings' Weather Modern (client/storm.rs): the storm eased, and its whiteout over the light.
         let on = cx.cfg.modern_weather;
@@ -21779,12 +22283,27 @@ fn night_frame(cx: &WorldDraw, gfx: &Gfx, w: &mut World, r: &mut ZoneRenderer, w
         Vec::new()
     };
     let new_lamps = wf.new_lamps.is_some();
+    // Ours: this zone's lamps and glows past its line at a seamless border (its own tunnel running on into the zone
+    // across) give no light or halo (seamless.rs).
+    let here = w.zone;
+    let shown = |p: Vec3| here.is_none_or(|z| !seamless::past_own_line(z, p));
+    let lamps_shown: Vec<_> = w.lamps.list.iter().filter(|l| shown(l.pos)).cloned().collect();
+    let glows_shown: Vec<_> = w.lamps.glows.iter().filter(|g| shown(g.pos)).cloned().collect();
+    // Ours: shared with the zone across, and its lamps near the line light this zone's walls too (seamless.rs).
+    let mut mod_lights = mod_lights;
+    if let Some(z) = w.zone {
+        seamless::share_glows(z, &glows_shown);
+        mod_lights.extend(seamless::shared_lights(z).into_iter().map(|l| (l, false)));
+
+    }
+    // Ours: at a seamless border the player's own light is lit on both sides if either wants it (seamless.rs).
+    w.night.carried = seamless::own_light_want(false, w.night.wants_own());
     let scenery = w.night.frame(&night::Frame {
         on,
         own_light: cx.cfg.own_light,
         dt: wf.dt,
-        lamps: &w.lamps.list,
-        glows: &w.lamps.glows,
+        lamps: &lamps_shown,
+        glows: &glows_shown,
         first: w.effects.reg.light_keys.len() as u32,
         new_lamps,
         mod_lights: &mod_lights,
@@ -21792,8 +22311,16 @@ fn night_frame(cx: &WorldDraw, gfx: &Gfx, w: &mut World, r: &mut ZoneRenderer, w
         me,
         fires: &fires,
     });
-    if let Some((all, quiet)) = scenery {
-        r.set_lamps(&gfx.gpu, &all, quiet);
+    // Seamless zoning: just after a crossing the new zone's lamps aren't scanned yet (about a second); its lamps as
+    // drawn from across stay on meanwhile instead of going out and coming back (seamless.rs).
+    let fresh = w.zone.is_some_and(|z| seamless::recent(z, 3.0).is_some());
+    let scenery = scenery.filter(|(all, _)| !(fresh && all.is_empty()));
+    if let Some((all, quiet)) = scenery.as_ref() {
+        // Ours: just after a seamless crossing this renderer's lamps were placed by the zone across's copy.
+        if w.zone.is_some_and(|z| seamless::recent(z, 1.5).is_some()) {
+            r.forget_lamp_places();
+        }
+        r.set_lamps(&gfx.gpu, all, *quiet);
     }
     // Timeless XI: our custom monsters' eyeshine after dark (night.rs rebuilt its halos just now).
     if on && w.night.sky.amount > 0.02 {
@@ -21801,8 +22328,26 @@ fn night_frame(cx: &WorldDraw, gfx: &Gfx, w: &mut World, r: &mut ZoneRenderer, w
         w.night.halos.extend(shine);
     }
     r.night = w.night.uniform(on);
-    for (k, v) in w.night.scale.iter().enumerate().take(crate::render::LIGHTS) {
-        r.slot_scale[k] = *v;
+    // Just after a seamless crossing, before this zone's lamps are scanned, its levels as set from across stay.
+    if !(fresh && w.night.scale.iter().all(|s| *s == 0.0) && r.slot_scale.iter().any(|s| *s != 0.0)) {
+        for (k, v) in w.night.scale.iter().enumerate().take(crate::render::LIGHTS) {
+            r.slot_scale[k] = *v;
+        }
+    }
+    if fresh
+        && r.slot_scale.iter().all(|s| *s == 0.0)
+        && let Some(s) = w.zone.and_then(seamless::night_scale)
+    {
+        r.slot_scale = s;
+    }
+    // Ours: near a tunnel border its scenery is lit per pixel by the lights both zones share there (seamless.rs).
+    let own = (on && cx.cfg.own_light).then_some(w.night.own);
+    r.border_lights = w.zone.and_then(|z| seamless::border_lights(z, w.pos, &glows_shown, own.map(|o| (w.pos, o))));
+    // Ours: the player's own light lit per pixel on the scenery (night.rs keeps it off the per-vertex light places).
+    r.own_light = own.filter(|k| *k > 0.01).map(|k| seamless::own_light_of(w.pos, k));
+    // Seamless zoning: this zone's night, for drawing it from across a border later (seamless.rs).
+    if let Some(z) = w.zone {
+        seamless::note_night(z, r.night, &r.slot_scale, scenery.as_ref().map(|s| s.0.as_slice()));
     }
     // What render.night and render.lamps answer.
     if w.lua.started() {
@@ -23304,6 +23849,12 @@ fn draw_scene(
     let (scene_depth, scene_tex, scene_raw) = (fg.scene_depth.clone(), fg.scene_tex.clone(), fg.scene_raw.clone());
     let dt = wf.dt;
     let WorldFrame { camera, hidden, places, portrait_cams, far_out, .. } = wf;
+    // A seamless crossing's zone-in moved us and the camera into the new zone's coordinates; until the new zone takes
+    // over (a frame or two), the old one is still drawn: draw it from where we were (seamless.rs).
+    let back = seamless::before_swap(w.zone);
+    let back_cam = back.map(|m| seamless::carry_camera(camera, m));
+    let camera = back_cam.as_ref().unwrap_or(camera);
+    let draw_pos = back.map_or(w.pos, |m| m.transform_point3(w.pos));
     // FUN_100cbde0: a drawn alpha under 0.0001 is not drawn (the near-camera fade, first person). A character
     // with +0xb2 bit 0 set (FUN_100c63d0's tests and the occlusion, not in `visible`) is not drawn either;
     // ours is never culled by them, nor are actors without a skeleton (props, ships).
@@ -23346,7 +23897,15 @@ fn draw_scene(
     // FUN_10179390: the camera list under the eye (render/cull.rs); past Retail it holds within retail's
     // distance and the rest draws beyond it.
     // Timeless XI: Director Mode's "all of the zone's scenery" draws list 0 (no mask), as the title reel's shots can.
-    let list = if timeless::director::all_scenery(w) { 0 } else { w.ground.as_ref().map_or(0, |g| g.camera_list(camera.eye)) };
+    let list = if timeless::director::all_scenery(w) {
+        0
+    } else {
+        // Ours (seamless zoning): over the gap in the lists at a tunnel border, the list just inside its face.
+        w.ground.as_ref().map_or(0, |g| match g.camera_list(camera.eye) {
+            0 => w.zone.and_then(|z| seamless::list_probe(z, camera.eye)).map_or(0, |e| g.camera_list(e)),
+            l => l,
+        })
+    };
     let far = (cx.cfg.draw_distance != 100).then_some(r.retail_reach).filter(|d| *d > 0.0);
     r.set_camera_list(&gfx.gpu, list, far);
     // Config 0017: bump mapping's lighting (one eased light, vertex fog) or the two-light model; never in 182.
@@ -23386,6 +23945,46 @@ fn draw_scene(
     // Timeless XI: the Vanity Mirror's reflection, the room drawn again from the reflected camera in a submission of
     // its own before this frame's (timeless/mirror.rs, render/mirror.rs).
     timeless::mirror::reflect(&gfx.gpu, w, r, camera, aspect, &actors, scene_fmt, [scene_tex.width(), scene_tex.height()], &mut fg.encoder);
+    // Seamless zoning: this zone's scenery past a border is cut (client/seamless.rs).
+    r.seam = seamless::main_seam(w.zone, draw_pos);
+    r.light_blend = seamless::main_light_blend(w.zone, draw_pos);
+    seamless::set_cam_seam(r.seam);
+    // Seamless zoning: what the light is, ten times a second around a crossing, to find what still jumps.
+    if seamless::trace_due(w.zone) {
+        let f = |v: Vec3| format!("{:.3},{:.3},{:.3}", v.x, v.y, v.z);
+        match r.lighting.as_ref() {
+            Some(l) => log::info!(
+                "seamless trace: zone {:?} dir {} dif {} amb {} adif {} aamb {} fog {} {:.1}-{:.1} clear {} sky0 {} area {} dd {:.1} boost {:?} effects {}",
+                w.zone,
+                f(l.dir),
+                f(l.diffuse),
+                f(l.ambient),
+                f(l.actor_diffuse),
+                f(l.actor_ambient),
+                f(l.fog),
+                l.fog_start,
+                l.fog_end,
+                f(l.clear),
+                l.sky.map_or("-".into(), |s| f(s.0[0])),
+                f(l.area),
+                l.draw_dist,
+                r.light_boost,
+                w.effects.live_count(),
+            ),
+            None => log::info!("seamless trace: zone {:?} no lighting", w.zone),
+        }
+    }
+    // Seamless zoning: the zone across a border, drawn in place first (client/seamless.rs), so this zone's ambient
+    // occlusion and real shadows, drawn over the depth of both, fall on it too: nothing changes when it becomes the
+    // zone you are in.
+    // Seamless zoning: this zone's stand-ins for the zone across aren't drawn while the border is within its range.
+    if let Some(z) = w.zone {
+        let hide = seamless::across(w.zone, draw_pos).and_then(|_| seamless::stand_in_of(z)).unwrap_or_default();
+        r.set_seam_hidden(&gfx.gpu, &hide);
+    }
+    let near = (w.zone, draw_pos, &mut w.preload, &mut w.seam_back);
+    let across = seamless::draw_neighbour(near, r, &gfx.gpu, &mut fg.encoder, &scene_raw, &scene_depth, camera, aspect);
+    (r.clear_color, r.clear_depth) = (!across, !across);
     perf::timed(
         || "zone render".into(),
         || r.render(&gfx.gpu, &mut fg.encoder, &scene_raw, &scene_depth, camera, aspect, &actors),
@@ -23611,7 +24210,9 @@ fn draw_effects(
             own_fx: &own_fx,
         };
         if let Some(g) = &w.ground {
-            w.effects.set_covered(g.covered(camera.eye));
+            // Seamless zoning: under the zone across's drawn roof too (seamless.rs).
+            let across = seamless::covered_across(w.zone, camera.eye, &w.preload, &w.seam_ground);
+            w.effects.set_covered(g.covered(camera.eye) || across);
         }
         if let Some(a) = &cx.audio {
             w.effects.set_alive(a.alive());
@@ -23621,6 +24222,13 @@ fn draw_effects(
         // Misc.'s weather density (LAB_101aa650 case 0x3b: DAT_10456a68 = the value as a float).
         w.effects.weather_density = if w.weather_forced { 1.0 } else { w.game.get(0x3b) as f32 };
         w.effects.reg.aspect = aspect;
+        // Ours: this zone's own effects the border's cut hides (its lamps past its line) aren't drawn (seamless.rs).
+        let eye = camera.eye;
+        let here = w.zone;
+        w.effects.hide_at = seamless::main_seam(w.zone, w.pos).map(|seam| -> Box<dyn Fn(Vec3) -> bool> {
+            Box::new(move |p| seamless::hidden(&seam, p, eye) || here.is_some_and(|z| seamless::past_own_line(z, p)))
+        });
+        w.effects.own_face = w.zone.and_then(|z| seamless::own_face(z, w.pos));
         perf::timed(|| "effects".into(), || w.effects.tick(&f, &fa));
         event::camera_frame(&mut w.screen, &w.effects, &fa, f.dt);
         fg.counts.fx = w.effects.counts();
@@ -23655,6 +24263,33 @@ fn draw_effects(
         );
         eg.set_depth(Some((&scene_depth, camera.proj(aspect))));
         perf::timed(|| "effects upload".into(), || eg.update(&gfx.gpu, &mut fg.encoder, &mut w.effects, &f));
+        // Seamless zoning: the zone across's effects too, their lights into its light table (seamless_fx.rs).
+        perf::timed(
+            || "across effects".into(),
+            || {
+                let cfg = seamless_fx::NightCfg { night_lighting: cx.cfg.night_lighting, lamp_lights: cx.cfg.lamp_lights, own_light: cx.cfg.own_light, own_level: w.night.own };
+                let home = seamless_fx::Home {
+                    renderer: &*r,
+                    ground: w.ground.as_ref(),
+                    light_keys: &w.effects.reg.light_keys,
+                    lamp_lights: cx.cfg.lamp_lights,
+                };
+                w.across_fx.step(
+                    w.zone,
+                    w.pos,
+                    &mut w.preload,
+                    &mut w.seam_back,
+                    w.seam_ground.as_ref(),
+                    home,
+                    &gfx.gpu,
+                    &mut fg.encoder,
+                    camera,
+                    &f,
+                    scene_fmt,
+                    &cfg,
+                )
+            },
+        );
         fg.mark("fx update");
         let (fog_color, fog) =
             r.lighting.as_ref().map_or(([0.0; 3], [150.0, 600.0]), |l| (l.fog.to_array(), [l.fog_start, l.fog_end]));
@@ -23676,6 +24311,8 @@ fn draw_effects(
             &keys,
             &mut |enc, i| late_one(&mut *r, enc, &late[i].1),
         );
+        // Seamless zoning: the zone across's flames and glows (seamless_fx.rs).
+        w.across_fx.draw(&gfx.gpu, &mut fg.encoder, (&scene_raw, &scene_depth, bg), aspect, fog_color, fog);
         fg.mark("fx draw");
     }
     // Those nearer than every effect (or all of them, with no effects drawn).
@@ -24855,10 +25492,12 @@ mod tests {
         assert_eq!(m.get(&1).map(String::as_str), Some(""), "an empty name: nameless");
         assert_eq!(m.len(), 2);
         let all = super::server_npc_names();
-        assert_eq!(all.get(&17723825).map(String::as_str), Some("Survival Guide"));
+        // game version 30261204_0's numbering (server #87): North Gustaberg's Survival Guide, Eggblix
+        assert_eq!(all.get(&17723824).map(String::as_str), Some("Survival Guide"));
+        assert_eq!(all.get(&17212080).map(String::as_str), Some("Eggblix"));
         // every listed NPC, not only the ones our game files name differently (Zylynor's Field Manual, 2026-12-15)
-        assert_eq!(all.get(&17244657).map(String::as_str), Some("Field Manual"));
-        assert_eq!(all.get(&17244656).map(String::as_str), Some("Lokpix"));
+        assert_eq!(all.get(&17244658).map(String::as_str), Some("Field Manual"));
+        assert_eq!(all.get(&17244657).map(String::as_str), Some("Lokpix"));
         assert!(all.len() > 20_000);
         // ids by zone: Eastern Altepa (114), Valkurm (103), and a zone from 256 (Western Adoulin, 256)
         assert_eq!(super::zone_of(17244657), Some(114));
@@ -25459,4 +26098,17 @@ pub fn map_borders(zone: u32, a: u8, b: u8) -> Result<()> {
         );
     }
     Ok(())
+}
+
+
+/// FFXI_FILM set (marketing takes): no name plates, and the zone title shows with the interface hidden.
+fn film_mode() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("FFXI_FILM").is_some())
+}
+
+/// FFXI_FILM=plates: as film_mode, but the name plates are drawn, also with the interface hidden.
+fn film_plates() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("FFXI_FILM").is_ok_and(|v| v == "plates"))
 }

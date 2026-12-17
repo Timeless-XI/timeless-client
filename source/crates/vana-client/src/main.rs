@@ -106,6 +106,26 @@ enum Cmd {
         #[arg(long)]
         game_dir: Option<PathBuf>,
     },
+    /// Timeless XI: bring the game files to the version every Timeless XI player is on, from Timeless XI's own host
+    /// (as the title's update card does): only missing or different files are downloaded, the Timeless patches go back
+    /// in. For support and tests.
+    GameSync {
+        /// Check every file's SHA-1, even when the install says it is on that version.
+        #[arg(long)]
+        full: bool,
+        /// Only check and report, change nothing (the Timeless patches stay in, so the files they change show).
+        #[arg(long)]
+        dry_run: bool,
+        /// The version (default: the client manifest's game_version).
+        #[arg(long)]
+        version: Option<String>,
+        /// Where the versions are (a URL or a local folder; default: the client manifest's game_url).
+        #[arg(long)]
+        base: Option<String>,
+        /// The folder holding `FINAL FANTASY XI` (default: the config's game_dir).
+        #[arg(long)]
+        game_dir: Option<PathBuf>,
+    },
     /// Bring the game files up to the current retail version from the PlayOnline patch server (no login).
     /// Data and code files (the client reads its tables out of the current FFXiMain.dll).
     Update {
@@ -1068,6 +1088,9 @@ enum Cmd {
         /// A ship zone's voyage at this progress 0..1 (`r` after it: reversed), on its `c000` path.
         #[arg(long)]
         voyage: Option<String>,
+        /// Also draw this zone across their seamless border (assets/timeless/borders.json), in place.
+        #[arg(long)]
+        with: Option<u32>,
     },
     /// Dump every table of an MSI as TSV, for inspection.
     DumpMsi { msi: PathBuf, out: PathBuf },
@@ -1371,6 +1394,40 @@ fn main() -> Result<()> {
                 ..Default::default()
             };
             client::run(config::Config::load(), drive)
+        }
+        Cmd::GameSync { full, dry_run, version, base, game_dir } => {
+            use anyhow::Context;
+            use client::{tl_manifest as manifest, tl_pinned as pinned};
+            let m = manifest::fetch().ok();
+            let version = version
+                .or_else(|| m.as_ref().map(|m| m.game_version.trim().to_string()).filter(|v| !v.is_empty()))
+                .context("no game version (the client manifest couldn't be read; pass --version)")?;
+            let base = base.unwrap_or_else(|| pinned::base(m.as_ref().map_or("", |m| m.game_url.as_str())));
+            let own = config::Config::load().game_dir;
+            let game_dir = game_dir.unwrap_or_else(|| own.clone());
+            // The Timeless patches are taken out and put back only in the config's own install (their records are its).
+            let patches = game_dir == own;
+            println!("game files in {} against version {version} from {base}", game_dir.display());
+            let last = std::sync::Mutex::new(std::time::Instant::now());
+            let show = |what: &str, d: u64, t: u64| {
+                let mut l = last.lock().unwrap();
+                if l.elapsed().as_secs_f32() >= 2.0 || (t > 0 && d >= t) {
+                    *l = std::time::Instant::now();
+                    if t > 0 { println!("  {what}  ({:.0}%)", d as f64 * 100.0 / t as f64) } else { println!("  {what}") }
+                }
+            };
+            if dry_run {
+                let list = pinned::fetch_list(&base, &version)?;
+                let plan = pinned::check(&game_dir, &version, &list, full, &show);
+                println!("{} files listed, {} missing or different ({:.1} MB):", plan.listed, plan.todo.len(), plan.bytes() as f64 / 1e6);
+                for e in plan.todo.iter().take(40) {
+                    println!("  {} ({} bytes)", e.path, e.size);
+                }
+                return Ok(());
+            }
+            let r = pinned::sync(&game_dir, &version, &base, full, patches, &show)?;
+            println!("done: {} files listed, {} downloaded ({:.1} MB); stamped {version}", r.listed, r.fetched, r.bytes as f64 / 1e6);
+            Ok(())
         }
         Cmd::Update { dry_run, data_only, full, connections, file, to } => {
             if let Some(f) = file {
@@ -1717,13 +1774,16 @@ fn main() -> Result<()> {
         }
         Cmd::FxSoak { out, cycles, ticks, settle, model } => fx_soak(&out, cycles, ticks, settle, model),
         Cmd::WeatherSweep { out, zones, ticks } => weather_sweep(&out, zones, ticks),
-        Cmd::ZoneShot { zone, out, eye, target, hour, weather, effects, moon, start, sched, sub, voyage } => {
+        Cmd::ZoneShot { zone, out, eye, target, hour, weather, effects, moon, start, sched, sub, voyage, with } => {
             use glam::Vec3;
             let cfg = config::Config::load();
             let index = dat::DatIndex::open(&cfg.ffxi_dir())?;
             let keys = dat::zone::Keys::from_ffximain(&std::fs::read(crate::dat::ffximain(&cfg.ffxi_dir()))?)?;
             let file = index.read(dat::zone::file_id(zone))?;
             let mut scene = dat::zone::load_scene(&keys, &file)?;
+            client::seamless::dress(zone as u16, &mut scene);
+            client::seam_morph::morph(zone as u16, &mut scene);
+            client::seam_morph::veils(zone as u16, &mut scene);
             // Config 0017 (FUN_10171360 / FUN_101720a0): the bump maps, never in zone 182.
             let bump = cfg.tool("0017") != 0 && zone != 182;
             if bump {
@@ -1764,7 +1824,14 @@ fn main() -> Result<()> {
             }
             let v3 = |v: Vec<f32>| Vec3::new(v[0], v[1], v[2]);
             let (eye, target, up) = match (eye, target) {
-                (Some(e), Some(t)) => (v3(e), v3(t), Vec3::NEG_Y),
+                (Some(e), Some(t)) => {
+                    // FFXI_UP=x,y,z: the camera's up (a top-down view takes 0,0,1).
+                    let up = std::env::var("FFXI_UP").ok().and_then(|s| {
+                        let v: Vec<f32> = s.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+                        (v.len() == 3).then(|| Vec3::new(v[0], v[1], v[2]))
+                    });
+                    (v3(e), v3(t), up.unwrap_or(Vec3::NEG_Y))
+                }
                 _ => (centre + Vec3::new(0.0, -(hi - lo).max_element() * 0.9, 0.01), centre, Vec3::Z),
             };
             let camera = render::Camera { eye, target, up, fov_y: 60f32.to_radians() };
@@ -1784,7 +1851,28 @@ fn main() -> Result<()> {
                 println!("voyage t {t} reversed {rev}: {m}");
                 Some(m)
             });
+            // --with: this zone's scenery past the border is cut, as in game (client/seamless.rs).
+            let seam_main = with.and_then(|o| {
+                client::seamless::borders()
+                    .iter()
+                    .find(|b| b.from(zone as u16).is_some_and(|(to, _)| to == o as u16))
+                    .and_then(|b| b.seam_here(zone as u16))
+            });
+            let hide_main: Vec<u32> =
+                if with.is_some() { client::seamless::stand_ins(zone as u16, &scene.placements) } else { Vec::new() };
+            // Seamless: the other zone's light for the blend near the face (as the client does).
+            let blend_main = with.and_then(|other| {
+                let b = client::seamless::borders().iter().find(|b| b.from(zone as u16).is_some_and(|(to, _)| to == other as u16))?;
+                let ofile = index.read(dat::zone::file_id(other)).ok()?;
+                let h = hour?;
+                let w = dat::weather::ZoneWeather::parse(&ofile).ok().filter(|w| w.at(&weather, h * 60.0).is_some()).unwrap_or_else(dat::weather::ZoneWeather::retail_default);
+                let ol = w.at(&weather, h * 60.0).map(|e| dat::weather::Lighting::from_env(&e, h * 60.0))?;
+                Some(render::LightBlend { plane: b.light_plane(zone as u16)?, other: ol })
+            });
             let setup = |gpu: &render::Gpu, r: &mut render::ZoneRenderer| {
+                r.seam = seam_main;
+                r.light_blend = blend_main;
+                r.set_seam_hidden(gpu, &hide_main);
                 // Config 0011 at this weather; one frame, so the instances stand at their random start.
                 // FFXI_SWAY_TICKS=N: the environment animation that many ticks on.
                 let sway_t = std::env::var("FFXI_SWAY_TICKS").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0);
@@ -1806,7 +1894,13 @@ fn main() -> Result<()> {
                     let unlimited = std::env::var_os("FFXI_NO_CLIP").is_some();
                     r.clip = if unlimited { [0.0, k * 9.0] } else { [d, k] };
                     let list = match scene.collision.as_ref().filter(|_| std::env::var_os("FFXI_NO_LISTS").is_none()) {
-                        Some(c) => client::ground::Ground::from_collision(c, &scene.light_keys).camera_list(camera.eye),
+                        Some(c) => {
+                            let g = client::ground::Ground::from_collision(c, &scene.light_keys);
+                            match g.camera_list(camera.eye) {
+                                0 => client::seamless::list_probe(zone as u16, camera.eye).map_or(0, |e| g.camera_list(e)),
+                                l => l,
+                            }
+                        }
                         None => 0,
                     };
                     println!(
@@ -1843,6 +1937,56 @@ fn main() -> Result<()> {
                 Vec::new()
             };
             let draws = match effects {
+                None if with.is_some() => {
+                    // The seamless border's other zone: drawn over the same colour and depth by moving the camera
+                    // into its coordinates (client/seamless.rs).
+                    let other = with.unwrap_or_default();
+                    let border = client::seamless::borders()
+                        .iter()
+                        .find(|b| b.from(zone as u16).is_some_and(|(to, _)| to == other as u16))
+                        .ok_or_else(|| anyhow::anyhow!("no seamless border between {zone} and {other}"))?;
+                    let xf = border.from(zone as u16).map(|f| f.1).unwrap_or_default();
+                    let ofile = index.read(dat::zone::file_id(other))?;
+                    let mut oscene = dat::zone::load_scene(&keys, &ofile)?;
+                    client::seamless::dress(other as u16, &mut oscene);
+                    client::seam_morph::morph(other as u16, &mut oscene);
+                    client::seam_morph::veils(other as u16, &mut oscene);
+                    let olight = hour.and_then(|h| {
+                        let w = dat::weather::ZoneWeather::parse(&ofile)
+                            .ok()
+                            .filter(|w| w.at(&weather, h * 60.0).is_some())
+                            .unwrap_or_else(dat::weather::ZoneWeather::retail_default);
+                        w.at(&weather, h * 60.0).map(|e| dat::weather::Lighting::from_env(&e, h * 60.0))
+                    });
+                    let mut oren: Option<render::ZoneRenderer> = None;
+                    let mut post = |gpu: &render::Gpu,
+                                    enc: &mut wgpu::CommandEncoder,
+                                    (view, tex): (&wgpu::TextureView, &wgpu::Texture),
+                                    depth: &wgpu::TextureView,
+                                    cam: &render::Camera,
+                                    _: Option<&dat::weather::Lighting>,
+                                    _: &mut render::ZoneRenderer| {
+                        let r = oren.get_or_insert_with(|| {
+                            let mut r = render::ZoneRenderer::new(gpu, &oscene, tex.format());
+                            r.lighting = olight;
+                            if let Some(l) = olight {
+                                let (d, k) = dat::weather::clipping(l.draw_dist, 1.0, other as u16);
+                                r.clip = [d.max(400.0), k];
+                            }
+                            r.set_camera_list(gpu, 0, None);
+                            (r.clear_color, r.clear_depth) = (false, false);
+                            r.seam = border.seam_across(other as u16);
+                            r.light_blend = border.light_plane(other as u16).zip(lighting).map(|(plane, o)| render::LightBlend { plane, other: o });
+                            r.set_seam_hidden(gpu, &client::seamless::stand_ins(other as u16, &oscene.placements));
+                            r
+                        });
+                        let c = client::seamless::carry_camera(cam, xf);
+                        let size = tex.size();
+                        r.render(gpu, enc, view, depth, &c, size.width as f32 / size.height as f32, &[]);
+                    };
+                    println!("with zone {other} through {}", border.name);
+                    render::render_pngs_post(&scene, &[(&camera, out.as_path(), lighting)], 1600, 900, &setup, &mut post)?
+                }
                 None => render::render_pngs_lit(&scene, &[(&camera, out.as_path(), lighting)], 1600, 900, &setup)?,
                 Some(ticks) => {
                     let mut fx = fx::Effects::new();
@@ -1866,6 +2010,10 @@ fn main() -> Result<()> {
                         fx.load_sub_area(fx::lib::Library::load(dat::zone::file_id(*id), f.clone())?);
                     }
                     fx.set_weather(&weather, 0.0);
+                    // FFXI_OWN_FACE: the zone's own effects cut past its tunnel border's face, as the client does there.
+                    if std::env::var_os("FFXI_OWN_FACE").is_some() {
+                        fx.own_face = client::seamless::own_face(zone as u16, camera.eye);
+                    }
                     // FFXI_FX_AUDIT: fx-sweep's record of skipped ops and missing parts, printed after the run.
                     if std::env::var_os("FFXI_FX_AUDIT").is_some() {
                         fx.reg.audit = Some(fx::Audit::default());
@@ -2248,7 +2396,7 @@ fn main() -> Result<()> {
             let scene = dat::zone::load_scene(&keys, &index.read(dat::zone::file_id(zone))?)?;
             let textures: std::collections::HashMap<&str, &dat::zone::Texture> =
                 scene.textures.iter().map(|t| (t.name.as_str(), t)).collect();
-            for p in &scene.placements {
+            for (pi, p) in scene.placements.iter().enumerate() {
                 let Some(mesh) = scene.meshes.iter().find(|m| m.name == p.name) else {
                     if (p.translate[0] - x).hypot(p.translate[2] - z) < 40.0 {
                         println!("no mesh: {} translate {:?} scale {:?} id {:#x}", p.name, p.translate, p.scale, p.id);
@@ -2282,7 +2430,7 @@ fn main() -> Result<()> {
                         format!("fmt {:#04x} {}x{} texel alpha {:.0}", t.format, t.width, t.height, a)
                     });
                     println!(
-                        "y {:7.2}  {} model {} tex {:<16} {}  verts {} strip {} blend {:#06x} vertex alpha {:.0} scale {:?} id {:#x} link {} area {:#x} lod {:?} drawn {}",
+                        "y {:7.2}  [placement {pi}] {} model {} tex {:<16} {}  verts {} strip {} blend {:#06x} vertex alpha {:.0} scale {:?} id {:#x} link {} area {:#x} lod {:?} drawn {}",
                         y,
                         p.name,
                         mi,

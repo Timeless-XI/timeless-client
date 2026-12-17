@@ -9,7 +9,9 @@
 //! - **Server information.** The Timeless XI server's host, ports and client version come from here, so moving the
 //!   server needs no client release: a config pointed at the Timeless XI server (its host now or one it had, or no
 //!   server at all) follows the manifest. A config pointed anywhere else (a test server, 127.0.0.1) is left alone.
-//! - Never the retail game files: those are Square Enix's, and `game_version` only holds their updates back.
+//! - **Game files.** `game_version` is the one FINAL FANTASY XI version every Timeless player is on, from Timeless
+//!   XI's own host (`game_url`, client/timeless/pinned.rs); an install on another version is held at the Update
+//!   Required card too, until it has been brought to it.
 //!
 //! `VANA_TIMELESS_MANIFEST`: another manifest (a URL, or a file path) for test runs.
 
@@ -42,6 +44,9 @@ pub struct Manifest {
     /// The newest retail game version the server takes (the PlayOnline patch server's, e.g. "30261102_0"): game file
     /// updates past it are held back. Empty: no limit.
     pub game_version: String,
+    /// Timeless XI's own host for the game files (client/timeless/pinned.rs): `<game_url><game_version>/manifest.tsv`
+    /// and the files under `<game_url><game_version>/files/`. Empty: pinned::DEFAULT_BASE.
+    pub game_url: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]

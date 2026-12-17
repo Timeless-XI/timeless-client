@@ -186,7 +186,7 @@ const OP59_HALF: f32 = 3.141592;
 
 /// Matrix slot (a generator's attach matrix, or an element's spawn snapshot): the matrix, scale vectors
 /// +0x78 (position) and +0x84 (size), and per-generator values the update stream reads.
-pub const SLOT_WORDS: usize = 28;
+pub const SLOT_WORDS: usize = 29;
 pub mod slot {
     pub const MATRIX: usize = 0;
     pub const SCALE_A: usize = 16;
@@ -196,6 +196,12 @@ pub mod slot {
     /// Generator +0x37 low nibble != 0: the local matrix takes the size scale (FUN_10043f00).
     pub const SIZE_SCALED: usize = 25;
     pub const HAS_MATRIX: usize = 26;
+    /// Ours: how far the generator's elements are faded out (0 none, 1 gone): a seamless crossing's cross-fade of
+    /// the old zone's weather and the new zone's effects (fx/mod.rs `seam_dim`).
+    pub const SEAM_DIM: usize = 27;
+    /// Ours: a turn (radians, about up) for the generator's camera-relative elements: the old zone's sky kept over a
+    /// seamless crossing, turned with the crossing so it stays where it was on screen (fx/mod.rs `seam_turn`).
+    pub const SEAM_TURN: usize = 28;
 }
 
 /// One element's words.
@@ -352,6 +358,8 @@ pub fn wgsl_consts() -> String {
         ("S_WEATHER", slot::WEATHER),
         ("S_SIZE_SCALED", slot::SIZE_SCALED),
         ("S_HAS_MATRIX", slot::HAS_MATRIX),
+        ("S_SEAM_DIM", slot::SEAM_DIM),
+        ("S_SEAM_TURN", slot::SEAM_TURN),
     ] {
         c(n, v);
     }
