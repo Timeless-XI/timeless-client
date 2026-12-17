@@ -2617,8 +2617,8 @@ impl ZoneGeometry {
                 let at = m.transform_point3(c);
                 spheres.push([at.x, at.y, at.z, h.length() * k]);
             }
-            // Ours (seamless OwnCut): a small mesh (a prop) is kept whole by the cell its origin stands in.
-            let small = (Vec3::from(mesh.max) - Vec3::from(mesh.min)).length() < 24.0 && !mesh.name.starts_with("seam_");
+            // Ours (seamless): a mesh under 60 yalms across (a prop: trees are 30-50) is kept whole by where its origin stands.
+            let small = (Vec3::from(mesh.max) - Vec3::from(mesh.min)).length() < 60.0 && !mesh.name.starts_with("seam_");
             for (mi, model) in mesh.models.iter().enumerate() {
                 let indices = if model.strip { strip_to_list(&model.indices) } else { model.indices.clone() };
                 if indices.is_empty() || model.vertices.is_empty() {

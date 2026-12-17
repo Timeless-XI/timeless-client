@@ -121,6 +121,11 @@ fn seam_cut_at(w: vec3<f32>, anchor: vec4<f32>) -> bool {
             return oa == 0;
         }
     }
+    // A prop (tree, banner, rock) stands or goes whole by its base, on every border: a tree across the face was
+    // sliced flat by the cut (owner 12-16, Batallia / Jugner).
+    if (anchor.w > 0.5) {
+        return seam_cut(anchor.xyz);
+    }
     return seam_cut(w);
 }
 
