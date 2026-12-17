@@ -1245,7 +1245,11 @@ pub fn set_sky_share(zone: Option<u16>, pos: Vec3) {
     let share = zone.and_then(|z| {
         borders().iter().filter(|b| b.cross_at_line).find_map(|b| {
             let (other, _) = b.from(z)?;
-            let (n, c) = (b.out_of(z)?, b.centre(z)?);
+            // Measured from where the crossing happens: the face on cross_at_face borders (12-17: Ronfaure's lines
+            // lie 18 and 39 yalms apart with the crossing midway; measured from each zone's own line the mix was
+            // 9 % / 0 % the other zone's on one side of the crossing and 91 % / 100 % on the other, so sky, light and
+            // shadows snapped at the crossing). Halfway at the crossing from either side: nothing changes there.
+            let (n, c) = if b.cross_at_face { b.face(z)? } else { (b.out_of(z)?, b.centre(z)?) };
             let d = Vec2::new(pos.x - c.x, pos.z - c.z).dot(Vec2::new(n.x, n.z).normalize_or_zero());
             let t = ((d + SKY_REACH) / (2.0 * SKY_REACH)).clamp(0.0, 1.0);
             let k = t * t * (3.0 - 2.0 * t);
