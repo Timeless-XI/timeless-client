@@ -1,5 +1,5 @@
 {
- "_comment": "Seamless zoning borders (docs/seamless-zoning.md). A -> B: b = rotY(yaw) * a + offset (game units, Y down; x' = x cos - z sin, z' = x sin + z cos). Keep in step with timeless-server modules/seamless_zoning/cpp/seamless_zoning.cpp BORDERS. a_out: the way from A into B in A's coordinates. a_cut / b_cut: each zone's scenery past its line is cut: as the zone you are in, within radius of the line (0 = never), margin yalms past it; as the zone across, all of it past across_margin. door: the opening the zone across is seen through (in `zone`'s coordinates around its line centre: half width, top and bottom y); past its line the zone across is only drawn where seen through it. door.face: yalms past the door zone's line where the drawn gatehouse ends; every cut and the door are measured from that one plane (both sides agree where the tunnel ends). door.open_half_width: the drawn opening (the gatehouse mouth), wider than the walkable half_width. stand_ins: each zone's own stand-in model of the other side (Rolanberry's distant Jeuno gate, ju_e01_m), not drawn while the border is within its draw range: the real one is drawn in place. gate: the door zone's gatehouse as a box from the face into that zone (depth, half_side across the line centre, height above floor, floor y in the door zone): seen from the other zone it is drawn whole, not only through the opening, and the other zone's scenery inside it above the floor is not drawn (no grass or hill through its walls). Margins: Lower Jeuno's paving runs 1 yalm past the face over Rolanberry's lower grass from either side (b margins 1, the door's hide plane moved by the margin too); Rolanberry stops at the face (a margins 0). Equal both ways, and no gap of sky under the paving's edge.",
+ "_comment": "Seamless zoning borders (docs/seamless-zoning.md). A -> B: b = rotY(yaw) * a + offset (game units, Y down; x' = x cos - z sin, z' = x sin + z cos). Keep in step with timeless-server modules/seamless_zoning/cpp/seamless_zoning.cpp BORDERS. a_out: the way from A into B in A's coordinates. a_cut / b_cut: each zone's scenery past its line is cut: as the zone you are in, within radius of the line (0 = never), margin yalms past it; as the zone across, all of it past across_margin. door: the opening the zone across is seen through (in `zone`'s coordinates around its line centre: half width, top and bottom y); past its line the zone across is only drawn where seen through it. door.face: yalms past the door zone's line where the drawn gatehouse ends; every cut and the door are measured from that one plane (both sides agree where the tunnel ends). door.open_half_width: the drawn opening (the gatehouse mouth), wider than the walkable half_width. stand_ins: each zone's own stand-in model of the other side (Rolanberry's distant Jeuno gate, ju_e01_m), not drawn while the border is within its draw range: the real one is drawn in place. gate: the door zone's gatehouse as a box from the face into that zone (depth, half_side across the line centre, height above floor, floor y in the door zone): seen from the other zone it is drawn whole, not only through the opening, and the other zone's scenery inside it above the floor is not drawn (no grass or hill through its walls). Margins: Lower Jeuno's paving runs 1 yalm past the face over Rolanberry's lower grass from either side (b margins 1, the door's hide plane moved by the margin too); Rolanberry stops at the face (a margins 0). Equal both ways, and no gap of sky under the paving's edge. Ships (12-17, Build 55 merge): Windurst Woods <-> East Sarutabaruta only; every other border and dressing is `off` (FFXI_SEAMLESS_ALL=1 turns them on locally).",
  "borders": [
   {
    "name": "Rolanberry Fields <-> Lower Jeuno",
@@ -65,7 +65,8 @@
     "cut_half_side": 9.0,
     "wing_side": 9.5,
     "wing_depth": 1.0
-   }
+   },
+   "off": true
   },
   {
    "name": "Windurst Woods <-> East Sarutabaruta",
@@ -169,7 +170,8 @@
     "bottom": -13.64,
     "face": -9.2,
     "open_half_width": 30.0
-   }
+   },
+   "off": true
   },
   {
    "name": "East Ronfaure <-> West Ronfaure (z2t4/z2s6)",
@@ -222,7 +224,8 @@
     "bottom": 10.47,
     "face": -19.3,
     "open_half_width": 45.0
-   }
+   },
+   "off": true
   },
   {
    "name": "La Theine Plateau <-> West Ronfaure (z2u0/z2sc)",
@@ -275,7 +278,8 @@
     "bottom": 29.67,
     "face": -9.0,
     "open_half_width": 37.5
-   }
+   },
+   "off": true
   },
   {
    "name": "Batallia Downs <-> Jugner Forest (z2x0/z2w2)",
@@ -9189,7 +9193,8 @@
     "step": 2.0,
     "two": true,
     "zone": 104
-   }
+   },
+   "off": true
   },
   {
    "name": "North Gustaberg <-> South Gustaberg (z2y2/z2z4)",
@@ -9242,7 +9247,8 @@
     "bottom": 33.24,
     "face": 0.4,
     "open_half_width": 32.5
-   }
+   },
+   "off": true
   },
   {
    "name": "North Gustaberg <-> South Gustaberg (z2y4/z2z6)",
@@ -9295,7 +9301,8 @@
     "bottom": 73.27,
     "face": 1.05,
     "open_half_width": 32.5
-   }
+   },
+   "off": true
   },
   {
    "name": "Meriphataud Mountains <-> Tahrongi Canyon (z3b0/z392)",
@@ -9348,7 +9355,8 @@
     "bottom": 88.73,
     "face": 0.0,
     "open_half_width": 35.0
-   }
+   },
+   "off": true
   },
   {
    "name": "Southern San d'Oria <-> East Ronfaure",
@@ -9402,7 +9410,8 @@
    },
    "cross_at_face": true,
    "props_by_base": false,
-   "band_in_door": true
+   "band_in_door": true,
+   "off": true
   },
   {
    "name": "Bastok Mines <-> South Gustaberg",
@@ -9458,7 +9467,8 @@
    "props_by_base": false,
    "band_in_door": true,
    "band_up": 3.0,
-   "band_down": 4.0
+   "band_down": 4.0,
+   "off": true
   }
  ],
  "dress": [
@@ -9793,7 +9803,8 @@
       ]
      ]
     }
-   ]
+   ],
+   "off": true
   },
   {
    "_comment": "Lower Jeuno at the same border, in the same frame carried into Jeuno's coordinates (along into Jeuno). hide: its long south bridge past the gatehouse (b_low02 x6, the far gatehouse gete02 / gete02a, hasi_low): cut at the border it ended abruptly over the water; without it the bay and the city's backdrop are whole. fences: the gatehouse's mouth on Jeuno's ground (walked on in the drawn gatehouse's footprint), so no stepping out of the door sideways onto the bridge's deck and round beside the gatehouse.",
@@ -9857,7 +9868,8 @@
      "low": -3,
      "high": 30
     }
-   ]
+   ],
+   "off": true
   },
   {
    "_comment": "Windurst Woods at its border with East Sarutabaruta: one stone floor laid over both zones' tunnel floors from Woods' arch to Saruta's mouth (their floors are different textures meeting at the line); frame at Woods' line, along into Saruta, side to the left.",
@@ -9973,7 +9985,8 @@
       40.0
      ]
     }
-   ]
+   ],
+   "off": true
   },
   {
    "_tag": "bastok_reskin",
@@ -10002,7 +10015,8 @@
      "from_mesh": "guard01",
      "from_model": 0
     }
-   ]
+   ],
+   "off": true
   },
   {
    "_tag": "sandy_hall",
@@ -10087,7 +10101,8 @@
      "bright": 1.0,
      "frame_uv": true
     }
-   ]
+   ],
+   "off": true
   },
   {
    "_tag": "sandy_floor",
@@ -10128,7 +10143,8 @@
      "bright": 1.0,
      "frame_uv": true
     }
-   ]
+   ],
+   "off": true
   }
  ]
 }

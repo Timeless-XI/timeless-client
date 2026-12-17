@@ -13,6 +13,10 @@ const TABLE: &str = include_str!("../../assets/timeless/borders.json");
 #[allow(dead_code)] // a_line / b_line / radius: the crossing (next round) and the server's check
 pub struct Border {
     pub name: String,
+    /// Ours (12-17): not shipped yet: left out unless FFXI_SEAMLESS_ALL is set (working on it locally). The server's
+    /// borders.tsv must agree: a border on here but not there draws the other zone at a line that still fades.
+    #[serde(default)]
+    pub off: bool,
     pub a: u16,
     pub a_line: String,
     pub a_centre: [f32; 3],
@@ -345,12 +349,17 @@ pub fn borders() -> &'static [Border] {
     // FFXI_BORDERS=<path>: a borders.json read at start instead of the built-in one (for working on a border).
     let text = std::env::var("FFXI_BORDERS").ok().and_then(|p| std::fs::read_to_string(p).ok());
     T.get_or_init(|| match serde_json::from_str::<File>(text.as_deref().unwrap_or(TABLE)) {
-        Ok(f) => f.borders,
+        Ok(f) => f.borders.into_iter().filter(|b| !b.off || all_on()).collect(),
         Err(e) => {
             log::warn!("seamless: borders.json: {e}");
             Vec::new()
         }
     })
+}
+
+/// FFXI_SEAMLESS_ALL: the borders and dressings marked `off` (not shipped yet) are used too.
+fn all_on() -> bool {
+    std::env::var_os("FFXI_SEAMLESS_ALL").is_some()
 }
 
 /// The rotation about +Y in the server's sense, as a matrix on (x, y, z).
@@ -1597,6 +1606,9 @@ pub struct Shift {
 /// player cannot pass.
 #[derive(Clone, Debug, Deserialize)]
 pub struct Dress {
+    /// Not shipped yet (as Border::off).
+    #[serde(default)]
+    pub off: bool,
     pub zone: u16,
     pub origin: [f32; 3],
     pub along: [f32; 3],
@@ -1837,7 +1849,7 @@ pub fn dressings() -> &'static [Dress] {
     static T: OnceLock<Vec<Dress>> = OnceLock::new();
     let text = std::env::var("FFXI_BORDERS").ok().and_then(|p| std::fs::read_to_string(p).ok());
     T.get_or_init(|| match serde_json::from_str::<DressFile>(text.as_deref().unwrap_or(TABLE)) {
-        Ok(f) => f.dress,
+        Ok(f) => f.dress.into_iter().filter(|d| !d.off || all_on()).collect(),
         Err(e) => {
             log::warn!("seamless: borders.json dress: {e}");
             Vec::new()
