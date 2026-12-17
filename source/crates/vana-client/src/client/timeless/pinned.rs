@@ -217,7 +217,28 @@ pub fn check(game_dir: &Path, version: &str, list: &[Entry], full: bool, progres
 
 /// Fetches one listed file into place: through `<file>.tlnew` (resumed when one is there), its size and SHA-1
 /// checked before it replaces the old one.
-fn fetch_one(base: &str, version: &str, game_dir: &Path, e: &Entry, on_bytes: &(dyn Fn(u64) + Sync)) -> Result<()> {
+/// Tries per file. A network error (a dropped connection, the host busy) waits [`retry_wait`] and tries again,
+/// picking up where it stopped; so does a file that came down wrong (it starts over).
+const TRIES: u32 = 6;
+
+/// 1, 2, 4, 8, 16 s; at least 10 s when the host said it's busy (HTTP 429 / 503).
+fn retry_wait(attempt: u32, busy: bool) -> std::time::Duration {
+    let s = 1u64 << attempt.min(4);
+    std::time::Duration::from_secs(if busy { s.max(10) } else { s })
+}
+
+fn busy(err: &anyhow::Error) -> bool {
+    err.chain().any(|c| matches!(c.downcast_ref::<ureq::Error>(), Some(ureq::Error::StatusCode(429 | 503))))
+}
+
+fn fetch_one(
+    agent: &ureq::Agent,
+    base: &str,
+    version: &str,
+    game_dir: &Path,
+    e: &Entry,
+    on_bytes: &(dyn Fn(u64) + Sync),
+) -> Result<()> {
     let dest = game_dir.join(&e.path);
     if let Some(d) = dest.parent() {
         std::fs::create_dir_all(d).with_context(|| d.display().to_string())?;
@@ -225,13 +246,21 @@ fn fetch_one(base: &str, version: &str, game_dir: &Path, e: &Entry, on_bytes: &(
     let tmp = PathBuf::from(format!("{}.tlnew", dest.display()));
     let src = location(base, version, &format!("files/{}", e.path));
     let last = std::cell::Cell::new(0u64);
-    for attempt in 0..2 {
+    let mut wrong = 0;
+    for attempt in 0..TRIES {
         if remote(base) {
-            super::super::updater::download(&src, &tmp, &|d, _| {
+            if let Err(err) = super::super::updater::download_with(agent, &src, &tmp, &|d, _| {
                 on_bytes(d.saturating_sub(last.get()));
                 last.set(d);
-            })
-            .with_context(|| e.path.clone())?;
+            }) {
+                if attempt + 1 == TRIES {
+                    return Err(err.context(e.path.clone()));
+                }
+                let wait = retry_wait(attempt, busy(&err));
+                log::warn!("game files: {} (attempt {}): {err:#}; again in {wait:?}", e.path, attempt + 1);
+                std::thread::sleep(wait);
+                continue;
+            }
         } else {
             std::fs::copy(&src, &tmp).with_context(|| src.clone())?;
             on_bytes(e.size);
@@ -254,6 +283,10 @@ fn fetch_one(base: &str, version: &str, game_dir: &Path, e: &Entry, on_bytes: &(
         }
         let _ = std::fs::remove_file(&tmp);
         log::warn!("game files: {} came down wrong (attempt {})", e.path, attempt + 1);
+        wrong += 1;
+        if wrong >= 2 {
+            break;
+        }
     }
     bail!("{} didn't download correctly", e.path)
 }
@@ -278,6 +311,9 @@ pub fn fetch(base: &str, game_dir: &Path, plan: &Plan, progress: OnProgress) -> 
             total,
         );
     };
+    // One agent for every worker: its connections are kept open and reused instead of a new one per file
+    let agent = agent();
+    let agent = &agent;
     std::thread::scope(|s| {
         for _ in 0..WORKERS.min(n.max(1)) {
             s.spawn(|| {
@@ -287,7 +323,7 @@ pub fn fetch(base: &str, game_dir: &Path, plan: &Plan, progress: OnProgress) -> 
                     }
                     let i = next.fetch_add(1, Ordering::Relaxed);
                     let Some(e) = plan.todo.get(i) else { return };
-                    match fetch_one(base, &plan.version, game_dir, e, &report) {
+                    match fetch_one(agent, base, &plan.version, game_dir, e, &report) {
                         Ok(()) => {
                             files_done.fetch_add(1, Ordering::Relaxed);
                             report(0);
