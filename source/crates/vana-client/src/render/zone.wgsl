@@ -126,7 +126,7 @@ fn own_cell(w: vec3<f32>) -> i32 {
 
 fn seam_cut_at(w: vec3<f32>, anchor: vec4<f32>) -> bool {
     // The zone across on a union border: its props are drawn whole wherever they stand (Seam::whole_props).
-    if (anchor.w > 0.5 && u.seam_centre.w > 1.5) {
+    if (anchor.w > 0.5 && u.seam_centre.w > 1.5 && u.seam_centre.w < 2.5) {
         return false;
     }
     if (u.seam_centre.w > 0.5 && anchor.w > 0.5) {
@@ -136,8 +136,9 @@ fn seam_cut_at(w: vec3<f32>, anchor: vec4<f32>) -> bool {
         }
     }
     // A prop (tree, banner, rock) stands or goes whole by its base, on every border: a tree across the face was
-    // sliced flat by the cut (owner 12-16, Batallia / Jugner).
-    if (anchor.w > 0.5) {
+    // sliced flat by the cut (owner 12-16, Batallia / Jugner). Not on the gate borders (seam_centre.w 1: Seam::
+    // props_by_base): their tunnel pieces went whole to the other side and left a hole.
+    if (anchor.w > 0.5 && u.seam_centre.w > 1.5) {
         return seam_cut(anchor.xyz);
     }
     return seam_cut(w);

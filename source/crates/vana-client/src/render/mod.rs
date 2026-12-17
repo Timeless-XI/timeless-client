@@ -372,6 +372,11 @@ pub struct Seam {
     /// nothing, so a prop both zones have hides behind yours, and one only it has (Gustaberg's rim trees) stays on
     /// both sides of the crossing instead of vanishing as you cross.
     pub whole_props: bool,
+    /// Ours (12-17): props stand or go whole by their base (r2c53). Not on the hand-built gate borders (Windurst
+    /// Woods / East Sarutabaruta, Rolanberry / Lower Jeuno): their tunnel and gate pieces are props by size, and by
+    /// their base each zone's copy went whole to the other side of the face, so both were hidden (a hole of sky in
+    /// the tunnel).
+    pub props_by_base: bool,
 }
 
 /// Ours (seamless, 2026-12-16): near a border the scenery's light is blended per pixel with the other zone's: by the
@@ -4331,7 +4336,7 @@ impl ZoneRenderer {
             weather: self.weather,
             looks: [self.soft_skin as u32 as f32, 0.0, 0.0, 0.0],
             seam: self.seam.map_or([0.0; 4], |c| [c.normal.x, 0.0, c.normal.z, c.d]),
-            seam_centre: self.seam.map_or([0.0; 4], |c| [c.centre.x, c.centre.z, c.radius, if c.whole_props { 2.0 } else { 1.0 }]),
+            seam_centre: self.seam.map_or([0.0; 4], |c| [c.centre.x, c.centre.z, c.radius, if c.whole_props { 2.0 } else if c.props_by_base { 3.0 } else { 1.0 }]),
             portal: self.seam.and_then(|c| c.portal).map_or([0.0; 4], |p| [p.normal.x, p.normal.z, p.d, if p.hide_inside { 2.0 } else { 1.0 }]),
             door: self.seam.and_then(|c| c.portal).map_or([0.0; 4], |p| [p.centre.x, p.centre.z, p.half_width, 0.0]),
             door_y: self.seam.and_then(|c| c.portal).map_or([0.0; 4], |p| [p.top, p.bottom, 0.0, 0.0]),
