@@ -2,4 +2,4 @@
 -- the `timeless-models` mod's custom_models folder, client build 55 and later):
 --   custom_models/barkback_boar.glb             the Barkback Boar (model 0xF001): mesh, skin, texture and motions
 --   custom_models/sounds/barkback/<name>_<n>.wav  his steps, voice, combat and moves (client/timeless/beast_sounds.rs)
--- All original work for TimelessXI (modelled in Blender; sounds made with ElevenLabs).
+-- All original work for Timeless XI (modelled in Blender; sounds made with ElevenLabs).
