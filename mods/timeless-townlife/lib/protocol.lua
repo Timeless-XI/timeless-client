@@ -7,6 +7,10 @@
 --   TL1|A|<target index>|<lantern, torch, ->  what a townsperson carries that gives light (- nothing)
 --   TL1|W|<target index>|<0-100>|<craft>|<sound>  an apprentice at the furnace, how far along (TL1|W|<index>|- : stopped)
 --   TL1|T|<section>|<text>                   a Town window row
+--   TL1|F|<heat 0-100>|<band>|<week heat>|<target>  Bastok's forges (in the Bastok zones): band 0 cold, 1 working, 2 roaring
+--   TL1|G|-                                  forget the zone's glows (the full list follows)
+--   TL1|G|<kind>|<x>,<y>,<z>                 a light after dark: window, camp (a campfire), post (an outpost), embers
+--   TL1|H|<blasts>|<hour>                    the shift whistle over Bastok: 1 at 06:00, 2 at 12:00, 3 at 18:00
 --   TL1|E                                    the end of a snapshot
 -- No game or UI code here, so it can be tested on its own.
 
@@ -15,7 +19,7 @@ local P = {}
 P.VERSION = "TL1"
 
 function P.new_model()
-  return { zone = 0, zone_name = "", lamps = {}, scenery = {}, rows = {}, pending = nil, bubbles = {}, carry = {}, all_lamps = {}, work = {}, version = 0 }
+  return { zone = 0, zone_name = "", lamps = {}, scenery = {}, rows = {}, pending = nil, bubbles = {}, carry = {}, all_lamps = {}, work = {}, glow = {}, version = 0 }
 end
 
 function P.extract(message)
@@ -40,7 +44,7 @@ function P.feed(m, line, now)
   if kind == "C" then
     local id, name = rest:match("^(%d+)|?(.*)$")
     m.zone, m.zone_name = tonumber(id) or 0, name or ""
-    m.lamps, m.scenery, m.bubbles, m.carry, m.all_lamps, m.work = {}, {}, {}, {}, {}, {}
+    m.lamps, m.scenery, m.bubbles, m.carry, m.all_lamps, m.work, m.glow = {}, {}, {}, {}, {}, {}, {}
     m.pending = {}
     return "zone"
   elseif kind == "B" then
@@ -94,6 +98,27 @@ function P.feed(m, line, now)
       m.pending[#m.pending + 1] = { section = section, text = text }
     end
     return true
+  elseif kind == "F" then
+    local level, band, week, target = rest:match("^(%d+)|(%d)|(%d+)|(%d+)$")
+    if level then
+      m.forge = { level = tonumber(level), band = tonumber(band), week = tonumber(week), target = tonumber(target) }
+    end
+    return "forge"
+  elseif kind == "G" then
+    m.glow = m.glow or {}
+    if rest == "-" then
+      m.glow = {}
+      return "glow"
+    end
+    local what, p = rest:match("^(%a+)|([^|]+)$")
+    local pos = point(p)
+    if what and pos then m.glow[what .. "@" .. p] = { kind = what, pos = pos } end
+    return "glow"
+  elseif kind == "H" then
+    local blasts, hour = rest:match("^(%d+)|(%d+)$")
+    if not blasts then return true end
+    m.whistle = { blasts = math.min(tonumber(blasts), 3), hour = tonumber(hour), at = now }
+    return "whistle"
   elseif kind == "E" then
     m.rows = m.pending or {}
     m.pending = nil

@@ -12,6 +12,7 @@ T.W = 440
 T.SECTIONS = {
   { key = "news", title = "Headlines" },
   { key = "here", title = "Around Town" },
+  { key = "forge", title = "The Forges" },
   { key = "caravan", title = "The Caravan" },
   { key = "market", title = "Market Day" },
   { key = "gossip", title = "Gossip" },
@@ -29,7 +30,7 @@ function T.draw(c)
   y = y + 34
   local rows = m and m.rows or {}
   if #rows == 0 then
-    c:para(0, y, T.W, "Nothing to report. Town Life runs in Bastok Markets and Port Bastok (and on the South Gustaberg road).",
+    c:para(0, y, T.W, "Nothing to report. Town Life runs in Bastok (Markets, Port Bastok, Bastok Mines) and on the South Gustaberg road.",
       { colour = S.MUTED })
     return
   end
