@@ -192,7 +192,11 @@ fn seam_cut(w: vec3<f32>) -> bool {
         if (sp >= 0.0 && u.door.w > 0.0 && u.portal.w < 1.5) {
             let side = vec2<f32>(-u.portal.y, u.portal.x);
             let lat = dot(side, vec2<f32>(w.x, w.z) - u.door.xy);
-            return abs(lat) > u.door.w || w.y < u.door_y.x - 0.5 || w.y > u.door_y.y + 0.5;
+            // Ours (Border::band_up): above the door's top, the band also reaches band_up wider (the arch ceiling's
+            // shoulders; the wall lamps, below the top, stay out of it).
+            let in_door = abs(lat) <= u.door.w && w.y >= u.door_y.x - 0.5 && w.y <= u.door_y.y + 0.5;
+            let in_roof = u.door_y.z > 0.0 && w.y < u.door_y.x + 0.5 + u.door_y.w && abs(lat) <= u.door.w + u.door_y.z;
+            return !(in_door || in_roof);
         }
         if (sp < 0.0 && se > 0.0) {
             let x = u.eye.xyz + (w - u.eye.xyz) * (se / (se - sp));
@@ -849,15 +853,45 @@ fn shade(in: VertexOut, color: vec4<f32>) -> vec4<f32> {
 }
 
 // Most scenery is opaque; its texture alpha carries something other than coverage.
+// Ours (12-17, gate borders: door.w set): the zone you are in, hidden through the opening, just past the face (within
+// 4 yalms of it). Not discarded there but drawn at the back of the depth range: it shows only where the zone across
+// has nothing (the two gates' arches differ in shape; the cut left slivers of sky between them: Bastok Mines).
+fn seam_fill(w: vec3<f32>) -> bool {
+    if (u.portal.w < 1.5 || u.door.w <= 0.0) {
+        return false;
+    }
+    let sp = dot(u.portal.xy, vec2<f32>(w.x, w.z)) + u.portal.z;
+    let se = dot(u.portal.xy, u.eye.xz) + u.portal.z;
+    if (sp >= 0.0 || sp < -4.0 || se <= 0.0) {
+        return false;
+    }
+    let x = u.eye.xyz + (w - u.eye.xyz) * (se / (se - sp));
+    let side = vec2<f32>(-u.portal.y, u.portal.x);
+    let lat = dot(side, vec2<f32>(x.x, x.z) - u.door.xy);
+    return abs(lat) <= u.door.z && x.y >= u.door_y.x && x.y <= u.door_y.y;
+}
+
+struct OpaqueOut {
+    @location(0) colour: vec4<f32>,
+    @builtin(frag_depth) depth: f32,
+};
+
 @fragment
-fn fs_opaque(in: VertexOut) -> @location(0) vec4<f32> {
+fn fs_opaque(in: VertexOut) -> OpaqueOut {
+    var o: OpaqueOut;
+    o.depth = in.clip.z;
     if (seam_cut_at(in.world, in.anchor)) {
-        discard;
+        if (!seam_fill(in.world)) {
+            discard;
+        }
+        o.depth = 0.9999999;
     }
     if (u.sun.w > 0.5) {
-        return lit_zone(in, textureSample(tex, samp, in.uv));
+        o.colour = lit_zone(in, textureSample(tex, samp, in.uv));
+    } else {
+        o.colour = shade(in, textureSample(tex, samp, in.uv) * in.color * 2.0);
     }
-    return shade(in, textureSample(tex, samp, in.uv) * in.color * 2.0);
+    return o;
 }
 
 // Characters carry no baked lighting: shade by the normal. Placeholder until the D3D8 light setup is known.

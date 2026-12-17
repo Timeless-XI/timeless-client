@@ -9456,7 +9456,9 @@
    },
    "cross_at_face": true,
    "props_by_base": false,
-   "band_in_door": true
+   "band_in_door": true,
+   "band_up": 3.0,
+   "band_down": 4.0
   }
  ],
  "dress": [
@@ -9999,6 +10001,56 @@
      "from_zone": 234,
      "from_mesh": "guard01",
      "from_model": 0
+    }
+   ]
+  },
+  {
+   "_tag": "sandy_hall",
+   "_comment": "12-17: the back wall where East Ronfaure's wide gate hall (8.5 each side) meets Southern San d'Oria's narrower gate (6): Ronfaure's hall stone, just past the face (2 into San d'Oria), so the hall looks whole from Ronfaure. Hidden from San d'Oria (past its face).",
+   "zone": 230,
+   "origin": [
+    113.458,
+    0.0,
+    -57.351
+   ],
+   "along": [
+    0.7071,
+    0.0,
+    -0.7071
+   ],
+   "like": 724,
+   "panels": [
+    {
+     "zone": 101,
+     "mesh": "san_gate_in_m",
+     "model": 0,
+     "from": [
+      -2.05,
+      5.9
+     ],
+     "to": [
+      -2.05,
+      8.7
+     ],
+     "bottom": 0.0,
+     "top": 9.5,
+     "per": 0.25
+    },
+    {
+     "zone": 101,
+     "mesh": "san_gate_in_m",
+     "model": 0,
+     "from": [
+      -2.05,
+      -5.9
+     ],
+     "to": [
+      -2.05,
+      -8.7
+     ],
+     "bottom": 0.0,
+     "top": 9.5,
+     "per": 0.25
     }
    ]
   }

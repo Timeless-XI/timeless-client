@@ -2775,4 +2775,55 @@ mod box_probe {
             }
         }
     }
+
+    /// Ours (12-17): wall distances across a gate's hallway: SLICE="zone,ox,oy,oz,ax,az,a0,a1,astep;..." (origin, the
+    /// along direction, the along range): at each along, for heights 1..10 above the origin, the first collision
+    /// hit to the left (+side) and right of the axis.
+    #[test]
+    #[ignore]
+    fn slice_probe() {
+        let cfg = crate::config::Config::load();
+        let index = crate::dat::DatIndex::open(&cfg.ffxi_dir()).unwrap();
+        let dll = std::fs::read(crate::dat::ffximain(&cfg.ffxi_dir())).unwrap();
+        let keys = crate::dat::zone::Keys::from_ffximain(&dll).unwrap();
+        use glam::Vec3;
+        let hit = |o: Vec3, d: Vec3, t: &[Vec3; 3]| -> Option<f32> {
+            let (e1, e2) = (t[1] - t[0], t[2] - t[0]);
+            let p = d.cross(e2);
+            let det = e1.dot(p);
+            if det.abs() < 1e-7 { return None; }
+            let inv = 1.0 / det;
+            let s = o - t[0];
+            let u = s.dot(p) * inv;
+            if !(0.0..=1.0).contains(&u) { return None; }
+            let q = s.cross(e1);
+            let v = d.dot(q) * inv;
+            if v < 0.0 || u + v > 1.0 { return None; }
+            let k = e2.dot(q) * inv;
+            (k > 0.0).then_some(k)
+        };
+        for p in std::env::var("SLICE").unwrap().split(';') {
+            let v: Vec<f32> = p.split(',').map(|x| x.parse().unwrap()).collect();
+            let file = index.read(crate::dat::zone::file_id(v[0] as u32)).unwrap();
+            let scene = crate::dat::zone::load_scene(&keys, &file).unwrap();
+            let tris = scene.collision.as_ref().map(|c| c.tris.clone()).unwrap_or_default();
+            let o = Vec3::new(v[1], v[2], v[3]);
+            let al = Vec3::new(v[4], 0.0, v[5]).normalize();
+            let side = Vec3::new(-al.z, 0.0, al.x);
+            println!("zone {} slice (left +side, right -side) by height 1..10 up", v[0]);
+            let mut a = v[6];
+            while a <= v[7] + 1e-3 {
+                let mut row = format!("  along {a:6.1}:");
+                for h in [1.0f32, 3.0, 5.0, 7.0, 9.0, 11.0] {
+                    let c = o + al * a + Vec3::new(0.0, -h, 0.0);
+                    let l = tris.iter().filter_map(|t| hit(c, side, t)).fold(f32::INFINITY, f32::min);
+                    let r = tris.iter().filter_map(|t| hit(c, -side, t)).fold(f32::INFINITY, f32::min);
+                    let up = tris.iter().filter_map(|t| hit(c, Vec3::NEG_Y, t)).fold(f32::INFINITY, f32::min);
+                    row += &format!(" h{h:.0} {l:5.1}/{r:5.1}{}", if up < 30.0 { format!("^{:.0}", up + h) } else { String::new() });
+                }
+                println!("{row}");
+                a += v[8];
+            }
+        }
+    }
 }

@@ -62,6 +62,15 @@ pub struct Border {
     /// Portal::band_in_door).
     #[serde(default)]
     pub band_in_door: bool,
+    /// Ours (12-17): above the door's top, that band reaches this much wider than the door (the arch ceiling's
+    /// shoulders: cut at the door's width they left slivers of sky beside the arch rib; Bastok Mines). The wall lamps
+    /// stand below the top, so stay out of it. 0: off.
+    #[serde(default)]
+    pub band_up: f32,
+    /// Ours (12-17): that wider band starts this far below the door's top (the shoulders come down the arch). Keep it
+    /// above the wall lamps.
+    #[serde(default)]
+    pub band_down: f32,
     /// Ours (2026-12-16): the zone you are in is not cut at the face at all; the zone across, drawn first and pushed
     /// back in depth, only shows where this zone has nothing. For borders over shared ground whose two copies differ
     /// by a fraction of a yalm (La Theine / West Ronfaure): a cut there left a crack of sky along the face.
@@ -545,6 +554,8 @@ impl Border {
             hide_inside: false,
             band_in_door: self.band_in_door,
             band_half: if self.band_in_door { self.door.half_width } else { 0.0 },
+            band_up: self.band_up,
+            band_down: self.band_down,
         })
     }
 
@@ -1574,6 +1585,13 @@ pub fn stand_in_of(zone: u16) -> Option<Vec<u32>> {
     STAND_INS.lock().unwrap().iter().find(|(z, _)| *z == zone).map(|(_, l)| l.clone())
 }
 
+/// A placement moved by a dressing (Dress::shift).
+#[derive(Clone, Debug, Deserialize)]
+pub struct Shift {
+    pub placement: u32,
+    pub by: [f32; 3],
+}
+
 /// A zone's own scenery rearranged at a seamless border (borders.json `dress`): its pieces placed again in a frame at
 /// the line (`origin`, `along` into the other zone, side to the left of it, up), with their collision, and walls the
 /// player cannot pass.
@@ -1591,12 +1609,21 @@ pub struct Dress {
     /// Placements not drawn (their collision stays).
     #[serde(default)]
     pub hide: Vec<u32>,
+    /// Ours (12-17): placements moved (by, in the zone's own coordinates; y down). The gate tunnel's wall lamps stand
+    /// at the same spots in both zones but at other heights (South Gustaberg's 3.3 yalms above Bastok Mines'): the
+    /// pair at the line showed twice and jumped as you crossed. Hiding one zone's left its glow behind.
+    #[serde(default)]
+    pub shift: Vec<Shift>,
     #[serde(default)]
     pub ramps: Vec<Ramp>,
     /// Raised stone floors made here: a flat top with sloped sides down into the ground (like the base of Lower
     /// Jeuno's guidestones), drawn with another zone's model's texture and walked on.
     #[serde(default)]
     pub slabs: Vec<Slab>,
+    /// Ours (12-17): upright walls made here, drawn with another zone's model's texture and not walked through (a gate
+    /// hallway's back wall where a wide hall meets a narrower gate: Southern San d'Oria / East Ronfaure).
+    #[serde(default)]
+    pub panels: Vec<Panel>,
     /// Placements by name prefix within an along / side box not drawn (grass tufts through the stone).
     #[serde(default)]
     pub clear: Vec<Clear>,
@@ -1718,6 +1745,22 @@ pub struct Slab {
     pub frame_uv: bool,
 }
 
+/// An upright wall in the frame: from (along, side) to (along, side), `bottom` to `top` up, both faces drawn.
+#[derive(Clone, Debug, Deserialize)]
+pub struct Panel {
+    pub zone: u16,
+    pub mesh: String,
+    pub model: usize,
+    pub from: [f32; 2],
+    pub to: [f32; 2],
+    pub bottom: f32,
+    pub top: f32,
+    /// Texture repeats a yalm.
+    pub per: f32,
+    #[serde(default = "one")]
+    pub bright: f32,
+}
+
 /// Another zone's model's texture, blending and middle colour (for Slab), loaded once per (zone, mesh, model).
 fn borrowed(zone: u16, mesh: &str, model: usize) -> Option<(crate::dat::zone::Texture, u16, u32)> {
     type Key = (u16, String, usize);
@@ -1827,6 +1870,13 @@ pub fn dress(zone: u16, scene: &mut crate::dat::zone::ZoneScene) {
         for &h in &d.hide {
             if let Some(p) = scene.placements.get_mut(h as usize) {
                 p.id = 0xffff_ff01;
+            }
+        }
+        for sh in &d.shift {
+            if let Some(p) = scene.placements.get_mut(sh.placement as usize) {
+                for i in 0..3 {
+                    p.translate[i] += sh.by[i];
+                }
             }
         }
         let lists: Vec<u32> = scene.camera_lists.iter().filter(|(_, l)| l.contains(&d.like)).map(|(k, _)| *k).collect();
@@ -2129,6 +2179,84 @@ pub fn dress(zone: u16, scene: &mut crate::dat::zone::ZoneScene) {
                 name: name.clone(),
                 min: lo.to_array(),
                 max: hi.to_array(),
+                models: vec![crate::dat::zone::Model { texture: tname, blending, vertices, indices, strip: false }],
+                animated: false,
+                mesh_type: 0,
+            });
+            let mut p = like.clone();
+            p.name = name;
+            p.translate = mid.to_array();
+            p.rotate = [0.0; 3];
+            p.scale = [1.0; 3];
+            let i = scene.placements.len() as u32;
+            scene.placements.push(p);
+            for k in &lists {
+                if let Some(l) = scene.camera_lists.get_mut(k) {
+                    l.push(i);
+                }
+            }
+        }
+        for (k, pn) in d.panels.iter().enumerate() {
+            let Some((mut tex, blending, color)) = borrowed(pn.zone, &pn.mesh, pn.model) else { continue };
+            let tname = format!("seam {} {}", pn.zone, tex.name.trim());
+            if !scene.textures.iter().any(|t| t.name == tname) {
+                tex.name = tname.clone();
+                scene.textures.push(tex);
+            }
+            let col = {
+                let ch = |sh: u32| ((((color >> sh) & 0xff) as f32 * pn.bright).min(255.0) as u32) << sh;
+                (color & 0xff00_0000) | ch(16) | ch(8) | ch(0)
+            };
+            let p00 = d.point(pn.from[0], pn.from[1], pn.bottom);
+            let p10 = d.point(pn.to[0], pn.to[1], pn.bottom);
+            let p01 = d.point(pn.from[0], pn.from[1], pn.top);
+            let len = (p10 - p00).length();
+            let hgt = pn.top - pn.bottom;
+            let (nu, nv) = (((len / 1.5).ceil() as usize).max(1), ((hgt / 1.5).ceil() as usize).max(1));
+            let n = (p10 - p00).cross(p01 - p00).normalize_or_zero();
+            let mut vertices = Vec::new();
+            let mut indices: Vec<u16> = Vec::new();
+            let mut world = Vec::new();
+            for face in 0..2 {
+                let base = vertices.len();
+                for j in 0..=nv {
+                    for i in 0..=nu {
+                        let (u, v) = (i as f32 / nu as f32, j as f32 / nv as f32);
+                        let p = p00 + (p10 - p00) * u + (p01 - p00) * v;
+                        if face == 0 {
+                            world.push(p);
+                        }
+                        vertices.push(crate::dat::zone::Vertex {
+                            pos: p.to_array(),
+                            normal: (if face == 0 { n } else { -n }).to_array(),
+                            color: col,
+                            uv: [u * len * pn.per, (1.0 - v) * hgt * pn.per],
+                            delta: [0.0; 3],
+                        });
+                    }
+                }
+                let row = nu + 1;
+                for j in 0..nv {
+                    for i in 0..nu {
+                        let (a, b, c, e) = (j * row + i, j * row + i + 1, (j + 1) * row + i + 1, (j + 1) * row + i);
+                        let ts = if face == 0 { [[a, b, c], [a, c, e]] } else { [[a, c, b], [a, e, c]] };
+                        for t in ts {
+                            indices.extend(t.map(|q| (base + q) as u16));
+                        }
+                    }
+                }
+            }
+            walls.extend([[p00, p10, p10 + (p01 - p00)], [p00, p10 + (p01 - p00), p01]]);
+            let (lo, hi) = world.iter().fold((Vec3::MAX, Vec3::MIN), |(a, b), v| (a.min(*v), b.max(*v)));
+            let mid = (lo + hi) / 2.0;
+            for v in &mut vertices {
+                v.pos = (Vec3::from(v.pos) - mid).to_array();
+            }
+            let name = format!("seam_panel{k}");
+            scene.meshes.push(crate::dat::zone::Mmb {
+                name: name.clone(),
+                min: (lo - mid).to_array(),
+                max: (hi - mid).to_array(),
                 models: vec![crate::dat::zone::Model { texture: tname, blending, vertices, indices, strip: false }],
                 animated: false,
                 mesh_type: 0,
