@@ -25492,10 +25492,12 @@ mod tests {
         assert_eq!(m.get(&1).map(String::as_str), Some(""), "an empty name: nameless");
         assert_eq!(m.len(), 2);
         let all = super::server_npc_names();
-        assert_eq!(all.get(&17723825).map(String::as_str), Some("Survival Guide"));
+        // game version 30261204_0's numbering (server #87): North Gustaberg's Survival Guide, Eggblix
+        assert_eq!(all.get(&17723824).map(String::as_str), Some("Survival Guide"));
+        assert_eq!(all.get(&17212080).map(String::as_str), Some("Eggblix"));
         // every listed NPC, not only the ones our game files name differently (Zylynor's Field Manual, 2026-12-15)
-        assert_eq!(all.get(&17244657).map(String::as_str), Some("Field Manual"));
-        assert_eq!(all.get(&17244656).map(String::as_str), Some("Lokpix"));
+        assert_eq!(all.get(&17244658).map(String::as_str), Some("Field Manual"));
+        assert_eq!(all.get(&17244657).map(String::as_str), Some("Lokpix"));
         assert!(all.len() > 20_000);
         // ids by zone: Eastern Altepa (114), Valkurm (103), and a zone from 256 (Western Adoulin, 256)
         assert_eq!(super::zone_of(17244657), Some(114));
