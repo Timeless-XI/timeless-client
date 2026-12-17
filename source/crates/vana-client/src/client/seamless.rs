@@ -544,6 +544,7 @@ impl Border {
             bottom: self.door.bottom + dy,
             hide_inside: false,
             band_in_door: self.band_in_door,
+            band_half: if self.band_in_door { self.door.half_width } else { 0.0 },
         })
     }
 

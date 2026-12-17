@@ -177,7 +177,10 @@ fn seam_cut(w: vec3<f32>) -> bool {
     if (dot(u.seam.xz, vec2<f32>(w.x, w.z)) + u.seam.w > 0.0) {
         // Within the disc; or anywhere past it with the eye inside the footprint (in the gatehouse, past the face).
         let eo = u.eye.xz - u.seam_centre.xy;
-        if (dot(off, off) < r2 || (dot(u.seam.xz, u.eye.xz) + u.seam.w > 0.0 && dot(eo, eo) < r2)) {
+        // Ours (12-17, gate borders: door.w set): the disc only up to the door's top (South Gustaberg's mountain
+        // over the gate fell inside it: a hole in the rock).
+        let above = u.door.w > 0.0 && w.y < u.door_y.x - 0.5;
+        if (!above && (dot(off, off) < r2 || (dot(u.seam.xz, u.eye.xz) + u.seam.w > 0.0 && dot(eo, eo) < r2))) {
             return true;
         }
     }
@@ -186,10 +189,10 @@ fn seam_cut(w: vec3<f32>) -> bool {
         let sp = dot(u.portal.xy, vec2<f32>(w.x, w.z)) + u.portal.z;
         let se = dot(u.portal.xy, u.eye.xz) + u.portal.z;
         // Ours (Portal::band_in_door, door.w 1): the zone across, in its overlap short of the face, only in the door.
-        if (sp >= 0.0 && u.door.w > 0.5 && u.portal.w < 1.5) {
+        if (sp >= 0.0 && u.door.w > 0.0 && u.portal.w < 1.5) {
             let side = vec2<f32>(-u.portal.y, u.portal.x);
             let lat = dot(side, vec2<f32>(w.x, w.z) - u.door.xy);
-            return abs(lat) > u.door.z + 0.5 || w.y < u.door_y.x - 0.5 || w.y > u.door_y.y + 0.5;
+            return abs(lat) > u.door.w || w.y < u.door_y.x - 0.5 || w.y > u.door_y.y + 0.5;
         }
         if (sp < 0.0 && se > 0.0) {
             let x = u.eye.xyz + (w - u.eye.xyz) * (se / (se - sp));
