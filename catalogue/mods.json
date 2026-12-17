@@ -4110,6 +4110,475 @@
       }
     },
     {
+      "id": "timeless-models",
+      "name": "Timeless Models",
+      "kind": "lua",
+      "version": "1.0.0",
+      "authors": [
+        "Timeless XI"
+      ],
+      "description": "TimelessXI's own monsters' models and sounds, made for the server: the Barkback Boar of the Ronfaure woods (his model, animations and voice). Nothing to set: the client (build 55 and later) reads them from this folder. Without it, these monsters can't be seen or heard.",
+      "files": [
+        {
+          "path": "README.md",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-models/README.md",
+          "sha256": "e20f8e8ac7926ebe5030ddfe2121c7f615239ca0526382ac0d32f23342573ae6",
+          "size": 724
+        },
+        {
+          "path": "custom_models/barkback_boar.glb",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-models/custom_models/barkback_boar.glb",
+          "sha256": "b1c821785eab794e570c3228a9dd2c27f7fe270512731ce176ed2c288197a5fe",
+          "size": 8422260
+        },
+        {
+          "path": "custom_models/sounds/barkback/attack_1.wav",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-models/custom_models/sounds/barkback/attack_1.wav",
+          "sha256": "61dffa7f2b7c1c4fe5f804c10e0222a2e7d82c25fea7511699a54d6c6539d041",
+          "size": 155970
+        },
+        {
+          "path": "custom_models/sounds/barkback/attack_2.wav",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-models/custom_models/sounds/barkback/attack_2.wav",
+          "sha256": "77888b235a24ce638089b470c3b203eb375c7258daae0eab473c27921589113e",
+          "size": 156874
+        },
+        {
+          "path": "custom_models/sounds/barkback/attack_3.wav",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-models/custom_models/sounds/barkback/attack_3.wav",
+          "sha256": "4d0eccaaca14dcdd6648fab5479a6349b7cc9c8a18df22b2c45062a9f2a88c7d",
+          "size": 163478
+        },
+        {
+          "path": "custom_models/sounds/barkback/attack_4.wav",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-models/custom_models/sounds/barkback/attack_4.wav",
+          "sha256": "1664d5686fc65eca9100ab52985a64814e325b802ab41d9df6c7144f605a7288",
+          "size": 136940
+        },
+        {
+          "path": "custom_models/sounds/barkback/bark_shed_1.wav",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-models/custom_models/sounds/barkback/bark_shed_1.wav",
+          "sha256": "0e2ce836da298ae3ba8c655f89899d8e39b8dbd693c2934d9e585ee151c0d823",
+          "size": 208874
+        },
+        {
+          "path": "custom_models/sounds/barkback/bark_shed_2.wav",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-models/custom_models/sounds/barkback/bark_shed_2.wav",
+          "sha256": "d35cfc1d0b9a84cafc4a8443b2bb2e038b2615960a9acd598cde0a887a201d1f",
+          "size": 209416
+        },
+        {
+          "path": "custom_models/sounds/barkback/bark_shed_ready_1.wav",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-models/custom_models/sounds/barkback/bark_shed_ready_1.wav",
+          "sha256": "804f2b41736a0f03d28175264e2ad8214fa04bcc011170e6131bdc8546115453",
+          "size": 205578
+        },
+        {
+          "path": "custom_models/sounds/barkback/bark_shed_ready_2.wav",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-models/custom_models/sounds/barkback/bark_shed_ready_2.wav",
+          "sha256": "37f63bdd362a4592486d55650ab35f61fc135252ec231a6f6602ed0b4af1f575",
+          "size": 189886
+        },
+        {
+          "path": "custom_models/sounds/barkback/bark_shed_ready_3.wav",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-models/custom_models/sounds/barkback/bark_shed_ready_3.wav",
+          "sha256": "813af755af09d93c45392a3ec6c118081f137ae4b25adf5aed9194060664de41",
+          "size": 196412
+        },
+        {
+          "path": "custom_models/sounds/barkback/creak_1.wav",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-models/custom_models/sounds/barkback/creak_1.wav",
+          "sha256": "0c4febacba6658f4bc8703943baf4c0235422d1f1a54819a867e6a04de1f2973",
+          "size": 143698
+        },
+        {
+          "path": "custom_models/sounds/barkback/creak_2.wav",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-models/custom_models/sounds/barkback/creak_2.wav",
+          "sha256": "c88ae23aec0324fcdc210ae37d67a75630e98b9401b7219b6ab3578a2e676365",
+          "size": 136982
+        },
+        {
+          "path": "custom_models/sounds/barkback/creak_3.wav",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-models/custom_models/sounds/barkback/creak_3.wav",
+          "sha256": "9be3fd96ad4b9bcb2802186e22bd21b100a1c2578fd7e7e0a8f4ecbd207727c0",
+          "size": 142548
+        },
+        {
+          "path": "custom_models/sounds/barkback/death_1.wav",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-models/custom_models/sounds/barkback/death_1.wav",
+          "sha256": "b09c67672e0ec2a233b45165ca6b38e38fb3ca8921ece08ec9e083b67dc10c4d",
+          "size": 134582
+        },
+        {
+          "path": "custom_models/sounds/barkback/death_2.wav",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-models/custom_models/sounds/barkback/death_2.wav",
+          "sha256": "b660a31697e0eb103fd0e4d909ca3886fc3a41db80f6fb764a24e8412e427c81",
+          "size": 164570
+        },
+        {
+          "path": "custom_models/sounds/barkback/death_3.wav",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-models/custom_models/sounds/barkback/death_3.wav",
+          "sha256": "fa5edc33ac08b9ac8e41bf1ce267d588836eb26ff873726f6f584fa797d1df9f",
+          "size": 155750
+        },
+        {
+          "path": "custom_models/sounds/barkback/death_4.wav",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-models/custom_models/sounds/barkback/death_4.wav",
+          "sha256": "6efa52c5dd5f77229800b9e1c85224bd1cbba0b43a1410f09ff9827624f85a21",
+          "size": 200732
+        },
+        {
+          "path": "custom_models/sounds/barkback/fall_1.wav",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-models/custom_models/sounds/barkback/fall_1.wav",
+          "sha256": "299220db88a16be7d0f0c64e3fbde2876965aa63a3b610401075579172aa36d2",
+          "size": 59140
+        },
+        {
+          "path": "custom_models/sounds/barkback/fall_2.wav",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-models/custom_models/sounds/barkback/fall_2.wav",
+          "sha256": "607dfe9e8f5f47eda1899f47d68b1935dc1cbecfae97af2e5e4353dfda669faf",
+          "size": 49706
+        },
+        {
+          "path": "custom_models/sounds/barkback/fall_3.wav",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-models/custom_models/sounds/barkback/fall_3.wav",
+          "sha256": "cd2e84d8009d9fe495b680f2084ceb955556f9ade9f2b5e3b2ca7c172048e1ef",
+          "size": 53692
+        },
+        {
+          "path": "custom_models/sounds/barkback/fall_4.wav",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-models/custom_models/sounds/barkback/fall_4.wav",
+          "sha256": "6d7e2f8f9b1ae1f9fc1cf77554800b70ff4841ddc2ce08964ab417be70920310",
+          "size": 65024
+        },
+        {
+          "path": "custom_models/sounds/barkback/grunt_1.wav",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-models/custom_models/sounds/barkback/grunt_1.wav",
+          "sha256": "5845fa4480a8125e236ac5ddaa9f72be5b60d71fe223797d5e0e4a2440e4451f",
+          "size": 134558
+        },
+        {
+          "path": "custom_models/sounds/barkback/grunt_2.wav",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-models/custom_models/sounds/barkback/grunt_2.wav",
+          "sha256": "9a11fe6b12b9d95cbe2b47f246e592bce7e58cdb0010469a0ba47c529d0bba20",
+          "size": 131596
+        },
+        {
+          "path": "custom_models/sounds/barkback/grunt_3.wav",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-models/custom_models/sounds/barkback/grunt_3.wav",
+          "sha256": "369cb6d44e6fd8e1d3674596e59e60153c034701658701cccae5959e2f1a021b",
+          "size": 150522
+        },
+        {
+          "path": "custom_models/sounds/barkback/grunt_4.wav",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-models/custom_models/sounds/barkback/grunt_4.wav",
+          "sha256": "67a8b82b40fbd6f2a5f98c2e375aadcbdb2433070b237e365f04a33f4e82160c",
+          "size": 139324
+        },
+        {
+          "path": "custom_models/sounds/barkback/grunt_5.wav",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-models/custom_models/sounds/barkback/grunt_5.wav",
+          "sha256": "27112bc6add18892da4f2d6b2ff25973caa86bc8e960a3638d10fde0a5d22308",
+          "size": 151306
+        },
+        {
+          "path": "custom_models/sounds/barkback/huff_1.wav",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-models/custom_models/sounds/barkback/huff_1.wav",
+          "sha256": "736f8f269dab1b8ec158d155356c84264c43bfa3fe01b8e5701410e26d5ebfc1",
+          "size": 97732
+        },
+        {
+          "path": "custom_models/sounds/barkback/huff_2.wav",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-models/custom_models/sounds/barkback/huff_2.wav",
+          "sha256": "909a15be0010af033110664832a67e7d240a05246f8d834cf0090eab6f535d55",
+          "size": 98584
+        },
+        {
+          "path": "custom_models/sounds/barkback/huff_3.wav",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-models/custom_models/sounds/barkback/huff_3.wav",
+          "sha256": "78721caca694662c8c0ac3aebf3c9987dcfef2a2331973419e983e0f96edaf3d",
+          "size": 93166
+        },
+        {
+          "path": "custom_models/sounds/barkback/huff_4.wav",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-models/custom_models/sounds/barkback/huff_4.wav",
+          "sha256": "b8f3ce3ef695d5ba682e4c71d89305c67a8dfe483989d2c5f7c8d0f328cc2f98",
+          "size": 102538
+        },
+        {
+          "path": "custom_models/sounds/barkback/hurt_1.wav",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-models/custom_models/sounds/barkback/hurt_1.wav",
+          "sha256": "09b9932e270bf0ec045d949e2b28c6d6dd7f7fd33fdab8e05020ada47fbf8c54",
+          "size": 150922
+        },
+        {
+          "path": "custom_models/sounds/barkback/hurt_2.wav",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-models/custom_models/sounds/barkback/hurt_2.wav",
+          "sha256": "874d0bd153a9d10e7864f7c96193f8a7c947d3da979b503f59b2e6488c446f7b",
+          "size": 127128
+        },
+        {
+          "path": "custom_models/sounds/barkback/hurt_3.wav",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-models/custom_models/sounds/barkback/hurt_3.wav",
+          "sha256": "b4e5ddf7bece96862857dd67ff400e607c35e47627b36a2eb50ee0358f2f9bca",
+          "size": 146356
+        },
+        {
+          "path": "custom_models/sounds/barkback/hurt_4.wav",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-models/custom_models/sounds/barkback/hurt_4.wav",
+          "sha256": "3a90534e167492f485dd11fa1c5f5c370f087d7c79d432bec99fbf345c880fde",
+          "size": 132370
+        },
+        {
+          "path": "custom_models/sounds/barkback/mud_spatter_1.wav",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-models/custom_models/sounds/barkback/mud_spatter_1.wav",
+          "sha256": "8dbe116320d162b3f1f04e4e015efc2815f5031e5ad8451102343da84562e225",
+          "size": 86954
+        },
+        {
+          "path": "custom_models/sounds/barkback/mud_spatter_2.wav",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-models/custom_models/sounds/barkback/mud_spatter_2.wav",
+          "sha256": "25719915f8d95648fad48a3504ce4fed9de32891388c3ecb21a658c9740e60c6",
+          "size": 79898
+        },
+        {
+          "path": "custom_models/sounds/barkback/overgrowth_1.wav",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-models/custom_models/sounds/barkback/overgrowth_1.wav",
+          "sha256": "8909f87c8d484873dd26e94792adb917ceffabad9d1f1b4153ef8dbba9783c34",
+          "size": 309510
+        },
+        {
+          "path": "custom_models/sounds/barkback/overgrowth_2.wav",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-models/custom_models/sounds/barkback/overgrowth_2.wav",
+          "sha256": "e9ff8cf8f13e402b77ed28399072ac820355e54ccadf423bea9c2686ed0788bc",
+          "size": 286582
+        },
+        {
+          "path": "custom_models/sounds/barkback/overgrowth_ready_1.wav",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-models/custom_models/sounds/barkback/overgrowth_ready_1.wav",
+          "sha256": "fda36dac5e71e27496ff775ba2063ec132f91774f4487659bf15352b829a6b93",
+          "size": 257952
+        },
+        {
+          "path": "custom_models/sounds/barkback/overgrowth_ready_2.wav",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-models/custom_models/sounds/barkback/overgrowth_ready_2.wav",
+          "sha256": "94718dc414078bf54fda46f8fb490d7b699f58d0111f1ebb60c76929eb1fd486",
+          "size": 267390
+        },
+        {
+          "path": "custom_models/sounds/barkback/overgrowth_ready_3.wav",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-models/custom_models/sounds/barkback/overgrowth_ready_3.wav",
+          "sha256": "ac76abb84fe2e6986417a42c1ead4a72785b53e586323a91f13a84e5282cb2a8",
+          "size": 254738
+        },
+        {
+          "path": "custom_models/sounds/barkback/ready_1.wav",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-models/custom_models/sounds/barkback/ready_1.wav",
+          "sha256": "35068be8f435060e06b779a7ec8b6794480682b8142c9119cedecd451604c080",
+          "size": 235266
+        },
+        {
+          "path": "custom_models/sounds/barkback/ready_2.wav",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-models/custom_models/sounds/barkback/ready_2.wav",
+          "sha256": "364a51e99a41b2433cef5b77a6295caee5e7e4eaf33bd6d520173e2f96304b83",
+          "size": 229878
+        },
+        {
+          "path": "custom_models/sounds/barkback/ready_3.wav",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-models/custom_models/sounds/barkback/ready_3.wav",
+          "sha256": "4f3f2b0f303faf64895e23bbd381757dad960cd34ef55092328e07ce1d362945",
+          "size": 224090
+        },
+        {
+          "path": "custom_models/sounds/barkback/rooting_frenzy_1.wav",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-models/custom_models/sounds/barkback/rooting_frenzy_1.wav",
+          "sha256": "894b2ff76b5f9914b284fb2c2dc4ea51cf36aa6bd4b10845c5a09006241ffcc3",
+          "size": 284772
+        },
+        {
+          "path": "custom_models/sounds/barkback/rooting_frenzy_2.wav",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-models/custom_models/sounds/barkback/rooting_frenzy_2.wav",
+          "sha256": "954f6002e6b11a0c9d3803746f65d36e89cb5f03c7f25b238d84ac810e7e911e",
+          "size": 281338
+        },
+        {
+          "path": "custom_models/sounds/barkback/rooting_frenzy_3.wav",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-models/custom_models/sounds/barkback/rooting_frenzy_3.wav",
+          "sha256": "32019ca57a0b6cde51282048a432c63ec54141c50276dc49aecae6735c4fbbc3",
+          "size": 279508
+        },
+        {
+          "path": "custom_models/sounds/barkback/rooting_frenzy_ready_1.wav",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-models/custom_models/sounds/barkback/rooting_frenzy_ready_1.wav",
+          "sha256": "a1dbd1bde4c9395f56a7bab50468ef5fdc6169575d86eb55d38d6832913058b5",
+          "size": 215400
+        },
+        {
+          "path": "custom_models/sounds/barkback/rooting_frenzy_ready_2.wav",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-models/custom_models/sounds/barkback/rooting_frenzy_ready_2.wav",
+          "sha256": "e558d9d303e98b1fbdab08f627b864ad06ccbf3fff8e56cc8b27f0c6b5ff66ab",
+          "size": 271570
+        },
+        {
+          "path": "custom_models/sounds/barkback/rooting_frenzy_ready_3.wav",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-models/custom_models/sounds/barkback/rooting_frenzy_ready_3.wav",
+          "sha256": "0188ef222cfc5f82aa95ab548f84b2fa49244d40d6ad97899a5df33bca25ce6f",
+          "size": 198274
+        },
+        {
+          "path": "custom_models/sounds/barkback/rustle_1.wav",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-models/custom_models/sounds/barkback/rustle_1.wav",
+          "sha256": "60ebebd50707c37412fd8d2bba0b5d88c0e4154494e3e98f6c5dea217f77c4ce",
+          "size": 79424
+        },
+        {
+          "path": "custom_models/sounds/barkback/rustle_2.wav",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-models/custom_models/sounds/barkback/rustle_2.wav",
+          "sha256": "b47befc353e8c23ca6cbdcb98f0dafc17bf14de6ab8b191603b51c96203485cb",
+          "size": 79424
+        },
+        {
+          "path": "custom_models/sounds/barkback/rustle_3.wav",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-models/custom_models/sounds/barkback/rustle_3.wav",
+          "sha256": "7bbf7829c0d515a393b51cb8eabac1b9f711caf1240dcff6a5d2ff94fefc8917",
+          "size": 79424
+        },
+        {
+          "path": "custom_models/sounds/barkback/rustle_4.wav",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-models/custom_models/sounds/barkback/rustle_4.wav",
+          "sha256": "b5a57b6280fa202f3809d3b19c9f86e221e5841d53318dc61075e0a20c8c69cf",
+          "size": 79424
+        },
+        {
+          "path": "custom_models/sounds/barkback/step_run_1.wav",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-models/custom_models/sounds/barkback/step_run_1.wav",
+          "sha256": "c19aaeed0cf16ed84253a7b25f5b62220fe0816c67598b7ce4ffdd91a60e5c79",
+          "size": 28268
+        },
+        {
+          "path": "custom_models/sounds/barkback/step_run_2.wav",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-models/custom_models/sounds/barkback/step_run_2.wav",
+          "sha256": "3a7564ce9c1895508bcccf24fb6d363da377a892bf2cf7d451799a2d557754af",
+          "size": 20330
+        },
+        {
+          "path": "custom_models/sounds/barkback/step_run_3.wav",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-models/custom_models/sounds/barkback/step_run_3.wav",
+          "sha256": "4b0ab8c4db75687dbb3b728db487ed4bf934c1aef7516aba6333d8e73d61c646",
+          "size": 30032
+        },
+        {
+          "path": "custom_models/sounds/barkback/step_run_4.wav",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-models/custom_models/sounds/barkback/step_run_4.wav",
+          "sha256": "d304a67c001bb7c075fedbd8c98d4140d0922ea00465dc83cbf666ad1fc0a274",
+          "size": 26504
+        },
+        {
+          "path": "custom_models/sounds/barkback/step_walk_1.wav",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-models/custom_models/sounds/barkback/step_walk_1.wav",
+          "sha256": "1e5b430b16ec1765d375298229b61c3a2207fda52e411eda81b1d7c50c073953",
+          "size": 30032
+        },
+        {
+          "path": "custom_models/sounds/barkback/step_walk_2.wav",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-models/custom_models/sounds/barkback/step_walk_2.wav",
+          "sha256": "6536d4209f3a536865154b164f5c95e6e9b95b05a29adaaee4fbca3def767675",
+          "size": 30032
+        },
+        {
+          "path": "custom_models/sounds/barkback/step_walk_3.wav",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-models/custom_models/sounds/barkback/step_walk_3.wav",
+          "sha256": "b3316d27dda216bdd9372b698756742e77a326520761d43f7de47d2720bd0996",
+          "size": 22584
+        },
+        {
+          "path": "custom_models/sounds/barkback/step_walk_4.wav",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-models/custom_models/sounds/barkback/step_walk_4.wav",
+          "sha256": "6d4e884fcb0bd43b8fc75d1cd11075ef4d492fab57c97e8ff80a115b483dd9c4",
+          "size": 30032
+        },
+        {
+          "path": "custom_models/sounds/barkback/thornback_charge_1.wav",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-models/custom_models/sounds/barkback/thornback_charge_1.wav",
+          "sha256": "f39702c4e478feef73e504bd923e8495531ba266cfd7cbc55fc3802bdcdf846f",
+          "size": 232428
+        },
+        {
+          "path": "custom_models/sounds/barkback/thornback_charge_2.wav",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-models/custom_models/sounds/barkback/thornback_charge_2.wav",
+          "sha256": "e0c4606d031a82df00cb76e4120ccc2ef3afa7ce026fa911b372bb5793a4a09a",
+          "size": 228956
+        },
+        {
+          "path": "custom_models/sounds/barkback/thornback_charge_ready_1.wav",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-models/custom_models/sounds/barkback/thornback_charge_ready_1.wav",
+          "sha256": "f59f11f23742072e3d809975f17663dd0de7d4de6ae894c3cace07812a9440c8",
+          "size": 301774
+        },
+        {
+          "path": "custom_models/sounds/barkback/thornback_charge_ready_2.wav",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-models/custom_models/sounds/barkback/thornback_charge_ready_2.wav",
+          "sha256": "fedfba43c724efb858a7183b46b03ee4b0633248cc185d37105c08a5a51f7c34",
+          "size": 308410
+        },
+        {
+          "path": "custom_models/sounds/barkback/thornback_charge_ready_3.wav",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-models/custom_models/sounds/barkback/thornback_charge_ready_3.wav",
+          "sha256": "c18aa2abc9bc06aaf047c38431dddba2cb982e4feaeb12723af4dc9b4867d2bf",
+          "size": 310832
+        },
+        {
+          "path": "custom_models/sounds/barkback/threat_1.wav",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-models/custom_models/sounds/barkback/threat_1.wav",
+          "sha256": "1b7250c79bb6a57cd6dce7a649900704cde5044526d33ca9d8a0add2ba038dba",
+          "size": 334470
+        },
+        {
+          "path": "custom_models/sounds/barkback/wallow_1.wav",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-models/custom_models/sounds/barkback/wallow_1.wav",
+          "sha256": "20116e008f20613c922859f5528373b484d4d3ae678c322792e0a74791397d3b",
+          "size": 354170
+        },
+        {
+          "path": "custom_models/sounds/barkback/wallow_2.wav",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-models/custom_models/sounds/barkback/wallow_2.wav",
+          "sha256": "9464aae503a49eca34aa204c8bc256522f64bc18c9e40fcb4b2a38bb090a60f2",
+          "size": 354168
+        },
+        {
+          "path": "custom_models/sounds/barkback/wallow_ready_1.wav",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-models/custom_models/sounds/barkback/wallow_ready_1.wav",
+          "sha256": "25a5b275053763251046bce22b3aa3d1f13b4b2ff36507da5f3e76c79d41278c",
+          "size": 235570
+        },
+        {
+          "path": "custom_models/sounds/barkback/wallow_ready_2.wav",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-models/custom_models/sounds/barkback/wallow_ready_2.wav",
+          "sha256": "47affa01dd8ca01594c31512d71a686910c1b4948b740155a022d41fb0594f18",
+          "size": 231364
+        },
+        {
+          "path": "custom_models/sounds/barkback/wallow_ready_3.wav",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-models/custom_models/sounds/barkback/wallow_ready_3.wav",
+          "sha256": "9d25f543876bde36eef89301ec7a8f58b1994bac2f7a832d7c8835096313832a",
+          "size": 239976
+        },
+        {
+          "path": "init.lua",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-models/init.lua",
+          "sha256": "b25e9cb003630c5ce724bcb413f1001618daeec7ee612e2972fb0b2554ddf64e",
+          "size": 519
+        },
+        {
+          "path": "mod.toml",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-models/mod.toml",
+          "sha256": "5383e5e9884b7d3c58a82c551532b4de322be393a31b0922f90e897bdd633cee",
+          "size": 372
+        }
+      ],
+      "required": true
+    },
+    {
       "id": "timeless-music",
       "name": "Timeless Music",
       "kind": "lua",
