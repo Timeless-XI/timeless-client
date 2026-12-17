@@ -14,12 +14,17 @@ pub mod lampshadow;
 pub mod leak;
 pub mod mipgen;
 pub mod movie;
+pub mod mud;
 pub mod mtext;
 pub mod occlusion;
 pub mod points;
 pub mod mirror;
 pub mod portrait;
 pub mod postfx;
+pub mod waterfx;
+pub mod atmos;
+pub mod cover;
+pub mod drift;
 pub mod scale;
 pub mod screenfx;
 // Timeless XI: the title screen's nostalgia filter.
@@ -333,6 +338,21 @@ pub struct Uniforms {
     lb_fog_color: [f32; 4],
     lb_fog: [f32; 4],
     lb_two: [[f32; 4]; 4],
+    /// Timeless XI (Settings' Weather Modern, client/storm.rs): x how wet the ground is, y the rain falling, z seconds.
+    wet: [f32; 4],
+    /// Timeless XI (Settings' Water Caustics, client/timeless/daylight.rs): x how many `water` spots, y seconds,
+    /// z strength.
+    caustic: [f32; 4],
+    /// The water surfaces round the camera: x, z, the surface height, 1.
+    water: [[f32; 4]; 8],
+    /// Timeless XI (Settings > Extras > Trees, client/timeless/daylight.rs trees_uniform): x the parts on, y seconds,
+    /// z the wind's strength, w its heading.
+    trees: [f32; 4],
+    /// Timeless XI (Dappled Sunlight): the nearest trees' canopies (x, foot y, z, height).
+    canopy: [[f32; 4]; 16],
+    /// Timeless XI (Ronfaure looks, client/timeless/daylight.rs `land`): x the clouds' shadows (0 none), y the meadow
+    /// on green ground (0 off), z the wind's waves across it, w seconds.
+    land: [f32; 4],
 }
 
 /// Ours: the most lights one border's shared light holds.
@@ -620,6 +640,7 @@ pub struct ZoneRenderer {
     scenery: [[wgpu::RenderPipeline; 3]; 4],
     /// Modes 2 / 3 (the blended classes) for furniture: depth writes on, no bias (batch 7 item 23).
     scenery_furn: [[wgpu::RenderPipeline; 3]; 2],
+    scenery_fringe: [wgpu::RenderPipeline; 3],
     scenery_bump: [wgpu::RenderPipeline; 3],
     /// The scenery as lines by cull, where the device draws lines (a mod's wireframe switch).
     scenery_wire: Option<[wgpu::RenderPipeline; 3]>,
@@ -670,6 +691,24 @@ pub struct ZoneRenderer {
     pub slot_scale: [f32; LIGHTS],
     /// Ours (client/storm.rs): the weather uniform (Uniforms::weather); zero leaves retail's.
     pub weather: [f32; 4],
+    /// Timeless XI (client/storm.rs): wet ground after rain (Uniforms::wet); zero leaves it dry.
+    pub wet: [f32; 4],
+    /// Timeless XI (client/timeless/daylight.rs): water caustics (Uniforms::caustic, water); zero leaves none.
+    pub caustic: [f32; 4],
+    pub water: [[f32; 4]; 8],
+    /// Timeless XI (client/timeless/daylight.rs trees_uniform): Uniforms::trees; zero leaves retail's trees.
+    pub trees: [f32; 4],
+    /// Timeless XI (Dappled Sunlight): Uniforms::canopy, the nearest trees (client/timeless/daylight.rs canopy).
+    pub canopy: [[f32; 4]; 16],
+    /// Timeless XI (Ronfaure looks): Uniforms::land (client/timeless/daylight.rs `land`); zero leaves none.
+    pub land: [f32; 4],
+    /// The zone's trees for the falling leaves (ZoneGeometry::tree_spots), and their greens.
+    pub tree_spots: Vec<[f32; 4]>,
+    pub leaf_palette: Option<[[f32; 3]; 2]>,
+    /// Timeless XI (Ground Cover): the zone's green ground (ZoneGeometry::cover).
+    pub cover: Option<std::sync::Arc<cover::Field>>,
+    /// Where and when the water round the camera was last looked for (client/timeless/daylight.rs scan).
+    pub water_scan: Option<(Vec3, f32)>,
     /// The next set_lamps is a moving light's (logged at debug, not info).
     lamps_quiet: bool,
     /// The zone's scenery culled on the GPU (render/cull.rs) when the device draws indirectly, and its passes.
@@ -1112,6 +1151,17 @@ pub struct ActorGpu {
     pub flash: [f32; 2],
     /// Snow settled on it (client/storm.rs settle, 0..1): zone.wgsl's snow_dust. It rides the area slot's fraction.
     pub snow: f32,
+    /// Timeless XI: mud on its lower body and sides (client/timeless/mud.rs, 0..1): zone.wgsl's mud_coat.
+    pub mud: f32,
+    /// Timeless XI: the vines and moss on its body glowing (client/timeless/overgrowth.rs, 0..1): zone.wgsl's vein_glow.
+    pub veins: f32,
+    /// Timeless XI: how dried that mud is (0 wet .. 1 pale and cracked).
+    pub mud_dry: f32,
+    /// Timeless XI: how freshly shed its bark looks (client/timeless/bark.rs, 0..1): zone.wgsl's bark_shed.
+    pub bark_shed: f32,
+    /// Timeless XI: a move being readied, the cracks of its bark glowing amber (client/timeless/ready.rs, 0..1):
+    /// zone.wgsl's ready_glow. Packed with the mud's dryness (whole thousandths, the dryness the fraction).
+    pub ready: f32,
     /// The floor's four point lights (table slot + 1, 0 none): FUN_100c94a0 picks the strongest.
     pub lights: [u8; 4],
     /// The area 4cc it stands in (vtable +0x188, the floor's +0xb0): its environment lights it (0 = the zone's).
@@ -1492,9 +1542,9 @@ struct Skinned {
 
 /// Bones a pose region holds; influences on later bones read the identity slot after them.
 const MAX_BONES: usize = 255;
-/// Pose region in vec4s: model matrix columns, (alpha, flash ambient, flash fog, 0), then (quat, translation, scale)
-/// per bone, the identity slot, then two per cloth particle (position, normal).
-const POSE_HEAD: usize = 6;
+/// Pose region in vec4s: model matrix columns, (alpha, flash ambient, flash fog, lights), (area + snow, tint), (mud,
+/// veins, mud dryness, bark shed), then (quat, translation, scale) per bone, the identity slot, then two per cloth particle (position, normal).
+const POSE_HEAD: usize = 7;
 pub const POSE_PER_BONE: usize = 3;
 const POSE_BINDING: u64 = ((POSE_HEAD + POSE_PER_BONE * (MAX_BONES + 1) + 2 * MAX_CLOTH) * 16) as u64;
 
@@ -1520,6 +1570,8 @@ pub struct ZonePipes {
     /// Scenery by Draw::mode (opaque, cut out, blend, blend + cut out) and cull (none, back, front).
     scenery: [[wgpu::RenderPipeline; 3]; 4],
     scenery_furn: [[wgpu::RenderPipeline; 3]; 2],
+    /// Timeless XI (Soft Leaf Edges): the cut-out scenery's blended edges (zone.wgsl fs_alpha_fringe), by cull.
+    scenery_fringe: [wgpu::RenderPipeline; 3],
     scenery_bump: [wgpu::RenderPipeline; 3],
     scenery_wire: Option<[wgpu::RenderPipeline; 3]>,
     actor_pipeline: wgpu::RenderPipeline,
@@ -1806,6 +1858,7 @@ impl ZonePipes {
         // The same two blended classes for furniture, with depth writes on.
         let scenery_furn = [("fs_blend", true), ("fs_blend_test", true)]
             .map(|(f, b)| culls.map(|c| make_scenery_z(f, b, c, false, true)));
+        let scenery_fringe = culls.map(|c| make_scenery("fs_alpha_fringe", true, c, false));
         let scenery_wire = device
             .features()
             .contains(wgpu::Features::POLYGON_MODE_LINE)
@@ -2335,6 +2388,7 @@ impl ZonePipes {
             pose_layout,
             scenery,
             scenery_furn,
+            scenery_fringe,
             scenery_bump,
             scenery_wire,
             actor_pipeline,
@@ -2384,11 +2438,125 @@ const LAMP_REACH: f32 = 16.0;
 pub struct Instance {
     model: [[f32; 4]; 4],
     lights: [u32; 4],
-    /// x: the area slot it is lit by (0 = the zone's); y: the sway step (sway.rs); z: 1 with NORMALIZENORMALS.
+    /// x: the area slot it is lit by (0 = the zone's); y: the sway step (sway.rs); z: 1 with NORMALIZENORMALS; w: ours,
+    /// the Trees kind (tree_class).
     area: [u32; 4],
     /// Level of detail: drawn while near² < d² <= far² from the camera to its origin; far 0 = always. z: the part,
     /// w: 1 for a voyage zone's world (drawn through the voyage matrix).
     band: [f32; 4],
+}
+
+/// Timeless XI (Settings > Extras > Trees): what a mesh is to the tree effects. Cut-out meshes (named '_') with a
+/// green texture are trees (1, taller than 3 yalms: Ronfaure's `_ron_w01_m`..) or grass and bushes (2, `_ron_k01`..);
+/// anything else (fences, flags, grilles) is 0. zone.wgsl tells the leaves from the bark by each texel's colour.
+pub fn tree_class(mesh: &crate::dat::zone::Mmb, green: &mut impl FnMut(&str) -> bool) -> u32 {
+    if !mesh.name.starts_with('_') || mesh.models.iter().all(|m| m.indices.is_empty()) {
+        return 0;
+    }
+    if !mesh.models.iter().any(|m| !m.indices.is_empty() && green(&m.texture)) {
+        return 0;
+    }
+    if mesh.max[1] - mesh.min[1] > 3.0 { 1 } else { 2 }
+}
+
+/// Timeless XI (falling leaves): a tree placement's foot (x, y, z; y down, so its lowest point) and height, from its
+/// matrix and its mesh's box.
+pub fn tree_spot(model: &[[f32; 4]; 4], mesh: &crate::dat::zone::Mmb) -> [f32; 4] {
+    let m = Mat4::from_cols_array_2d(model);
+    let (cx, cz) = ((mesh.min[0] + mesh.max[0]) / 2.0, (mesh.min[2] + mesh.max[2]) / 2.0);
+    let a = m.transform_point3(Vec3::new(cx, mesh.min[1], cz));
+    let b = m.transform_point3(Vec3::new(cx, mesh.max[1], cz));
+    let foot = if a.y > b.y { a } else { b };
+    [foot.x, foot.y, foot.z, (a.y - b.y).abs()]
+}
+
+/// Timeless XI (falling leaves): the trees' leaf colours, from their textures' plainly green texels: their mean and the
+/// mean of the lightest quarter, raised as the scenery's lighting raises its texels (x 2 at full light, here x 1.7).
+/// None when the trees have no such texels.
+pub fn leaf_palette<'a>(textures: impl Iterator<Item = &'a [u8]>) -> Option<[[f32; 3]; 2]> {
+    let mut leafy: Vec<[f32; 3]> = Vec::new();
+    for rgba in textures {
+        for px in rgba.chunks_exact(4).step_by(2) {
+            let (r, g, b) = (px[0] as f32, px[1] as f32, px[2] as f32);
+            if px[3] >= 64 && g > r * 1.12 && g > b * 1.08 {
+                leafy.push([r, g, b]);
+            }
+        }
+    }
+    if leafy.len() < 50 {
+        return None;
+    }
+    let lum = |c: &[f32; 3]| 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2];
+    leafy.sort_by(|a, b| lum(a).total_cmp(&lum(b)));
+    let mean = |v: &[[f32; 3]]| {
+        let n = v.len() as f32;
+        [0, 1, 2].map(|k| v.iter().map(|c| c[k]).sum::<f32>() / n)
+    };
+    let lift = |c: [f32; 3]| c.map(|v| (v * 1.7 / 255.0).min(1.0));
+    Some([lift(mean(&leafy)), lift(mean(&leafy[leafy.len() * 3 / 4..]))])
+}
+
+/// Whether a quarter or more of a texture's visible texels are green (leaves, grass, moss), for tree_class: a tree's
+/// texture holds its bark too (Ronfaure's ron_w01c is about a third leaves).
+/// Timeless XI (Trees): per vertex, whether it belongs to a leaf card: a triangle that shows cut-away texels. Sixteen
+/// points of each triangle are looked up in its texture (`width` x `height` RGBA, UVs wrapped); two or more see-through
+/// ones make it leaves. Bark is solid, mossy or not (Ronfaure's trees share one texture for bark, the moss at their
+/// foot and the cut-out branch cards, so going by green caught the mossy trunk bases; owner 2026-12-15).
+pub fn leafy_vertices(
+    vertices: &[crate::dat::zone::Vertex],
+    indices: &[u16],
+    rgba: &[u8],
+    width: u32,
+    height: u32,
+) -> Vec<bool> {
+    let mut out = vec![false; vertices.len()];
+    let (w, h) = (width as usize, height as usize);
+    if w == 0 || h == 0 || rgba.len() < w * h * 4 {
+        return out;
+    }
+    // Barycentric points spread over the triangle (a 5-step lattice, corners left out).
+    let mut pts: Vec<[f32; 3]> = Vec::new();
+    for i in 0..=5 {
+        for j in 0..=(5 - i) {
+            let (a, b) = (i as f32 / 5.0, j as f32 / 5.0);
+            let c = 1.0 - a - b;
+            if a < 0.99 && b < 0.99 && c < 0.99 {
+                pts.push([a * 0.9 + 0.033, b * 0.9 + 0.033, c * 0.9 + 0.034]);
+            }
+        }
+    }
+    for tri in indices.as_chunks::<3>().0 {
+        let Some(c) = tri.iter().map(|&i| vertices.get(i as usize)).collect::<Option<Vec<_>>>() else { continue };
+        let clear = pts
+            .iter()
+            .filter(|b| {
+                let u = b[0] * c[0].uv[0] + b[1] * c[1].uv[0] + b[2] * c[2].uv[0];
+                let v = b[0] * c[0].uv[1] + b[1] * c[1].uv[1] + b[2] * c[2].uv[1];
+                let x = ((u - u.floor()) * w as f32) as usize % w;
+                let y = ((v - v.floor()) * h as f32) as usize % h;
+                rgba[(y * w + x) * 4 + 3] < 64
+            })
+            .count();
+        if clear >= 2 {
+            for &i in tri {
+                out[i as usize] = true;
+            }
+        }
+    }
+    out
+}
+
+pub fn green_texture(rgba: &[u8]) -> bool {
+    let (mut vis, mut leaf) = (0u64, 0u64);
+    for px in rgba.chunks_exact(4).step_by(3) {
+        if px[3] >= 64 {
+            vis += 1;
+            if px[1] as i32 * 2 > px[0] as i32 + px[2] as i32 + 8 {
+                leaf += 1;
+            }
+        }
+    }
+    vis > 0 && leaf * 4 >= vis
 }
 
 /// FUN_101844c0: furniture is lit as scenery with one point light, the zone light keyed 'l_01' (slot +0x394b0; every
@@ -2466,6 +2634,13 @@ pub struct ZoneGeometry {
     sway_curves: crate::dat::zone::SwayCurves,
     /// Config 0017: the normal maps the bumped draws use.
     bumps: Vec<(u32, u32, Vec<u8>)>,
+    /// Timeless XI (falling leaves, client/timeless/leaves.rs): each tree (tree_class 1) as x, its foot's y, z, its
+    /// height.
+    pub tree_spots: Vec<[f32; 4]>,
+    /// The falling leaves' greens: the zone's trees' own leaf colour and its lighter leaves (leaf_palette).
+    pub leaf_palette: Option<[[f32; 3]; 2]>,
+    /// Timeless XI (Ground Cover, render/cover.rs): the zone's green ground for the grass and flowers.
+    pub cover: Option<std::sync::Arc<cover::Field>>,
 }
 
 impl ZoneGeometry {
@@ -2603,6 +2778,15 @@ impl ZoneGeometry {
         };
         let mut bumps: Vec<(u32, u32, Vec<u8>)> = Vec::new();
         let mut bump_used: HashMap<usize, usize> = HashMap::new();
+        // Timeless XI (Trees): which textures are green, looked at once each, only for the cut-out meshes.
+        let mut greens: HashMap<String, bool> = HashMap::new();
+        let mut tree_spots: Vec<[f32; 4]> = Vec::new();
+        let mut tree_textures: Vec<String> = Vec::new();
+        let mut green_of = |name: &str| -> bool {
+            *greens.entry(name.to_string()).or_insert_with(|| {
+                scene.textures.iter().find(|t| t.name == name).is_some_and(|t| green_texture(t.rgba()))
+            })
+        };
         for mesh in &scene.meshes {
             let Some(mut mats) = by_mesh.remove(mesh.name.as_str()) else { continue };
             // Normal placements first, then the mirrored ones (culled the other way).
@@ -2610,7 +2794,21 @@ impl ZoneGeometry {
             let start = matrices.len() as u32;
             let split = start + mats.iter().filter(|m| !m.2).count() as u32;
             let mut reaches = Vec::with_capacity(mats.len());
-            for (inst, link, _, reach, pi) in mats {
+            let class = tree_class(mesh, &mut green_of);
+            if class == 1 {
+                for m in mesh.models.iter().filter(|m| !m.indices.is_empty()) {
+                    if !tree_textures.contains(&m.texture) {
+                        tree_textures.push(m.texture.clone());
+                    }
+                }
+            }
+            for (mut inst, link, _, reach, pi) in mats {
+                inst.area[3] = class;
+                // Leaves fall from trees as placed: one scaled down to a bush drops none.
+                let spot = if class == 1 { Some(tree_spot(&inst.model, mesh)) } else { None };
+                if let Some(spot) = spot.filter(|s| s[3] >= 4.0) {
+                    tree_spots.push(spot);
+                }
                 if link != 0 {
                     links.push((matrices.len() as u32, link, inst));
                 }
@@ -2650,6 +2848,20 @@ impl ZoneGeometry {
             let small = (Vec3::from(mesh.max) - Vec3::from(mesh.min)).length() < 60.0 && !mesh.name.starts_with("seam_");
             for (mi, model) in mesh.models.iter().enumerate() {
                 let indices = if model.strip { strip_to_list(&model.indices) } else { model.indices.clone() };
+                // Timeless XI (Trees): vertex flag 4 marks a tree's leaves, the only part whose vertices flutter in the
+                // wind (zone.wgsl tree_sway); the bark only bends with the tree. Trunk and leaves are often one mesh and
+                // one texture, so it goes by what each triangle shows of its texture (`leafy_vertices`).
+                let leafy = if class != 0 {
+                    scene
+                        .textures
+                        .iter()
+                        .find(|t| t.name == model.texture)
+                        .map(|t| leafy_vertices(&model.vertices, &indices, t.rgba(), t.width, t.height))
+                        .unwrap_or_default()
+                } else {
+                    Vec::new()
+                };
+                let cut = |i: usize| if leafy.get(i).copied().unwrap_or(false) { 4u32 } else { 0 };
                 if indices.is_empty() || model.vertices.is_empty() {
                     continue;
                 }
@@ -2673,7 +2885,12 @@ impl ZoneGeometry {
                             let t = corner_tangent(&a, &b, &c);
                             deltas.push([t.x, t.y, t.z, 0.0]);
                             let [bb, g, r, al] = a.color.to_le_bytes();
-                            let flags = (model.blending & 0x1000 != 0) as u32 | 2 | (small as u32) << 2 | (deltas.len() as u32) << 8;
+                            // Ours: bit 8 a prop (seamless: drawn or cut whole by its anchor); bit 4 is the leaves' (cut).
+                            let flags = (model.blending & 0x1000 != 0) as u32
+                                | 2
+                                | cut(tri[k] as usize)
+                                | (small as u32) << 3
+                                | (deltas.len() as u32) << 8;
                             all_indices.push((all_verts.len() as i32 - base_vertex) as u16);
                             all_verts.push(GpuVertex {
                                 pos: a.pos,
@@ -2701,9 +2918,10 @@ impl ZoneGeometry {
                 let verts: Vec<GpuVertex> = model
                     .vertices
                     .iter()
-                    .map(|v| {
+                    .enumerate()
+                    .map(|(vi, v)| {
                         let [b, g, r, a] = v.color.to_le_bytes();
-                        let mut flags = (model.blending & 0x1000 != 0) as u32 | (small as u32) << 2;
+                        let mut flags = (model.blending & 0x1000 != 0) as u32 | cut(vi) | (small as u32) << 3;
                         if sways && v.delta != [0.0; 3] && deltas.len() < 0xff_ffff {
                             deltas.push([v.delta[0], v.delta[1], v.delta[2], 0.0]);
                             flags |= (deltas.len() as u32) << 8;
@@ -2759,6 +2977,7 @@ impl ZoneGeometry {
             all_indices.push(0);
         }
         let sway_curves = if sway_insts.is_empty() { Default::default() } else { scene.sway.clone() };
+        let tree_spots_all = tree_spots.clone();
         Self {
             matrices,
             links,
@@ -2780,6 +2999,11 @@ impl ZoneGeometry {
             sway_insts,
             sway_curves,
             bumps,
+            tree_spots,
+            leaf_palette: leaf_palette(
+                scene.textures.iter().filter(|t| tree_textures.contains(&t.name)).map(|t| t.rgba()),
+            ),
+            cover: if animate { cover::Field::build(scene, &tree_spots_all).map(std::sync::Arc::new) } else { None },
         }
     }
 
@@ -3048,10 +3272,21 @@ impl ZoneRenderer {
             night: [0.0; 4],
             slot_scale: [1.0; LIGHTS],
             weather: [0.0; 4],
+            wet: [0.0; 4],
+            caustic: [0.0; 4],
+            water: [[0.0; 4]; 8],
+            trees: [0.0; 4],
+            tree_spots: geo.tree_spots.clone(),
+            canopy: [[0.0; 4]; 16],
+            land: [0.0; 4],
+            leaf_palette: geo.leaf_palette,
+            cover: geo.cover.clone(),
+            water_scan: None,
             lamps_quiet: false,
             scenery_bump: p.scenery_bump,
             scenery: p.scenery,
             scenery_furn: p.scenery_furn,
+            scenery_fringe: p.scenery_fringe,
             scenery_wire: p.scenery_wire,
             wireframe: false,
             actor_pipeline: p.actor_pipeline,
@@ -4071,6 +4306,11 @@ impl ZoneRenderer {
                 tint: [1.0; 3],
                 flash: [0.0, 1.0],
                 snow: 0.0,
+                mud: 0.0,
+                veins: 0.0,
+                mud_dry: 0.0,
+                bark_shed: 0.0,
+                ready: 0.0,
                 lights: [0; 4],
                 area: 0,
                 bg_lit: false,
@@ -4106,6 +4346,7 @@ impl ZoneRenderer {
         model: Mat4,
         look: Option<anim::HeadLook>,
         grips: &[(u16, u16)],
+        grow: Option<(u16, f32)>,
     ) {
         if actor.skin.is_none() {
             return;
@@ -4113,7 +4354,7 @@ impl ZoneRenderer {
         self.pose_actor(actor, &[], model);
         if let Some(skin) = &actor.skin {
             let out = skin.offset / 16 + POSE_HEAD as u32;
-            self.anim.job(ch, layers, over, out, look, grips);
+            self.anim.job(ch, layers, over, out, look, grips, grow);
         }
     }
 
@@ -4137,6 +4378,8 @@ impl ZoneRenderer {
         self.poses.extend(model.to_cols_array_2d());
         self.poses.push([alpha, flash[0], flash[1], f32::from_bits(u32::from_le_bytes(actor.lights))]);
         self.poses.push([area, tint[0], tint[1], tint[2]]);
+        let dry_ready = (actor.ready.clamp(0.0, 1.0) * 1000.0).floor() + actor.mud_dry.clamp(0.0, 1.0) * 0.999;
+        self.poses.push([actor.mud.clamp(0.0, 1.0), actor.veins.clamp(0.0, 1.0), dry_ready, actor.bark_shed.clamp(0.0, 1.0)]);
         for i in 0..skin.bones {
             let b = bones.get(i).copied().unwrap_or(crate::dat::character::BoneXf::IDENTITY);
             self.poses.push(b.q.to_array());
@@ -4242,6 +4485,11 @@ impl ZoneRenderer {
             tint: [1.0; 3],
             flash: [0.0, 1.0],
             snow: 0.0,
+            mud: 0.0,
+            veins: 0.0,
+            mud_dry: 0.0,
+            bark_shed: 0.0,
+            ready: 0.0,
             lights: [0; 4],
             area: 0,
             bg_lit: false,
@@ -4370,6 +4618,12 @@ impl ZoneRenderer {
             lb_fog_color: [0.0; 4],
             lb_fog: [0.0; 4],
             lb_two: [[0.0; 4]; 4],
+            wet: self.wet,
+            caustic: self.caustic,
+            water: self.water,
+            trees: self.trees,
+            canopy: self.canopy,
+            land: self.land,
         };
         if let Some(b) = self.light_blend.filter(|_| self.lighting.is_some()) {
             let o = b.other;
@@ -4647,6 +4901,28 @@ impl ZoneRenderer {
             }
             if mode == 4 {
                 break;
+            }
+            // Timeless XI (Soft Leaf Edges): the cut-out scenery's edges, blended, once everything solid is down.
+            if mode == 2 && self.trees[0] as u32 & 4 != 0 {
+                let mut bound = usize::MAX;
+                for d in self.draws.iter().filter(|d| d.mode == 1) {
+                    self.draw_fringe(&mut pass, d, &mut bound, zone_args);
+                }
+                if let Some(s) = self.sub.as_ref().filter(|s| s.shown) {
+                    let (inst, args) = match &s.cull {
+                        Some(c) => (&c.out, Some((c, &c.args, sub_shown.as_slice()))),
+                        None => (&s.instances, None),
+                    };
+                    pass.set_vertex_buffer(1, inst.slice(..));
+                    pass.set_vertex_buffer(0, s.vertices.slice(..));
+                    pass.set_index_buffer(s.indices.slice(..), wgpu::IndexFormat::Uint16);
+                    for d in s.draws.iter().filter(|d| d.mode == 1) {
+                        self.draw_fringe(&mut pass, d, &mut bound, args);
+                    }
+                    pass.set_vertex_buffer(1, zone_inst.slice(..));
+                    pass.set_vertex_buffer(0, self.vertices.slice(..));
+                    pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint16);
+                }
             }
             let mut bound = usize::MAX;
             let mut pipe = usize::MAX;
@@ -5075,6 +5351,14 @@ impl ZoneRenderer {
         Some((sunshadow::light_matrix(l.dir, target, s.size)?, sunshadow::sun_direction(l.dir)?, st))
     }
 
+    /// The real shadows for the ground cover to take (render/cover.rs): the map, its feet heights, the light's matrix
+    /// round `target` and the strength. None when they're off this frame.
+    pub fn sun_shadow_for(&self, target: Vec3) -> Option<cover::ShadowIn<'_>> {
+        let s = self.sun_shadow.as_ref()?;
+        let (m, _, st) = self.sun_shadow_light(target)?;
+        Some((&s.map, &s.feet, m, st))
+    }
+
     /// Why the real shadows are off this frame, or how `actor` stands in their map (diagnostics, log target
     /// "sunshadow"): the light's state, then the actor's (mips pending, too faded, not posed).
     pub fn sun_shadow_state(&self, gpu: &Gpu, target: Vec3, actor: Option<&ActorGpu>) -> String {
@@ -5307,6 +5591,32 @@ impl ZoneRenderer {
         culled: Option<(&cull::Cull, &wgpu::Buffer, &[bool])>,
     ) {
         self.draw_scenery_pipes(pass, d, mode, bound, pipe, culled, false)
+    }
+
+    /// Timeless XI (Soft Leaf Edges): a cut-out draw again through the fringe pipelines.
+    fn draw_fringe(
+        &self,
+        pass: &mut wgpu::RenderPass,
+        d: &Draw,
+        bound: &mut usize,
+        culled: Option<(&cull::Cull, &wgpu::Buffer, &[bool])>,
+    ) {
+        let runs = d.runs();
+        let live = |k: usize| !runs[k].1.is_empty() && culled.is_none_or(|(c, _, shown)| shown[c.run_of(d.args[k])]);
+        for (k, (c, range)) in runs.clone().into_iter().enumerate() {
+            if !live(k) {
+                continue;
+            }
+            if d.texture != *bound {
+                pass.set_bind_group(1, &self.textures[d.texture], &[]);
+                *bound = d.texture;
+            }
+            pass.set_pipeline(&self.scenery_fringe[c]);
+            match culled {
+                Some((_, a, _)) => pass.draw_indexed_indirect(a, d.args[k] as u64 * 20),
+                None => pass.draw_indexed(d.first_index..d.first_index + d.index_count, d.base_vertex, range),
+            }
+        }
     }
 
     /// `furn`: the furniture pipelines for a blended mode (depth writes on, no bias).
@@ -5593,6 +5903,27 @@ mod refract_tests {
                 && near(Refract::tf_alpha(0x0b), 0.458_824)
                 && near(Refract::tf_alpha(0xff), 0.505_882)
         );
+    }
+}
+
+#[cfg(test)]
+mod leafy_tests {
+    use crate::dat::zone::Vertex;
+
+    /// A 4 x 1 texture: mossy green bark (solid) on the left half, a cut-out branch card (clear but for one texel)
+    /// on the right. Only the card's triangle flutters, the moss doesn't; UVs wrap.
+    #[test]
+    fn leaves_not_bark() {
+        let rgba = [
+            60u8, 140, 50, 255, 110, 80, 50, 255, // mossy bark
+            0, 0, 0, 0, 60, 140, 50, 255, // card: clear, then a leaf
+        ];
+        let at = |u: f32, v: f32| Vertex { uv: [u, v], ..Default::default() };
+        let verts = [at(0.02, 0.2), at(0.45, 0.5), at(0.05, 0.9), at(0.52, 0.1), at(0.98, 0.5), at(0.55, 0.9)];
+        let leafy = super::leafy_vertices(&verts, &[0, 1, 2, 3, 4, 5], &rgba, 4, 1);
+        assert_eq!(leafy, vec![false, false, false, true, true, true]);
+        let wrapped: Vec<Vertex> = verts.iter().map(|v| at(v.uv[0] + 2.0, v.uv[1] - 1.0)).collect();
+        assert_eq!(super::leafy_vertices(&wrapped, &[0, 1, 2, 3, 4, 5], &rgba, 4, 1), leafy);
     }
 }
 

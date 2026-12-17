@@ -315,6 +315,7 @@ fn tick(fx: &mut Effects, af: &crate::fx::Frame, ground: Option<&super::ground::
     let (actors, places, contacts, entities, areas) =
         (HashMap::new(), HashMap::new(), HashMap::new(), HashMap::new(), HashMap::new());
     let (hidden, drops, wades, doors) = (HashSet::new(), HashMap::new(), HashMap::new(), HashMap::new());
+    let own_fx = HashSet::new();
     let fa = super::FxActors {
         actors: &actors,
         places: &places,
@@ -332,6 +333,7 @@ fn tick(fx: &mut Effects, af: &crate::fx::Frame, ground: Option<&super::ground::
         furniture: &[],
         ships: &[],
         model_hidden: &hidden,
+        own_fx: &own_fx,
         drops: &drops,
         wades: &wades,
         doors: &doors,

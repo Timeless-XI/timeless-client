@@ -1314,7 +1314,9 @@ impl Effects {
             // No case (0x1005ac96): it only keeps the scheduler from starting by itself.
             0xa2 => Flow::Next,
             0x02 => {
-                self.op_start_generator(t, op, actors);
+                if !own_fx(t, actors) {
+                    self.op_start_generator(t, op, actors);
+                }
                 Flow::Next
             }
             // Case 0x26 / 0x27 (asm 0x1005c954): a path drive on actor1 / actor2 along the Vtx @8, a child of this task;
@@ -1659,6 +1661,16 @@ impl Effects {
                 };
                 // asm 0x1005b760: an actor reserved by its event (+0x138 bit 31) whose model is hidden is silent.
                 if self.doll_of(who).id().is_some_and(|id| actors.sound_muted(id)) {
+                    return Flow::Next;
+                }
+                // Timeless XI: a custom model's own TP move brings its own sound (dat/custom_model.rs `own_fx`).
+                if own_fx(t, actors) {
+                    return Flow::Next;
+                }
+                // Timeless XI: a custom model's base voice gives way to its own sounds (client beast_sounds).
+                if let (Some(r), Some(id)) = (r, self.doll_of(who).id())
+                    && actors.voice_muted(id, self.reg.libs[r.0].file_id, op.name())
+                {
                     return Flow::Next;
                 }
                 if let (Some(r), Some((_, m))) = (r, self.who_matrix(who, actors))
@@ -2451,6 +2463,11 @@ impl Effects {
             // footstep (model +0x800), at a snapshot of it, near f32 @0xc, far @8; nothing before a first step.
             0x78 => {
                 let Some(id) = self.doll_of(t.a1).id() else { return Flow::Next };
+                // Timeless XI: a custom monster with its own sounds has its own fall (beast_sounds.rs): the base
+                // model's body thuds would land on top of it.
+                if actors.own_fall(id) {
+                    return Flow::Next;
+                }
                 let (Some([_, k, s]), Some(&f), Some(m)) =
                     (actors.cib(id), self.foot_folder.get(&id), actors.matrix(id))
                 else {
@@ -2849,7 +2866,7 @@ impl Effects {
     /// skipped.
     fn catch_up(&mut self, me: usize, t: &mut Task, op: &SOp, over: f32, actors: &dyn Actors) {
         match op.code {
-            0x02 => self.catch_up_generator(t, op, over, actors),
+            0x02 if !own_fx(t, actors) => self.catch_up_generator(t, op, over, actors),
             0x09 | 0x57 => {
                 let (on, a1, a2) = if op.code == 0x09 { (t.a2, t.a2, t.a1) } else { (t.a1, t.a1, t.a2) };
                 let found = on
@@ -3714,6 +3731,14 @@ fn attach_missing(mode: u8, [a1, a2]: [Who; 2]) -> bool {
         3..=6 | 0xd | 0x12 | 0x16..=0x1b => a1 == Who::None && a2 == Who::None,
         _ => false,
     }
+}
+
+/// Timeless XI: the task belongs to a mob skill whose user brings its own particles and sound for it (FxActors::own_fx).
+fn own_fx(t: &Task, actors: &dyn Actors) -> bool {
+    t.action.as_ref().is_some_and(|c| {
+        let c = c.borrow();
+        c.action.category == crate::net::action::category::MOB_SKILL_FINISH && actors.own_fx(c.action.actor)
+    })
 }
 
 #[cfg(test)]

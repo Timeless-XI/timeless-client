@@ -1215,6 +1215,16 @@ pub(super) fn on_action(w: &mut World, a: &Action) {
     if super::event::drops_action(w, a.actor, a.targets.first().map(|t| t.id), a.category) {
         return;
     }
+    // Timeless XI: a custom monster's own TP move plays its own motion (client/mod.rs custom_move).
+    super::custom_ready(w, a);
+    super::custom_move(w, a);
+    // Timeless XI (falling leaves, client/timeless/leaves.rs): a blow or a spell beside a tree shakes leaves loose.
+    let now = super::timeless::leaves::Leaves::clock(w.started.elapsed().as_secs_f32());
+    for id in std::iter::once(a.actor).chain(a.targets.iter().map(|t| t.id)) {
+        if let Some((p, _)) = position(w, id) {
+            w.leaves.shake_at(p, now);
+        }
+    }
     // A new round flushes what is left of the last one at once.
     if let Some((_, rest)) = w.rounds.remove(&a.actor) {
         for r in rest {
@@ -1334,6 +1344,8 @@ fn one_action(w: &mut World, a: &Action) {
     }
     let record = a.records().first().map(|(_, r)| (r.kind, r.animation));
     let attack = (a.category == category::BASIC_ATTACK).then(|| start_attack(w, a.actor, first, record)).flatten();
+    // Timeless XI: our custom monsters' swing and hurt sounds (client/mod.rs custom_combat_sounds).
+    super::custom_combat_sounds(w, a, attack.as_ref().map(|x| x.0));
     // The swing's holds (ops 0x59 / 0x20): the attacker's status changes and reactions wait, the target's status too.
     if let Some((_, _, att, tgt)) = &attack {
         let now = Instant::now();

@@ -387,6 +387,12 @@ enum Cmd {
     TexExport {
         #[arg(long)]
         out: PathBuf,
+        /// Only these file ids (comma-separated; zone N's scene is file 100 + N), e.g. 200,201 for the Ronfaures.
+        #[arg(long, value_delimiter = ',')]
+        files: Vec<u32>,
+        /// Only images whose names start with one of these (comma-separated), e.g. ron_w,ron_k for their trees.
+        #[arg(long, value_delimiter = ',')]
+        names: Vec<String>,
     },
     /// A mod folder from upscaled PNGs: each file in the export's manifest rebuilt with its images as DXT.
     TexPack {
@@ -2514,7 +2520,7 @@ fn main() -> Result<()> {
         Cmd::TexDump { ids, random, file, out } => tex_dump(&ids, random, &file, &out),
         Cmd::BattleDump { ids } => battle_dump(&ids),
         Cmd::MovieShot { frames, out, size } => movie_shot(&frames, &out, size.as_deref()),
-        Cmd::TexExport { out } => texpack::export(&out),
+        Cmd::TexExport { out, files, names } => texpack::export_some(&out, &files, &names),
         Cmd::StatusDump { out } => texpack::status_dump(&out),
         Cmd::ActionIconDump { out } => texpack::action_icon_dump(&out),
         Cmd::LuaStubs { out } => {

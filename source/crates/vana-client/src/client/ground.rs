@@ -618,6 +618,17 @@ impl Ground {
             .then(|| self.objs.get(i).and_then(|&o| self.obj_water.get(o as usize)).copied().unwrap_or(0.0))
     }
 
+    /// Timeless XI (Water Caustics, client/timeless/daylight.rs): the water surface at (x, z) within `reach` of the
+    /// height `y`, from the type-9 (water) faces there and their objects' water heights; the nearest to `y`.
+    pub fn water_at(&self, x: f32, z: f32, y: f32, reach: f32) -> Option<f32> {
+        self.hits(x, z)
+            .filter(|&(h, i)| (h - y).abs() <= reach && self.kinds.get(i) == Some(&9))
+            .map(|(h, i)| {
+                self.objs.get(i).and_then(|&o| self.obj_water.get(o as usize)).copied().filter(|w| *w != 0.0).unwrap_or(h)
+            })
+            .min_by(|a, b| (a - y).abs().total_cmp(&(b - y).abs()))
+    }
+
     /// The floor under feet at `p` (FUN_10162120): its surface type (0 when the face is more than 0.4 below the
     /// feet, FUN_10162470) and whether its object is covered (actor+0x17c).
     pub fn surface(&self, p: Vec3) -> (u8, bool) {

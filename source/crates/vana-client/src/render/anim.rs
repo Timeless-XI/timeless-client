@@ -16,7 +16,7 @@ const TABLE: usize = crate::dat::animpack::TABLE;
 pub const MAX_SET: usize = 24;
 /// Job header: skeleton, output, the layer count, the weights of the overlay regions 5 and 6, then the head look
 /// (weight, two bones, model-space point, bones used, point 4, limits, point 4 drop, point 3 offset), then the drawn
-/// weapons' grip pairs (words 29 / 30). Each layer after it is 4 words: animation, frame, weight, and its kind
+/// weapons' grip pairs (words 29 / 30); Timeless XI: a bone grown by a factor (words 26 / 27). Each layer after it is 4 words: animation, frame, weight, and its kind
 /// (0 body, 1 / 2 overlay region 5 / 6) with bit 8 on the first of a region.
 const HEAD: usize = 32;
 const JOB_WORDS: usize = HEAD + 4 * MAX_SET;
@@ -298,6 +298,11 @@ fn pose_actors(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_i
         let g = grips[i] >> 16u;
         scratch[sc + 3u * g + 2u] = vec4<f32>(scratch[sc + 3u * g + 2u].xyz * scratch[sc + 3u * c + 2u].xyz, 0.0);
     }
+    // Timeless XI: a bone grown (Overgrowth's sapling): its local scale, so what it carries grows about its root.
+    let grow_b = jobs[job + 26u];
+    if (grow_b != NO_BONEu && grow_b < n) {
+        scratch[sc + 3u * grow_b + 2u] = vec4<f32>(scratch[sc + 3u * grow_b + 2u].xyz * bitcast<f32>(jobs[job + 27u]), 0.0);
+    }
     // Parents precede children: chain in place. A carry bone's subtree waits for pass 1 (flag in .w).
     for (var b = 0u; b < n; b = b + 1u) {
         if (b == 0u) {
@@ -528,6 +533,7 @@ impl GpuAnim {
         out: u32,
         look: Option<HeadLook>,
         grips: &[(u16, u16)],
+        grow: Option<(u16, f32)>,
     ) {
         let (Some(skel), _) =
             self.source(Arc::as_ptr(ch) as usize, ch.clone(), Some(&ch.skeleton), &ch.animations, ch.packed.as_deref())
@@ -553,6 +559,9 @@ impl GpuAnim {
         words[4] = over[1].to_bits();
         words[6] = NO_BONE;
         words[7] = NO_BONE;
+        // Timeless XI: a bone grown by a factor (Overgrowth's sapling), words 26 / 27.
+        words[26] = grow.map_or(NO_BONE, |g| g.0 as u32);
+        words[27] = grow.map_or(1.0f32, |g| g.1).to_bits();
         // Drawn weapons' (carry, grip) pairs (FUN_10029320), carry | grip << 16.
         for k in 0..2 {
             words[29 + k] = grips.get(k).map_or(NO_BONE, |&(c, g)| c as u32 | (g as u32) << 16);
@@ -758,7 +767,7 @@ mod tests {
         let n = ch.skeleton.bones.len().min(TABLE - 1);
         let mut ga = GpuAnim::new(gpu);
         ga.begin();
-        ga.job(ch, &plain_layers(ch, to), [0.0; 2], 0, look, &[]);
+        ga.job(ch, &plain_layers(ch, to), [0.0; 2], 0, look, &[], None);
         let size = (n * 48) as u64;
         let out = gpu.device.create_buffer(&wgpu::BufferDescriptor {
             label: None,
@@ -875,7 +884,7 @@ mod tests {
                 .collect();
             let mut ga = GpuAnim::new(gpu);
             ga.begin();
-            ga.job(ch, &job, over, 0, None, grips);
+            ga.job(ch, &job, over, 0, None, grips, None);
             let n = cpu.len().min(TABLE - 1);
             let size = (n * 48) as u64;
             let out = gpu.device.create_buffer(&wgpu::BufferDescriptor {

@@ -91,6 +91,7 @@ mod tllooks;
 mod tlmirror;
 // Timeless XI: the Director window (timeless/director.rs).
 mod tldirector;
+mod tlhdlab;
 
 /// The pack's names for mods (lua/skin.rs).
 pub(in crate::client) mod pack {

@@ -75,6 +75,23 @@ struct Uniforms {
     lb_fog_color: vec4<f32>,
     lb_fog: vec4<f32>,
     lb_two: array<vec4<f32>, 4>,
+    // Timeless XI (Settings' Weather Modern, client/storm.rs): x how wet the ground is (0 dry), y the rain falling
+    // (the rings on the puddles), z seconds.
+    wet: vec4<f32>,
+    // Timeless XI (Settings' Water Caustics, client/timeless/daylight.rs): x how many `water` spots, y seconds,
+    // z strength; water: the surfaces round the camera (x, z, the surface height, 1).
+    caustic: vec4<f32>,
+    water: array<vec4<f32>, 8>,
+    // Timeless XI (Settings > Extras > Trees, client/timeless/daylight.rs trees_uniform): x the parts on (1 sway,
+    // 2 light through the leaves, 4 soft leaf edges, 8 fade in, 16 far), y seconds, z the wind's strength (1 a
+    // breeze), w the wind's heading (radians, in x / z).
+    trees: vec4<f32>,
+    // Timeless XI (Dappled Sunlight, trees.x bit 32): the nearest trees' canopies (render/mod.rs `canopy`): x, its
+    // foot's y, z, its height (0: none).
+    canopy: array<vec4<f32>, 16>,
+    // Timeless XI (Ronfaure looks, client/timeless/daylight.rs `land`): x the clouds' shadows (0 none), y the meadow
+    // on green ground (0 off), z the wind's waves across it, w seconds.
+    land: vec4<f32>,
 };
 
 // Ours (LightBlend): how much of the other zone's light at w: 0 `width` short of the face, half at it, all past.
@@ -346,13 +363,188 @@ struct VertexOut {
     @location(11) range: f32,
     // Scenery: the transformed normal's length, which scales every N.L (NORMALIZENORMALS off); 1 for actors.
     @location(12) nscale: f32,
-    // Actors: x the snow settled on them (client/storm.rs settle, 0..1, as bits; 0 for scenery); y (Timeless XI) the
-    // texture's number in the model (`/look` debug colours, SkinMesh::build), 0 otherwise.
-    @location(13) @interpolate(flat) sp: vec2<u32>,
-    // Ours (seamless OwnCut): small scenery (props: trees, banners) is drawn or not whole, by the cell its origin
-    // stands in (w 1), not cut through by the cell of each pixel.
-    @location(14) @interpolate(flat) anchor: vec4<f32>,
+    // Actors: x the snow settled on them (client/storm.rs settle, 0..1); y (Timeless XI) the mud on them here, its
+    // amount x how low on the body this is (client/timeless/mud.rs); 0 for scenery.
+    // z (Timeless XI) the vines and moss glowing (client/timeless/overgrowth.rs) in thousandths, plus 0.25 + half how
+    // freshly shed the bark is (client/timeless/bark.rs); w how dried the mud is (the fraction, over 0.999) plus a move
+    // being readied in thousandths (client/timeless/ready.rs).
+    @location(13) snow: vec4<f32>,
+    // Timeless XI: actors, the texture's number in the model (`/look` debug colours, SkinMesh::build). Scenery (Trees):
+    // the placement's kind in bits 0..7 (0 none, 1 a tree, 2 grass or a bush: render/mod.rs tree_class) and how far
+    // it has faded out in bits 8..15 (0 shown .. 255 gone); tsl.x then holds how far out in the canopy it is.
+    @location(14) @interpolate(flat) piece: u32,
 };
+
+// Timeless XI (Trees, scenery only): the placement's kind, its fade (0 shown .. 1 gone) and the canopy (0 by the
+// trunk .. 1 the outside), as vs_main packs them.
+fn fol_kind(in: VertexOut) -> u32 {
+    return in.piece & 0xffu;
+}
+fn fol_fade(in: VertexOut) -> f32 {
+    return f32((in.piece >> 8u) & 0xffu) / 255.0;
+}
+fn fol_canopy(in: VertexOut) -> f32 {
+    return in.tsl.x;
+}
+
+// Timeless XI (Trees): whether a part is on (trees.x bits).
+fn tree_on(bit: u32) -> bool {
+    return (u32(u.trees.x) & bit) != 0u;
+}
+
+// The draw distance trees and grass are cut at: the zone's D (none at 0), a quarter further for trees with Far.
+fn tree_far(kind: u32) -> f32 {
+    let far = u.area_info.z;
+    return select(far, far * 1.25, kind == 1u && tree_on(16u));
+}
+
+// Wind on a tree or grass vertex at `world`, `h` yalms above its origin, `r` out from its trunk's axis: the whole
+// tree bends with the wind (more the higher), gusting slowly and out of step with its neighbours; leaves away from
+// the trunk flutter. Grass sways quicker and from the root. Only cut-out models' vertices (`leafy`: leaves and
+// fronds, vertex flag 4) flutter: the flutter varies with the vertex's place, so on bark it rippled the trunks
+// (owner 2026-12-15); the trunk and branches just bend with the tree.
+fn tree_sway(kind: u32, origin: vec3<f32>, world: vec3<f32>, h: f32, r: f32, leafy: bool) -> vec3<f32> {
+    let t = u.trees.y;
+    let k = u.trees.z;
+    let dir = vec3<f32>(cos(u.trees.w), 0.0, sin(u.trees.w));
+    let phase = origin.x * 0.31 + origin.z * 0.17;
+    if (kind == 2u) {
+        let g = clamp(h / 0.9, 0.0, 1.0);
+        let s = sin(t * 2.1 + phase + world.x * 0.6) * 0.6 + sin(t * 3.7 + world.z * 0.9) * 0.4;
+        return dir * (0.05 + 0.07 * k) * g * (0.6 + s);
+    }
+    let hh = clamp(h, 0.0, 30.0);
+    let bend = min(0.0016 * pow(hh, 1.6), 0.9) * k;
+    let gust = 0.55 + 0.45 * sin(t * 0.55 + phase) * sin(t * 0.21 + phase * 1.7);
+    let back = sin(t * 1.3 + phase * 2.0) * 0.25;
+    var d = dir * bend * (gust + back);
+    let leaf = select(0.0, clamp((r - 0.8) / 2.5, 0.0, 1.0) * clamp(h / 3.0, 0.0, 1.0), leafy);
+    let f = vec3<f32>(sin(t * 4.3 + world.x * 1.7 + world.y), sin(t * 3.1 + world.y * 1.3) * 0.5, sin(t * 5.2 + world.z * 1.9));
+    d = d + f * (0.025 + 0.02 * k) * leaf;
+    return d;
+}
+
+fn dnoise(p: vec2<f32>) -> f32 {
+    let i = floor(p);
+    let f = p - i;
+    let w = f * f * (3.0 - 2.0 * f);
+    let h = fract(sin(vec4<f32>(dot(i, vec2<f32>(127.1, 311.7)), dot(i + vec2<f32>(1.0, 0.0), vec2<f32>(127.1, 311.7)),
+        dot(i + vec2<f32>(0.0, 1.0), vec2<f32>(127.1, 311.7)), dot(i + vec2<f32>(1.0, 1.0), vec2<f32>(127.1, 311.7)))) * 43758.5453);
+    return mix(mix(h.x, h.y, w.x), mix(h.z, h.w, w.x), w.y);
+}
+
+// Timeless XI (Dappled Sunlight): the sun on the ground at `p` through the trees above it. 1 in the open; under a
+// canopy (where the sun's ray from `p` passes through it) mostly shade, with flecks of sun where the leaves part,
+// moving as the tree sways. The same as render/cover.rs's, so the grass is dappled with the ground.
+fn dapple(p: vec3<f32>, sun: vec3<f32>) -> f32 {
+    if (!tree_on(32u) || sun.y < 0.1) {
+        return 1.0;
+    }
+    var shade = 1.0;
+    for (var i = 0u; i < 16u; i++) {
+        let c = u.canopy[i];
+        if (c.w <= 0.0) {
+            continue;
+        }
+        let top = c.y - c.w * 0.65;
+        let up = p.y - top;
+        if (up <= 0.0) {
+            continue;
+        }
+        let q = p.xz - sun.xz * (up / sun.y);
+        let r = length(q - c.xz) / (1.5 + 0.2 * c.w);
+        if (r >= 1.0) {
+            continue;
+        }
+        let sway = vec2<f32>(sin(u.trees.y * 0.6 + c.x), cos(u.trees.y * 0.5 + c.z)) * 0.15 * u.trees.z;
+        let n = dnoise((q + sway) * 1.3) * 0.6 + dnoise(q * 3.1 + sway * 2.0) * 0.4;
+        let holes = smoothstep(0.56, 0.68, n);
+        let inside = 1.0 - smoothstep(0.75, 1.0, r);
+        shade = min(shade, mix(1.0, mix(0.3, 1.0, holes), inside * 0.9));
+    }
+    return shade;
+}
+
+// Timeless XI (Ronfaure looks): the shadow of a cloud passing over `p` (0 in sunlight .. 1 under a cloud). Clouds some
+// 70 yalms up, big soft shapes, drifting with the wind's heading (trees.w), faster in a stronger wind; land.x how
+// much of the sky they cover. The same as render/cover.rs's, so the grass darkens with the ground.
+fn cloud_cover(p: vec3<f32>, sun: vec3<f32>) -> f32 {
+    let cov = u.land.x;
+    if (cov <= 0.001 || sun.y < 0.05) {
+        return 1.0;
+    }
+    let q = p.xz - sun.xz * (70.0 / sun.y);
+    let dir = vec2<f32>(cos(u.trees.w), sin(u.trees.w));
+    let s = (q - dir * u.land.w * (1.2 + 1.5 * u.trees.z)) / 110.0;
+    let n0 = dnoise(s) * 0.6 + dnoise(s * 2.3 + vec2<f32>(17.0, 5.0)) * 0.3 + dnoise(s * 5.1 + vec2<f32>(3.0, 9.0)) * 0.1;
+    // Summed noise bunches round a half; spread it back out so the cover reads as a share of the sky
+    let n = clamp((n0 - 0.5) * 2.4 + 0.5, 0.0, 1.0);
+    let edge = 1.0 - cov;
+    return smoothstep(edge - 0.08, edge + 0.08, n);
+}
+
+// Timeless XI (Ronfaure looks): the wind seen across a meadow, bright silvery bands rolling along the wind's heading
+// as the gusts lay the grass over and it catches the light, coming in patches (0 .. 1). render/cover.rs's tufts show
+// the same bands.
+fn wind_waves(p: vec3<f32>) -> f32 {
+    let w = u.land.z;
+    if (w <= 0.0) {
+        return 0.0;
+    }
+    let dir = vec2<f32>(cos(u.trees.w), sin(u.trees.w));
+    let along = dot(p.xz, dir);
+    let across = dot(p.xz, vec2<f32>(-dir.y, dir.x));
+    let t = u.land.w;
+    let phase = along * 0.11 - t * 1.6 + dnoise(vec2<f32>(across * 0.03, along * 0.01)) * 3.0;
+    let band = pow(0.5 + 0.5 * sin(phase), 6.0);
+    let gate = smoothstep(0.35, 0.75, dnoise(vec2<f32>(along * 0.012 - t * 0.15, across * 0.02)));
+    return band * gate * w;
+}
+
+// Timeless XI (Ronfaure looks): the zone's grassy ground made a meadow all the way to the horizon, under and past the
+// grass tufts (render/cover.rs, 30 yalms): what the texture paints green (as cover's `greenness`) takes fine blades and
+// clumps (fading with distance so it never shimmers), broad drifts of colour as the tufts have, and the wind's waves.
+fn meadow(rgb: vec3<f32>, t: vec4<f32>, p: vec3<f32>) -> vec3<f32> {
+    let k = u.land.y;
+    if (k <= 0.0) {
+        return rgb;
+    }
+    let g = to_gamma(t.rgb) * 255.0;
+    let green = clamp(((g.g - g.r) * 16.0 + (g.g - 0.5 * (g.r + g.b)) * 5.0) / 255.0, 0.0, 1.0)
+        * step(g.r + 2.0, g.g) * step(g.r + g.b + 8.0, 2.0 * g.g);
+    if (green <= 0.0) {
+        return rgb;
+    }
+    let d = distance(p, u.eye.xyz);
+    // Kept to small numbers for the hash (far-off coordinates times a fine scale lose the sine's precision)
+    let pw = p.xz - 64.0 * floor(p.xz / 64.0);
+    let hue = dnoise(p.xz / 14.0 + vec2<f32>(77.0, 3.0));
+    let tone = vec3<f32>(0.96 + 0.1 * hue, 1.0 + 0.03 * hue, 1.05 - 0.15 * hue);
+    let fine = 1.0 - smoothstep(10.0, 35.0, d);
+    let mid = 1.0 - smoothstep(50.0, 160.0, d);
+    let blades = dnoise(pw * 11.0) * 0.6 + dnoise(pw * 23.0 + vec2<f32>(5.0, 1.0)) * 0.4;
+    let tufts = dnoise(pw * 2.2 + vec2<f32>(9.0, 4.0));
+    let clump = dnoise(p.xz / 3.0 + vec2<f32>(31.0, 7.0));
+    let m = 1.0 + (blades - 0.5) * 0.38 * fine + (tufts - 0.5) * 0.26 * mid + (clump - 0.5) * 0.18;
+    var c = rgb * tone * m;
+    let wave = wind_waves(p);
+    let silver = vec3<f32>(dot(c, vec3<f32>(0.3, 0.55, 0.15))) * vec3<f32>(1.12, 1.2, 1.08) + vec3<f32>(0.05);
+    c = mix(c, silver, wave * 0.38);
+    return mix(rgb, clamp(c, vec3<f32>(0.0), vec3<f32>(1.0)), clamp(green * 1.5, 0.0, 1.0) * k);
+}
+
+// How leafy a texel is (green over red and blue), for the light through the leaves and the canopy's shade.
+fn leafy(t: vec4<f32>) -> f32 {
+    return smoothstep(0.03, 0.12, t.g - 0.5 * (t.r + t.b));
+}
+
+// A 4 x 4 ordered dither, for fading trees in without sorting them.
+fn bayer4(p: vec2<f32>) -> f32 {
+    let x = u32(p.x) & 3u;
+    let y = u32(p.y) & 3u;
+    let m = array<f32, 16>(0.0, 8.0, 2.0, 10.0, 12.0, 4.0, 14.0, 6.0, 3.0, 11.0, 1.0, 9.0, 15.0, 7.0, 13.0, 5.0);
+    return (m[y * 4u + x] + 0.5) / 16.0;
+}
 
 // Ours (Night Lighting Modern): a point light's intensity (the table's, plights[2 (s - 1) + 1].w) for slot s + 1,
 // scaled by its slot's level and, for a warm (firelight) colour, a flicker. Original: the table's as it is.
@@ -551,13 +743,33 @@ fn vs_main(v: VertexIn) -> VertexOut {
     if (di != 0u && !bumped) {
         pos = pos + bitcast<f32>(v.area.y) * deltas[di - 1u].xyz;
     }
-    let world = model * vec4<f32>(pos, 1.0);
+    var world = model * vec4<f32>(pos, 1.0);
+    // Timeless XI (Trees): the wind in the trees and grass, and their fade in at the draw distance.
+    let kind = v.area.w;
+    var canopy = 0.0;
+    var fade = 0.0;
+    if (kind != 0u) {
+        let o = select(v.m3.xyz, (u.voyage * v.m3).xyz, voyaged);
+        let up = o.y - world.y;
+        let r = length(world.xz - o.xz);
+        canopy = clamp(r / max(2.5, 0.4 * up), 0.0, 1.0);
+        if (tree_on(1u)) {
+            world = vec4<f32>(world.xyz + tree_sway(kind, o, world.xyz, up, r, (v.flags & 4u) != 0u), 1.0);
+        }
+        let far = tree_far(kind);
+        if (tree_on(8u) && far > 0.0) {
+            let dd = distance(u.eye.xyz, o);
+            fade = clamp((dd - far * 0.86) / (far * 0.14), 0.0, 1.0);
+        }
+    }
     var out: VertexOut;
     out.clip = u.view_proj * world;
     out.color = v.color;
     out.uv = v.uv;
     out.world = world.xyz;
-    out.anchor = select(vec4<f32>(0.0), vec4<f32>((model * vec4<f32>(0.0, 0.0, 0.0, 1.0)).xyz, 1.0), (v.flags & 4u) != 0u);
+    // Ours (seamless OwnCut): scenery's `snow` (actors only otherwise) carries the prop's anchor: small scenery (trees,
+    // banners) is drawn or not whole, by the cell its origin stands in (w 1). (16 varyings at most: no room of its own.)
+    out.snow = select(vec4<f32>(0.0), vec4<f32>((model * vec4<f32>(0.0, 0.0, 0.0, 1.0)).xyz, 1.0), (v.flags & 8u) != 0u);
     // D3D8 lights with the normal through the inverse transpose of the world matrix (its cofactors / det), and with
     // NORMALIZENORMALS off (FUN_1017c9c0 sets it from placement +0xe) uses it as it comes: a placement scaled by s
     // sees N.L / s, and the vertex normal's length counts too.
@@ -605,6 +817,11 @@ fn vs_main(v: VertexIn) -> VertexOut {
             out.point = clamp(v.color.rgb * ff_points(v.lights, world.xyz, out.normal * out.nscale), vec3<f32>(0.0), vec3<f32>(1.0));
         }
     }
+    // Timeless XI (Trees): the kind, fade and canopy for the fragment shaders (a '_' mesh is never drawn bumped).
+    if (kind != 0u) {
+        out.piece = kind | (u32(round(fade * 255.0)) << 8u);
+        out.tsl = vec3<f32>(canopy, 0.0, 0.0);
+    }
     out.depth = out.clip.w;
     out.flash = vec2<f32>(0.0, 1.0);
     out.tint = vec3<f32>(1.0);
@@ -650,8 +867,8 @@ fn vs_skinned(v: SkinIn) -> VertexOut {
 }
 
 fn skin(v: SkinIn) -> VertexOut {
-    let a = 6u + 3u * v.bones.x;
-    let b = 6u + 3u * v.bones.y;
+    let a = 7u + 3u * v.bones.x;
+    let b = 7u + 3u * v.bones.y;
     var p = qrot(pose[a], pose[a + 2u].xyz * v.p0) + pose[a + 1u].xyz * v.w.x + qrot(pose[b], pose[b + 2u].xyz * v.p1) + pose[b + 1u].xyz * v.w.y;
     var n = qrot(pose[a], v.n0) + qrot(pose[b], v.n1);
     // A cloth particle (client/cloth.rs): the simulation's normal, and its position when free (w 1 = set).
@@ -682,11 +899,14 @@ fn skin(v: SkinIn) -> VertexOut {
     out.flash = pose[4].yz;
     out.point = actor_lamp(bitcast<u32>(pose[4].w), model[3].xyz, out.normal);
     out.area = u32(pose[5].x);
-    out.sp.x = bitcast<u32>(fract(pose[5].x) / 0.98);
+    // The mud keeps to the legs, belly and flanks (model units above the feet; Y is down), the back stays clean.
+    let up = length(model[1].xyz);
+    let high = (model[3].y - world.y) / max(up, 1e-4);
+    out.snow = vec4<f32>(fract(pose[5].x) / 0.98, pose[6].x * (1.0 - smoothstep(0.7, 1.7, high)), floor(pose[6].y * 1000.0 + 0.5) + 0.25 + 0.5 * pose[6].w, pose[6].z);
     out.tint = pose[5].yzw;
     out.nscale = 1.0;
     // bits 24-29: the texture's number; bit 30: the face texture (Timeless XI, SkinMesh::build) -> piece bit 8.
-    out.sp.y = ((v.cloth >> 24u) & 0x3fu) | (((v.cloth >> 30u) & 1u) << 8u);
+    out.piece = ((v.cloth >> 24u) & 0x3fu) | (((v.cloth >> 30u) & 1u) << 8u);
     return out;
 }
 
@@ -770,8 +990,8 @@ fn shine_coords(i: u32) -> vec2<f32> {
     let w = &shine_verts;
     let n0 = vec3<f32>(bitcast<f32>((*w)[o + 3u]), bitcast<f32>((*w)[o + 4u]), bitcast<f32>((*w)[o + 5u]));
     let n1 = vec3<f32>(bitcast<f32>((*w)[o + 9u]), bitcast<f32>((*w)[o + 10u]), bitcast<f32>((*w)[o + 11u]));
-    let a = 6u + 3u * (*w)[o + 12u];
-    let b = 6u + 3u * (*w)[o + 13u];
+    let a = 7u + 3u * (*w)[o + 12u];
+    let b = 7u + 3u * (*w)[o + 13u];
     let n = qrot(pose[a], n0) + qrot(pose[b], n1);
     let len = length(n);
     let nn = select(vec3<f32>(0.0), n / len, len > 1e-12);
@@ -880,7 +1100,7 @@ struct OpaqueOut {
 fn fs_opaque(in: VertexOut) -> OpaqueOut {
     var o: OpaqueOut;
     o.depth = in.clip.z;
-    if (seam_cut_at(in.world, in.anchor)) {
+    if (seam_cut_at(in.world, in.snow)) {
         if (!seam_fill(in.world)) {
             discard;
         }
@@ -907,7 +1127,7 @@ fn debug_piece(in: VertexOut, ff: bool) -> vec4<f32> {
     let pal = array<vec3<f32>, 8>(vec3<f32>(0.95, 0.25, 0.25), vec3<f32>(0.25, 0.85, 0.3), vec3<f32>(0.3, 0.45, 1.0),
         vec3<f32>(1.0, 0.85, 0.2), vec3<f32>(0.9, 0.3, 0.95), vec3<f32>(0.2, 0.9, 0.95), vec3<f32>(1.0, 0.55, 0.15),
         vec3<f32>(0.85, 0.85, 0.85));
-    let pc = in.sp.y & 0xffu;
+    let pc = in.piece & 0xffu;
     let c = pal[pc % 8u] * select(1.0, 0.55, pc >= 8u);
     let nv = abs(dot(normalize(in.normal), normalize(u.eye.xyz - in.world)));
     var k = 0.45 + 0.55 * nv;
@@ -953,7 +1173,7 @@ fn soft_skin(in: VertexOut, t: vec4<f32>) -> f32 {
     return u.looks.x * (1.0 - hair_tag(t)) * select(1.0, 0.0, on_face(in));
 }
 fn on_face(in: VertexOut) -> bool {
-    return ((in.sp.y >> 8u) & 1u) != 0u;
+    return ((in.piece >> 8u) & 1u) != 0u;
 }
 // How much of the fill a texel takes: none on the face texture (skin and hair: the fill faceted both on the low-poly
 // head; owner preferred the head lit as retail lights it), all elsewhere.
@@ -1027,17 +1247,51 @@ fn fs_faded(in: FadedOut) -> @location(0) vec4<f32> {
 // the texture alpha already doubled).
 @fragment
 fn fs_alpha_test(in: VertexOut) -> @location(0) vec4<f32> {
-    if (seam_cut_at(in.world, in.anchor)) {
+    if (seam_cut_at(in.world, in.snow)) {
         discard;
     }
     let color = textureSample(tex, samp, in.uv) * in.color * 2.0;
-    if (color.a <= 96.0 / 255.0) {
+    // Timeless XI (Trees): with Soft Leaf Edges the solid part stops a little inside the edge (the fringe pass,
+    // fs_alpha_fringe, blends the rest); a fading tree drops pixels in a dither.
+    if (tree_on(4u)) {
+        if (edge_cover(color.a) < 0.75) {
+            discard;
+        }
+    } else if (color.a <= 96.0 / 255.0) {
+        discard;
+    }
+    if (fol_fade(in) > 0.0 && fol_fade(in) >= bayer4(in.clip.xy)) {
         discard;
     }
     if (u.sun.w > 0.5) {
         return lit_zone(in, textureSample(tex, samp, in.uv));
     }
     return shade(in, color);
+}
+
+// Timeless XI (Soft Leaf Edges): how much of a pixel a cut-out texel covers, from its alpha against retail's cut
+// (0x60) over the alpha's change across the pixel: 0.5 at the cut, sharp up close, soft far off.
+fn edge_cover(a: f32) -> f32 {
+    let w = max(fwidth(a) * 1.4, 0.004);
+    return clamp((a - 96.0 / 255.0) / w + 0.5, 0.0, 1.0);
+}
+
+// Timeless XI (Soft Leaf Edges): the cut-out scenery again, blended, only its edge (what fs_alpha_test left): no
+// depth written, drawn after the solid scenery so the leaves' edges fade into what is behind them.
+@fragment
+fn fs_alpha_fringe(in: VertexOut) -> @location(0) vec4<f32> {
+    let t = textureSample(tex, samp, in.uv);
+    let color = t * in.color * 2.0;
+    let c = edge_cover(color.a);
+    if (c >= 0.75 || c <= 0.01) {
+        discard;
+    }
+    var a = c / 0.75;
+    a = a * (1.0 - fol_fade(in));
+    if (u.sun.w > 0.5) {
+        return vec4<f32>(lit_zone(in, t).rgb, a);
+    }
+    return vec4<f32>(shade(in, color).rgb, a);
 }
 
 // MMB models with bit 31: blended by that alpha (SRCALPHA / INVSRCALPHA), alpha-tested only on '_' placements.
@@ -1052,7 +1306,7 @@ fn blended(in: VertexOut) -> vec4<f32> {
 
 @fragment
 fn fs_blend(in: VertexOut) -> @location(0) vec4<f32> {
-    if (seam_cut_at(in.world, in.anchor)) {
+    if (seam_cut_at(in.world, in.snow)) {
         discard;
     }
     return blended(in);
@@ -1060,7 +1314,7 @@ fn fs_blend(in: VertexOut) -> @location(0) vec4<f32> {
 
 @fragment
 fn fs_blend_test(in: VertexOut) -> @location(0) vec4<f32> {
-    if (seam_cut_at(in.world, in.anchor)) {
+    if (seam_cut_at(in.world, in.snow)) {
         discard;
     }
     let c = blended(in);
@@ -1131,16 +1385,45 @@ fn lit_zone(in: VertexOut, t: vec4<f32>) -> vec4<f32> {
         direct = boost(two[1].rgb) * max(dot(n, -two[0].xyz), 0.0) + boost(two[3].rgb) * max(dot(n, -two[2].xyz), 0.0);
         d = in.depth;
     }
+    // Timeless XI (Dappled Sunlight): ground under the trees takes the sun through their leaves
+    if (n.y < -0.6 && slot == 0u) {
+        direct = direct * dapple(in.world, sun);
+    }
+    // Timeless XI (Ronfaure looks): clouds' shadows passing over everything outdoors: the sun mostly gone, the sky's
+    // light a little dimmer
+    var cloud = 0.0;
+    if (slot == 0u) {
+        cloud = cloud_cover(in.world, sun);
+        direct = direct * (1.0 - 0.65 * cloud);
+    }
     // Every N.L takes the normal's length (NORMALIZENORMALS off).
+    // Ours (seamless BorderLights / own light) with Timeless XI's leaves and meadow.
     let bw = border_w(in.world);
     let own_pts = in.color.rgb * in.nscale * point_lights(in.lights, in.world, n) + in.point;
     let pts = mix(own_pts, in.color.rgb * in.nscale * border_points(in.world, n), bw)
         + (1.0 - bw) * in.color.rgb * in.nscale * own_point(in.world, n);
-    let lit = clamp(in.color.rgb * (ambient_rs(ambient) / 255.0 + in.nscale * direct) + pts, vec3<f32>(0.0), vec3<f32>(1.0));
-    var rgb = clamp(to_gamma(t.rgb) * lit * 2.0, vec3<f32>(0.0), vec3<f32>(1.0));
+    var lit = clamp(in.color.rgb * (ambient_rs(ambient) / 255.0 + in.nscale * direct) + pts, vec3<f32>(0.0), vec3<f32>(1.0));
+    // Timeless XI (Light Through Leaves): leaves deep in a canopy sit in its shade; with the sun behind them the
+    // leaves glow, a warm green, as the light comes through.
+    var glow = vec3<f32>(0.0);
+    if (fol_kind(in) != 0u && tree_on(2u)) {
+        let leaf = leafy(t);
+        let inner = select(fol_canopy(in), 1.0, fol_kind(in) == 2u);
+        lit = lit * mix(1.0, mix(0.62, 1.0, inner), leaf);
+        let toward = pow(clamp(dot(normalize(in.world - u.eye.xyz), -sun), 0.0, 1.0), 3.0);
+        glow = to_gamma(t.rgb) * boost(sun_color) * vec3<f32>(1.15, 1.25, 0.7) * toward * leaf * (0.35 + 0.65 * inner) * 0.9;
+    }
+    lit = lit * (1.0 - 0.2 * cloud);
+    var rgb = clamp(to_gamma(t.rgb) * lit * 2.0 + glow * (1.0 - 0.65 * cloud), vec3<f32>(0.0), vec3<f32>(1.0));
+    // Timeless XI (Ronfaure looks): the grassy ground a meadow to the horizon
+    if (slot == 0u && n.y < -0.6 && fol_kind(in) == 0u) {
+        rgb = meadow(rgb, t, in.world);
+    }
     rgb = snow_cover(rgb, lit, n, in.world);
+    rgb = wet_ground(rgb, n, in.world, in.lights);
+    rgb = caustics(rgb, n, in.world, dapple(in.world, sun));
     let f = clamp((fog.y - d) / (fog.y - fog.x), 0.0, 1.0);
-    let c = mix(fog_color, rgb, f);
+    let c = mix(fog_color + fog_glow(in.lights, in.world), rgb, f);
     return vec4<f32>(select(pow(c, vec3<f32>(2.2)), c, u.fog.z > 0.5), 1.0);
 }
 
@@ -1160,11 +1443,315 @@ fn snow_cover(rgb: vec3<f32>, lit: vec3<f32>, n: vec3<f32>, world: vec3<f32>) ->
     return mix(rgb, white, cover);
 }
 
+// Timeless XI (client/storm.rs): wet ground after rain. What faces the sky goes dark and glossy; puddles gather in
+// patches (the same spots each time, by where they lie) as it gets wetter, flat water mirroring the sky and the lamps,
+// ringed by the rain while it falls. The lamps (the scenery's point lights, the mods' lights) streak across wet
+// ground and shine sharp in the puddles.
+fn wet_noise(p: vec2<f32>) -> f32 {
+    let i = floor(p);
+    let f = fract(p);
+    let w = f * f * (3.0 - 2.0 * f);
+    let a = grain(i);
+    let b = grain(i + vec2<f32>(1.0, 0.0));
+    let c = grain(i + vec2<f32>(0.0, 1.0));
+    let d = grain(i + vec2<f32>(1.0, 1.0));
+    return mix(mix(a, b, w.x), mix(c, d, w.x), w.y);
+}
+
+// The sky as fs_sky draws it, along a ray (y down).
+fn sky_along(ray: vec3<f32>) -> vec3<f32> {
+    let e = asin(clamp(-ray.y, -1.0, 1.0)) / 1.5707963;
+    var c = u.clear.rgb;
+    if (u.sky_info.x > 0.5) {
+        c = u.sky_colors[0].rgb;
+        for (var k = 0u; k < 7u; k = k + 1u) {
+            let a = sky_stop(k);
+            let b = sky_stop(k + 1u);
+            if (e >= a && b > a) {
+                c = mix(u.sky_colors[k].rgb, u.sky_colors[k + 1u].rgb, clamp((e - a) / (b - a), 0.0, 1.0));
+            }
+        }
+    }
+    return c;
+}
+
+// Raindrops' rings on a puddle: the slope they give the water (x, z) at a point, at a time.
+fn ripples(p: vec2<f32>, t: f32) -> vec2<f32> {
+    var g = vec2<f32>(0.0);
+    for (var k = 0; k < 3; k = k + 1) {
+        let o = f32(k);
+        let q = p * 1.7 + vec2<f32>(o * 0.37, o * 0.71);
+        let cell = floor(q);
+        let h = grain(cell + vec2<f32>(o * 13.0, 5.0));
+        let centre = cell + 0.2 + 0.6 * vec2<f32>(h, grain(cell + vec2<f32>(3.1, o)));
+        let age = fract(t * 0.8 + h + o * 0.33);
+        let off = q - centre;
+        let d = length(off);
+        let r = age * 0.55;
+        let wave = sin((d - r) * 40.0) * exp(-abs(d - r) * 16.0) * (1.0 - age);
+        g = g + off / max(d, 0.001) * wave;
+    }
+    return g;
+}
+
+fn wet_ground(rgb: vec3<f32>, n: vec3<f32>, world: vec3<f32>, lights: vec4<u32>) -> vec3<f32> {
+    let k = u.wet.x;
+    if (k <= 0.0) {
+        return rgb;
+    }
+    let up = clamp(-n.y, 0.0, 1.0);
+    let face = smoothstep(0.6, 0.92, up);
+    // Darker, as wet stone and earth are; walls a little.
+    var c = rgb * mix(1.0, 0.6, k * (0.3 + 0.7 * face));
+    if (face <= 0.0) {
+        return c;
+    }
+    let blot = wet_noise(world.xz * 0.22) * 0.65 + wet_noise(world.xz * 0.9 + vec2<f32>(7.3, 1.9)) * 0.35;
+    let puddle = smoothstep(0.66 - 0.2 * k, 0.72 - 0.2 * k, blot) * face * smoothstep(0.35, 0.8, k);
+    // Wet ground keeps its own slope; a puddle is flat water, rippling in the rain.
+    var water = vec3<f32>(0.0, -1.0, 0.0);
+    if (u.wet.y > 0.0 && puddle > 0.0) {
+        let g = ripples(world.xz, u.wet.z) * u.wet.y * 0.35;
+        water = normalize(vec3<f32>(g.x, -1.0, g.y));
+    }
+    let nn = normalize(mix(n, water, puddle));
+    let v = normalize(world - u.eye.xyz);
+    let r = reflect(v, nn);
+    let cosv = clamp(dot(-v, nn), 0.0, 1.0);
+    let fres = 0.03 + 0.97 * pow(1.0 - cosv, 5.0);
+    let gloss = k * face * mix(0.35, 1.0, puddle);
+    // The sky in the water.
+    c = mix(c, sky_along(r) * 0.9, clamp(fres * gloss + puddle * 0.25 * k, 0.0, 0.9));
+    // The lamps: long glossy streaks on wet ground, sharp in the puddles.
+    if (u.modes.y > 0.5) {
+        let sharp = mix(24.0, 220.0, puddle);
+        for (var j = 0u; j < 4u; j = j + 1u) {
+            let s = lights[j];
+            if (s == 0u) { continue; }
+            let a = plights[2u * (s - 1u)];
+            let lc = plights[2u * (s - 1u) + 1u];
+            let l = a.xyz - world;
+            let d2 = dot(l, l);
+            let reach = a.w * 2.5;
+            if (d2 >= reach * reach) { continue; }
+            let ld = l * inverseSqrt(max(d2, 1e-6));
+            let spec = pow(max(dot(r, ld), 0.0), sharp) * (1.0 - sqrt(d2) / reach);
+            c = c + boost(lc.rgb) * lw(s, lc) * spec * gloss * 1.6;
+        }
+    }
+    return clamp(c, vec3<f32>(0.0), vec3<f32>(1.0));
+}
+
+// Timeless XI (client/timeless/daylight.rs): water caustics. Near a water surface round the camera, sunlight
+// focused by the ripples plays over what lies under the water (fading with depth), and light thrown back off the
+// water plays over the undersides and walls just above it: docks, piers, bridges, the grotto's rock.
+// Timeless XI (Settings' Fog Glow, client/timeless/daylight.rs; u.wet.w how foggy): the fog round a lamp glows in its
+// colour, wide and soft, so a foggy night's lamps light the murk round them, not only what they touch.
+fn fog_glow(lights: vec4<u32>, world: vec3<f32>) -> vec3<f32> {
+    let k = u.wet.w;
+    if (k <= 0.0) {
+        return vec3<f32>(0.0);
+    }
+    var g = vec3<f32>(0.0);
+    for (var j = 0u; j < 4u; j = j + 1u) {
+        let s = lights[j];
+        if (s == 0u) { continue; }
+        let a = plights[2u * (s - 1u)];
+        let lc = plights[2u * (s - 1u) + 1u];
+        let reach = a.w * 1.8;
+        let d = length(a.xyz - world);
+        if (d >= reach) { continue; }
+        let fall = 1.0 - d / reach;
+        g = g + boost(lc.rgb) * lw(s, lc) * fall * fall;
+    }
+    return min(g * k * 0.55, vec3<f32>(0.6));
+}
+
+fn caustic_lines(p: vec2<f32>, t: f32) -> f32 {
+    // The pattern shifts about where it is (no drift one way, which reads as a current in still water); fine, as the
+    // ripples of a stream or pond focus it, not a web of cracks a yalm across
+    let a = p * 1.1 + vec2<f32>(sin(t * 0.21), cos(t * 0.17)) * 0.6;
+    // The bends rock to and fro (no phase running one way, which would stream up a wall like a current)
+    let w = vec2<f32>(sin(a.y * 2.1 + sin(t * 0.9) * 1.6), cos(a.x * 1.7 - sin(t * 0.7) * 1.6));
+    let q = a + w * 0.38;
+    let v = abs(sin(q.x * 3.1) + sin(q.y * 2.9 + q.x * 0.7));
+    let b = abs(sin(q.y * 2.3 - t * 0.5) + sin(q.x * 2.7 + q.y * 0.9 + t * 0.3));
+    return pow(clamp(1.0 - v * 0.55, 0.0, 1.0), 6.0) + 0.6 * pow(clamp(1.0 - b * 0.55, 0.0, 1.0), 8.0);
+}
+
+// `shade` is the canopy's shade there (dapple: 1 in the open sun, 0.3 under the leaves): the light is focused only
+// where the sun reaches the water, so under trees it comes in flecks through the gaps. Faint: a shimmer on the bed,
+// not white lines over it. Ground just above the water is darkened a little, wet where it meets it.
+fn caustics(rgb: vec3<f32>, n: vec3<f32>, world: vec3<f32>, shade: f32) -> vec3<f32> {
+    let count = u32(u.caustic.x);
+    if (count == 0u) {
+        return rgb;
+    }
+    // The nearest water spot within reach of this point
+    var level = 0.0;
+    var near = 1e9;
+    for (var i = 0u; i < 8u; i = i + 1u) {
+        if (i >= count) { break; }
+        let s = u.water[i];
+        let d = length(world.xz - s.xy);
+        if (d < near) {
+            near = d;
+            level = s.z;
+        }
+    }
+    let reach = 1.0 - smoothstep(9.0, 14.0, near);
+    if (reach <= 0.0) {
+        return rgb;
+    }
+    let t = u.caustic.y;
+    var amount = 0.0;
+    var out = rgb;
+    let below = world.y - level; // y down: positive under the surface
+    if (below > 0.0 && below < 4.0) {
+        // Under the water: strongest just under the surface, on what faces up most, gone by 4 yalms down
+        let fall = 1.0 - below / 4.0;
+        amount = fall * fall * (0.4 + 0.6 * clamp(-n.y, 0.0, 1.0));
+    } else if (below <= 0.0 && below > -2.0) {
+        // Just above it: thrown back up onto undersides and walls (not onto the bank's top)
+        let face = clamp(n.y, 0.0, 1.0) + 0.5 * (1.0 - abs(n.y));
+        amount = (1.0 + below / 2.0) * face * 0.5;
+        // The bank where it meets the water: darker, wet, over its last half yalm
+        if (below > -0.5 && n.y < -0.5) {
+            out = out * mix(0.74, 1.0, clamp(smoothstep(0.0, 0.5, -below) + (1.0 - reach), 0.0, 1.0));
+        }
+    }
+    if (amount <= 0.0) {
+        return out;
+    }
+    let sun = shade * shade;
+    let lines = caustic_lines(world.xz + vec2<f32>(world.y * 0.3, 0.0), t);
+    return clamp(out + vec3<f32>(0.8, 0.9, 0.85) * lines * amount * reach * sun * u.caustic.z * 0.16, vec3<f32>(0.0), vec3<f32>(1.0));
+}
+
 // Ours (client/storm.rs settle): a fine dusting of snow on a character, as much as has settled on them (`s`): loose
 // grains on what faces the sky, thickest across the shoulders and the tops of things, thinning down the sides, never
 // a solid cap. The grain follows the mesh (its texture coordinates), so it stays put as they move.
 fn grain(p: vec2<f32>) -> f32 {
     return fract(sin(dot(p, vec2<f32>(12.9898, 78.233))) * 43758.547);
+}
+
+// Smooth value noise over the texture's coordinates (grain at whole-number corners, eased between), so the effects on
+// a monster's hide have soft, uneven shapes instead of the square cells of grain(floor(uv * n)) (owner 2026-12-16:
+// the mud and the shed bark "can look blocky and patchy").
+fn soft(p: vec2<f32>) -> f32 {
+    let i = floor(p);
+    let f = fract(p);
+    let w = f * f * (3.0 - 2.0 * f);
+    return mix(mix(grain(i), grain(i + vec2<f32>(1.0, 0.0)), w.x), mix(grain(i + vec2<f32>(0.0, 1.0)), grain(i + vec2<f32>(1.0, 1.0)), w.x), w.y);
+}
+
+// Three octaves of it: blotches with ragged edges.
+fn blotch(p: vec2<f32>) -> f32 {
+    return soft(p) * 0.55 + soft(p * 2.07 + vec2<f32>(5.3, 1.7)) * 0.3 + soft(p * 4.31 + vec2<f32>(2.1, 8.9)) * 0.15;
+}
+
+// Cracked plates (as drying mud splits): x how near a crack (0 on it, rising across the plate), y the plate's own
+// random number (the same over the whole plate).
+fn plates(p: vec2<f32>) -> vec2<f32> {
+    let i = floor(p);
+    let f = fract(p);
+    var d1 = 9.0;
+    var d2 = 9.0;
+    var id = 0.0;
+    for (var y = -1; y <= 1; y++) {
+        for (var x = -1; x <= 1; x++) {
+            let c = vec2<f32>(f32(x), f32(y));
+            let h = vec2<f32>(grain(i + c), grain(i + c + vec2<f32>(31.0, 17.0)));
+            let d = length(c + 0.15 + 0.7 * h - f);
+            if (d < d1) {
+                d2 = d1;
+                d1 = d;
+                id = grain(i + c + vec2<f32>(7.0, 3.0));
+            } else if (d < d2) {
+                d2 = d;
+            }
+        }
+    }
+    return vec2<f32>(d2 - d1, id);
+}
+
+// Timeless XI (client/timeless/mud.rs): wet mud over a monster that has wallowed, `m` its amount here (0..1). Clots of
+// it follow the mesh (its texture coordinates) so they stay put as he moves; thickest low down and on the sides, thin
+// on what faces up; dark and a little glossy where the light catches it.
+// Timeless XI (client/timeless/overgrowth.rs): the green of a monster's vines and moss glows while Overgrowth's Regen
+// lasts, `g` how brightly (0..1, swelling with each tick); from the texture's own colour, so only what is painted green
+// glows, a little uneven along it.
+fn vein_glow(base: vec3<f32>, uv: vec2<f32>, g: f32) -> vec3<f32> {
+    if (g <= 0.002) {
+        return vec3<f32>(0.0);
+    }
+    let green = smoothstep(0.03, 0.12, base.g - max(base.r, base.b) * 0.9) * smoothstep(0.08, 0.2, base.g);
+    let vary = 0.7 + 0.3 * soft(uv * 32.0);
+    return vec3<f32>(0.22, 0.55, 0.16) * green * vary * g;
+}
+
+// Timeless XI (client/timeless/ready.rs): a monster readying a move, `r` how strongly (0..1, pulsing): the dark
+// cracks of what the texture paints as bark (brown, darkest) glow amber like embers of the earth, a little on the
+// rest of the bark, uneven along it.
+fn ready_glow(base: vec3<f32>, uv: vec2<f32>, r: f32) -> vec3<f32> {
+    if (r <= 0.002) {
+        return vec3<f32>(0.0);
+    }
+    let lum = dot(base, vec3<f32>(0.3, 0.55, 0.15));
+    let brown = step(base.b * 0.95, base.g) * step(base.g * 0.95, base.r) * step(base.g, base.r + 0.02);
+    let crack = brown * (1.0 - smoothstep(0.08, 0.2, lum));
+    let bark = brown * (1.0 - smoothstep(0.2, 0.4, lum));
+    let vary = 0.6 + 0.4 * soft(uv * 40.0 + vec2<f32>(7.0, 3.0));
+    return vec3<f32>(0.85, 0.42, 0.10) * (crack * 0.9 + bark * 0.15) * vary * r;
+}
+
+// Timeless XI (client/timeless/bark.rs): a monster that has just shed its bark, `s` how freshly (0..1). What the texture
+// paints as dark bark (brown, not green) shows pale raw wood in torn patches with a darker ragged rim, the wood's
+// fibres running along it, the patches closing up as `s` falls.
+fn bark_shed(rgb: vec3<f32>, base: vec3<f32>, lit: vec3<f32>, uv: vec2<f32>, s: f32) -> vec3<f32> {
+    if (s <= 0.002) {
+        return rgb;
+    }
+    let lum = dot(base, vec3<f32>(0.3, 0.55, 0.15));
+    let brown = smoothstep(-0.02, 0.02, base.g - base.b * 0.95) * smoothstep(-0.02, 0.02, base.r - base.g * 0.95)
+        * (1.0 - smoothstep(0.0, 0.04, base.g - base.r - 0.02));
+    let bark = brown * (1.0 - smoothstep(0.25, 0.45, lum));
+    // Torn patches: soft blotches, edges a little ragged
+    let n = blotch(uv * 9.0 + vec2<f32>(2.0, 5.0));
+    // Fresh, most of the bark is off; the patches close up as it heals (`s` falls)
+    let thr = 1.0 - s * 0.75;
+    let bare = smoothstep(thr - 0.02, thr + 0.06, n);
+    let rim = smoothstep(thr - 0.1, thr - 0.02, n) * (1.0 - bare);
+    // Pale wood, streaked with its fibres (long along one way, fine across), a touch lighter at the patch's middle
+    let fibre = soft(vec2<f32>(uv.x * 140.0, uv.y * 9.0)) * 0.6 + soft(vec2<f32>(uv.x * 60.0 + 3.0, uv.y * 4.0)) * 0.4;
+    let wood = clamp(lit * vec3<f32>(0.64, 0.5, 0.33) * (0.8 + 0.3 * fibre), vec3<f32>(0.0), vec3<f32>(1.0));
+    let torn = mix(rgb, rgb * 0.7, rim * 0.8);
+    return mix(torn, wood, bark * bare * 0.88);
+}
+
+fn mud_coat(rgb: vec3<f32>, lit: vec3<f32>, n: vec3<f32>, uv: vec2<f32>, m: f32, dry: f32) -> vec3<f32> {
+    if (m <= 0.002) {
+        return rgb;
+    }
+    let up = clamp(-n.y, 0.0, 1.0);
+    // Soft clots and smears with ragged edges, thicker in their middles
+    let g = blotch(uv * 11.0 + vec2<f32>(5.0, 11.0)) * 0.75 + soft(uv * 38.0) * 0.25;
+    let dens = m * (1.0 - 0.6 * up) * (1.0 - 0.35 * dry);
+    let t = 1.0 - dens * 0.98;
+    var cover = smoothstep(t - 0.05, t + 0.05, g) * 0.88 + 0.12 * dens * smoothstep(0.3, 0.6, g);
+    // Drying, it splits into plates along thin cracks, and plate by plate it flakes off (whole plates, not squares)
+    let pl = plates(uv * 18.0 + vec2<f32>(3.0, 7.0));
+    let crack = 1.0 - smoothstep(0.015, 0.05, pl.x);
+    let flaked = smoothstep(0.0, 0.08, dry * 0.55 - pl.y);
+    cover = cover * (1.0 - 0.75 * dry * crack) * (1.0 - flaked);
+    // Wet: dark and glossy; dry: pale and dull.
+    // Earthy grey-brown, not chocolate (owner 2026-12-16), with grit through it
+    let grit = 0.9 + 0.2 * soft(uv * 140.0 + vec2<f32>(9.0, 4.0));
+    let tone = mix(vec3<f32>(0.32, 0.27, 0.2), vec3<f32>(0.6, 0.55, 0.46), dry) * grit;
+    // Thicker clots a shade darker, smears paler; a dried plate each its own shade
+    let mud = clamp(lit * tone * (1.12 - 0.24 * g) * (1.0 - 0.08 * dry * (pl.y - 0.5)), vec3<f32>(0.0), vec3<f32>(1.0));
+    let sheen = vec3<f32>(0.06, 0.055, 0.045) * cover * smoothstep(0.6, 1.0, max(max(lit.r, lit.g), lit.b)) * (1.0 - dry);
+    return mix(rgb, mud, clamp(cover, 0.0, 1.0)) + sheen;
 }
 
 fn snow_dust(rgb: vec3<f32>, lit: vec3<f32>, n: vec3<f32>, uv: vec2<f32>, s: f32) -> vec3<f32> {
@@ -1190,7 +1777,7 @@ fn snow_dust(rgb: vec3<f32>, lit: vec3<f32>, n: vec3<f32>, uv: vec2<f32>, s: f32
 
 @fragment
 fn fs_bump(in: VertexOut) -> @location(0) vec4<f32> {
-    if (seam_cut_at(in.world, in.anchor)) {
+    if (seam_cut_at(in.world, in.snow)) {
         discard;
     }
     let t0 = textureSample(tex, samp, in.uv);
@@ -1222,9 +1809,11 @@ fn fs_bump(in: VertexOut) -> @location(0) vec4<f32> {
     let pts = mix(own_pts, border_points(in.world, n) * in.color.rgb, bw)
         + (1.0 - bw) * own_point(in.world, n) * in.color.rgb;
     let t3 = clamp(min(boost(ambient), vec3<f32>(1.0)) * 0.5 * in.color.rgb + pts, vec3<f32>(0.0), vec3<f32>(1.0));
-    let rgb = clamp(2.0 * (r1 * t2 + t3) * to_gamma(t0.rgb), vec3<f32>(0.0), vec3<f32>(1.0));
+    var rgb = clamp(2.0 * (r1 * t2 + t3) * to_gamma(t0.rgb), vec3<f32>(0.0), vec3<f32>(1.0));
+    rgb = wet_ground(rgb, n, in.world, in.lights);
+    rgb = caustics(rgb, n, in.world, 1.0);
     let f = clamp((fog.y - in.depth) / (fog.y - fog.x), 0.0, 1.0);
-    let c = mix(fog_color, rgb, f);
+    let c = mix(fog_color + fog_glow(in.lights, in.world), rgb, f);
     return vec4<f32>(select(pow(c, vec3<f32>(2.2)), c, u.fog.z > 0.5), 1.0);
 }
 
@@ -1250,7 +1839,13 @@ fn lit_actor(in: VertexOut, t: vec4<f32>, ff: bool) -> vec4<f32> {
     }
     color = boost(color);
     let s = soft_skin(in, t);
-    let ndl = wrap_ndl(actor_ndl(in, ff, -sun, fill_of(in, t)), s);
+    var ndl = wrap_ndl(actor_ndl(in, ff, -sun, fill_of(in, t)), s);
+    // Timeless XI (Ronfaure looks): a cloud's shadow passes over people and monsters too
+    var cloud = 0.0;
+    if (slot == 0u) {
+        cloud = cloud_cover(in.world, sun);
+        ndl = ndl * (1.0 - 0.65 * cloud);
+    }
     // D3DRS_AMBIENT (ambient_rs); the target flash mixes those bytes toward 220 and scales the fog colour
     // (FUN_100c94a0).
     let amb = floor(mix(ambient_rs(ambient), vec3<f32>(220.0), in.flash.x)) / 255.0;
@@ -1262,7 +1857,11 @@ fn lit_actor(in: VertexOut, t: vec4<f32>, ff: bool) -> vec4<f32> {
     let em = select(0.0, max(mf - 1.5, 0.0), cloth);
     let lit = clamp((ga + 0.5 * mf * (color * ndl + in.point)) * in.tint * warm(ndl, s) + em, vec3<f32>(0.0), vec3<f32>(1.0));
     var rgb = clamp(to_gamma(t.rgb) * lit * 2.0, vec3<f32>(0.0), vec3<f32>(1.0));
-    rgb = snow_dust(rgb, lit, normalize(in.normal), in.uv, bitcast<f32>(in.sp.x));
+    rgb = mud_coat(rgb, lit, normalize(in.normal), in.uv, in.snow.y, fract(in.snow.w) / 0.999);
+    rgb = bark_shed(rgb, to_gamma(t.rgb), lit, in.uv, (fract(in.snow.z) - 0.25) * 2.0);
+    rgb = rgb + vein_glow(to_gamma(t.rgb), in.uv, floor(in.snow.z) / 1000.0);
+    rgb = rgb + ready_glow(to_gamma(t.rgb), in.uv, floor(in.snow.w) / 1000.0);
+    rgb = snow_dust(rgb, lit, normalize(in.normal), in.uv, in.snow.x);
     let f = clamp((fog.y - in.depth) / (fog.y - fog.x), 0.0, 1.0);
     let c = mix(fog_color * in.flash.y, rgb, f);
     return vec4<f32>(select(pow(c, vec3<f32>(2.2)), c, u.fog.z > 0.5), 1.0);
@@ -1370,7 +1969,8 @@ fn cull_visible(i: u32) -> bool {
     }
     let c = cull_bounds[2u * i];
     let h = cull_bounds[2u * i + 1u];
-    let far = u.area_info.z;
+    // Timeless XI (Trees Far): trees ('_' meshes of kind 1, area.w) reach a quarter further.
+    let far = tree_far(cull_src[i * INST_WORDS + 23u]);
     // Its distance always holds; D 0 (Settings' Unlimited) lifts only the zone's.
     let own = u.area_info.w * c.w;
     let zone_d = select(3.4e38, far * far, far > 0.0);

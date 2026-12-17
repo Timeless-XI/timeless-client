@@ -378,6 +378,8 @@ fn typing_elsewhere(w: &World) -> bool {
         || w.ctx_menu_open
         || event::input(w).is_some()
         || w.map.as_ref().is_some_and(|m| m.typing())
+        // Timeless XI: the Timeless map's search box, once clicked (or Ctrl+F).
+        || modern::tlmap::search_typing(w)
         || post::typing(w)
         || searchmenu::typing(w)
         || linkshell::typing(w)
@@ -3115,7 +3117,8 @@ fn world_hud(
         keys.clear();
     }
     // The modern magic and ability windows' search takes the keys and text while it runs.
-    let list_typing = listsearch::events(world, gu, &input.events);
+    // Timeless XI: the number pad (movement) never reaches the search.
+    let list_typing = listsearch::events(world, gu, &listsearch::without_numpad(&input.events, numpad_presses));
     if list_typing {
         keys.clear();
     }
@@ -6990,13 +6993,19 @@ fn npc_names(index: &DatIndex, zone: u16) -> HashMap<u32, String> {
         .rev()
         .collect::<HashMap<u32, String>>()
         .into_iter()
-        // Timeless XI: the server's name where its era data names the id differently (assets/timeless/npc_names.tsv,
-        // timeless-server tools/timeless/npc_names; 2026-12-13: Survival Guides shown as "Unity Master").
-        .map(|(id, name)| match server_npc_names().get(&id) {
-            Some(n) => (id, n.clone()),
-            None => (id, name),
-        })
+        // Timeless XI: every NPC the server lists is named from assets/timeless/npc_names.tsv (timeless-server
+        // tools/timeless/npc_names --all), these game files only name the rest. Players' game files are not all one
+        // version, and in another a zone's list can be shifted by an id (2026-12-15: Zylynor's Eastern Altepa
+        // Field Manual shown as "Lokpix", its neighbor's name; 2026-12-13: Survival Guides as "Unity Master").
+        .filter(|(id, _)| !server_npc_names().contains_key(id))
+        .chain(server_npc_names().iter().filter(|(id, _)| zone_of(**id) == Some(zone)).map(|(id, n)| (*id, n.clone())))
         .collect()
+}
+
+/// The zone of a server NPC id (0x1000000 | zone << 12 | index; zones from 256 add 0x10000 to the base).
+fn zone_of(id: u32) -> Option<u16> {
+    let rel = id.checked_sub(0x0100_0000)?;
+    u16::try_from(rel >> 12).ok().filter(|z| *z < 0x400)
 }
 
 /// Timeless XI: the server's NPC names that differ from the game files' (id -> name).
@@ -7005,6 +7014,7 @@ pub(crate) fn server_npc_names() -> &'static HashMap<u32, String> {
     NAMES.get_or_init(|| parse_npc_names(include_str!("../../assets/timeless/npc_names.tsv")))
 }
 
+/// An empty name is a nameless NPC (retail shows none).
 fn parse_npc_names(text: &str) -> HashMap<u32, String> {
     text.lines()
         .filter(|l| !l.starts_with('#'))
@@ -7012,7 +7022,6 @@ fn parse_npc_names(text: &str) -> HashMap<u32, String> {
             let (id, name) = l.split_once('\t')?;
             Some((id.trim().parse().ok()?, name.trim().to_string()))
         })
-        .filter(|(_, n): &(u32, String)| !n.is_empty())
         .collect()
 }
 
@@ -7598,6 +7607,8 @@ struct FxActors<'a> {
     wades: &'a HashMap<u32, Vec3>,
     /// Door entities' parts in the world (XiDoorActor's attach points, FUN_100acab0 / FUN_100acb50).
     doors: &'a HashMap<u32, Vec<glam::Mat4>>,
+    /// Timeless XI: actors whose own TP move brings its own particles and sound (`own_fx_now`).
+    own_fx: &'a HashSet<u32>,
 }
 
 impl FxActors<'_> {
@@ -7801,6 +7812,26 @@ impl crate::fx::Actors for FxActors<'_> {
 
     fn sound_muted(&self, id: u32) -> bool {
         self.model_hidden.contains(&id) && self.entities.get(&id).is_some_and(|e| e.ev_reserved)
+    }
+
+    fn voice_muted(&self, id: u32, file: u32, name: u32) -> bool {
+        // Timeless XI: a custom model with its own sounds mutes its base model's voice (the attack, damage, death and
+        // sway cries: atk? dam? ded? swy?); the swing and impact sounds (skaz, shit) stay (beast_sounds.rs).
+        let n = name.to_le_bytes();
+        matches!(&n[..3], b"atk" | b"dam" | b"ded" | b"swy")
+            && self
+                .actors
+                .get(&id)
+                .and_then(|a| crate::dat::custom_model::entry_of_key(&a.key))
+                .is_some_and(|e| e.voice.is_some() && file == crate::dat::npc::model_file(e.base))
+    }
+
+    fn own_fx(&self, id: u32) -> bool {
+        self.own_fx.contains(&id)
+    }
+
+    fn own_fall(&self, id: u32) -> bool {
+        self.actors.get(&id).and_then(|a| crate::dat::custom_model::entry_of_key(&a.key)).is_some_and(|e| e.voice.is_some())
     }
 
     fn model_files(&self, id: u32) -> Vec<u32> {
@@ -8452,6 +8483,8 @@ struct World {
     tlmap_save: bool,
     /// Timeless XI: Director Mode, the filming toolkit (timeless/director.rs, the window in modern/tldirector.rs).
     director: timeless::director::Director,
+    /// Timeless XI: HD Lab, the GM's before / after bench (timeless/hdlab.rs, the window in modern/tlhdlab.rs).
+    hdlab: timeless::hdlab::HdLab,
     /// Config `modern_condense` (with `modern`): an action's battle lines merge (combat::condense).
     condense: bool,
     /// The lines later records of their action merge into, and the last action's serial.
@@ -8706,6 +8739,55 @@ struct World {
     /// Seamless zoning: the zone across's areas' eased lights (traded with area_ease at a crossing).
     across_area_ease: HashMap<(bool, u32), crate::dat::weather::LightEase>,
     light_acc: f32,
+    /// Timeless XI (client/timeless/daylight.rs): this frame's light for the shafts and bloom passes.
+    daylight: Option<timeless::daylight::Frame>,
+    /// Timeless XI (Settings' Fog Glow, client/timeless/daylight.rs): how foggy it is, eased (0 .. 1): the halos
+    /// spread and the fog glows round the lamps.
+    fog_glow: f32,
+    /// Timeless XI: custom monsters' cues (client/mod.rs `custom_cues`): per actor, its last status and when its
+    /// engage sound and its death leaves are due.
+    tl_cues: HashMap<u32, Cue>,
+    /// Timeless XI: our custom monsters' own sounds (client/timeless/beast_sounds.rs).
+    beast: timeless::beast_sounds::BeastSounds,
+    /// Timeless XI: wallowing monsters' mud (client/timeless/mud.rs) and its renderer (render/mud.rs).
+    mud: timeless::mud::Mud,
+    mud_fx: Option<crate::render::mud::Mud>,
+    /// Timeless XI: Overgrowth's light (client/timeless/overgrowth.rs), drawn with the mud.
+    overgrowth: timeless::overgrowth::Overgrowth,
+    /// Timeless XI: Bark Shed's splinters and his shed back (client/timeless/bark.rs), drawn with the mud.
+    bark: timeless::bark::Bark,
+    /// Timeless XI: Rooting Frenzy's dirt (client/timeless/rooting.rs), drawn with the mud.
+    rooting: timeless::rooting::Rooting,
+    /// Timeless XI: Thornback Charge's dust and dirt (client/timeless/charge.rs), drawn with the mud.
+    charge: timeless::charge::Charge,
+    /// Timeless XI: custom monsters readying their moves (client/timeless/ready.rs), drawn with the mud.
+    tl_ready: timeless::ready::Ready,
+    /// Timeless XI (Wildlife): butterflies, dragonflies, fireflies and birds (client/timeless/wildlife.rs), drawn with
+    /// the mud; and the minute and weather they go by, while they are on here (Ronfaure, outdoors).
+    wildlife: timeless::wildlife::Wildlife,
+    wild_env: Option<(f32, u16)>,
+    /// Timeless XI: the Vana'diel minute while outdoors (None indoors or under a fixed light): the custom monsters'
+    /// breath shows in the cool of the night and early morning (`breath`).
+    outdoor_minute: Option<f32>,
+    /// Timeless XI: the Barkback's bark smouldering after a fire spell (client/timeless/smoulder.rs), drawn with the mud.
+    smoulder: timeless::smoulder::Smoulder,
+    /// Timeless XI: camera jolts due from our custom monsters' big moments: when, how hard, where (`custom_kicks`).
+    tl_kicks: Vec<(f32, f32, Vec3)>,
+    /// Timeless XI (Settings' Water Reflections, render/waterfx.rs): the living water pass.
+    water_fx: Option<crate::render::waterfx::WaterFx>,
+    /// Timeless XI (Settings' Weather Particles, render/drift.rs): this frame's layers and their renderer.
+    drift: Vec<crate::render::drift::Layer>,
+    drift_fx: Option<crate::render::drift::Drift>,
+    /// Timeless XI: the falling leaves' trees, shakes and ground (client/timeless/leaves.rs), and this frame's.
+    leaves: timeless::leaves::Leaves,
+    leaf_frame: Box<crate::render::drift::LeafFrame>,
+    /// Timeless XI (Ground Cover, render/cover.rs): the grass and flowers round the camera, and their pipeline.
+    cover: crate::render::cover::Cover,
+    cover_fx: Option<crate::render::cover::CoverGpu>,
+    /// Timeless XI (Morning Mist, Distance Haze, render/atmos.rs): this frame's air (mist, its floor, haze, haze
+    /// colour), and the pass.
+    air: Option<(f32, f32, f32, Vec3, f32)>,
+    atmos_fx: Option<crate::render::atmos::Atmos>,
     /// Typing a chat line (game keys go to the input line instead).
     typing: bool,
     /// Space opened the chat line: its space may still come as text, now or a frame later (dropped once).
@@ -10006,6 +10088,7 @@ impl App {
             }
             self.applied_volumes = Some(sliders);
             a.set_volumes(m, e);
+            a.ambience = self.cfg.ambience.min(100) as f32 / 100.0;
             a.max_se = self.cfg.tool("0029").clamp(1, 20);
         }
         // 0007: sound off drops the device; on opens it again.
@@ -10531,6 +10614,10 @@ impl App {
                 a.play_call(id);
             }
             w.call_heard = a.call_heard();
+            // Timeless XI: our custom monsters' own sounds, positioned (client/timeless/beast_sounds.rs).
+            for (bytes, level, pan) in w.beast.out.drain(..) {
+                a.play_bytes_pan(bytes, level, pan);
+            }
             // The Lua mods' sounds.
             for s in w.lua.sounds.drain(..) {
                 match s {
@@ -11274,6 +11361,7 @@ impl App {
                             tlmap_trail: self.cfg.tlmap_trail,
                             tlmap_save: false,
                             director: Default::default(),
+                            hdlab: Default::default(),
                             condense: self.cfg.modern_condense,
                             condensed: Vec::new(),
                             condensed_targets: Vec::new(),
@@ -11433,6 +11521,31 @@ impl App {
                             area_ease: HashMap::new(),
                             across_area_ease: HashMap::new(),
                             light_acc: 0.0,
+                            daylight: None,
+                            fog_glow: 0.0,
+                            tl_cues: HashMap::new(),
+                            beast: Default::default(),
+                            mud: Default::default(),
+                            overgrowth: Default::default(),
+                            bark: Default::default(),
+                            rooting: Default::default(),
+                            charge: Default::default(),
+                            tl_ready: Default::default(),
+                            tl_kicks: Vec::new(),
+                            smoulder: Default::default(),
+                            wildlife: Default::default(),
+                            wild_env: None,
+                            outdoor_minute: None,
+                            mud_fx: None,
+                            water_fx: None,
+                            drift: Vec::new(),
+                            drift_fx: None,
+                            leaves: Default::default(),
+                            leaf_frame: Default::default(),
+                            cover: Default::default(),
+                            cover_fx: None,
+                            air: None,
+                            atmos_fx: None,
                             area: AreaSwitch::default(),
                             sub: Default::default(),
                             scene: None,
@@ -14792,6 +14905,10 @@ impl App {
             combat::print_record(world, &a, k, which);
         }
         for (id, m) in std::mem::take(&mut world.effects.motions) {
+            // Timeless XI: a custom monster's own TP move plays its own motion (custom_move).
+            if own_move_motion(world, id) {
+                continue;
+            }
             actmotion::play_op(world, id, m);
         }
         ride::update(world, dt);
@@ -15100,6 +15217,7 @@ impl App {
         world.soft_zoning = soft;
         // Settings' Weather Modern (client/storm.rs): a weather the zone has no effects for takes its kin's.
         world.effects.weather_kin = self.cfg.modern_weather;
+        world.effects.ambience = self.cfg.ambience.min(100) as f32 / 100.0;
         let held = world.zone_hold.is_some() && !soft;
         // A seamless crossing (seamless.rs) never fades: the old zone stays drawn until the new one takes over.
         let crossing = seamless::crossing_now().is_some();
@@ -15215,6 +15333,8 @@ impl App {
         // the arrows turn it); the character stays put meanwhile unless the window lets it walk too.
         // Timeless XI: a take list dropped by a script (timeless/director.rs) films itself.
         timeless::director::poll(world);
+        // Timeless XI: HD Lab's views waiting for the ground, and its before / after pictures.
+        timeless::hdlab::step(world);
         if world.director.open {
             use KeyCode as Kc;
             let held = |k: &[Kc]| k.iter().any(|k| self.held_keys.contains(k));
@@ -15816,6 +15936,8 @@ impl App {
         let in_event = event::active(world);
         // FUN_100adf70: the "Screen shaking" filter is off while the player is busy, not only in an event.
         world.effects.busy = textcmd::busy(world);
+        let me = world.pos;
+        custom_kicks(world, me);
         camera::shake_step(world, dt);
         let heard = world.call_heard;
         if world.call.as_mut().is_some_and(|c| !c.step(dt * 60.0, heard)) {
@@ -16628,7 +16750,9 @@ impl App {
     fn camera(world: &World) -> Camera {
         // Timeless XI: the custom looks' free camera (timeless/looks.rs) first.
         // Then Director Mode's (timeless/director.rs) when it has the view.
+        // Then HD Lab's saved view (timeless/hdlab.rs) while one is in force.
         let mut c = timeless::looks::free_camera(world)
+            .or_else(|| timeless::hdlab::camera(world))
             .or_else(|| timeless::director::camera(world))
             .or_else(|| rig_camera(world))
             .or_else(|| event::camera(world))
@@ -18967,6 +19091,11 @@ impl App {
                     let m = self.modern.get_or_insert_with(|| modern::Modern::new(ctx));
                     m.tl_director(ctx, world);
                 }
+                // Timeless XI: HD Lab's window (timeless/hdlab.rs), shown with the HUD hidden too, gone for its pictures.
+                if world.hdlab.open {
+                    let m = self.modern.get_or_insert_with(|| modern::Modern::new(ctx));
+                    m.tl_hdlab(ctx, world);
+                }
                 // What the Config windows and the settings screen hand to the app.
                 let keys = [world.cam_keys[1] as u32, world.cam_keys[0] as u32];
                 if keys != [self.cfg.cam_keys_x, self.cfg.cam_keys_y] {
@@ -19095,6 +19224,28 @@ impl App {
                 if world.modmgr.as_ref().is_some_and(|m| !m.open) {
                     world.modmgr = None;
                 }
+                // Timeless XI: HD Lab's switch: the HD settings held (retail's look shown) or put back.
+                // Closed (or a new world after a logout) with the HD settings still held: put them back.
+                if !world.hdlab.open && self.cfg.hd_held.is_some() && world.hdlab.switch.is_none() {
+                    world.hdlab.switch = Some(false);
+                }
+                if let Some(off) = world.hdlab.switch.take() {
+                    if off && self.cfg.hd_held.is_none() {
+                        self.cfg.hd_held = Some(crate::config::HdLook::of(&self.cfg));
+                        crate::config::HdLook::RETAIL.put(&mut self.cfg);
+                        apply = true;
+                    } else if !off && let Some(h) = self.cfg.hd_held.take() {
+                        h.put(&mut self.cfg);
+                        apply = true;
+                    }
+                    world.hdlab.hd_off = self.cfg.hd_held.is_some();
+                    // The Settings window shows what is in force, and stores that back.
+                    if let Some(s) = world.settings.as_mut() {
+                        s.s = settings::Settings::of(&self.cfg);
+                    }
+                }
+                world.hdlab.hd_count =
+                    self.cfg.hd_held.unwrap_or_else(|| crate::config::HdLook::of(&self.cfg)).count_on();
                 let mut copy_ui = None;
                 if let Some(s) = world.settings.as_mut().filter(|s| s.dirty) {
                     s.dirty = false;
@@ -20365,6 +20516,17 @@ impl App {
         }
         // A Print Screen shot from the game (key function 0x55).
         let mut game_shot = false;
+        // Timeless XI: HD Lab's before / after pictures, full size, the HUD and its window already out of the frame.
+        if script_shot.is_none()
+            && let Phase::World(w) = &mut self.phase
+            && let Some(p) = timeless::hdlab::photo_due(w)
+        {
+            if let Some(dir) = p.parent() {
+                let _ = std::fs::create_dir_all(dir);
+            }
+            *script_shot = Some(p);
+            return false;
+        }
         // Timeless XI: Director Mode's photo, full size, once its window and the HUD are out of the frame.
         if script_shot.is_none()
             && let Phase::World(w) = &mut self.phase
@@ -21172,6 +21334,14 @@ impl App {
         perf::timed(|| "present".into(), || gfx.gpu.queue.present(frame));
         self.perf.counts = counts;
         self.perf.frame(t0, [m_update, m_ui, m_acquire, m_actors, m_encode, Instant::now()]);
+        // Timeless XI: HD Lab's frame rate readout.
+        if let Phase::World(w) = &mut self.phase
+            && w.hdlab.open
+        {
+            let h = &mut w.hdlab;
+            (h.fps, h.cpu_ms, h.worst_ms) = (self.perf.fps, self.perf.cpu_ms, self.perf.worst_ms);
+            h.limit = if self.frame_limit == 0 { "unlimited".into() } else { format!("{} fps", self.frame_limit) };
+        }
         // The frame limit paces every screen from this frame's start; game time runs on dt either way.
         if self.frame_limit > 0 {
             self.next_frame = Some(t0 + std::time::Duration::from_secs_f64(1.0 / self.frame_limit as f64));
@@ -21275,6 +21445,7 @@ fn world_frame(cx: &mut WorldDraw, gfx: &mut Gfx, g: &mut FrameGpu, w: &mut Worl
     if let Some(mut r) = w.renderer.take() {
         world_uploads(gfx, g, w, &mut r, &wf);
         world_lighting(cx, w, &mut r, &wf);
+        custom_cues(w, &wf);
         night_frame(cx, gfx, w, &mut r, &wf);
         cross_capture(cx, gfx, g, w, &mut r, &wf);
         pose_actors(gfx, g, w, &mut r, &mut wf);
@@ -21536,7 +21707,8 @@ fn world_prepare(cx: &mut WorldDraw, gfx: &Gfx, fg: &mut FrameGpu, w: &mut World
         None
     };
     // Timeless XI: Director Mode's hour and moon are held as an event's clock is (timeless/director.rs).
-    let ev_clock = timeless::director::clock(w).or_else(|| event::clock(w));
+    // Timeless XI: HD Lab's test light, on this screen only (timeless/hdlab.rs).
+    let ev_clock = timeless::director::clock(w).or_else(|| timeless::hdlab::clock(w)).or_else(|| event::clock(w));
     // The Lua HUD's portraits: each wanted actor's face camera, or its whole body (client/portrait.rs).
     portrait_cams.extend(w.lua.portraits_wanted().into_iter().take(portrait::SLOTS).filter_map(|p| {
         let cam = if p.body || preview::is(p.entity) {
@@ -21793,6 +21965,23 @@ fn world_lighting(cx: &WorldDraw, w: &mut World, r: &mut ZoneRenderer, wf: &Worl
             let e = sub.or_else(|| zw.areas.get(&k)).and_then(|a| mix(&|t| a.at(t, minute)));
             lights.push(e.map(|e| step(w.area_ease.entry((sub.is_some(), k)).or_default(), &e)));
         }
+        // Timeless XI (Settings' Daylight Modern, client/timeless/daylight.rs): the sun and moon on a smooth, tilted
+        // arc, the low sun warmer; before the night's grade.
+        if cx.cfg.modern_sun {
+            if let Some(l) = r.lighting.as_mut() {
+                timeless::daylight::apply(l, minute);
+            }
+            for l in lights.iter_mut().flatten() {
+                timeless::daylight::apply(l, minute);
+            }
+            if r.lighting.is_some_and(|l| !l.fixed) {
+                r.shadow_soft = if timeless::daylight::elevation(timeless::daylight::to_sun(minute)) >= 0.0 {
+                    1.0
+                } else {
+                    2.0
+                };
+            }
+        }
         // Settings' Night Lighting Modern (client/night.rs): the night's grade over the zone's and the areas' light.
         let (outdoor, fixed) = r.lighting.map_or((false, false), |l| (l.sky.is_some(), l.fixed));
         let amount = night::amount(minute);
@@ -21878,11 +22067,172 @@ fn world_lighting(cx: &WorldDraw, w: &mut World, r: &mut ZoneRenderer, wf: &Worl
             }
         }
         r.weather = w.storm.uniform(on);
+        r.wet = w.storm.wet_uniform(on);
         w.wind_level = w.storm.wind_level(on);
+        // Timeless XI (Settings' Water Caustics, client/timeless/daylight.rs): the water round the camera, looked for
+        // again once the camera has moved or every two seconds; the ripples strongest by day.
+        let now = w.started.elapsed().as_secs_f32();
+        if cx.cfg.caustics || cx.cfg.water_fx {
+            let c = wf.camera.target;
+            if r.water_scan.is_none_or(|(p, t)| p.distance(c) > 6.0 || now - t > 2.0) {
+                let spots = w
+                    .ground
+                    .as_ref()
+                    .map(|g| timeless::daylight::scan(c, |x, z, y| g.water_at(x, z, y, 25.0)))
+                    .unwrap_or_default();
+                r.water = [[0.0; 4]; 8];
+                for (slot, s) in r.water.iter_mut().zip(&spots) {
+                    *slot = *s;
+                }
+                r.water_scan = Some((c, now));
+            }
+            let spots = r.water.iter().filter(|s| s[3] > 0.0).count();
+            let day = r.lighting.map_or(0.0, |l| (l.diffuse.max_element()).clamp(0.0, 1.0));
+            let strength = if cx.cfg.caustics { 0.3 + 0.7 * day * (1.0 - k) } else { 0.0 };
+            r.caustic = timeless::daylight::caustic_uniform(spots, now, strength);
+        } else {
+            r.caustic = [0.0; 4];
+        }
+        // Timeless XI (Settings' Fog Glow): in fog and mist the lamps' light scatters (halos and zone.wgsl's fog)
+        let fog_want = if cx.cfg.fog_glow {
+            timeless::daylight::fog(ev_weather.unwrap_or(w.weather), r.lighting.map(|l| l.fog_end), outdoor && !fixed)
+        } else {
+            0.0
+        };
+        w.fog_glow += (fog_want - w.fog_glow) * (dt * 0.5).min(1.0);
+        r.wet[3] = w.fog_glow;
+        // Timeless XI (Settings' Weather Particles, render/drift.rs): leaves, pollen, spray, sand on the wind
+        w.drift = if cx.cfg.drift {
+            let water = r.water.iter().find(|s| s[3] > 0.0).map(|s| s[2]);
+            timeless::daylight::drift(
+                w.zone.unwrap_or(0),
+                ev_weather.unwrap_or(w.weather),
+                outdoor && !fixed,
+                k,
+                water,
+                now,
+            )
+        } else {
+            Vec::new()
+        };
+        // Falling leaves come off the trees round the camera, in gusts and when shaken (client/timeless/leaves.rs)
+        if w.drift.iter().any(|l| l.kind == crate::render::drift::Kind::Leaves) {
+            let lnow = timeless::leaves::Leaves::clock(now);
+            let centre = wf.camera.target;
+            w.leaves.zone(w.zone.unwrap_or(0));
+            w.leaves.pick(&r.tree_spots, centre);
+            if let Some(g) = w.ground.as_ref() {
+                w.leaves.ground(centre, |x, z, y| g.settle(x, z, y));
+            }
+            w.leaves.moved(w.pos, lnow);
+            let weather = ev_weather.unwrap_or(w.weather);
+            let wind = timeless::daylight::wind(w.zone.unwrap_or(0), weather, now).length();
+            let gust = timeless::leaves::gust(w.zone.unwrap_or(0), weather, wind, minute, lnow);
+            *w.leaf_frame = w.leaves.frame(gust);
+            // The zone's own leaf greens, and a yellowing one from them
+            if let Some([mid, light]) = r.leaf_palette {
+                let yellow = [0.53f32, 0.49, 0.2];
+                let turning = [0, 1, 2].map(|k| mid[k] * 0.35 + yellow[k] * 0.65);
+                for l in w.drift.iter_mut().filter(|l| l.kind == crate::render::drift::Kind::Leaves) {
+                    l.colours = [mid, light, turning];
+                }
+            }
+        }
+        // The shafts' and bloom's light (world_overlays runs the passes)
+        w.daylight = Some(timeless::daylight::Frame {
+            shafts: cx.cfg.light_shafts,
+            bloom: cx.cfg.bloom,
+            minute,
+            view_proj: glam::Mat4::IDENTITY,
+            eye: glam::Vec3::ZERO,
+            outdoor: outdoor && !fixed,
+            sun_colour: r.lighting.map_or(glam::Vec3::ONE, |l| l.diffuse),
+            cloud: storm::cloud(ev_weather.unwrap_or(w.weather)),
+            after_rain: if w.storm.raining > 0.0 { 0.0 } else { w.storm.wet },
+            night: k,
+        });
+        // Timeless XI (Settings > Extras > Trees): the wind in the trees, leaf light, soft edges, fade in
+        // Ground Cover, Dappled Sunlight, Morning Mist and Distance Haze are tried in Ronfaure first (daylight::hd_test_zone)
+        let hd = timeless::daylight::hd_test_zone(w.zone.unwrap_or(0));
+        r.trees = timeless::daylight::trees_uniform(
+            timeless::daylight::Trees {
+                sway: cx.cfg.tree_sway,
+                leaf_light: cx.cfg.leaf_light,
+                soft_edges: cx.cfg.soft_leaves,
+                fade: cx.cfg.tree_fade,
+                far: cx.cfg.tree_far,
+                dapple: cx.cfg.dapple && hd,
+            },
+            w.zone.unwrap_or(0),
+            ev_weather.unwrap_or(w.weather),
+            outdoor && !fixed,
+            now,
+        );
+        // Timeless XI (Dappled Sunlight): the nearest trees' canopies over the ground
+        // Timeless XI (Wildlife): on outdoors in Ronfaure, by the hour and the weather
+        w.wild_env = (cx.cfg.wildlife && hd && outdoor && !fixed).then_some((minute, ev_weather.unwrap_or(w.weather)));
+        w.outdoor_minute = (outdoor && !fixed).then_some(minute);
+        // Timeless XI (Ronfaure looks): clouds' shadows, the meadow to the horizon and the wind's waves across it
+        r.land = if hd && outdoor && !fixed {
+            timeless::daylight::land(ev_weather.unwrap_or(w.weather), cx.cfg.cloud_shadows, cx.cfg.ground_cover > 0, r.trees[2].max(1.0), now)
+        } else {
+            [0.0; 4]
+        };
+        r.canopy = if cx.cfg.dapple && hd && outdoor && !fixed {
+            timeless::daylight::canopy(&r.tree_spots, wf.camera.target)
+        } else {
+            [[0.0; 4]; 16]
+        };
+        // Timeless XI (Ground Cover): the grass round the camera, scattered from the zone's green ground
+        if cx.cfg.ground_cover > 0 && hd && outdoor && !fixed {
+            w.cover.set_field(r.cover.clone());
+            w.cover.update(wf.camera.target);
+            // The leaves' gusts, so a gust through the trees sweeps across the grass too
+            let weather = ev_weather.unwrap_or(w.weather);
+            let wind = timeless::daylight::wind(w.zone.unwrap_or(0), weather, now).length();
+            w.cover.gust =
+                timeless::leaves::gust(w.zone.unwrap_or(0), weather, wind, minute, timeless::leaves::Leaves::clock(now));
+        } else {
+            w.cover.set_field(None);
+        }
+        // Timeless XI (Morning Mist, Distance Haze): the air, its mist floor the ground under the camera. Each
+        // Vana'diel day's morning is clear, a ground mist or the full mist (Director Mode can pick one).
+        let day = vana_now(w) / 3456;
+        let morning = timeless::director::morning(w).unwrap_or_else(|| timeless::daylight::morning(day));
+        let wet = if w.storm.raining > 0.0 { 0.0 } else { w.storm.wet };
+        let (mist, haze, haze_color, thin) = timeless::daylight::atmosphere(
+            minute,
+            ev_weather.unwrap_or(w.weather),
+            wet,
+            outdoor && !fixed,
+            r.lighting.map_or(0.0, |l| l.dir.y),
+            r.lighting.map_or(Vec3::splat(0.6), |l| l.fog),
+            k,
+            morning,
+        );
+        w.cover.dew = timeless::daylight::dew(minute, morning, wet, outdoor && !fixed);
+        let t = wf.camera.target;
+        let floor = w.ground.as_ref().and_then(|g| g.settle(t.x, t.z, t.y)).unwrap_or(t.y);
+        w.air = Some((
+            if cx.cfg.morning_mist && hd { mist } else { 0.0 },
+            floor,
+            if cx.cfg.haze && hd { haze } else { 0.0 },
+            haze_color,
+            thin,
+        ));
         r.set_area_lights(lights);
     } else {
+        r.trees = [0.0; 4];
+        r.canopy = [[0.0; 4]; 16];
+        w.cover.set_field(None);
+        w.air = None;
         w.night.sky = night::Sky::default();
         r.weather = [0.0; 4];
+        r.wet = [0.0; 4];
+        r.caustic = [0.0; 4];
+        w.daylight = None;
+        w.fog_glow = 0.0;
+        w.drift.clear();
         w.wind_level = None;
     }
 }
@@ -21970,6 +22320,11 @@ fn night_frame(cx: &WorldDraw, gfx: &Gfx, w: &mut World, r: &mut ZoneRenderer, w
         }
         r.set_lamps(&gfx.gpu, all, *quiet);
     }
+    // Timeless XI: our custom monsters' eyeshine after dark (night.rs rebuilt its halos just now).
+    if on && w.night.sky.amount > 0.02 {
+        let shine = eyeshine(w, wf);
+        w.night.halos.extend(shine);
+    }
     r.night = w.night.uniform(on);
     // Just after a seamless crossing, before this zone's lamps are scanned, its levels as set from across stay.
     if !(fresh && w.night.scale.iter().all(|s| *s == 0.0) && r.slot_scale.iter().any(|s| *s != 0.0)) {
@@ -22002,6 +22357,539 @@ fn night_frame(cx: &WorldDraw, gfx: &Gfx, w: &mut World, r: &mut ZoneRenderer, w
             .collect();
         w.lua.set_night((on, w.night.sky.amount, cx.cfg.night_darkness as f32 / 100.0), levels);
     }
+}
+
+/// Timeless XI: a custom monster's cue state (dat/custom_model.rs `engage`, `death_leaves`).
+#[derive(Clone, Copy, Debug, Default)]
+struct Cue {
+    status: u8,
+    /// When the engage motion's sound fires (seconds since the world started).
+    sound_at: Option<f32>,
+    /// When the death's leaves come off, and from what height.
+    leaves_at: Option<(f32, f32)>,
+    /// One of its own TP moves plays until then: the borrowed effect's caster motions are dropped.
+    own_until: Option<f32>,
+    /// And that move brings its own particles and sound (dat/custom_model.rs `own_fx`): the effect's give way.
+    own_fx: bool,
+    /// When it last engaged (its threat display's snort is timed from it).
+    engaged_at: Option<f32>,
+}
+
+/// Timeless XI: custom monsters' own moments. Engaging (status 0 to 1) plays the model's engage motion once (the
+/// Barkback's threat display: the server holds it still meanwhile, modules/barkback) and, a beat in, its base's
+/// sound scheduler (the buffalo's grunt); dying (to 2 or 3) lets a few leaves come off it once the sapling droops,
+/// through the falling leaves (client/timeless/leaves.rs).
+fn custom_cues(w: &mut World, wf: &WorldFrame) {
+    let now = w.started.elapsed().as_secs_f32();
+    w.leaves.expire(timeless::leaves::Leaves::clock(now));
+    let mut seen = Vec::new();
+    for e in crate::dat::custom_model::MODELS.iter().filter(|e| e.engage.is_some() || e.death_leaves.is_some()) {
+        let key = format!("{:?}", Source::Npc(crate::dat::npc::NpcLook::Model(e.id)));
+        let ids: Vec<u32> = w.actors.iter().filter(|(_, a)| a.key == key && a.character.is_some()).map(|(id, _)| *id).collect();
+        for id in ids {
+            seen.push(id);
+            let Some(status) = w.entities.get(&id).map(|x| x.motion.status) else { continue };
+            let was = w.tl_cues.get(&id).copied();
+            let mut c = was.unwrap_or(Cue { status, ..Default::default() });
+            if was.is_some() && c.status != status {
+                if c.status == 0 && status == 1 {
+                    c.engaged_at = Some(now);
+                    if let Some((motion, at, _)) = e.engage {
+                        let ch = w.actors.get(&id).and_then(|a| a.character.clone());
+                        if let Some(ch) = ch {
+                            let base = actmotion::status_motion(w, id, &ch);
+                            if w.actors.get_mut(&id).is_some_and(|a| actmotion::start(a, &ch, motion, &base)) {
+                                // Its own threat sound (laid out to the motion), else the base's scheduler a beat in.
+                                match e.voice {
+                                    Some(v) => w.beast.play(now, id, v, "threat", 0.0, 120),
+                                    None => c.sound_at = Some(now + at),
+                                }
+                            }
+                        }
+                    }
+                }
+                if matches!(status, 2 | 3) && !matches!(c.status, 2 | 3) {
+                    c.sound_at = None;
+                    c.leaves_at = e.death_leaves.map(|(at, h)| (now + at, h));
+                    c.own_until = None;
+                    w.tl_ready.end(now, id);
+                    if let Some(v) = e.voice {
+                        w.beast.play(now, id, v, "death", 0.0, 120);
+                        // He lands on his side about 0.85 s into the death.
+                        w.beast.play(now, id, v, "fall", 0.85, 110);
+                    }
+                }
+            }
+            c.status = status;
+            if c.sound_at.is_some_and(|t| now >= t) {
+                c.sound_at = None;
+                if let Some((_, _, sound)) = e.engage {
+                    actmotion::fx_too(&mut w.effects, id, sound);
+                }
+            }
+            if let Some((_, h)) = c.leaves_at.filter(|(t, _)| now >= *t) {
+                c.leaves_at = None;
+                if let Some(p) = w.entities.get(&id).map(|x| x.pos) {
+                    let lnow = timeless::leaves::Leaves::clock(now);
+                    w.leaves.drop_from([p.x, p.y, p.z, h], lnow, lnow + 45.0);
+                }
+            }
+            w.tl_cues.insert(id, c);
+            // Steps, rustles, creaks and idle voice.
+            if let Some(v) = e.voice {
+                let ch = w.actors.get(&id).and_then(|a| a.character.clone());
+                let motion = ch.map(|ch| actmotion::status_motion(w, id, &ch)).unwrap_or_default();
+                w.beast.step(now, wf.dt, id, v, &motion, !matches!(status, 2 | 3));
+            }
+        }
+    }
+    w.tl_cues.retain(|id, _| seen.contains(id));
+    w.mud.expire(now, |id| seen.contains(&id));
+    let alive: Vec<u32> =
+        seen.iter().copied().filter(|id| w.entities.get(id).is_some_and(|e| !matches!(e.motion.status, 2 | 3))).collect();
+    w.overgrowth.expire(now, |id| alive.contains(&id));
+    w.bark.expire(now, |id| alive.contains(&id));
+    w.rooting.expire(now);
+    w.charge.expire(now);
+    w.tl_ready.expire(now, |id| alive.contains(&id));
+    w.smoulder.expire(now, |id| alive.contains(&id));
+    w.beast.retain(|id| seen.contains(&id));
+    let ents = &w.entities;
+    w.beast.update(now, &wf.camera, |id| ents.get(&id).map(|e| e.pos));
+}
+
+/// Timeless XI: our custom monsters' combat voices (client/timeless/beast_sounds.rs): a monster's swing brings its
+/// grunt and the tusks' swish on the strike (`swing`: when the hit lands, from combat::start_attack); a blow landing
+/// on one, or a weapon skill or spell taking it, a pained squeal.
+fn custom_combat_sounds(w: &mut World, a: &crate::net::action::Action, swing: Option<std::time::Duration>) {
+    use crate::net::action::category;
+    let now = w.started.elapsed().as_secs_f32();
+    let voice_of = |w: &World, id: u32| {
+        w.actors.get(&id).and_then(|x| crate::dat::custom_model::entry_of_key(&x.key)).and_then(|e| e.voice)
+    };
+    let hit_at = swing.map_or(0.45, |d| d.as_secs_f32());
+    if a.category == category::BASIC_ATTACK
+        && let Some(v) = voice_of(w, a.actor)
+    {
+        w.beast.play(now, a.actor, v, "attack", (hit_at - 0.3).max(0.0), 110);
+        w.beast.play(now, a.actor, v, "swish", (hit_at - 0.1).max(0.0), 90);
+    }
+    let delay = match a.category {
+        category::BASIC_ATTACK => hit_at + 0.05,
+        3 | 4 | 6 | 11 => 0.8,
+        _ => return,
+    };
+    let hits: Vec<u32> = a.records().iter().filter(|(_, r)| r.miss == 0 && r.value > 0).map(|(id, _)| *id).collect();
+    // A fire spell landing on the Barkback sets his bark smouldering (Fire -2 on him; client/timeless/smoulder.rs).
+    let fire = a.category == category::MAGIC_FINISH
+        && w.actions.as_ref().and_then(|x| x.spell(a.arg as u16)).is_some_and(|sp| sp.element == 0);
+    if fire {
+        for &id in &hits {
+            if voice_of(w, id) == Some("barkback") {
+                w.smoulder.hit(now + delay, id);
+            }
+        }
+    }
+    for id in hits {
+        if let Some(v) = voice_of(w, id) {
+            w.beast.hurt(now, id, v, delay);
+        }
+    }
+}
+
+/// Timeless XI: a custom monster readies one of its own TP moves (0x028 category 7, its "readies"; dat/custom_model.rs
+/// `Ready`): its wind-up motion, then its tell held looping, the readying aura (client/timeless/ready.rs) and the
+/// readying sounds, until the move goes off (`custom_move`) or is interrupted (category 7 without "ca").
+fn custom_ready(w: &mut World, a: &crate::net::action::Action) {
+    if a.category != crate::net::action::category::SKILL_START {
+        return;
+    }
+    let Some(key) = w.actors.get(&a.actor).map(|x| x.key.clone()) else { return };
+    let Some(e) = crate::dat::custom_model::entry_of_key(&key) else { return };
+    let now = w.started.elapsed().as_secs_f32();
+    let Some(ch) = w.actors.get(&a.actor).and_then(|x| x.character.clone()) else { return };
+    if a.arg & 0xffff != 0x6163 {
+        // Interrupted (stunned, slept...): the tell stops and he goes back to standing.
+        if w.tl_ready.end(now, a.actor)
+            && let Some(x) = w.actors.get_mut(&a.actor)
+        {
+            x.play = None;
+        }
+        return;
+    }
+    let skill = a.targets.first().and_then(|t| t.results.first()).map_or(0, |r| r.value as u16);
+    let Some(m) = e.moves.iter().find(|m| m.skill == skill) else { return };
+    let Some(r) = m.ready else { return };
+    let base = actmotion::status_motion(w, a.actor, &ch);
+    if !w.actors.get_mut(&a.actor).is_some_and(|x| actmotion::start_hold(x, &ch, r.into, r.hold, &base)) {
+        return;
+    }
+    w.tl_ready.start(now, a.actor, m.own_fx);
+    if let Some(v) = e.voice {
+        w.beast.play(now, a.actor, v, "ready", 0.0, 110);
+        w.beast.play(now, a.actor, v, r.sound, 0.0, 115);
+    }
+}
+
+/// Timeless XI: the camera jolts due now from our custom monsters' big moments (custom_move), softer the further the
+/// player is (none past 20 yalms); off with the game's "Screen shaking" (config 0x92 bit 17).
+fn custom_kicks(w: &mut World, eye: Vec3) {
+    if w.tl_kicks.is_empty() {
+        return;
+    }
+    let now = w.started.elapsed().as_secs_f32();
+    let off = w.effects.filter.0 & (1 << 17) != 0;
+    let (due, later): (Vec<_>, Vec<_>) = w.tl_kicks.drain(..).partition(|k| now >= k.0);
+    w.tl_kicks = later;
+    if off {
+        return;
+    }
+    for (_, strength, at) in due {
+        let d = (at - eye).length();
+        let k = 1.0 - ((d - 6.0) / 14.0).clamp(0.0, 1.0);
+        if k > 0.0 {
+            camera::kick(w, strength * k);
+        }
+    }
+}
+
+/// Timeless XI: a custom monster used one of its own TP moves (dat/custom_model.rs `moves`, known by the retail effect
+/// it borrows): its motion plays now in place of the effect's, which still brings the particles, sound and messages;
+/// the effect's own caster motions are dropped while ours plays (`own_move_motion`). Overgrowth's leaves come off.
+fn custom_move(w: &mut World, a: &crate::net::action::Action) {
+    if a.category != crate::net::action::category::MOB_SKILL_FINISH {
+        return;
+    }
+    let anim = a.targets.first().and_then(|t| t.results.first()).map_or(0, |r| r.animation);
+    let Some(key) = w.actors.get(&a.actor).map(|x| x.key.clone()) else { return };
+    let Some(m) = crate::dat::custom_model::MODELS
+        .iter()
+        .filter(|e| key == format!("{:?}", Source::Npc(crate::dat::npc::NpcLook::Model(e.id))))
+        .flat_map(|e| e.moves.iter())
+        .find(|m| m.anim == anim)
+        .copied()
+    else {
+        return;
+    };
+    let Some(ch) = w.actors.get(&a.actor).and_then(|x| x.character.clone()) else { return };
+    let base = actmotion::status_motion(w, a.actor, &ch);
+    // A move with no motion of its own (Mud Spatter) keeps whatever he is doing.
+    if !m.motion.is_empty() && !w.actors.get_mut(&a.actor).is_some_and(|x| actmotion::start(x, &ch, m.motion, &base)) {
+        return;
+    }
+    let now = w.started.elapsed().as_secs_f32();
+    w.tl_ready.end(now, a.actor);
+    // The big moments jolt the camera a little (custom_kicks): the snap, the flop, the hit, the heave.
+    use crate::dat::custom_model::OwnFx;
+    let kick = match m.own_fx {
+        Some(OwnFx::Shed) => Some((0.88, 0.05)),
+        Some(OwnFx::Mud) => Some((0.92, 0.035)),
+        Some(OwnFx::Charge) => Some((timeless::charge::HIT, 0.075)),
+        Some(OwnFx::Root) => Some((1.874, 0.035)),
+        _ => None,
+    };
+    if let (Some((at, k)), Some(e)) = (kick, w.entities.get(&a.actor)) {
+        w.tl_kicks.push((now + at, k, e.pos));
+    }
+    let status = w.entities.get(&a.actor).map_or(1, |x| x.motion.status);
+    let c = w.tl_cues.entry(a.actor).or_insert(Cue { status, ..Default::default() });
+    c.own_until = Some(now + m.seconds);
+    c.own_fx = m.own_fx.is_some();
+    // Overgrowth: light into the sapling, its flare, motes while the Regen lasts (client/timeless/overgrowth.rs).
+    if m.own_fx == Some(OwnFx::Bloom) {
+        w.overgrowth.cast(now, a.actor);
+    }
+    // Mud Spatter: a clod off him at its target; if it slowed them (the record names Slow, 13) they wear some.
+    if m.own_fx == Some(OwnFx::Spatter)
+        && let (Some(e), Some(x)) = (w.entities.get(&a.actor), w.actors.get(&a.actor))
+        && let Some(t) = a.targets.first()
+    {
+        let yaw = e.dir as f32 / 256.0 * std::f32::consts::TAU;
+        let s = x.axes.unwrap_or(Vec3::splat(x.scale));
+        let k = crate::dat::custom_model::entry_of_key(&key).map_or(1.0, |e| e.scale);
+        let from = e.pos + Vec3::new(yaw.cos(), 0.0, -yaw.sin()) * 0.6 * k * s.x - Vec3::Y * 0.9 * k * s.y;
+        let hit = t.results.iter().any(|r| r.value == 13);
+        w.mud.spatter(now, a.actor, from, t.id, hit);
+    }
+    // Wallow: his own mud (client/timeless/mud.rs).
+    if m.own_fx == Some(OwnFx::Mud)
+        && let (Some(e), Some(x)) = (w.entities.get(&a.actor), w.actors.get(&a.actor))
+    {
+        let yaw = e.dir as f32 / 256.0 * std::f32::consts::TAU;
+        let s = x.axes.unwrap_or(Vec3::splat(x.scale));
+        let k = crate::dat::custom_model::entry_of_key(&key).map_or(1.0, |e| e.scale);
+        // The Barkback's body (barkback_boar.glb before its scale): 2.1 long, 0.95 wide, 1.29 tall.
+        let body = timeless::mud::Body { long: 2.1 * k * s.x, wide: 0.95 * k * s.z, tall: 1.29 * k * s.y };
+        w.mud.wallow(now, a.actor, e.pos, Vec3::new(yaw.cos(), 0.0, -yaw.sin()), body);
+    }
+    if let Some((at, h)) = m.leaves {
+        c.leaves_at = Some((now + at, h));
+    }
+    // Bark Shed: his own splinters, plates and dust, shards at everyone hit (client/timeless/bark.rs).
+    if m.own_fx == Some(OwnFx::Shed)
+        && let Some(p) = mud_seen(w, a.actor)
+    {
+        let targets = a.targets.iter().map(|t| t.id).collect();
+        w.bark.cast(now, a.actor, p.feet, p.forward, p.body, targets);
+    }
+    // Rooting Frenzy: his own dirt off the snout and through the cone, a faceful for those hit (client/timeless/rooting.rs).
+    if m.own_fx == Some(OwnFx::Root)
+        && let Some(p) = mud_seen(w, a.actor)
+    {
+        let targets = a.targets.iter().map(|t| t.id).collect();
+        w.rooting.cast(now, a.actor, p.feet, p.forward, p.body, targets);
+    }
+    // Thornback Charge: dust off the scrape and the rush, the hit's spray and ring, a burst at everyone hit
+    // (client/timeless/charge.rs).
+    if m.own_fx == Some(OwnFx::Charge)
+        && let Some(p) = mud_seen(w, a.actor)
+    {
+        let targets = a.targets.iter().map(|t| t.id).collect();
+        w.charge.cast(now, a.actor, p.feet, p.forward, p.body, targets);
+    }
+    let voice = crate::dat::custom_model::entry_of_key(&key).and_then(|e| e.voice);
+    if let (Some(v), Some(snd)) = (voice, m.sound) {
+        w.beast.play(now, a.actor, v, snd, 0.0, 120);
+    }
+}
+
+/// Timeless XI: where actor `id` is for the mud (client/timeless/mud.rs): its feet, facing and size (a custom
+/// monster's from its model, anyone else's about a person's).
+fn mud_seen(w: &World, id: u32) -> Option<timeless::mud::Seen> {
+    let a = w.actors.get(&id)?;
+    let (pos, yaw) = if id == w.my_id {
+        (w.pos, w.yaw)
+    } else {
+        let e = w.entities.get(&id)?;
+        (e.pos, e.dir as f32 / 256.0 * std::f32::consts::TAU)
+    };
+    let s = a.axes.unwrap_or(Vec3::splat(a.scale));
+    let body = match crate::dat::custom_model::entry_of_key(&a.key) {
+        // The Barkback's body (barkback_boar.glb before its scale): 2.1 long, 0.95 wide, 1.29 tall.
+        Some(m) => timeless::mud::Body { long: 2.1 * m.scale * s.x, wide: 0.95 * m.scale * s.z, tall: 1.29 * m.scale * s.y },
+        None => timeless::mud::Body { long: 0.6 * s.x, wide: 0.5 * s.z, tall: 1.7 * s.y },
+    };
+    Some(timeless::mud::Seen { feet: pos, forward: Vec3::new(yaw.cos(), 0.0, -yaw.sin()), body })
+}
+
+/// Timeless XI: custom monster `id`'s crown bone and how much Overgrowth has grown it now, while it is grown.
+fn sapling_grow(og: &timeless::overgrowth::Overgrowth, now: f32, id: u32, key: &str) -> Option<(u16, f32)> {
+    let f = og.grow(id, now);
+    if (f - 1.0).abs() < 1e-3 {
+        return None;
+    }
+    let e = crate::dat::custom_model::entry_of_key(key)?;
+    crate::dat::custom_model::crown_of(e.id).map(|c| (c.bone, f))
+}
+
+/// Where custom monster `id`'s crown (the Barkback's sapling) is this frame, posed, for Overgrowth's light; none
+/// while hidden.
+fn crown_now(w: &World, wf: &WorldFrame, id: u32) -> Option<timeless::overgrowth::Where> {
+    let a = w.actors.get(&id)?;
+    if a.character.is_none() || wf.hidden.contains(&id) || wf.model_hidden.contains(&id) {
+        return None;
+    }
+    let e = crate::dat::custom_model::entry_of_key(&a.key)?;
+    let c = crate::dat::custom_model::crown_of(e.id)?;
+    let p = wf.places.get(&id)?;
+    let s = a.axes.unwrap_or(Vec3::splat(a.scale));
+    let model = actor_frame(p, a) * glam::Mat4::from_scale(s);
+    let bones = if a.bones.is_empty() { &a.rest } else { &a.bones };
+    let b = bones.get(c.bone as usize)?;
+    let feet = model.transform_point3(Vec3::ZERO);
+    Some(timeless::overgrowth::Where {
+        crown: model.transform_point3(b.at(c.at)),
+        reach: c.radius * s.x.max(s.z) * w.overgrowth.grow(id, w.started.elapsed().as_secs_f32()),
+        feet,
+        // The Barkback's body (barkback_boar.glb before its scale) is 2.1 long: the motes come from a little past it.
+        ring: 1.25 * e.scale * s.x.max(s.z),
+    })
+}
+
+/// Actors whose own TP move playing now brings its own particles and sound (`custom_move`, FxActors::own_fx).
+fn own_fx_now(w: &World) -> HashSet<u32> {
+    let now = w.started.elapsed().as_secs_f32();
+    w.tl_cues.iter().filter(|(_, c)| c.own_fx && c.own_until.is_some_and(|t| now < t)).map(|(id, _)| *id).collect()
+}
+
+/// Whether an effect's caster motion for `id` gives way to one of its own TP moves playing now (`custom_move`).
+fn own_move_motion(w: &World, id: u32) -> bool {
+    let now = w.started.elapsed().as_secs_f32();
+    w.tl_cues.get(&id).and_then(|c| c.own_until).is_some_and(|t| now < t)
+}
+
+/// Timeless XI: animal eyeshine on the custom monsters that have eyes (dat/custom_model.rs): a small, dim orange
+/// glint at each eye after dark, not a lantern. Only an eye looking about toward the camera catches it (as an animal's
+/// eyes do in a torch beam), it dips out for a blink now and then, and a dead or hidden monster has none.
+fn eyeshine(w: &World, wf: &WorldFrame) -> Vec<crate::render::halo::Halo> {
+    // Orange, a little amber; size in yalms before the fog's spread (night.rs halos grow 3.4x in thick fog).
+    const COLOUR: [f32; 3] = [0.95, 0.42, 0.10];
+    const SIZE: f32 = 0.075;
+    const LEVEL: f32 = 0.55;
+    let models = crate::dat::custom_model::with_eyes();
+    if models.is_empty() {
+        return Vec::new();
+    }
+    let keys: Vec<(String, &Vec<crate::dat::custom_model::Eye>)> =
+        models.iter().map(|(id, e)| (format!("{:?}", Source::Npc(crate::dat::npc::NpcLook::Model(*id))), e)).collect();
+    let spread = 1.0 + 2.4 * w.fog_glow.clamp(0.0, 1.0);
+    let cam = wf.camera.eye;
+    // The halo shader draws every halo PULL yalms toward the camera along the view (for the lamps); on an eye that
+    // slides it off the eye as the camera moves, so it is set back by as much here and only lifted off the surface.
+    let back = (wf.camera.eye - wf.camera.target).normalize_or_zero();
+    let mut out = Vec::new();
+    for (id, a) in &w.actors {
+        let Some((_, eyes)) = keys.iter().find(|k| k.0 == a.key) else { continue };
+        if a.character.is_none() || wf.hidden.contains(id) || wf.model_hidden.contains(id) {
+            continue;
+        }
+        let Some(p) = wf.places.get(id) else { continue };
+        // Statuses 2 and 3: dead, a corpse.
+        if matches!(p.status, 2 | 3) {
+            continue;
+        }
+        // A blink: about 0.15 s out of every 4 to 7 s, each monster on its own beat.
+        let beat = 4.0 + (id.wrapping_mul(2654435761) >> 28) as f32 * 0.2;
+        let phase = (w.night.clock + (*id % 97) as f32 * 0.37) / beat;
+        let blink = phase.fract() < 0.15 / beat;
+        let model = actor_frame(p, a) * glam::Mat4::from_scale(a.axes.unwrap_or(Vec3::splat(a.scale)));
+        let bones = if a.bones.is_empty() { &a.rest } else { &a.bones };
+        for e in eyes.iter().filter(|_| !blink) {
+            let Some(b) = bones.get(e.bone as usize) else { continue };
+            let pos = model.transform_point3(b.at(e.at));
+            let dir = model.transform_vector3(b.q * e.dir).normalize_or_zero();
+            let to_cam = (cam - pos).normalize_or_zero();
+            // Seen side on or from in front; nothing from behind.
+            let facing = smoothstep_f(0.05, 0.65, dir.dot(to_cam));
+            if facing <= 0.01 {
+                continue;
+            }
+            out.push(crate::render::halo::Halo {
+                pos: pos + to_cam * 0.03 - back * crate::render::halo::PULL,
+                slot: None,
+                colour: COLOUR,
+                size: SIZE / spread,
+                level: LEVEL * facing,
+            });
+        }
+        // Wisps (owner 2026-12-16, "a neat addition"): out of a fight, a few faint green motes of the forest drift round
+        // his sapling after dark, each slowly round on its own path, fading in and out.
+        if p.status == 0
+            && let Some(c) = crate::dat::custom_model::entry_of_key(&a.key).and_then(|e| crate::dat::custom_model::crown_of(e.id))
+            && let Some(b) = bones.get(c.bone as usize)
+        {
+            let crown = model.transform_point3(b.at(c.at));
+            let s = a.axes.unwrap_or(Vec3::splat(a.scale)).x.max(0.1);
+            for k in 0..3u32 {
+                let t = w.night.clock * (0.35 + 0.1 * k as f32) + (*id % 53) as f32 + k as f32 * 2.1;
+                let r = c.radius * s * (1.2 + 0.5 * (t * 0.7).sin());
+                let off = Vec3::new(t.cos() * r, -0.25 * s * (t * 1.3).sin() - 0.1 * s * k as f32, t.sin() * r);
+                let pos = crown + off;
+                let fade = (0.5 + 0.5 * (t * 0.9 + k as f32).sin()).powf(1.5);
+                out.push(crate::render::halo::Halo {
+                    pos: pos - back * crate::render::halo::PULL,
+                    slot: None,
+                    colour: [0.55, 0.95, 0.45],
+                    size: 0.05 / spread,
+                    level: 0.4 * fade,
+                });
+            }
+        }
+    }
+    out
+}
+
+/// Timeless XI (owner 2026-12-16, a final pass on the Barkback): a custom monster's breath and snorts from its snout.
+/// The threat display's snort blows a burst of breath down at the ground and kicks up dust there; in a fight it
+/// breathes hard (a puff every 2.4 s), out of one slowly (every 3.6 s); the breath shows in the cool of the night
+/// and early morning outdoors (19:00 to 08:00), the snort's dust always.
+fn breath(w: &World, wf: &WorldFrame, now: f32) -> Vec<crate::render::mud::Bit> {
+    use crate::render::mud::{Bit, Kind};
+    let mut out = Vec::new();
+    let cool = w.outdoor_minute.map_or(0.0, |m| {
+        let h = m / 60.0;
+        // Full from 21:00 to 06:00, fading in from 19:00 and out by 08:00
+        if h >= 12.0 { smoothstep_f(19.0, 21.0, h) } else { 1.0 - smoothstep_f(6.0, 8.0, h) }
+    });
+    for (id, a) in &w.actors {
+        let Some(e) = crate::dat::custom_model::entry_of_key(&a.key) else { continue };
+        let Some(sn) = crate::dat::custom_model::snout_of(e.id) else { continue };
+        if a.character.is_none() || wf.hidden.contains(id) || wf.model_hidden.contains(id) {
+            continue;
+        }
+        let Some(p) = wf.places.get(id) else { continue };
+        if matches!(p.status, 2 | 3) || p.pos.distance(wf.camera.eye) > 40.0 {
+            continue;
+        }
+        let model = actor_frame(p, a) * glam::Mat4::from_scale(a.axes.unwrap_or(Vec3::splat(a.scale)));
+        let bones = if a.bones.is_empty() { &a.rest } else { &a.bones };
+        let Some(b) = bones.get(sn.bone as usize) else { continue };
+        let tip = model.transform_point3(b.at(sn.at));
+        let dir = model.transform_vector3(b.q * sn.dir).normalize_or_zero();
+        let s = a.axes.unwrap_or(Vec3::splat(a.scale)).x.max(0.1);
+        let seed = (*id % 1000) as f32 / 1000.0;
+        // The threat display's snort (the engage cue's second), a burst down at the ground
+        let snort = w.tl_cues.get(id).and_then(|c| c.engaged_at).zip(e.engage).map(|(t0, (_, at, _))| now - t0 - at);
+        if let Some(t) = snort.filter(|t| (0.0..1.6).contains(t)) {
+            let k = t / 1.6;
+            for j in 0..3 {
+                let spread = Vec3::new((j as f32 - 1.0) * 0.25, 0.0, 0.0);
+                let pos = tip + (dir + spread) * (0.25 + 0.9 * k.sqrt()) * s * 0.5 - Vec3::Y * 0.05 * k;
+                out.push(Bit {
+                    kind: Kind::Puff,
+                    pos,
+                    size: (0.12 + 0.35 * k.sqrt()) * s * 0.5,
+                    colour: [0.86, 0.87, 0.88, 0.32 * cool * (1.0 - k).powf(1.4)],
+                    seed: seed + j as f32 * 0.31,
+                    age: k,
+                    dir: Vec3::ZERO,
+                    stretch: 1.0,
+                });
+            }
+            // Dust blown off the ground under the snout, rolling out
+            let ground = Vec3::new(tip.x, p.pos.y, tip.z) + Vec3::new(dir.x, 0.0, dir.z).normalize_or_zero() * 0.3 * s;
+            for j in 0..5 {
+                let ang = seed * 6.28 + j as f32 * 1.26;
+                let out_dir = Vec3::new(ang.cos(), 0.0, ang.sin());
+                out.push(Bit {
+                    kind: Kind::Puff,
+                    pos: ground + out_dir * (0.15 + 0.7 * k.sqrt()) * s * 0.5 - Vec3::Y * (0.08 + 0.15 * k) * s,
+                    size: (0.1 + 0.3 * k.sqrt()) * s * 0.5,
+                    colour: [0.55, 0.47, 0.36, 0.45 * (1.0 - k).powf(1.2) * smoothstep_f(0.0, 0.08, k)],
+                    seed: seed + 0.5 + j as f32 * 0.17,
+                    age: k,
+                    dir: Vec3::ZERO,
+                    stretch: 1.0,
+                });
+            }
+        }
+        // Breathing, in the cool
+        if cool > 0.01 {
+            let every = if p.status == 1 { 2.4 } else { 3.6 };
+            let t = (now + seed * every) % every;
+            let life = 1.3;
+            if t < life {
+                let k = t / life;
+                let strength = if p.status == 1 { 0.26 } else { 0.16 };
+                out.push(Bit {
+                    kind: Kind::Puff,
+                    pos: tip + dir * (0.1 + 0.55 * k.sqrt()) * s * 0.5 - Vec3::Y * 0.06 * k * s,
+                    size: (0.07 + 0.22 * k.sqrt()) * s * 0.5,
+                    colour: [0.86, 0.87, 0.88, strength * cool * (1.0 - k).powf(1.5) * smoothstep_f(0.0, 0.1, k)],
+                    seed: seed + (now / every).floor() * 0.37,
+                    age: k,
+                    dir: Vec3::ZERO,
+                    stretch: 1.0,
+                });
+            }
+        }
+    }
+    out
+}
+
+fn smoothstep_f(a: f32, b: f32, x: f32) -> f32 {
+    let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
 }
 
 /// Op 0x10: the frame before the cut, drawn once offscreen from the camera it had, for the crossfade.
@@ -22487,8 +23375,15 @@ fn pose_actors(gfx: &Gfx, fg: &mut FrameGpu, w: &mut World, r: &mut ZoneRenderer
             || posed_anchor
             || a.camera_rig
             || feet_pose
+            || w.overgrowth.active(*id, w.started.elapsed().as_secs_f32())
         {
             a.bones = pose_now();
+            // Timeless XI: Overgrowth's sapling grows (client/timeless/overgrowth.rs); its GPU pose below too.
+            if let Some((b, f)) = sapling_grow(&w.overgrowth, w.started.elapsed().as_secs_f32(), *id, &a.key)
+                && let Some(x) = a.bones.get_mut(b as usize)
+            {
+                x.s *= f;
+            }
         } else {
             a.bones.clear();
         }
@@ -22712,6 +23607,11 @@ fn pose_actors(gfx: &Gfx, fg: &mut FrameGpu, w: &mut World, r: &mut ZoneRenderer
         a.snow = w.storm.settle(w.storm.on, a.snow, dt, speed, a.oneshot.is_some() || a.play.is_some());
         a.snow_at = Some(pos);
         g.snow = a.snow;
+        g.mud = w.mud.coat(*id, w.started.elapsed().as_secs_f32());
+        g.veins = w.overgrowth.veins(*id, w.started.elapsed().as_secs_f32());
+        g.mud_dry = w.mud.dryness(*id, w.started.elapsed().as_secs_f32());
+        g.bark_shed = w.bark.shed(*id, w.started.elapsed().as_secs_f32());
+        g.ready = w.tl_ready.glow(*id, w.started.elapsed().as_secs_f32()).max(w.smoulder.glow(*id, w.started.elapsed().as_secs_f32()));
         // The floor's lights (retail copies them at the ground probe, every 121 updates).
         g.lights = w.ground.as_ref().map_or([0; 4], |gr| gr.lights(pos));
         lamps::offer(&w.night.offer, pos, &mut g.lights);
@@ -22750,7 +23650,7 @@ fn pose_actors(gfx: &Gfx, fg: &mut FrameGpu, w: &mut World, r: &mut ZoneRenderer
             cloth_tick = Some((tick, at - c.at, at));
         }
         if drawn {
-            r.pose_actor_gpu(g, &ch, &job, over, model, look, &held);
+            r.pose_actor_gpu(g, &ch, &job, over, model, look, &held, sapling_grow(&w.overgrowth, w.started.elapsed().as_secs_f32(), *id, &a.key));
             fg.counts.posed += 1;
             // FUN_100c9330: a mounted rider's point 0x6b and the mount's saddle point, for the offset.
             if let Some((key, k)) = ride::query(&w.rides, *id)
@@ -23149,6 +24049,56 @@ fn draw_effects(
     // Effect generators: CPU emission, the GPU update pass, then the elements over the scene.
     // Its pipelines are made while the zone still goes up (behind the loading indicator), not on the
     // first shown frame.
+    // Timeless XI (Ground Cover, render/cover.rs): the grass and flowers, depth-tested into the finished scenery
+    // before the effects and the see-through things over it.
+    if !w.cover.tufts.is_empty() && r.ready(&gfx.gpu) {
+        if w.cover_fx.as_ref().is_none_or(|c| c.format() != scene_fmt) {
+            w.cover_fx = Some(crate::render::cover::CoverGpu::new(&gfx.gpu, scene_fmt));
+        }
+        let l = r.lighting;
+        // Up-facing ground's light as the scenery's (zone.wgsl lit_zone): ambient (to 128ths) plus the sun on it
+        let ambient = l.map_or(Vec3::splat(0.5), |l| (l.ambient.min(Vec3::ONE) * 128.0).floor() / 255.0);
+        let sun_on = l.map_or(Vec3::ZERO, |l| l.diffuse * l.dir.y.max(0.0));
+        // Whoever is near bends the grass: us (wider on a chocobo), the townsfolk and the mobs, as wide as they are
+        let centre = camera.target;
+        let mut movers: Vec<(u32, Vec3, f32)> = places
+            .iter()
+            .filter(|(_, p)| p.pos.distance(centre) < crate::render::cover::REACH)
+            .map(|(id, p)| {
+                let tall = w.actors.get(id).map_or(1.8, |a| a.top.abs());
+                let rad = if matches!(p.status, 5 | 85) { 1.7 } else { (tall * 0.35).clamp(0.8, 3.0) };
+                (*id, p.pos, rad)
+            })
+            .collect();
+        movers.sort_by(|a, b| a.1.distance(centre).total_cmp(&b.1.distance(centre)));
+        let push = w.cover.pushers(w.started.elapsed().as_secs_f32(), &movers);
+        let frame = crate::render::cover::Frame {
+            view_proj: camera.view_proj(aspect),
+            eye: camera.eye,
+            seconds: w.started.elapsed().as_secs_f32(),
+            light: ambient + sun_on,
+            sun: l.map_or(Vec3::Y, |l| l.dir),
+            sun_strength: l.map_or(0.0, |l| if l.fixed { 0.0 } else { l.diffuse.max_element().clamp(0.0, 1.0) }),
+            fog: l.map_or([0.0, 0.0], |l| [l.fog_start, l.fog_end]),
+            fog_on: l.is_some_and(|l| l.fog_end > l.fog_start),
+            fog_color: l.map_or(Vec3::ZERO, |l| l.fog),
+            wind: [r.trees[3], r.trees[2]],
+            player: w.pos,
+            push,
+            gust: w.cover.gust,
+            flowers: cx.cfg.ground_cover >= 2,
+            dapple: cx.cfg.dapple,
+            solid: cx.cfg.solid_grass,
+            canopy: r.canopy,
+            dew: w.cover.dew,
+            clouds: r.land[0],
+            waves: r.land[2],
+        };
+        if let Some(c) = w.cover_fx.as_mut() {
+            let shadow = r.sun_shadow_for(camera.target);
+            c.draw(&gfx.gpu, &mut fg.encoder, &scene_raw, &scene_depth, &w.cover, &frame, shadow);
+        }
+    }
     let eg = cx.effects_gpu.get_or_insert_with(|| crate::render::effects::EffectsGpu::new(&gfx.gpu, scene_fmt));
     if let Some((lamps, placed)) = w.night.upload.take() {
         eg.set_lamps(&gfx.gpu, &lamps, &placed);
@@ -23228,6 +24178,7 @@ fn draw_effects(
         let party: Vec<u32> =
             std::iter::once(w.my_id).chain(w.party.party().map(|m| m.id).filter(|&id| id != w.my_id)).collect();
         let ship_fx = ships::fx_actors(&w.ships, &w.entities);
+        let own_fx = own_fx_now(w);
         let door_fx: HashMap<u32, Vec<glam::Mat4>> = w
             .entities
             .iter()
@@ -23254,6 +24205,7 @@ fn draw_effects(
             drops,
             wades: &w.wades,
             doors: &door_fx,
+            own_fx: &own_fx,
         };
         if let Some(g) = &w.ground {
             // Seamless zoning: under the zone across's drawn roof too (seamless.rs).
@@ -23407,6 +24359,95 @@ fn draw_effects(
             );
         }
     }
+    // Timeless XI: our custom monsters' own effects: wallowing monsters' mud (client/timeless/mud.rs), Overgrowth's
+    // light (client/timeless/overgrowth.rs); render/mud.rs.
+    if !(w.mud.is_empty()
+        && w.overgrowth.is_empty()
+        && w.bark.is_empty()
+        && w.rooting.is_empty()
+        && w.charge.is_empty()
+        && w.tl_ready.is_empty()
+        && w.smoulder.is_empty()
+        && w.wild_env.is_none())
+        && r.ready(&gfx.gpu)
+    {
+        let now = w.started.elapsed().as_secs_f32();
+        // Where each muddy monster and spattered target is, for the drips, prints and clods.
+        let seen: HashMap<u32, timeless::mud::Seen> =
+            w.mud.dripping(now).into_iter().chain(w.mud.spattered()).filter_map(|id| mud_seen(w, id).map(|s| (id, s))).collect();
+        let mut bits = w.mud.bits(now, |id| seen.get(&id).copied());
+        if !w.bark.is_empty() {
+            let at: HashMap<u32, timeless::mud::Seen> =
+                w.bark.targets().into_iter().filter_map(|id| mud_seen(w, id).map(|s| (id, s))).collect();
+            bits.extend(w.bark.bits(now, |id| at.get(&id).copied()));
+        }
+        if !w.rooting.is_empty() {
+            let at: HashMap<u32, timeless::mud::Seen> =
+                w.rooting.targets().into_iter().filter_map(|id| mud_seen(w, id).map(|s| (id, s))).collect();
+            bits.extend(w.rooting.bits(now, |id| at.get(&id).copied()));
+        }
+        if !w.charge.is_empty() {
+            let at: HashMap<u32, timeless::mud::Seen> =
+                w.charge.targets().into_iter().filter_map(|id| mud_seen(w, id).map(|s| (id, s))).collect();
+            bits.extend(w.charge.bits(now, |id| at.get(&id).copied()));
+        }
+        if !w.tl_ready.is_empty() {
+            let ids = w.tl_ready.ids();
+            let at: HashMap<u32, timeless::mud::Seen> = ids.iter().filter_map(|&id| mud_seen(w, id).map(|s| (id, s))).collect();
+            let crowns: HashMap<u32, Vec3> = ids.iter().filter_map(|&id| crown_now(w, wf, id).map(|p| (id, p.crown))).collect();
+            bits.extend(w.tl_ready.bits(now, |id| at.get(&id).copied(), |id| crowns.get(&id).copied()));
+        }
+        if !w.smoulder.is_empty() {
+            let at: HashMap<u32, timeless::mud::Seen> =
+                w.smoulder.ids().into_iter().filter_map(|id| mud_seen(w, id).map(|s| (id, s))).collect();
+            bits.extend(w.smoulder.bits(now, |id| at.get(&id).copied()));
+        }
+        bits.extend(breath(w, wf, now));
+        // Wildlife: the grass and water round the camera are its places
+        if let Some((minute, weather)) = w.wild_env {
+            let eye = camera.eye;
+            let tufts: Vec<([f32; 3], u32)> = w
+                .cover
+                .tufts
+                .iter()
+                .filter(|t| (t.at[0] - eye.x).powi(2) + (t.at[2] - eye.z).powi(2) < 30.0 * 30.0)
+                .map(|t| ([t.at[0], t.at[1], t.at[2]], t.look[3].floor() as u32))
+                .collect();
+            let water: Vec<[f32; 3]> = r.water.iter().filter(|s| s[3] > 0.0).map(|s| [s[0], s[1], s[2]]).collect();
+            let scene = timeless::wildlife::Scene { now, minute, weather, eye, player: w.pos, tufts: &tufts, water: &water, trees: &r.tree_spots };
+            w.wildlife.step(&scene);
+            bits.extend(w.wildlife.bits(&scene));
+        }
+        if !w.overgrowth.is_empty() {
+            let at: HashMap<u32, timeless::overgrowth::Where> =
+                w.overgrowth.ids().into_iter().filter_map(|id| crown_now(w, wf, id).map(|p| (id, p))).collect();
+            bits.extend(w.overgrowth.bits(now, |id| at.get(&id).copied()));
+        }
+        if !bits.is_empty() {
+            if w.mud_fx.as_ref().is_none_or(|m| m.format() != scene_fmt) {
+                w.mud_fx = Some(crate::render::mud::Mud::new(&gfx.gpu, scene_fmt));
+            }
+            if let Some(m) = w.mud_fx.as_ref() {
+                let seen = r.lighting.map_or(
+                    crate::render::mud::Seen {
+                        light: Vec3::splat(0.8),
+                        fog_colour: Vec3::splat(0.5),
+                        fog: [1000.0, 2000.0],
+                        eye: camera.eye,
+                    },
+                    |l| crate::render::mud::Seen {
+                        // As the actors are lit: their ambient and half their sun, a little lifted (the shader's
+                        // colours are the mud's own, at full light).
+                        light: ((l.actor_ambient + l.actor_diffuse * 0.6) * 1.6).min(Vec3::splat(1.2)),
+                        fog_colour: l.fog,
+                        fog: [l.fog_start, l.fog_end],
+                        eye: camera.eye,
+                    },
+                );
+                m.draw(&gfx.gpu, &mut fg.encoder, &scene_raw, &scene_depth, (camera.view(), camera.view_proj(aspect)), &seen, &bits);
+            }
+        }
+    }
     // Settings' Night Lighting Modern: the lamps' halos over it all (render/halo.rs).
     if cx.cfg.night_lighting && !w.night.halos.is_empty() && r.ready(&gfx.gpu) {
         if w.night_halos.as_ref().is_none_or(|h| h.format() != scene_fmt) {
@@ -23423,7 +24464,28 @@ fn draw_effects(
                 camera.view_proj(aspect),
                 w.night.sky.amount,
                 w.night.clock,
+                w.fog_glow,
                 &w.night.halos,
+            );
+        }
+    }
+    // Timeless XI (Settings' Weather Particles, render/drift.rs): leaves, pollen, spray and sand round the camera.
+    if !w.drift.is_empty() && r.ready(&gfx.gpu) {
+        if w.drift_fx.as_ref().is_none_or(|d| d.format() != scene_fmt) {
+            w.drift_fx = Some(crate::render::drift::Drift::new(&gfx.gpu, scene_fmt));
+        }
+        if let Some(d) = w.drift_fx.as_mut() {
+            d.draw(
+                &gfx.gpu,
+                &mut fg.encoder,
+                &scene_raw,
+                &scene_depth,
+                camera.view(),
+                camera.view_proj(aspect),
+                camera.target,
+                w.started.elapsed().as_secs_f32(),
+                &w.drift,
+                &w.leaf_frame,
             );
         }
     }
@@ -23451,11 +24513,77 @@ fn world_overlays(
     // The Lua mods' world shapes, then layout mode's overlay over the finished scene.
     r.render_world_shapes(&mut fg.encoder, &scene_raw, &scene_depth);
     r.render_lines(&mut fg.encoder, &scene_raw);
-    // The mods' post-process passes over the scene, under the fades.
-    let want = w.lua.shaders();
+    // The mods' post-process passes over the scene, under the fades; Timeless XI's light shafts and bloom
+    // (client/timeless/daylight.rs) ahead of them.
+    // Timeless XI (Settings' Water Reflections, render/waterfx.rs): living water over the finished scene (its
+    // lamps and halos included), ahead of the other passes.
+    if cx.cfg.water_fx && r.water.iter().any(|s| s[3] > 0.0) {
+        if w.water_fx.as_ref().is_none_or(|p| p.format() != scene_fmt) {
+            w.water_fx = Some(crate::render::waterfx::WaterFx::new(&gfx.gpu, scene_fmt));
+        }
+        let (tw, th) = (scene_tex.width().max(1), scene_tex.height().max(1));
+        let day = r.lighting.map_or(0.0, |l| if l.fixed { 0.0 } else { l.diffuse.max_element().clamp(0.0, 1.0) });
+        let night = w.night.sky.amount;
+        let frame = crate::render::waterfx::Frame {
+            view_proj: camera.view_proj(tw as f32 / th as f32),
+            eye: camera.eye,
+            sun: r.lighting.map_or(glam::Vec3::Y, |l| l.dir),
+            sun_strength: day * (1.0 - night * 0.8),
+            seconds: w.started.elapsed().as_secs_f32(),
+            strength: 1.0,
+            night,
+            // 18 yalms (14 until Dec 15): spots are found 6 yalms apart and joined within 10, so wider circles overlap
+            // into one sheet over a pond; dry bank above the surface is left out by the depth test anyway.
+            water: r.water.iter().filter(|s| s[3] > 0.0).map(|s| [s[0], s[1], s[2], 18.0]).collect(),
+        };
+        if let Some(p) = w.water_fx.as_mut() {
+            p.draw(&gfx.gpu, &mut fg.encoder, &scene_tex, &scene_raw, &scene_depth, &frame);
+        }
+    }
+    // Timeless XI (Morning Mist, Distance Haze, render/atmos.rs): the air over the scene, before the light shafts and
+    // bloom
+    if let Some((mist, floor, haze, haze_color, thin)) = w.air.filter(|a| a.0 > 0.0 || a.2 > 0.0) {
+        if w.atmos_fx.as_ref().is_none_or(|p| p.format() != scene_fmt) {
+            w.atmos_fx = Some(crate::render::atmos::Atmos::new(&gfx.gpu, scene_fmt));
+        }
+        let (tw, th) = (scene_tex.width().max(1), scene_tex.height().max(1));
+        let day = r.lighting.map_or(0.0, |l| if l.fixed { 0.0 } else { l.diffuse.max_element().clamp(0.0, 1.0) });
+        let frame = crate::render::atmos::Frame {
+            view_proj: camera.view_proj(tw as f32 / th as f32),
+            eye: camera.eye,
+            seconds: w.started.elapsed().as_secs_f32(),
+            sun: r.lighting.map_or(Vec3::Y, |l| l.dir),
+            sun_strength: day * (1.0 - w.night.sky.amount * 0.8),
+            sun_color: r.lighting.map_or(Vec3::ONE, |l| l.diffuse),
+            night: w.night.sky.amount,
+            mist,
+            mist_floor: floor,
+            mist_thin: thin,
+            haze,
+            haze_color,
+            // The water spots round the camera (as the water pass takes them), a wider reach: the level holds
+            water: r.water.iter().filter(|s| s[3] > 0.0).map(|s| [s[0], s[1], s[2], 30.0]).collect(),
+        };
+        if let Some(p) = w.atmos_fx.as_mut() {
+            p.draw(&gfx.gpu, &mut fg.encoder, &scene_tex, &scene_raw, &scene_depth, &frame);
+        }
+    }
+    let mut want = match w.daylight.as_mut() {
+        Some(f) => {
+            let (tw, th) = (scene_tex.width().max(1), scene_tex.height().max(1));
+            f.view_proj = camera.view_proj(tw as f32 / th as f32);
+            f.eye = camera.eye;
+            timeless::daylight::passes(f)
+        }
+        None => Vec::new(),
+    };
+    want.extend(w.lua.shaders());
     if !want.is_empty() || cx.post_fx.is_some() {
         let post = cx.post_fx.get_or_insert_with(|| crate::render::postfx::PostFx::new(&gfx.gpu, scene_fmt));
         for (m, id, e) in post.sync(&gfx.gpu, &want) {
+            if m == timeless::daylight::PASSES {
+                log::warn!("daylight pass {id}: {e}");
+            }
             w.lua.shader_error(&m, &id, &e);
         }
         post.draw(
@@ -24359,8 +25487,18 @@ mod tests {
     fn server_npc_names_read() {
         let m = super::parse_npc_names("# x\n17723825\tSurvival Guide\nbad\n1\t\n");
         assert_eq!(m.get(&17723825).map(String::as_str), Some("Survival Guide"));
-        assert_eq!(m.len(), 1);
-        assert_eq!(super::server_npc_names().get(&17723825).map(String::as_str), Some("Survival Guide"));
+        assert_eq!(m.get(&1).map(String::as_str), Some(""), "an empty name: nameless");
+        assert_eq!(m.len(), 2);
+        let all = super::server_npc_names();
+        assert_eq!(all.get(&17723825).map(String::as_str), Some("Survival Guide"));
+        // every listed NPC, not only the ones our game files name differently (Zylynor's Field Manual, 2026-12-15)
+        assert_eq!(all.get(&17244657).map(String::as_str), Some("Field Manual"));
+        assert_eq!(all.get(&17244656).map(String::as_str), Some("Lokpix"));
+        assert!(all.len() > 20_000);
+        // ids by zone: Eastern Altepa (114), Valkurm (103), and a zone from 256 (Western Adoulin, 256)
+        assert_eq!(super::zone_of(17244657), Some(114));
+        assert_eq!(super::zone_of(17199755), Some(103));
+        assert_eq!(super::zone_of(0x0100_0000 | (256 << 12) | 5), Some(256));
     }
 
     /// Speed 0 (Bind) is 0, not a default; riding doubles, capped at 30.

@@ -183,6 +183,8 @@ pub struct Shake {
     scale: f32,
     acc: f32,
     seed: u32,
+    /// Timeless XI: our own kicks waiting for the next retail frame (`kick`).
+    own: Vec<f32>,
 }
 
 impl Shake {
@@ -249,12 +251,20 @@ pub fn retail_frame(acc: &mut f32, dt: f32, cap: f32) -> Option<f32> {
     Some(n.min(cap))
 }
 
+/// Timeless XI: a kick of our own (client/mod.rs custom_kicks), taken with the next retail frame's effect kicks.
+pub fn kick(w: &mut World, a: f32) {
+    w.camst.shake.own.push(a);
+}
+
 /// Every view, once a retail frame (FUN_10015510 at the frame's end): the frame's op 0x5f kicks in the elements'
 /// order, then the integrator over the frame's ticks (FUN_10021900: n = ftol(min(ticks, 8))).
 pub fn shake_step(w: &mut World, dt: f32) {
     let sh = &mut w.camst.shake;
     let Some(n) = retail_frame(&mut sh.acc, dt, 8.0) else { return };
     for &a in &w.effects.quakes {
+        sh.kick(a);
+    }
+    for a in std::mem::take(&mut sh.own) {
         sh.kick(a);
     }
     sh.step(n);

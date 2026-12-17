@@ -95,6 +95,9 @@ const LAYERS: [(u32, &str); 10] = [
 /// The full map while it is open.
 pub struct Full {
     pub search: String,
+    /// The search box takes the keys (clicked, or Ctrl+F). Otherwise the keys stay the game's: movement, chat, the map
+    /// key (Lohart 2026-12-16: WASD and chat went into the search while the map was open).
+    pub typing: bool,
     /// Looking at a neighbouring zone through an exit: its zone and map.
     pub peek: Option<(u16, Overlay)>,
     /// Map pixels per point (zoom) and the map pixel at the view's centre.
@@ -1023,7 +1026,7 @@ pub(super) fn draw_mini(p: &mut Panels, w: &mut World) {
 
 pub fn open_full(w: &mut World) {
     if w.tlmap.full.is_none() {
-        w.tlmap.full = Some(Full { search: String::new(), peek: None, zoom: 1.2, centre: None });
+        w.tlmap.full = Some(Full { search: String::new(), typing: false, peek: None, zoom: 1.2, centre: None });
         w.tlmap.asked = None;
         w.sounds.push(Se::Select as u32);
     }
@@ -1039,47 +1042,83 @@ pub fn toggle_full(w: &mut World) {
     if w.tlmap.full.is_some() { close_full(w) } else { open_full(w) }
 }
 
-/// The full map takes the keys while open: typing searches, Escape clears it then closes.
+/// The full map takes no keys of its own but Escape (closes it) and Ctrl+F (starts the search); the search box takes
+/// the keys only while it is typing (clicked, or Ctrl+F), so movement and chat keep working with the map open.
 pub fn takes_keys(w: &World) -> bool {
     w.tlmap.full.is_some() && !w.typing && w.prompt.is_none() && w.confirm.is_none() && !event::active(w)
 }
 
+/// The search box is typing.
+pub fn search_typing(w: &World) -> bool {
+    takes_keys(w) && w.tlmap.full.as_ref().is_some_and(|f| f.typing)
+}
+
+/// The full map's keys this frame; true: they were its own (the game's keys are cleared for the frame).
 pub fn events(w: &mut World, events: &[egui::Event]) -> bool {
     if !takes_keys(w) {
         return false;
     }
+    let Some(f) = w.tlmap.full.as_mut() else { return false };
+    match full_keys(f, events) {
+        Keys::Game => false,
+        Keys::Taken => true,
+        Keys::Close => {
+            close_full(w);
+            true
+        }
+    }
+}
+
+#[derive(Debug, PartialEq)]
+enum Keys {
+    /// The keys stay the game's (movement, chat, the map key).
+    Game,
+    /// The map's own: the search typing, or Ctrl+F starting it.
+    Taken,
+    /// Escape with nothing being typed: the map closes.
+    Close,
+}
+
+/// The keys' meaning for the full map; the search changed as typed.
+fn full_keys(f: &mut Full, events: &[egui::Event]) -> Keys {
+    if !f.typing {
+        for e in events {
+            match e {
+                egui::Event::Key { key: egui::Key::Escape, pressed: true, .. } => return Keys::Close,
+                egui::Event::Key { key: egui::Key::F, pressed: true, modifiers, .. }
+                    if modifiers.command && !modifiers.alt =>
+                {
+                    f.typing = true;
+                    return Keys::Taken;
+                }
+                _ => {}
+            }
+        }
+        return Keys::Game;
+    }
     for e in events {
         match e {
-            egui::Event::Text(t) | egui::Event::Paste(t) => {
-                if let Some(f) = w.tlmap.full.as_mut() {
-                    // M (the map key) closes it while nothing is typed.
-                    if f.search.is_empty() && t.eq_ignore_ascii_case("m") {
-                        close_full(w);
-                        return true;
-                    }
-                    f.search.push_str(t);
-                }
-            }
+            egui::Event::Text(t) | egui::Event::Paste(t) => f.search.push_str(t),
+            // Escape clears what's typed, then stops typing (a second Escape closes the map); Enter stops typing and
+            // keeps the search.
             egui::Event::Key { key: egui::Key::Escape, pressed: true, .. } => {
-                if let Some(f) = w.tlmap.full.as_mut()
-                    && !f.search.is_empty()
-                {
-                    f.search.clear();
+                if f.search.is_empty() {
+                    f.typing = false;
                 } else {
-                    close_full(w);
-                    return true;
+                    f.search.clear();
                 }
             }
+            egui::Event::Key { key: egui::Key::Enter, pressed: true, .. } => f.typing = false,
             egui::Event::Key { key: egui::Key::Backspace, pressed: true, .. } => {
-                if let Some(f) = w.tlmap.full.as_mut() {
-                    f.search.pop();
-                }
+                f.search.pop();
             }
             _ => {}
         }
     }
-    true
+    Keys::Taken
 }
+
+const PLACEHOLDER: &str = "Search (NPC, Monster, etc.)  ·  click or Ctrl+F";
 
 /// What the full map was asked this frame.
 #[derive(Default)]
@@ -1093,6 +1132,8 @@ struct FullActs {
     zoom: Option<f32>,
     pan: Option<Vec2>,
     recentre: bool,
+    /// The search box was clicked (true) or the map elsewhere (false).
+    typing: Option<bool>,
 }
 
 /// The full map looking at a neighbouring zone through an exit: its map, moved and zoomed, and the way back.
@@ -1248,7 +1289,7 @@ pub(super) fn draw_full(p: &mut Panels, w: &mut World) {
     let marker = img.as_ref().is_some_and(|i| i.marker);
     let s = scale_of(img.as_ref());
     let me = map_px(s, w.pos.x, w.pos.z);
-    let (zoom, centre, search) = (full.zoom, full.centre.unwrap_or(me), full.search.clone());
+    let (zoom, centre, search, typing) = (full.zoom, full.centre.unwrap_or(me), full.search.clone(), full.typing);
     let layers = w.tlmap.layers;
     let zone = zone_name(p, w, w.pos_zone);
     let ds = dots(w, true);
@@ -1496,7 +1537,7 @@ pub(super) fn draw_full(p: &mut Panels, w: &mut World) {
             // The search, over the map's top.
             // As wide as what it shows (never past the map).
             let wide = ui.fonts_mut(|f| {
-                let t = if search.is_empty() { "Search (NPC, Monster, etc.)" } else { search.as_str() };
+                let t = if search.is_empty() { PLACEHOLDER } else { search.as_str() };
                 f.layout_no_wrap(t.to_string(), FontId::proportional(12.0), Color32::WHITE).size().x
             });
             let sr = Rect::from_min_size(area.min + vec2(8.0, 8.0), vec2((wide + 22.0).clamp(200.0, area.width() - 16.0), 26.0));
@@ -1506,7 +1547,7 @@ pub(super) fn draw_full(p: &mut Panels, w: &mut World) {
                 6.0,
                 Stroke::new(
                     1.0,
-                    if search.is_empty() {
+                    if search.is_empty() && !typing {
                         Color32::from_rgb(0x3d, 0x43, 0x52)
                     } else {
                         Color32::from_rgb(0xc9, 0xa1, 0x4a)
@@ -1515,17 +1556,25 @@ pub(super) fn draw_full(p: &mut Panels, w: &mut World) {
                 egui::StrokeKind::Inside,
             );
             let shown = if search.is_empty() {
-                "Search (NPC, Monster, etc.)".to_string()
+                if typing { String::new() } else { PLACEHOLDER.to_string() }
             } else {
                 search.clone()
             };
-            painter.text(
+            let text = painter.text(
                 sr.left_center() + vec2(10.0, 0.0),
                 Align2::LEFT_CENTER,
                 shown,
                 FontId::proportional(12.0),
                 if search.is_empty() { Color32::from_rgb(0x8d, 0x95, 0xa6) } else { Color32::WHITE },
             );
+            // The caret while typing, blinking.
+            if typing && (ui.input(|i| i.time) * 2.0) as i64 % 2 == 0 {
+                let x = if search.is_empty() { sr.left() + 10.0 } else { text.right() + 1.0 };
+                painter.line_segment([egui::pos2(x, sr.top() + 6.0), egui::pos2(x, sr.bottom() - 6.0)], Stroke::new(1.0, Color32::WHITE));
+            }
+            if typing {
+                ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
+            }
             // Input.
             if resp.hovered() {
                 let wheel = ui.input(|i| i.smooth_scroll_delta.y);
@@ -1535,6 +1584,11 @@ pub(super) fn draw_full(p: &mut Panels, w: &mut World) {
             }
             if resp.dragged() && resp.drag_delta().length() > 0.0 {
                 acts.pan = Some(-resp.drag_delta() / v.zoom);
+            }
+            if resp.clicked()
+                && let Some(h) = resp.interact_pointer_pos()
+            {
+                acts.typing = Some(sr.contains(h));
             }
             if resp.clicked()
                 && acts.peek.is_none()
@@ -1676,6 +1730,9 @@ pub(super) fn draw_full(p: &mut Panels, w: &mut World) {
         if acts.recentre {
             f.centre = None;
         }
+        if let Some(t) = acts.typing {
+            f.typing = t;
+        }
     }
     if let Some(z) = acts.peek
         && let Some(gu) = p.gu
@@ -1763,6 +1820,35 @@ fn small_button(ui: &mut Ui, label: &str) -> egui::Response {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn map_search_takes_keys_only_once_clicked() {
+        use super::{Full, Keys, full_keys};
+        use egui::{Event, Key, Modifiers};
+        let key = |k, m| Event::Key { key: k, physical_key: Some(k), pressed: true, repeat: false, modifiers: m };
+        let typed = |t: &str| Event::Text(t.into());
+        let mut f = Full { search: String::new(), typing: false, peek: None, zoom: 1.2, centre: None };
+        // Lohart 2026-12-16: WASD and chat with the map open stay the game's.
+        assert_eq!(full_keys(&mut f, &[key(Key::W, Modifiers::NONE), typed("w")]), Keys::Game);
+        assert_eq!(full_keys(&mut f, &[key(Key::Enter, Modifiers::NONE)]), Keys::Game);
+        assert_eq!(f.search, "");
+        // Ctrl+F starts the search, then it takes the typing.
+        assert_eq!(full_keys(&mut f, &[key(Key::F, Modifiers::COMMAND)]), Keys::Taken);
+        assert_eq!(full_keys(&mut f, &[typed("Moo"), typed("g")]), Keys::Taken);
+        assert_eq!(f.search, "Moog");
+        // Enter stops typing and keeps the search; the keys are the game's again.
+        assert_eq!(full_keys(&mut f, &[key(Key::Enter, Modifiers::NONE)]), Keys::Taken);
+        assert!(!f.typing);
+        assert_eq!(full_keys(&mut f, &[typed("d")]), Keys::Game);
+        assert_eq!(f.search, "Moog");
+        // Typing again (the box clicked): Escape clears, a second stops typing, a third closes the map.
+        f.typing = true;
+        assert_eq!(full_keys(&mut f, &[key(Key::Escape, Modifiers::NONE)]), Keys::Taken);
+        assert_eq!((f.search.as_str(), f.typing), ("", true));
+        assert_eq!(full_keys(&mut f, &[key(Key::Escape, Modifiers::NONE)]), Keys::Taken);
+        assert!(!f.typing);
+        assert_eq!(full_keys(&mut f, &[key(Key::Escape, Modifiers::NONE)]), Keys::Close);
+    }
+
     #[test]
     fn walks_find_the_first_zone_on_the_way() {
         // Port Bastok to Metalworks goes through Bastok Markets; next door is the zone itself.

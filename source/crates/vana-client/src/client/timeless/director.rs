@@ -259,6 +259,8 @@ pub struct Scene {
     pub weather: u16,
     /// Seconds a weather change blends over.
     pub blend: f32,
+    /// The morning (client/timeless/daylight.rs `Morning`): 0 the day's own, 1 clear, 2 a ground mist, 3 the full mist.
+    pub morning: u8,
     /// Draw all of the zone's scenery (the camera lists are made for a camera near the ground).
     pub all_scenery: bool,
     pub look: Look,
@@ -284,6 +286,7 @@ impl Default for Scene {
             weather_on: false,
             weather: 1,
             blend: 4.0,
+            morning: 0,
             all_scenery: false,
             look: Look::default(),
             bars: 0,
@@ -1541,6 +1544,20 @@ pub fn all_scenery(w: &World) -> bool {
 pub fn weather(w: &World) -> Option<u16> {
     let d = &w.director;
     (d.open && d.prefs.scene.weather_on).then_some(d.prefs.scene.weather.min(19))
+}
+
+/// The morning the director picks, if it picks one (Morning Mist's clear / ground / full mornings, to see each).
+pub fn morning(w: &World) -> Option<super::daylight::Morning> {
+    let d = &w.director;
+    if !d.open {
+        return None;
+    }
+    match d.prefs.scene.morning {
+        1 => Some(super::daylight::Morning::Clear),
+        2 => Some(super::daylight::Morning::Ground),
+        3 => Some(super::daylight::Morning::Mist),
+        _ => None,
+    }
 }
 
 /// The clock the director holds (the hour, the time-lapse, the moon), if it holds one; the lighting and the sky's
