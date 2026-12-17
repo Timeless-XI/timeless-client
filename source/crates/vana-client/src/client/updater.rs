@@ -115,14 +115,24 @@ pub fn start_viewer(s: &Shared) {
     });
 }
 
-/// Starts the checks in the background; `playonline`: the PlayOnline Viewer's too.
+/// Timeless XI: the game files are pinned (client/timeless/pinned.rs): they come only from Timeless XI's own host,
+/// through the title's update card, and Square Enix's patch server is never asked (neither for the game files nor for
+/// the PlayOnline Viewer), so a retail update can't move an install off the version every player is on.
+pub const PINNED: bool = true;
+
+/// Starts the checks in the background; `playonline`: the PlayOnline Viewer's too (never, with [`PINNED`]).
 pub fn start(root: PathBuf, playonline: bool) -> Shared {
     let s: Shared = Arc::new(Mutex::new(Status { game: Game::Checking, viewer: None, client: Client::Checking }));
-    if playonline {
+    if playonline && !PINNED {
         start_viewer(&s);
     }
     let g = s.clone();
     std::thread::spawn(move || {
+        if PINNED {
+            log::info!("update check: game files are Timeless XI's pinned version (Square Enix's updates aren't used)");
+            g.lock().unwrap().game = Game::Current;
+            return;
+        }
         // The button shows as soon as the version says so; the file check sizes it afterwards.
         let game = match crate::patch::behind(&root) {
             // TimelessXI: a retail update waits until TimelessXI allows its version (catalogue/game.json), so the
@@ -429,8 +439,18 @@ pub fn install_release(r: &Release, progress: &dyn Fn(u64, u64)) -> Result<()> {
 /// Removes what replace_self left behind (at start, which also takes the executable's path).
 pub fn tidy() {
     if let Some(exe) = exe() {
-        let _ = std::fs::remove_file(exe.with_extension("old"));
+        let old = exe.with_extension("old");
+        let _ = JUST_UPDATED.set(old.is_file());
+        let _ = std::fs::remove_file(old);
     }
+}
+
+static JUST_UPDATED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+
+/// Timeless XI: this start follows the client updating itself (replace_self left the old exe beside it), so the
+/// update card goes straight on to anything else out of date (the pinned game files) without another click.
+pub fn just_updated() -> bool {
+    JUST_UPDATED.get().copied().unwrap_or(false)
 }
 
 #[derive(Clone, Default)]

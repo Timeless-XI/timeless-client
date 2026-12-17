@@ -106,6 +106,26 @@ enum Cmd {
         #[arg(long)]
         game_dir: Option<PathBuf>,
     },
+    /// Timeless XI: bring the game files to the version every Timeless XI player is on, from Timeless XI's own host
+    /// (as the title's update card does): only missing or different files are downloaded, the Timeless patches go back
+    /// in. For support and tests.
+    GameSync {
+        /// Check every file's SHA-1, even when the install says it is on that version.
+        #[arg(long)]
+        full: bool,
+        /// Only check and report, change nothing (the Timeless patches stay in, so the files they change show).
+        #[arg(long)]
+        dry_run: bool,
+        /// The version (default: the client manifest's game_version).
+        #[arg(long)]
+        version: Option<String>,
+        /// Where the versions are (a URL or a local folder; default: the client manifest's game_url).
+        #[arg(long)]
+        base: Option<String>,
+        /// The folder holding `FINAL FANTASY XI` (default: the config's game_dir).
+        #[arg(long)]
+        game_dir: Option<PathBuf>,
+    },
     /// Bring the game files up to the current retail version from the PlayOnline patch server (no login).
     /// Data and code files (the client reads its tables out of the current FFXiMain.dll).
     Update {
@@ -1374,6 +1394,40 @@ fn main() -> Result<()> {
                 ..Default::default()
             };
             client::run(config::Config::load(), drive)
+        }
+        Cmd::GameSync { full, dry_run, version, base, game_dir } => {
+            use anyhow::Context;
+            use client::{tl_manifest as manifest, tl_pinned as pinned};
+            let m = manifest::fetch().ok();
+            let version = version
+                .or_else(|| m.as_ref().map(|m| m.game_version.trim().to_string()).filter(|v| !v.is_empty()))
+                .context("no game version (the client manifest couldn't be read; pass --version)")?;
+            let base = base.unwrap_or_else(|| pinned::base(m.as_ref().map_or("", |m| m.game_url.as_str())));
+            let own = config::Config::load().game_dir;
+            let game_dir = game_dir.unwrap_or_else(|| own.clone());
+            // The Timeless patches are taken out and put back only in the config's own install (their records are its).
+            let patches = game_dir == own;
+            println!("game files in {} against version {version} from {base}", game_dir.display());
+            let last = std::sync::Mutex::new(std::time::Instant::now());
+            let show = |what: &str, d: u64, t: u64| {
+                let mut l = last.lock().unwrap();
+                if l.elapsed().as_secs_f32() >= 2.0 || (t > 0 && d >= t) {
+                    *l = std::time::Instant::now();
+                    if t > 0 { println!("  {what}  ({:.0}%)", d as f64 * 100.0 / t as f64) } else { println!("  {what}") }
+                }
+            };
+            if dry_run {
+                let list = pinned::fetch_list(&base, &version)?;
+                let plan = pinned::check(&game_dir, &version, &list, full, &show);
+                println!("{} files listed, {} missing or different ({:.1} MB):", plan.listed, plan.todo.len(), plan.bytes() as f64 / 1e6);
+                for e in plan.todo.iter().take(40) {
+                    println!("  {} ({} bytes)", e.path, e.size);
+                }
+                return Ok(());
+            }
+            let r = pinned::sync(&game_dir, &version, &base, full, patches, &show)?;
+            println!("done: {} files listed, {} downloaded ({:.1} MB); stamped {version}", r.listed, r.fetched, r.bytes as f64 / 1e6);
+            Ok(())
         }
         Cmd::Update { dry_run, data_only, full, connections, file, to } => {
             if let Some(f) = file {
