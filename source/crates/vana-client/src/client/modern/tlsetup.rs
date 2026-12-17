@@ -621,7 +621,7 @@ impl SetupUi {
         ) + 22.0;
         let items = [
             ("The Timeless XI client", "Our own client, with a refreshed interface, hotbars and built-in fishing."),
-            ("The FINAL FANTASY XI game files", "From Square Enix's free download, or the copy you already have."),
+            ("The FINAL FANTASY XI game files", "Downloaded from Timeless XI, or copied from the one you already have."),
             ("Your connection to the server", "Set up for you. No PlayOnline, no separate launcher, no add-ons."),
         ];
         for (head, line) in items {
@@ -638,7 +638,7 @@ impl SetupUi {
             Some(Source::Installer(_)) => {
                 "Square Enix's installer is already in your Downloads, so there's nothing big to download."
             }
-            _ => "The game download needs an internet connection and about 28 GB of free space.",
+            _ => "The game download needs an internet connection and about 16 GB of free space.",
         };
         para(p, pos2(inner.min.x, y + 4.0), note, font(&ctx, body(14.5)), FOCUS.gamma_multiply(0.95), w);
         let enter = ui.ctx().input(|i| i.key_pressed(Key::Enter));
@@ -942,10 +942,10 @@ pub fn mock(page: &str) -> SetupUi {
     if s.page == Page::Working {
         let w = Work::default();
         w.step.store(1, Ordering::Relaxed);
-        *w.progress.phase.lock().unwrap() = "Downloading FINAL FANTASY XI from Square Enix (part 3 of 5)".into();
+        *w.progress.phase.lock().unwrap() = "Downloading game files  ·  21,345 of 65,154".into();
         w.progress.done.store(3_912_000_000, Ordering::Relaxed);
         w.progress.total.store(7_734_210_712, Ordering::Relaxed);
-        s.sample = Some((1e9, 0, "Downloading FINAL FANTASY XI from Square Enix (part 3 of 5)".into()));
+        s.sample = Some((1e9, 0, "Downloading game files  ·  21,345 of 65,154".into()));
         s.work = Some(Arc::new(w));
     }
     s

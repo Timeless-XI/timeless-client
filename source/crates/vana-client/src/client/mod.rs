@@ -175,6 +175,8 @@ mod timeless;
 pub(crate) use timeless::aquarium;
 // Timeless XI: the Vanity Mirror's item, for the item and furniture tables (dat/items.rs, dat/furniture.rs).
 pub(crate) use timeless::mirror::{FURN as MIRROR_FURN, ITEM as MIRROR_ITEM, icon_record as mirror_icon};
+// Timeless XI: the pinned game files and the client manifest, for main.rs's game-sync.
+pub(crate) use timeless::{manifest as tl_manifest, pinned as tl_pinned};
 // Timeless XI: the title reel, for main.rs's reel-shot (tlreel.rs).
 pub(crate) use timeless::title as tl_title;
 // Timeless XI: the Select screen's ring, for main.rs's ring-shot.
@@ -9785,7 +9787,7 @@ impl App {
             updater::tidy();
             updater::start(cfg.ffxi_dir(), uses_playonline(&cfg))
         });
-        let tl_gate = if setup_mode || drive.driven() { modern::Gate::off() } else { modern::Gate::new() };
+        let tl_gate = if setup_mode || drive.driven() { modern::Gate::off() } else { modern::Gate::new(cfg.game_dir.clone()) };
         let whats_new = notes::pending();
         // A test drive asks for the notes only with FFXI_NOTES_CHECK set (or FFXI_UPDATE_CHECK).
         let notes_check = drive_checks || std::env::var_os("FFXI_NOTES_CHECK").is_some();
@@ -10608,7 +10610,7 @@ impl App {
             let _ = self.cfg.save();
         }
         // PlayOnline picked after start: the Viewer's row, for the update the check below may ask for.
-        if let Some(s) = self.updates.as_ref().filter(|s| s.lock().unwrap().viewer.is_none()) {
+        if let Some(s) = self.updates.as_ref().filter(|s| !updater::PINNED && s.lock().unwrap().viewer.is_none()) {
             updater::start_viewer(s);
         }
         let replies = self.start_entry_run();

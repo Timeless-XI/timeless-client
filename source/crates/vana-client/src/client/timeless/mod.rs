@@ -15,6 +15,7 @@ pub mod welcome;
 pub mod padx;
 pub mod icons;
 pub mod manifest;
+pub mod pinned;
 pub mod ring;
 pub mod setup;
 pub mod studio;

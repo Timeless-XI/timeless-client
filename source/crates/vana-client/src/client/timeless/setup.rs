@@ -4,10 +4,11 @@
 //!
 //! 1. puts the client in its own folder (per user, no administrator: `%LOCALAPPDATA%\Programs\TimelessXI`) as
 //!    `TimelessXI.exe`;
-//! 2. gets the FINAL FANTASY XI game files, the quickest way there is: an install already on the computer (used where
-//!    it is when it can be written to, else copied), Square Enix's installer already in Downloads, or Square Enix's
-//!    free download (about 7.7 GB);
-//! 3. brings the game files up to the version the Timeless XI server takes (client manifest `game_version`);
+//! 2. gets the FINAL FANTASY XI game files, the quickest way there is: an install already on the computer (a client's
+//!    own used where it is, any other copied), Square Enix's installer already in Downloads, or Timeless XI's own
+//!    download (about 15 GB);
+//! 3. brings the game files to the one version every Timeless XI player is on (client manifest `game_version`, from
+//!    Timeless XI's host: client/timeless/pinned.rs), downloading only what's missing or different;
 //! 4. points the client at the Timeless XI server in the Timeless interface, and adds the shortcuts and the Windows
 //!    "Installed apps" entry (Uninstall runs `TimelessXI.exe uninstall`).
 //!
@@ -27,12 +28,11 @@ pub const WINDOW: [u32; 2] = [1040, 660];
 /// The Windows "Installed apps" entry's key (HKCU\...\Uninstall\<this>).
 #[cfg_attr(not(windows), allow(dead_code))]
 const UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\TimelessXI";
-/// Square Enix's full client download (as client/firstrun.rs fetches it).
-const CDN: &str = "https://gdl.square-enix.com/ffxi/download/us";
-const VOLUMES: usize = 5;
+/// Square Enix's full client download, when it's already in Downloads (its five volumes' size).
 const DOWNLOAD_BYTES: u64 = 7_734_210_712;
-/// About what an installed, current FINAL FANTASY XI folder takes.
-pub const GAME_BYTES: u64 = 17_000_000_000;
+const VOLUMES: usize = 5;
+/// About what Timeless XI's FINAL FANTASY XI folder takes (game version 30261204_0: 15.06 GB).
+pub const GAME_BYTES: u64 = 15_100_000_000;
 /// Left in the game folder while its files are being put in: a run stopped part-way is resumed, not trusted.
 const MARKER: &str = ".timeless-installing";
 
@@ -75,7 +75,7 @@ pub enum Source {
     /// Square Enix's installer, downloaded already: FFXIFullSetup_US.part1.exe with its four volumes, or a folder it
     /// was unpacked into.
     Installer(PathBuf),
-    /// Square Enix's free download.
+    /// Timeless XI's own download of the game files (client/timeless/pinned.rs).
     Download,
 }
 
@@ -85,7 +85,7 @@ impl Source {
             Source::Installed { writable: true, .. } => "Use the FINAL FANTASY XI already on this computer",
             Source::Installed { .. } => "Copy the FINAL FANTASY XI already on this computer",
             Source::Installer(_) => "Install from Square Enix's installer in your Downloads",
-            Source::Download => "Download FINAL FANTASY XI from Square Enix",
+            Source::Download => "Download the game files for Timeless XI",
         }
     }
 
@@ -99,7 +99,7 @@ impl Source {
             }
             Source::Installer(p) => format!("No download  ·  {}", p.display()),
             Source::Download => {
-                "The official free download, 7.7 GB  ·  if it's interrupted, it picks up where it stopped".into()
+                "15 GB from Timeless XI  ·  if it's interrupted, it picks up where it stopped".into()
             }
         }
     }
@@ -110,7 +110,7 @@ impl Source {
             Source::Installed { writable: true, .. } => 0,
             Source::Installed { .. } => GAME_BYTES,
             Source::Installer(_) => GAME_BYTES + 3_000_000_000,
-            Source::Download => GAME_BYTES + DOWNLOAD_BYTES + 3_000_000_000,
+            Source::Download => GAME_BYTES + 1_000_000_000,
         }
     }
 }
@@ -248,7 +248,7 @@ impl Plan {
 pub const STEPS: [&str; 4] = [
     "Installing the Timeless XI client",
     "Getting the game files",
-    "Updating the game files",
+    "Checking the game files",
     "Connecting you to Timeless XI",
 ];
 
@@ -298,22 +298,28 @@ fn run(plan: &Plan, w: &Work) -> Result<Option<super::manifest::Manifest>> {
             Source::Installed { game_dir: from, writable: false } => copy_game(from, &game_dir, p)?,
             Source::Installed { .. } => {}
             Source::Installer(src) => install_from(src, &game_dir, p)?,
-            Source::Download => {
-                let dl = game_dir.join(".download");
-                download(&dl, p)?;
-                install_from(&dl.join(volume(1)), &game_dir, p)?;
-                set(p, "Cleaning up the download", 0, 0);
-                std::fs::remove_dir_all(&dl).with_context(|| format!("removing {}", dl.display()))?;
-            }
+            // Every file comes down in the next step (resumed file by file when a run stops part-way).
+            Source::Download => {}
         }
         let _ = std::fs::remove_file(game_dir.join(MARKER));
     }
-    // 3. Up to the server's version.
+    // 3. The one version every player is on, from Timeless XI's host: only what's missing or different comes down.
     w.step.store(2, Ordering::Relaxed);
     set(p, "Checking the game files", 0, 0);
     let manifest = super::manifest::fetch().map_err(|e| log::warn!("setup: client manifest: {e:#}")).ok();
-    let cap = manifest.as_ref().map(|m| m.game_version.clone()).unwrap_or_default();
-    update_game(&game_dir.join("FINAL FANTASY XI"), &cap, p)?;
+    let version = manifest.as_ref().map(|m| m.game_version.trim().to_string()).unwrap_or_default();
+    if version.is_empty() {
+        if matches!(plan.source, Source::Download) {
+            bail!("Timeless XI's server didn't answer, so the game files can't be downloaded yet. Check your internet connection, then choose Try Again.");
+        }
+        // The installed files play; the title's update card brings them to the version once it can read it.
+        log::warn!("setup: no game version known; the game files are left as they are for now");
+    } else {
+        let base = super::pinned::base(manifest.as_ref().map_or("", |m| m.game_url.as_str()));
+        // A copied install has no Timeless patches yet (they go in just below); one used in place is the client's own.
+        let own = matches!(plan.source, Source::Installed { writable: true, .. });
+        super::pinned::sync(&game_dir, &version, &base, false, own, &|what, d, t| set(p, what, d, t))?;
+    }
     // The Timeless patches and the HD faces, so the first start already looks the part.
     if let Err(e) = super::server::install_all(&game_dir.join("FINAL FANTASY XI"), &|what, d, t| set(p, what, d, t)) {
         log::warn!("setup: Timeless patches / HD faces (the first start adds them): {e:#}");
@@ -343,30 +349,6 @@ fn put_client(dest: &Path) -> Result<()> {
         std::fs::rename(dest, &old).context("Timeless XI is open: close it, then choose Try Again")?;
     }
     std::fs::rename(&part, dest).with_context(|| dest.display().to_string())?;
-    Ok(())
-}
-
-/// Square Enix's five volumes into `dl` (resumed: whole volumes are kept, a part file continues).
-fn download(dl: &Path, p: &Progress) -> Result<()> {
-    std::fs::create_dir_all(dl)?;
-    let mut before = 0u64;
-    for i in 1..=VOLUMES {
-        let dest = dl.join(volume(i));
-        if dest.is_file() {
-            before += std::fs::metadata(&dest)?.len();
-            continue;
-        }
-        let base = before;
-        super::super::updater::download(&format!("{CDN}/{}", volume(i)), &dest, &|d, _| {
-            set(
-                p,
-                format!("Downloading FINAL FANTASY XI from Square Enix (part {i} of {VOLUMES})"),
-                base + d,
-                DOWNLOAD_BYTES,
-            )
-        })?;
-        before += std::fs::metadata(&dest)?.len();
-    }
     Ok(())
 }
 
@@ -436,26 +418,6 @@ fn copy_game(from: &Path, to: &Path, p: &Progress) -> Result<()> {
         }
     }
     Ok(())
-}
-
-/// Brings the game files up to date, but never past `cap` (the server's game version; empty: no limit).
-fn update_game(ffxi: &Path, cap: &str, p: &Progress) -> Result<()> {
-    let plan = match crate::patch::plan(ffxi, true, false) {
-        Ok(plan) => plan,
-        Err(e) => {
-            // The PlayOnline patch server down: the installed files play; the title's Update offers it later.
-            log::warn!("setup: game update check: {e:#}");
-            return Ok(());
-        }
-    };
-    let (server, cap_key) = (crate::patch::version_key(&plan.server.version), crate::patch::version_key(cap));
-    if cap_key.is_some() && server > cap_key {
-        log::info!("setup: game version {} is past the server's {cap}; left as installed", plan.server.version);
-        return Ok(());
-    }
-    let total: u64 = plan.todo.iter().map(|t| t.2).sum();
-    let n = plan.todo.len();
-    crate::patch::apply(ffxi, &plan, 4, &|f, b| set(p, format!("Updating the game files ({f} of {n})"), b, total))
 }
 
 /// The shortcuts and the Installed apps entry.
