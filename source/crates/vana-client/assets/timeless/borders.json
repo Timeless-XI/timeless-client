@@ -9383,22 +9383,22 @@
    "load": 200.0,
    "radius": 12.0,
    "a_cut": {
-    "radius": 14.0,
+    "radius": 0.0,
     "margin": 0.0,
     "across_margin": 1.5
    },
    "b_cut": {
-    "radius": 14.0,
+    "radius": 0.0,
     "margin": 0.0,
     "across_margin": 1.5
    },
    "door": {
     "zone": 101,
     "half_width": 9.0,
-    "top": -100.0,
+    "top": -75.0,
     "bottom": -59.0,
-    "face": 7.0,
-    "open_half_width": 20.0
+    "face": 2.0,
+    "open_half_width": 9.0
    },
    "cross_at_face": true,
    "props_by_base": false
@@ -9436,19 +9436,19 @@
    "load": 200.0,
    "radius": 12.0,
    "a_cut": {
-    "radius": 14.0,
+    "radius": 0.0,
     "margin": 0.0,
     "across_margin": 1.5
    },
    "b_cut": {
-    "radius": 14.0,
+    "radius": 0.0,
     "margin": 0.0,
     "across_margin": 1.5
    },
    "door": {
     "zone": 107,
     "half_width": 3.0,
-    "top": -14.0,
+    "top": -7.5,
     "bottom": 3.8,
     "face": 3.0,
     "open_half_width": 6.0
