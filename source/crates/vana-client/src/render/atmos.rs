@@ -233,7 +233,8 @@ impl Atmos {
         });
         let module = d.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("atmos"),
-            source: wgpu::ShaderSource::Wgsl(WGSL.into()),
+            // Timeless XI (dev builds): a live override in place of the built-in (render/devshader.rs)
+            source: wgpu::ShaderSource::Wgsl(super::devshader::source("atmos", WGSL).into()),
         });
         let pipeline = d.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("atmos"),

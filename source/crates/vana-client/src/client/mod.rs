@@ -391,6 +391,8 @@ fn typing_elsewhere(w: &World) -> bool {
         || modern::config_finding(w)
         // Timeless XI: the friends list's line being typed.
         || w.tl_friends.typing
+        // Timeless XI (dev builds): a feedback note being written.
+        || w.feedback.typing
         // Timeless XI: a hotbar slot's command line being edited in its menu.
         || w.tl_bar.menu_edit.is_some()
         || w.tl_bar.import_text.is_some()
@@ -8358,6 +8360,10 @@ struct World {
     director: timeless::director::Director,
     /// Timeless XI: HD Lab, the GM's before / after bench (timeless/hdlab.rs, the window in modern/tlhdlab.rs).
     hdlab: timeless::hdlab::HdLab,
+    /// Timeless XI (dev builds): in-game feedback for Claude (Ctrl+F1, timeless/feedback.rs) and the live shader
+    /// files' watch (render/devshader.rs).
+    feedback: timeless::feedback::Feedback,
+    dev_shaders: crate::render::devshader::Watch,
     /// Config `modern_condense` (with `modern`): an action's battle lines merge (combat::condense).
     condense: bool,
     /// The lines later records of their action merge into, and the last action's serial.
@@ -11208,6 +11214,8 @@ impl App {
                             tlmap_save: false,
                             director: Default::default(),
                             hdlab: Default::default(),
+                            feedback: Default::default(),
+                            dev_shaders: Default::default(),
                             condense: self.cfg.modern_condense,
                             condensed: Vec::new(),
                             condensed_targets: Vec::new(),
@@ -18547,6 +18555,11 @@ impl App {
                     let m = self.modern.get_or_insert_with(|| modern::Modern::new(ctx));
                     m.tl_hdlab(ctx, world);
                 }
+                // Timeless XI (dev builds): Ctrl+F1's feedback note for Claude (timeless/feedback.rs).
+                if timeless::feedback::allowed() {
+                    let m = self.modern.get_or_insert_with(|| modern::Modern::new(ctx));
+                    m.tl_feedback(ctx, world);
+                }
                 // What the Config windows and the settings screen hand to the app.
                 let keys = [world.cam_keys[1] as u32, world.cam_keys[0] as u32];
                 if keys != [self.cfg.cam_keys_x, self.cfg.cam_keys_y] {
@@ -19931,6 +19944,14 @@ impl App {
         }
         // A Print Screen shot from the game (key function 0x55).
         let mut game_shot = false;
+        // Timeless XI (dev builds): a feedback report's picture, the frame as it was when Ctrl+F1 went down.
+        if script_shot.is_none()
+            && let Phase::World(w) = &mut self.phase
+            && let Some(p) = timeless::feedback::photo_due(w)
+        {
+            *script_shot = Some(p);
+            return false;
+        }
         // Timeless XI: HD Lab's before / after pictures, full size, the HUD and its window already out of the frame.
         if script_shot.is_none()
             && let Phase::World(w) = &mut self.phase
@@ -22085,6 +22106,76 @@ fn eyeshine(w: &World, wf: &WorldFrame) -> Vec<crate::render::halo::Halo> {
     out
 }
 
+/// Timeless XI, the developer's PC only (render/devshader.rs): a shader file saved in dev-shaders is checked by naga,
+/// built on the GPU in an error scope, and put in force (the zone's pipelines rebuilt in place, the grass, effects and
+/// mist renderers made again from it next frame); one that fails leaves the shader in use. Each result goes to
+/// `dev-shaders\<name>.result.txt` (for Claude to read) and a word on screen.
+fn dev_shaders(gfx: &Gfx, w: &mut World, r: &mut ZoneRenderer, scene_fmt: wgpu::TextureFormat) {
+    use crate::render::devshader;
+    if !timeless::looks::dev_enabled() {
+        return;
+    }
+    for (name, src) in w.dev_shaders.poll() {
+        let at = {
+            let t = jiff::Zoned::now();
+            format!("{:02}:{:02}:{:02}", t.hour(), t.minute(), t.second())
+        };
+        // The override in force before (None: the built-in), for when this one fails
+        let before = devshader::active().contains(&name).then(|| devshader::source(name, ""));
+        let result = match devshader::check(&src) {
+            Some(e) => Err(e),
+            None => {
+                let scope = gfx.gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
+                match name {
+                    "zone" => gfx.gpu.pipes.reload_zone(&src),
+                    "cover" => {
+                        devshader::set(name, Some(src.clone()));
+                        drop(crate::render::cover::CoverGpu::new(&gfx.gpu, scene_fmt));
+                    }
+                    "mud" => {
+                        devshader::set(name, Some(src.clone()));
+                        drop(crate::render::mud::Mud::new(&gfx.gpu, scene_fmt));
+                    }
+                    _ => {
+                        devshader::set(name, Some(src.clone()));
+                        drop(crate::render::atmos::Atmos::new(&gfx.gpu, scene_fmt));
+                    }
+                }
+                match pollster::block_on(scope.pop()) {
+                    Some(e) => Err(e.to_string()),
+                    None => Ok(()),
+                }
+            }
+        };
+        let path = devshader::dir().join(format!("{name}.result.txt"));
+        match result {
+            Ok(()) => {
+                devshader::set(name, Some(src));
+                match name {
+                    "zone" => r.use_pipes(&gfx.gpu),
+                    "cover" => w.cover_fx = None,
+                    "mud" => w.mud_fx = None,
+                    _ => w.atmos_fx = None,
+                }
+                let _ = std::fs::write(&path, format!("ok {at}\n"));
+                w.feedback.toast = Some((format!("{name}.wgsl reloaded"), std::time::Instant::now()));
+                log::info!("dev shaders: {name}.wgsl reloaded");
+            }
+            Err(e) => {
+                // The shader in use stays: the one in force before (an override or the built-in)
+                if name == "zone" {
+                    gfx.gpu.pipes.reload_zone(&devshader::source("zone", include_str!("../render/zone.wgsl")));
+                } else {
+                    devshader::set(name, before);
+                }
+                let _ = std::fs::write(&path, format!("error {at}\n{e}\n"));
+                w.feedback.toast = Some((format!("{name}.wgsl has an error: kept the old one"), std::time::Instant::now()));
+                log::warn!("dev shaders: {name}.wgsl: {e}");
+            }
+        }
+    }
+}
+
 /// Timeless XI (owner 2026-12-16, a final pass on the Barkback): a custom monster's breath and snorts from its snout.
 /// The threat display's snort blows a burst of breath down at the ground and kicks up dust there; in a fight it
 /// breathes hard (a puff every 2.4 s), out of one slowly (every 3.6 s); the breath shows in the cool of the night
@@ -23278,6 +23369,8 @@ fn draw_effects(
     let (scene_depth, scene_tex, scene_raw) = (fg.scene_depth.clone(), fg.scene_tex.clone(), fg.scene_raw.clone());
     let (dt, ev_clock) = (wf.dt, wf.ev_clock);
     let WorldFrame { camera, model_hidden, places, drops, .. } = wf;
+    // Timeless XI (dev builds): shader files written to dev-shaders take over as they are saved.
+    dev_shaders(gfx, w, r, scene_fmt);
     // Effect generators: CPU emission, the GPU update pass, then the elements over the scene.
     // Its pipelines are made while the zone still goes up (behind the loading indicator), not on the
     // first shown frame.

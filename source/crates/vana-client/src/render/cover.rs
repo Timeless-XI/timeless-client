@@ -761,10 +761,17 @@ struct Uniforms {
 }
 
 /// The shader with `sun_shadow` lit throughout (for GL, which can't load from the shadow's depth map).
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn without_shadows() -> String {
-    let start = WGSL.find("fn sun_shadow(").expect("sun_shadow");
-    let end = start + WGSL[start..].find("\n}\n").expect("its end") + 3;
-    format!("{}fn sun_shadow(world: vec3<f32>) -> f32 {{\n  return 1.0;\n}}\n{}", &WGSL[..start], &WGSL[end..])
+    without_shadows_in(WGSL)
+}
+
+/// The same for any version of the shader (a dev override, render/devshader.rs); unchanged if it has no sun_shadow.
+pub fn without_shadows_in(src: &str) -> String {
+    let Some(start) = src.find("fn sun_shadow(") else { return src.to_string() };
+    let Some(len) = src[start..].find("\n}\n") else { return src.to_string() };
+    let end = start + len + 3;
+    format!("{}fn sun_shadow(world: vec3<f32>) -> f32 {{\n  return 1.0;\n}}\n{}", &src[..start], &src[end..])
 }
 
 /// The real shadows (render/sunshadow.rs) for the grass to take: the map, its feet heights, the light's matrix and
@@ -1769,7 +1776,9 @@ impl CoverGpu {
         });
         // GL can't load from a depth texture: there the grass goes without the real shadows
         let gl = gpu.adapter.get_info().backend == wgpu::Backend::Gl;
-        let source = if gl { without_shadows() } else { WGSL.to_string() };
+        // Timeless XI (dev builds): a live override in place of the built-in (render/devshader.rs)
+        let base = super::devshader::source("cover", WGSL);
+        let source = if gl { without_shadows_in(&base) } else { base };
         let module = d.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("cover"),
             source: wgpu::ShaderSource::Wgsl(source.into()),
