@@ -134,6 +134,47 @@ pub struct EdgeTex {
     /// Texture units per yalm.
     pub per: f32,
     pub blending: u16,
+    /// The part of the texture its uvs use, (start, length) in u and in v: most zone ground textures are atlases (rock
+    /// in one band, grass in another), so a surface laid in its own frame keeps to the band its kind uses. (0, 1) where
+    /// the whole texture is used (a tiling one).
+    pub win: [[f32; 2]; 2],
+}
+
+/// The shortest circular window over 64 bins holding 90% of the mass: (start, length), (0, 1) if most of it.
+fn window(h: &[f64; 64]) -> [f32; 2] {
+    let total: f64 = h.iter().sum();
+    if total <= 0.0 {
+        return [0.0, 1.0];
+    }
+    let mut best = (0usize, 64usize);
+    for st in 0..64 {
+        let mut acc = 0.0;
+        for len in 1..=64 {
+            acc += h[(st + len - 1) % 64];
+            if acc >= 0.9 * total {
+                if len < best.1 {
+                    best = (st, len);
+                }
+                break;
+            }
+        }
+    }
+    if best.1 >= 58 { [0.0, 1.0] } else { [best.0 as f32 / 64.0, best.1 as f32 / 64.0] }
+}
+
+/// `x` (texture units) kept inside `w` (start, length), mirrored back and forth at its ends (no jumps).
+/// Folded by `xc` (the triangle's centre), so a whole triangle is mirrored one way (a triangle over a fold, its corners
+/// folded each on its own, came out squashed: small squares and streaks). Its corners may reach `margin` past the
+/// window's ends, so the window is narrowed by that much.
+pub fn in_window(x: f32, xc: f32, w: [f32; 2], margin: f32) -> f32 {
+    if w[1] >= 0.999 {
+        return x;
+    }
+    let m = margin.min(w[1] * 0.25);
+    let (st, l) = (w[0] + m, w[1] - 2.0 * m);
+    let k = (xc / (2.0 * l)).floor() * 2.0 * l;
+    let (x0, c0) = (x - k, xc - k);
+    if c0 > l { st + (2.0 * l - x0) } else { st + x0 }
 }
 
 fn up(n: Vec3) -> bool {
@@ -202,6 +243,7 @@ fn tri_normal(w: &[Vec3; 3]) -> Vec3 {
 pub fn edge_map(b: &Border, zone: u16, scene: &ZoneScene, width: f32, prop: f32) -> Vec<EdgeTex> {
     let Some((n, pf)) = b.face(zone) else { return Vec::new() };
     let mut acc: std::collections::HashMap<(String, bool), (f32, [f64; 4], f64, f64, u16)> = Default::default();
+    let mut hist: std::collections::HashMap<(String, bool), [[f64; 64]; 2]> = Default::default();
     each_tri(scene, |_, size, model, v, w| {
         if size < prop {
             return;
@@ -217,6 +259,13 @@ pub fn edge_map(b: &Border, zone: u16, scene: &ZoneScene, width: f32, prop: f32)
             return;
         }
         let fl = up(tri_normal(&w));
+        {
+            let h = hist.entry((model.texture.clone(), fl)).or_insert([[0.0; 64]; 2]);
+            for k in 0..2 {
+                let m = (v[0].uv[k] + v[1].uv[k] + v[2].uv[k]) / 3.0;
+                h[k][((m.rem_euclid(1.0) * 64.0) as usize).min(63)] += area as f64;
+            }
+        }
         let e = acc.entry((model.texture.clone(), fl)).or_insert((0.0, [0.0; 4], 0.0, 0.0, model.blending));
         e.0 += area;
         for vv in &v {
@@ -236,6 +285,7 @@ pub fn edge_map(b: &Border, zone: u16, scene: &ZoneScene, width: f32, prop: f32)
     let mut out: Vec<EdgeTex> = acc
         .into_iter()
         .map(|((name, floor), (area, col, du, dp, blending))| EdgeTex {
+            win: hist.get(&(name.clone(), floor)).map_or([[0.0, 1.0]; 2], |h| [window(&h[0]), window(&h[1])]),
             name,
             floor,
             area,
@@ -356,9 +406,8 @@ pub fn morph(zone: u16, scene: &mut ZoneScene) {
         let mut tname = |e: &EdgeTex| {
             let nm = format!("morph {other} {}", e.name.trim());
             if !scene.textures.iter().any(|t| t.name == nm) {
-                if let Some(mut t) = otex.iter().find(|t| t.name == e.name).cloned() {
-                    t.name = nm.clone();
-                    scene.textures.push(t);
+                if let Some(t) = otex.iter().find(|t| t.name == e.name).cloned() {
+                    scene.textures.push(opaque(t, nm.clone()));
                 }
             }
             nm
@@ -402,15 +451,31 @@ pub fn morph(zone: u16, scene: &mut ZoneScene) {
         let (rf, rr) = (ratio(true), ratio(false));
         // v3: the shared surface (its texture into this scene; the frame from this zone's coordinates).
         let common = mo.common.as_ref().and_then(|c| {
-            let (mut tex, bl) = borrow_tex(c.tex_zone, &c.tex, scene, zone)?;
+            let (tex, bl) = borrow_tex(c.tex_zone, &c.tex, scene, zone)?;
             let nm = format!("common {} {}", c.tex_zone, tex.name.trim());
             if !scene.textures.iter().any(|t| t.name == nm) {
-                tex.name = nm.clone();
-                scene.textures.push(tex);
+                scene.textures.push(opaque(tex, nm.clone()));
             }
             let to_frame = if zone == c.zone { Mat4::IDENTITY } else { b.from(zone)?.1 };
             Some((c, nm, bl, to_frame))
         });
+        // The common texture's windows for ground and for rock, from the zone it comes from.
+        let wins: [[[f32; 2]; 2]; 2] = match &common {
+            Some((c, ..)) if std::env::var_os("FFXI_NO_WIN").is_none() => {
+                let tm = if other == c.tex_zone { omap.clone() } else { edge_map(b, zone, scene, mo.width, 0.0) };
+                let of_kind = |fl: bool| {
+                    tm.iter()
+                        .filter(|e| e.name.trim() == c.tex.trim())
+                        .find(|e| e.floor == fl)
+                        .or_else(|| tm.iter().find(|e| e.name.trim() == c.tex.trim()))
+                        .map_or([[0.0, 1.0]; 2], |e| e.win)
+                };
+                let w = [of_kind(true), of_kind(false)];
+                log::info!("seam morph {}: zone {zone}: {} windows ground u {:?} v {:?}, rock u {:?} v {:?}", b.name, c.tex.trim(), w[0][0], w[0][1], w[1][0], w[1][1]);
+                w
+            }
+            _ => [[[0.0, 1.0]; 2]; 2],
+        };
         let own_cut = b.own_cut(zone);
         if std::env::var_os("FFXI_MORPH_LOD").is_some() {
             let by: std::collections::HashSet<&str> = scene.meshes.iter().map(|m| m.name.as_str()).collect();
@@ -430,6 +495,53 @@ pub fn morph(zone: u16, scene: &mut ZoneScene) {
             let to_frame = if zone == cm.zone { Mat4::IDENTITY } else { b.from(zone).map(|x| x.1).unwrap_or(Mat4::IDENTITY) };
             let from_frame = to_frame.inverse();
             let (own_g, oth_g) = if zone == cm.zone { (&cm.hd, &cm.ho) } else { (&cm.ho, &cm.hd) };
+            // Cut triangles near the band to this many yalms before bending (FFXI_GEO_CUT; 0 = no cutting: cut
+            // triangles meet uncut neighbours in T-junctions, small steps once bent).
+            let geo_cut: f32 = std::env::var("FFXI_GEO_CUT").ok().and_then(|v| v.parse().ok()).unwrap_or(f32::MAX);
+            // One smooth correction (y to add) over the grid: half the gap to the other zone's surface, clamped to 6,
+            // holes filled from the nearest cell, blurred twice: every corner in the band follows it (a rule per
+            // corner left some bent and their neighbours not: ledges).
+            let delta: Vec<Option<f32>> = {
+                let (na, ns) = (cm.na, cm.ns);
+                let mut d: Vec<Option<f32>> = (0..na * ns)
+                    .map(|k| Some((((own_g.get(k).copied().flatten()?) + oth_g.get(k).copied().flatten()?) * 0.5 - own_g[k]?).clamp(-6.0, 6.0)))
+                    .collect();
+                let mut q: std::collections::VecDeque<usize> = (0..na * ns).filter(|&k| d[k].is_some()).collect();
+                while let Some(k) = q.pop_front() {
+                    let (i, j) = (k / ns, k % ns);
+                    for (di, dj) in [(0i64, 1i64), (0, -1), (1, 0), (-1, 0)] {
+                        let (a, c) = (i as i64 + di, j as i64 + dj);
+                        if a < 0 || c < 0 || a >= na as i64 || c >= ns as i64 {
+                            continue;
+                        }
+                        let x = a as usize * ns + c as usize;
+                        if d[x].is_none() {
+                            d[x] = d[k];
+                            q.push_back(x);
+                        }
+                    }
+                }
+                for _ in 0..2 {
+                    let e = d.clone();
+                    for i in 0..na {
+                        for j in 0..ns {
+                            let (mut acc, mut n_) = (0.0, 0.0);
+                            for a in i.saturating_sub(1)..=(i + 1).min(na - 1) {
+                                for c in j.saturating_sub(1)..=(j + 1).min(ns - 1) {
+                                    if let Some(v) = e[a * ns + c] {
+                                        acc += v;
+                                        n_ += 1.0;
+                                    }
+                                }
+                            }
+                            if n_ > 0.0 {
+                                d[i * ns + j] = Some(acc / n_);
+                            }
+                        }
+                    }
+                }
+                d
+            };
             let o = Vec3::from(cm.origin);
             let dd = Vec3::from(cm.along).normalize();
             let sv = Vec3::new(-dd.z, 0.0, dd.x);
@@ -450,9 +562,24 @@ pub fn morph(zone: u16, scene: &mut ZoneScene) {
                 }
                 let m = Mat4::from_cols_array_2d(&p.matrix());
                 // Any corner of its detailed mesh within the band?
-                let near = scene.meshes[hi].models.iter().flat_map(|md| md.vertices.iter()).any(|v| {
-                    let q = m.transform_point3(Vec3::from(v.pos));
-                    ((q - pf).dot(n)).abs() < w && ((q - pf) - n * (q - pf).dot(n)).length() < 140.0
+                // Any triangle reaching into the band (a big one can span it with no corner inside).
+                let near = scene.meshes[hi].models.iter().any(|md| {
+                    let idx = if md.strip { strip_list(&md.indices) } else { md.indices.clone() };
+                    idx.chunks_exact(3).any(|t3| {
+                        let ss: Vec<(f32, f32)> = t3
+                            .iter()
+                            .filter_map(|&i| md.vertices.get(i as usize))
+                            .map(|v| {
+                                let q = m.transform_point3(Vec3::from(v.pos));
+                                let sd = (q - pf).dot(n);
+                                (sd, ((q - pf) - n * sd).length())
+                            })
+                            .collect();
+                        ss.len() == 3
+                            && ss.iter().map(|x| x.0).fold(f32::MAX, f32::min) < w
+                            && ss.iter().map(|x| x.0).fold(f32::MIN, f32::max) > -w
+                            && ss.iter().map(|x| x.1).fold(f32::MAX, f32::min) < 140.0
+                    })
                 });
                 if !near {
                     continue;
@@ -498,7 +625,7 @@ pub fn morph(zone: u16, scene: &mut ZoneScene) {
                             while let Some(t) = stack.pop() {
                                 let l = [0, 1, 2].map(|i| (Vec3::from(t[i].pos) - Vec3::from(t[(i + 1) % 3].pos)).length());
                                 let (i, mxl) = l.iter().enumerate().fold((0, 0.0f32), |a, (i, &x)| if x > a.1 { (i, x) } else { a });
-                                if bend && mxl > 2.0 && near_band(&t) && tris.len() + stack.len() < 60_000 {
+                                if bend && mxl > geo_cut && near_band(&t) && tris.len() + stack.len() < 60_000 {
                                     let (a, bq, cq) = (t[i], t[(i + 1) % 3], t[(i + 2) % 3]);
                                     let mid = lerp_v(&a, &bq, 0.5);
                                     stack.push([a, mid, cq]);
@@ -517,14 +644,12 @@ pub fn morph(zone: u16, scene: &mut ZoneScene) {
                                 if bend && sdist.abs() < w {
                                     let qf = to_frame.transform_point3(q);
                                     let (fa, fs) = ((qf - o).dot(dd), (qf - o).dot(sv));
-                                    if let (Some(ho), Some(hx)) = (cm.height(own_g, fa, fs), cm.height(oth_g, fa, fs)) {
-                                        if (qf.y - ho).abs() < 3.0 && (ho - hx).abs() < 12.0 {
-                                            let wgt = smooth(1.0 - sdist.abs() / w);
-                                            let mut qf2 = qf;
-                                            qf2.y = qf.y + wgt * ((ho + hx) * 0.5 - ho);
-                                            q = from_frame.transform_point3(qf2);
-                                            moved += 1;
-                                        }
+                                    if let Some(dy) = cm.height(&delta, fa, fs) {
+                                        let wgt = smooth(1.0 - sdist.abs() / w);
+                                        let mut qf2 = qf;
+                                        qf2.y = qf.y + wgt * dy;
+                                        q = from_frame.transform_point3(qf2);
+                                        moved += 1;
                                     }
                                 }
                                 let mut y = *x;
@@ -539,7 +664,7 @@ pub fn morph(zone: u16, scene: &mut ZoneScene) {
                             models.push(Model { texture: md.texture.clone(), blending: md.blending, vertices: chunk.to_vec(), indices, strip: false });
                         }
                     }
-                    let mut mesh = Mmb { name: dst.clone(), min: lo.to_array(), max: hi_.to_array(), models, animated: false, mesh_type: srcm.mesh_type };
+                    let mut mesh = Mmb { name: dst.clone(), min: lo.to_array(), max: hi_.to_array(), models, animated: false, mesh_type: if std::env::var_os("FFXI_GEO_FLAT").is_some() { 0 } else { srcm.mesh_type } };
                     if lo.x > hi_.x {
                         mesh.min = srcm.min;
                         mesh.max = srcm.max;
@@ -589,8 +714,34 @@ pub fn morph(zone: u16, scene: &mut ZoneScene) {
         let mut new_meshes: Vec<Mmb> = Vec::new();
         let mut new_places: Vec<(crate::dat::zone::Placement, Vec<u32>)> = Vec::new();
         let mut made = 0;
+        // Ground decals in the band (small meshes, every model blended): laid for this zone's ground, they showed as
+        // patches over the shared surface. Hidden; the surface covers that ground.
+        if common.is_some() && std::env::var_os("FFXI_KEEP_DECALS").is_none() {
+            let mut hid = 0;
+            for p in scene.placements.iter_mut() {
+                if !p.drawn() || p.world || p.name.starts_with("seam_") {
+                    continue;
+                }
+                let names = p.lod_names(|x| by_name.contains_key(x));
+                let Some(&mi) = by_name.get(names[2].as_ref()) else { continue };
+                let mesh = &scene.meshes[mi];
+                if mesh.models.is_empty() || mesh.models.iter().any(|md| md.blending & 0x8000 == 0) {
+                    continue;
+                }
+                let diag = (Vec3::from(mesh.max) - Vec3::from(mesh.min)).length() * p.scale.iter().fold(0.0f32, |a, b| a.max(b.abs()));
+                let c = Vec3::from(p.translate);
+                let sd = (c - pf).dot(n);
+                if diag < mo.prop_size * 1.5 && sd.abs() < w + 2.0 && ((c - pf) - n * sd).length() < 130.0 {
+                    p.id = 0xffff_ff01;
+                    hid += 1;
+                }
+            }
+            log::info!("seam morph {}: zone {zone}: {hid} ground decals in the band hidden", b.name);
+        }
         for (pi, p) in scene.placements.iter().enumerate() {
-            if !p.drawn() || p.world || p.name.starts_with('_') || std::env::var_os("FFXI_NO_SKIN").is_some() {
+            if !p.drawn() || p.world || p.name.starts_with('_') || std::env::var_os("FFXI_NO_SKIN").is_some()
+                || std::env::var("FFXI_SKIN_ZONE").ok().and_then(|z| z.parse::<u16>().ok()).is_some_and(|z| z != zone)
+            {
                 continue;
             }
             let names = p.lod_names(|x| by_name.contains_key(x));
@@ -628,15 +779,25 @@ pub fn morph(zone: u16, scene: &mut ZoneScene) {
                         // showed the backs of rock through the ground: dark slabs).
                         let two = if model.blending & 0x2000 != 0 { 1.0f32 } else { 0.0 };
                         let col = v.map(|x| x.color.to_le_bytes().map(|q| q as f32));
-                        let (wt, col) = if m.determinant() < 0.0 { ([wt[0], wt[2], wt[1]], [col[0], col[2], col[1]]) } else { (wt, col) };
-                        let mut stack = vec![[(wt[0], col[0]), (wt[1], col[1]), (wt[2], col[2])]];
+                        // The source's own smooth normals (a flat normal per triangle lit each terrace facet on its
+                        // own: plates).
+                        let nm = v.map(|x| {
+                            let q = m.transform_vector3(Vec3::from(x.normal)).normalize_or_zero();
+                            if q == Vec3::ZERO { tri_normal(&wt) } else { q }
+                        });
+                        let (wt, col, nm) = if m.determinant() < 0.0 {
+                            ([wt[0], wt[2], wt[1]], [col[0], col[2], col[1]], [nm[0], nm[2], nm[1]])
+                        } else {
+                            (wt, col, nm)
+                        };
+                        let mut stack = vec![[(wt[0], col[0], nm[0]), (wt[1], col[1], nm[1]), (wt[2], col[2], nm[2])]];
                         let mut pieces = Vec::new();
                         while let Some(t) = stack.pop() {
                             let l = [(t[0].0 - t[1].0).length(), (t[1].0 - t[2].0).length(), (t[2].0 - t[0].0).length()];
                             let (i, mx) = l.iter().enumerate().fold((0, 0.0f32), |a, (i, &x)| if x > a.1 { (i, x) } else { a });
                             if mx > 2.5 && pieces.len() + stack.len() < 4000 {
                                 let (a, bq, cq) = (t[i], t[(i + 1) % 3], t[(i + 2) % 3]);
-                                let mid = ((a.0 + bq.0) * 0.5, std::array::from_fn::<f32, 4, _>(|k| (a.1[k] + bq.1[k]) * 0.5));
+                                let mid = ((a.0 + bq.0) * 0.5, std::array::from_fn::<f32, 4, _>(|k| (a.1[k] + bq.1[k]) * 0.5), (a.2 + bq.2).normalize_or_zero());
                                 stack.push([a, mid, cq]);
                                 stack.push([mid, bq, cq]);
                             } else {
@@ -649,7 +810,13 @@ pub fn morph(zone: u16, scene: &mut ZoneScene) {
                             if own_cut.is_some_and(|o| o.mine_at(mid) == Some(false)) {
                                 continue;
                             }
-                            let alphas = t.map(|(q, _)| mo.at_face * smooth(((q - pf).dot(n) + w) / w));
+                            // Only on this zone's side (its ground past the face is cut away, a skin left there floated
+                            // over the other zone's ground in this zone's shape: plates). Both skins are the same and
+                            // opaque at the face, so the yalm of overlap doesn't show.
+                            if common.is_some() && (mid - pf).dot(n) > 1.0 && std::env::var_os("FFXI_SKIN_CLIP").is_some() {
+                                continue;
+                            }
+                            let alphas = t.map(|(q, _, _)| mo.at_face * smooth(((q - pf).dot(n) + w) / w));
                             if common.is_none() && alphas.iter().all(|a| *a < 0.004) {
                                 continue;
                             }
@@ -668,20 +835,29 @@ pub fn morph(zone: u16, scene: &mut ZoneScene) {
                                 let o = Vec3::from(cm.origin);
                                 let dd = Vec3::from(cm.along).normalize();
                                 let sv = Vec3::new(-dd.z, 0.0, dd.x);
-                                let nf_ = to_frame.transform_vector3(nn);
                                 // Triplanar: the texture laid from above, along and across, each weighted by how
-                                // much the surface faces that way (^4), three layers over each other, so no surface
-                                // flips from one mapping to another (streaks where it did).
-                                let wts = {
-                                    let v = [nf_.y.abs(), nf_.dot(dd).abs(), nf_.dot(sv).abs()].map(|x| x.powi(4));
+                                // much the surface faces that way (^4), by each corner's smooth normal; layers drawn
+                                // one over another, each at its share of the running total (w_k / sum_{j<=k} w_j).
+                                let wts_of = |nv: Vec3| -> [f32; 3] {
+                                    let nf_ = to_frame.transform_vector3(nv);
+                                    let pw = std::env::var("FFXI_TRI_POW").ok().and_then(|x| x.parse().ok()).unwrap_or(8);
+                                    let v = [nf_.y.abs(), nf_.dot(dd).abs(), nf_.dot(sv).abs()].map(|x| x.powi(pw));
                                     let sum = v.iter().sum::<f32>().max(1e-6);
-                                    v.map(|x| x / sum)
+                                    let mut acc = 0.0f32;
+                                    v.map(|x| {
+                                        let x = x / sum;
+                                        let x = if x < 0.02 { 0.0 } else { x };
+                                        acc += x;
+                                        if x > 0.0 { x / acc } else { 0.0 }
+                                    })
                                 };
-                                for (pi_, wk) in wts.iter().enumerate() {
-                                    if *wk < 0.02 {
+                                let cw = t.map(|(_, _, nv)| wts_of(nv));
+                                for pi_ in 0..3 {
+                                    if cw.iter().all(|c| c[pi_] <= 0.0) {
                                         continue;
                                     }
-                                    for (q, cc) in t.iter() {
+                                    for (ci, (q, cc, nv)) in t.iter().enumerate() {
+                                        let wk = cw[ci][pi_];
                                         let qf = to_frame.transform_point3(*q);
                                         let (fa, fs) = ((qf - o).dot(dd), (qf - o).dot(sv));
                                         let a = smooth(1.0 - ((*q - pf).dot(n)).abs() / w) * wk;
@@ -690,12 +866,45 @@ pub fn morph(zone: u16, scene: &mut ZoneScene) {
                                             1 => [fs * cm.per, qf.y * cm.per],
                                             _ => [fa * cm.per, qf.y * cm.per],
                                         };
-                                        let kind_c = if up(nf_) { cm.floor_c } else { cm.rock_c };
-                                        let c4 = match kind_c {
-                                            Some(k) => k.to_le_bytes().map(|x| x as f32),
-                                            None => cm.colour(fa, fs).unwrap_or(*cc),
+                                        // Ground from above, rock from the sides: each kept to its band of the atlas.
+                                        let wk_ = &wins[if pi_ == 0 { 0 } else { 1 }];
+                                        let uvc = {
+                                            let qc = to_frame.transform_point3((t[0].0 + t[1].0 + t[2].0) / 3.0);
+                                            let (ca, cs) = ((qc - o).dot(dd), (qc - o).dot(sv));
+                                            match pi_ {
+                                                0 => [ca * cm.per, cs * cm.per],
+                                                1 => [cs * cm.per, qc.y * cm.per],
+                                                _ => [ca * cm.per, qc.y * cm.per],
+                                            }
                                         };
-                                        // FFXI_MORPH_DEBUG: zone colours (frame zone red, the other blue) to see coverage.
+                                        // A piece is under 2.5 yalms: its corners within ~1.5 of its centre.
+                                        let mg = 1.6 * cm.per;
+                                        let uv = [in_window(uv[0], uvc[0], wk_[0], mg), in_window(uv[1], uvc[1], wk_[1], mg)];
+                                        let ny = to_frame.transform_vector3(*nv).y.abs();
+                                        let c4 = match (cm.floor_c, cm.rock_c) {
+                                            (Some(f), Some(r)) => {
+                                                let (f, r) = (f.to_le_bytes(), r.to_le_bytes());
+                                                let (t0, t1) = (0.45f32, 0.85f32);
+                                                let t = smooth((ny - t0) / (t1 - t0));
+                                                // The source's own shading kept (its vertex colour over its mean,
+                                                // ~128 grey in both zones): one flat colour washed out the crevices.
+                                                let sh = if std::env::var_os("FFXI_FLAT_TINT").is_some() {
+                                                    1.0
+                                                } else {
+                                                    // Neutral at the face (each zone's shading differs: a step
+                                                    // where the two skins met), its own further in.
+                                                    let raw = ((cc[0] + cc[1] + cc[2]) / (3.0 * 128.0)).clamp(0.55, 1.45);
+                                                    let k = smooth(((*q - pf).dot(n)).abs() / (0.5 * w));
+                                                    1.0 + (raw - 1.0) * k
+                                                };
+                                                std::array::from_fn(|k| {
+                                                    let x = r[k] as f32 + (f[k] as f32 - r[k] as f32) * t;
+                                                    if k < 3 { x * sh } else { x }
+                                                })
+                                            }
+                                            _ => cm.colour(fa, fs).unwrap_or(*cc),
+                                        };
+                                        // FFXI_MORPH_DEBUG: zone colours (frame zone blue, the other red) to see coverage.
                                         let c4 = if std::env::var_os("FFXI_MORPH_DEBUG").is_some() {
                                             if zone == cm.zone { [0.0, 0.0, 255.0, 128.0] } else { [255.0, 0.0, 0.0, 128.0] }
                                         } else {
@@ -704,19 +913,19 @@ pub fn morph(zone: u16, scene: &mut ZoneScene) {
                                         let ch = |k: usize| (c4[k].round().clamp(0.0, 255.0)) as u32;
                                         let al = ((a * 0.5) * 255.0).round().clamp(0.0, 255.0) as u32;
                                         let color = (al << 24) | (ch(2) << 16) | (ch(1) << 8) | ch(0);
-                                        out.push((Vertex { pos: q.to_array(), normal: nn.to_array(), color, uv, delta: [1.0, two, pi_ as f32] }, *q));
+                                        out.push((Vertex { pos: q.to_array(), normal: nv.to_array(), color, uv, delta: [1.0, two, pi_ as f32] }, *q));
                                     }
                                 }
                                 continue;
                             }
-                            for ((q, cc), a) in t.iter().zip(alphas) {
+                            for ((q, cc, nv), a) in t.iter().zip(alphas) {
                                 let ch = |k: usize, r: f32| ((cc[k] * r).round().clamp(0.0, 255.0)) as u32;
                                 let (bb, g, r) = (ch(0, rt[0]), ch(1, rt[1]), ch(2, rt[2]));
                                 let al = ((a * 0.5) * 255.0).round().clamp(0.0, 255.0) as u32;
                                 let color = (al << 24) | (r << 16) | (g << 8) | bb;
                                 // Texture by kind: floors and rock are separate meshes below (fl in the uv's w).
                                 let _ = fl;
-                                out.push((Vertex { pos: q.to_array(), normal: nn.to_array(), color, uv: tex_uv(*q), delta: [if fl { 1.0 } else { 0.0 }, two, 0.0] }, *q));
+                                out.push((Vertex { pos: q.to_array(), normal: nv.to_array(), color, uv: tex_uv(*q), delta: [if fl { 1.0 } else { 0.0 }, two, 0.0] }, *q));
                             }
                         }
                     }
@@ -777,6 +986,11 @@ pub fn morph(zone: u16, scene: &mut ZoneScene) {
                 if let Some(cl) = scene.camera_lists.get_mut(l) {
                     cl.push(i);
                 }
+            }
+        }
+        if std::env::var_os("FFXI_ONLY_SKIN").is_some() {
+            for p in scene.placements.iter_mut().filter(|p| !p.name.starts_with("seam_mk")) {
+                p.id = 0xffff_ff01;
             }
         }
         log::info!("seam morph {}: zone {zone}: {made} skin triangles in zone {other}'s textures ({} / {})", b.name, of.name.trim(), or.name.trim());
@@ -879,6 +1093,16 @@ fn veil_mesh(b: &Border, v: &Veil, zone: u16) -> Option<Vec<(Vec3, u32, [f32; 2]
         }
     }
     Some(out)
+}
+
+/// The texture with its alpha made full: a skin's strength is its vertex alpha alone (the texture's own alpha,
+/// patterned in bands on Jugner's rock, laid streaks across the cliffs).
+fn opaque(t: Texture, name: String) -> Texture {
+    let mut rgba = t.rgba().to_vec();
+    for px in rgba.chunks_exact_mut(4) {
+        px[3] = 255;
+    }
+    Texture::new(name, t.format, t.width, t.height, rgba)
 }
 
 /// Another zone's mesh model's texture and blending (once per key).
@@ -1436,10 +1660,39 @@ mod morph_check {
                 let m = sc.meshes.iter().find(|m| m.name == q.name).unwrap();
                 (Vec3::from(m.min) + Vec3::from(q.translate), Vec3::from(m.max) + Vec3::from(q.translate))
             });
+            if let Some(q) = src {
+                let gm = sc.meshes.iter().find(|m| m.name == q.name).unwrap();
+                let tq = Vec3::from(q.translate);
+                let key = |v: Vec3| ((v.x * 100.0).round() as i64, (v.y * 100.0).round() as i64, (v.z * 100.0).round() as i64);
+                let set: std::collections::HashSet<_> = gm.models.iter().flat_map(|m| m.vertices.iter()).map(|v| key(Vec3::from(v.pos) + tq)).collect();
+                let hit = pts.iter().filter(|p| set.contains(&key(**p))).count();
+                if shown < 8 {
+                    println!("  {} of {} skin corners are corners of its source", hit, pts.len());
+                }
+            }
             if shown < 8 {
                 println!("{} lo {lo:.1} hi {hi:.1} | src {:?} | {:?}", p.name, sb, src.map(|q| q.name.clone()));
                 shown += 1;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tex_dump {
+    /// TEXDUMP="zone;name": the texture as /tmp/tex.ppm.
+    #[test]
+    #[ignore]
+    fn tex_dump() {
+        let v = std::env::var("TEXDUMP").unwrap();
+        let (z, n) = v.split_once(';').unwrap();
+        let sc = super::load_other(z.parse().unwrap()).unwrap();
+        let t = sc.textures.iter().find(|t| t.name.trim() == n.trim()).unwrap();
+        let rgba = t.rgba();
+        let mut out = format!("P6 {} {} 255\n", t.width, t.height).into_bytes();
+        for px in rgba.chunks_exact(4) {
+            out.extend_from_slice(&px[..3]);
+        }
+        std::fs::write("/tmp/tex.ppm", out).unwrap();
     }
 }
