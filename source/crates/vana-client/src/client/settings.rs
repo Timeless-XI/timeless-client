@@ -40,6 +40,26 @@ pub struct Settings {
     pub own_light: bool,
     pub modern_weather: bool,
     pub screen_frost: bool,
+    pub modern_sun: bool,
+    pub bloom: bool,
+    pub light_shafts: bool,
+    pub caustics: bool,
+    pub fog_glow: bool,
+    pub water_fx: bool,
+    pub drift: bool,
+    pub ambience: u32,
+    pub tree_sway: bool,
+    pub leaf_light: bool,
+    pub soft_leaves: bool,
+    pub tree_fade: bool,
+    pub tree_far: bool,
+    pub ground_cover: u32,
+    pub solid_grass: bool,
+    pub dapple: bool,
+    pub morning_mist: bool,
+    pub haze: bool,
+    pub cloud_shadows: bool,
+    pub wildlife: bool,
     pub actor_shadows: u32,
     pub shadow_map: u32,
     pub ssao: bool,
@@ -105,6 +125,26 @@ impl Settings {
             own_light: c.own_light,
             modern_weather: c.modern_weather,
             screen_frost: c.screen_frost,
+            modern_sun: c.modern_sun,
+            bloom: c.bloom,
+            light_shafts: c.light_shafts,
+            caustics: c.caustics,
+            fog_glow: c.fog_glow,
+            water_fx: c.water_fx,
+            drift: c.drift,
+            ambience: c.ambience,
+            tree_sway: c.tree_sway,
+            leaf_light: c.leaf_light,
+            soft_leaves: c.soft_leaves,
+            tree_fade: c.tree_fade,
+            tree_far: c.tree_far,
+            ground_cover: c.ground_cover,
+            solid_grass: c.solid_grass,
+            dapple: c.dapple,
+            morning_mist: c.morning_mist,
+            haze: c.haze,
+            cloud_shadows: c.cloud_shadows,
+            wildlife: c.wildlife,
             actor_shadows: c.actor_shadows,
             shadow_map: c.shadow_map,
             ssao: c.ssao,
@@ -167,6 +207,26 @@ impl Settings {
         c.own_light = self.own_light;
         c.modern_weather = self.modern_weather;
         c.screen_frost = self.screen_frost;
+        c.modern_sun = self.modern_sun;
+        c.bloom = self.bloom;
+        c.light_shafts = self.light_shafts;
+        c.caustics = self.caustics;
+        c.fog_glow = self.fog_glow;
+        c.water_fx = self.water_fx;
+        c.drift = self.drift;
+        c.ambience = self.ambience;
+        c.tree_sway = self.tree_sway;
+        c.leaf_light = self.leaf_light;
+        c.soft_leaves = self.soft_leaves;
+        c.tree_fade = self.tree_fade;
+        c.tree_far = self.tree_far;
+        c.ground_cover = self.ground_cover;
+        c.solid_grass = self.solid_grass;
+        c.dapple = self.dapple;
+        c.morning_mist = self.morning_mist;
+        c.haze = self.haze;
+        c.cloud_shadows = self.cloud_shadows;
+        c.wildlife = self.wildlife;
         c.actor_shadows = self.actor_shadows;
         c.shadow_map = self.shadow_map;
         c.ssao = self.ssao;
@@ -249,6 +309,26 @@ enum Val {
     OwnLight,
     ModernWeather,
     ScreenFrost,
+    ModernSun,
+    Bloom,
+    LightShafts,
+    Caustics,
+    FogGlow,
+    WaterFx,
+    Drift,
+    Ambience,
+    TreeSway,
+    LeafLight,
+    SoftLeaves,
+    TreeFade,
+    TreeFar,
+    GroundCover,
+    SolidGrass,
+    Dapple,
+    MorningMist,
+    Haze,
+    CloudShadows,
+    Wildlife,
     ActorShadows,
     ShadowMap,
     Ssao,
@@ -445,7 +525,7 @@ const TABS: [&str; 11] = [
 /// The DAT Packs and Mods pages (client/modsui.rs): their rows come from the mods folder, not a table.
 const PACKS: usize = 9;
 const MODS: usize = 10;
-const EXTRA_TABS: [&str; 4] = ["Maps", "Timers", "Battle", "Misc."];
+const EXTRA_TABS: [&str; 7] = ["Maps", "Timers", "Battle", "Misc.", "Daylight", "Trees", "Ground & Air"];
 
 /// `in_game`: the volumes are the Gameplay page's there, so the Sound page leaves them out. `modern`: the minimap's and
 /// the Timers' place and size are set by dragging them there, so those rows are left out.
@@ -703,6 +783,14 @@ fn rows(kind: Kind, tab: usize, in_game: bool, modern: bool) -> &'static [SRow] 
             Now,
         ),
         row("Sound in Background", "Keeps playing sound while you are in another window.", Tool("0035"), OFF_ON, Now),
+        // Timeless XI: the zone's background loops.
+        row(
+            "Ambient Sounds",
+            "How loud the places themselves are: running water, fountains, wind and machinery in the background. Full is the original game's (not retail).",
+            Ambience,
+            &[(100, "Full"), (60, "Softer"), (30, "Quiet"), (0, "Off")],
+            Now,
+        ),
         // The title's one volume (lobby config 0xa8); in game the Gameplay page has them (rows left out there).
         row(
             "Music Volume",
@@ -976,12 +1064,154 @@ fn rows(kind: Kind, tab: usize, in_game: bool, modern: bool) -> &'static [SRow] 
         ),
         row("Map Trail", "Your last few steps on the maps, fading once you stop.", MapTrail, MAP_TRAIL, Now),
     ];
+    // Timeless XI: daylight (client/timeless/daylight.rs).
+    const EXTRA_DAYLIGHT: &[SRow] = &[
+        row(
+            "Daylight",
+            "Original keeps the game's sun. Modern moves the sun and moon smoothly across a tilted sky with the hour: long shadows at dawn and dusk, short at noon, and warm low light at sunrise and sunset (not retail).",
+            ModernSun,
+            &[(0, "Original"), (1, "Modern")],
+            Now,
+        ),
+        row(
+            "Bloom",
+            "A soft glow bleeds from bright things: lamps, spells, the sun on water (not retail).",
+            Bloom,
+            OFF_ON,
+            Now,
+        ),
+        row(
+            "Light Shafts",
+            "Beams of sunlight through trees, cave mouths, windows and clouds when you look toward the sun (not retail).",
+            LightShafts,
+            OFF_ON,
+            Now,
+        ),
+        row(
+            "Water Caustics",
+            "Rippling light patterns under the water and on docks, bridges and walls beside it (not retail).",
+            Caustics,
+            OFF_ON,
+            Now,
+        ),
+        row(
+            "Fog Glow",
+            "In fog and mist (and a little in rain and snow) the light of lamps, torches and lanterns scatters: their halos grow large and soft and the fog glows round them (not retail).",
+            FogGlow,
+            OFF_ON,
+            Now,
+        ),
+        row(
+            "Water Reflections",
+            "Lakes, rivers and harbours mirror the buildings, trees and lamps round them, ripple in moving waves that catch the sun, grow darker and bluer where deep, and foam where shallow (not retail).",
+            WaterFx,
+            OFF_ON,
+            Now,
+        ),
+        row(
+            "Weather Particles",
+            "Little things on the wind: leaves blowing through the woods, pollen over the meadows, spray off the sea at the coasts, sand streaming across the deserts and in dust storms (not retail).",
+            Drift,
+            OFF_ON,
+            Now,
+        ),
+    ];
+    // Timeless XI: the trees (zone.wgsl tree_sway, lit_zone, fs_alpha_fringe; client/timeless/daylight.rs).
+    const EXTRA_TREES: &[SRow] = &[
+        row(
+            "Swaying Trees",
+            "Trees bend and their leaves flutter in the wind, harder in a gale; grass and bushes sway (not retail).",
+            TreeSway,
+            OFF_ON,
+            Now,
+        ),
+        row(
+            "Light Through Leaves",
+            "Leaves glow green-gold with the sun behind them, and leaves deep in a tree sit in its shade (not retail).",
+            LeafLight,
+            OFF_ON,
+            Now,
+        ),
+        row(
+            "Soft Leaf Edges",
+            "Smooth, soft edges on leaves, grass and other cut-out shapes instead of jagged ones that shimmer (not retail).",
+            SoftLeaves,
+            OFF_ON,
+            Now,
+        ),
+        row(
+            "Tree Fade-in",
+            "Trees and grass fade in at the edge of the draw distance instead of popping in (not retail).",
+            TreeFade,
+            OFF_ON,
+            Now,
+        ),
+        row(
+            "Tree Distance",
+            "Far draws trees a quarter further than the rest of the scenery (not retail).",
+            TreeFar,
+            &[(0, "Normal"), (1, "Far")],
+            Now,
+        ),
+    ];
+    // Timeless XI: the ground (render/cover.rs, zone.wgsl dapple) and the air (render/atmos.rs).
+    const EXTRA_AIR: &[SRow] = &[
+        row(
+            "Ground Cover",
+            "Grass on the zone's grassy ground, painted in its own colours, swaying and parting as you walk through; with Flowers, wildflowers in the meadows and ferns and mushrooms under the trees (not retail). For now only in West and East Ronfaure.",
+            GroundCover,
+            &[(0, "Off"), (1, "Grass"), (2, "Flowers")],
+            Now,
+        ),
+        row(
+            "3D Grass",
+            "Near you the grass and flowers are real blades and petals that catch the light and glow when the sun is behind them; off, flat painted tufts everywhere, which costs less (not retail). For now only in West and East Ronfaure.",
+            SolidGrass,
+            OFF_ON,
+            Now,
+        ),
+        row(
+            "Dappled Sunlight",
+            "The sun comes through the trees onto the ground in moving flecks, so the forest floor is shaded under the canopy (not retail). For now only in West and East Ronfaure.",
+            Dapple,
+            OFF_ON,
+            Now,
+        ),
+        row(
+            "Morning Mist",
+            "Some mornings are clear, some have a thin mist along the ground, some a full low mist in the hollows; mist also comes after rain and in fog, and burns off as the morning goes on, leaving dew on the grass (not retail). For now only in West and East Ronfaure.",
+            MorningMist,
+            OFF_ON,
+            Now,
+        ),
+        row(
+            "Distance Haze",
+            "Far hills and walls fade a little toward the horizon's colour, bluer by day and warmer at sunset, for a sense of distance (not retail). For now only in West and East Ronfaure.",
+            Haze,
+            OFF_ON,
+            Now,
+        ),
+        row(
+            "Cloud Shadows",
+            "The shadows of passing clouds drift across the hills, the grass and the roads with the wind, a few on a clear day, more on a sunny one, most when it's cloudy, none in rain or fog (not retail). For now only in West and East Ronfaure.",
+            CloudShadows,
+            OFF_ON,
+            Now,
+        ),
+        row(
+            "Wildlife",
+            "Butterflies over the flowers by day, dragonflies along the water, fireflies at dusk, small birds starting up out of the grass as you pass and flocks crossing the sky (not retail). For now only in West and East Ronfaure.",
+            Wildlife,
+            OFF_ON,
+            Now,
+        ),
+    ];
     match kind {
         Kind::Extras if modern => {
-            [MAPS_MODERN, TIMERS_MODERN, EXTRA_BATTLE, EXTRA_MISC].get(tab).copied().unwrap_or(&[])
+            [MAPS_MODERN, TIMERS_MODERN, EXTRA_BATTLE, EXTRA_MISC, EXTRA_DAYLIGHT, EXTRA_TREES, EXTRA_AIR].get(tab).copied().unwrap_or(&[])
         }
-        Kind::Extras => [MAPS, TIMERS, EXTRA_BATTLE, EXTRA_MISC].get(tab).copied().unwrap_or(&[]),
-        Kind::Settings if in_game && tab == 4 => &SOUND[..3],
+        Kind::Extras => [MAPS, TIMERS, EXTRA_BATTLE, EXTRA_MISC, EXTRA_DAYLIGHT, EXTRA_TREES, EXTRA_AIR].get(tab).copied().unwrap_or(&[]),
+        Kind::Settings if in_game && tab == 4 => &SOUND[..4],
         Kind::Settings if tab >= PACKS => &[],
         // UI Setup (the last Linux row) is a character's: in game only.
         Kind::Settings if !in_game && tab == 6 => &CLIENT[..CLIENT.len() - 1],
@@ -1303,6 +1533,26 @@ impl SettingsUi {
             Val::OwnLight => self.s.own_light as u32,
             Val::ModernWeather => self.s.modern_weather as u32,
             Val::ScreenFrost => self.s.screen_frost as u32,
+            Val::ModernSun => self.s.modern_sun as u32,
+            Val::Bloom => self.s.bloom as u32,
+            Val::LightShafts => self.s.light_shafts as u32,
+            Val::Caustics => self.s.caustics as u32,
+            Val::FogGlow => self.s.fog_glow as u32,
+            Val::WaterFx => self.s.water_fx as u32,
+            Val::Drift => self.s.drift as u32,
+            Val::Ambience => self.s.ambience,
+            Val::TreeSway => self.s.tree_sway as u32,
+            Val::LeafLight => self.s.leaf_light as u32,
+            Val::SoftLeaves => self.s.soft_leaves as u32,
+            Val::TreeFade => self.s.tree_fade as u32,
+            Val::TreeFar => self.s.tree_far as u32,
+            Val::GroundCover => self.s.ground_cover,
+            Val::SolidGrass => self.s.solid_grass as u32,
+            Val::Dapple => self.s.dapple as u32,
+            Val::MorningMist => self.s.morning_mist as u32,
+            Val::Haze => self.s.haze as u32,
+            Val::CloudShadows => self.s.cloud_shadows as u32,
+            Val::Wildlife => self.s.wildlife as u32,
             Val::ActorShadows => self.s.actor_shadows,
             Val::ShadowMap => self.s.shadow_map,
             Val::Ssao => self.s.ssao as u32,
@@ -1370,6 +1620,26 @@ impl SettingsUi {
             Val::OwnLight => self.s.own_light = x != 0,
             Val::ModernWeather => self.s.modern_weather = x != 0,
             Val::ScreenFrost => self.s.screen_frost = x != 0,
+            Val::ModernSun => self.s.modern_sun = x != 0,
+            Val::Bloom => self.s.bloom = x != 0,
+            Val::LightShafts => self.s.light_shafts = x != 0,
+            Val::Caustics => self.s.caustics = x != 0,
+            Val::FogGlow => self.s.fog_glow = x != 0,
+            Val::WaterFx => self.s.water_fx = x != 0,
+            Val::Drift => self.s.drift = x != 0,
+            Val::Ambience => self.s.ambience = x.min(100),
+            Val::TreeSway => self.s.tree_sway = x != 0,
+            Val::LeafLight => self.s.leaf_light = x != 0,
+            Val::SoftLeaves => self.s.soft_leaves = x != 0,
+            Val::TreeFade => self.s.tree_fade = x != 0,
+            Val::TreeFar => self.s.tree_far = x != 0,
+            Val::GroundCover => self.s.ground_cover = x.min(2),
+            Val::SolidGrass => self.s.solid_grass = x != 0,
+            Val::Dapple => self.s.dapple = x != 0,
+            Val::MorningMist => self.s.morning_mist = x != 0,
+            Val::Haze => self.s.haze = x != 0,
+            Val::CloudShadows => self.s.cloud_shadows = x != 0,
+            Val::Wildlife => self.s.wildlife = x != 0,
             Val::ActorShadows => self.s.actor_shadows = x,
             Val::ShadowMap => self.s.shadow_map = x,
             Val::Ssao => self.s.ssao = x != 0,
@@ -2765,7 +3035,7 @@ mod tests {
         assert_eq!(Settings::of(&back), ui.s);
     }
 
-    /// Extras: pages as Settings (Maps, Timers, Battle, Misc.), opened on the page name; buttons pick with Left / Right
+    /// Extras: pages as Settings (Maps, Timers, Battle, Misc., Daylight, Trees, Air), opened on the page name; buttons pick with Left / Right
     /// and Enter; Up from the page name wraps to the last row.
     #[test]
     fn extras_buttons() {
@@ -2774,7 +3044,7 @@ mod tests {
         let mut ui = SettingsUi::open_kind(&c, [1280, 800], Kind::Extras);
         assert_eq!((ui.tab, ui.row), (0, 0));
         ui.key(egui::Key::ArrowLeft);
-        assert_eq!(ui.tab, 3);
+        assert_eq!(ui.tab, 6);
         ui.key(egui::Key::ArrowRight);
         // The first row is Minimap Position (the Map Overlay's rows are its mod's); Up from it to the page name, and Up
         // again wraps to the last row, Minimap Size (Small / Medium / Large): Large; then its place, top left.

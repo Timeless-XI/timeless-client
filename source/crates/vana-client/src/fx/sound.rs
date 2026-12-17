@@ -270,6 +270,35 @@ mod tests {
         assert_eq!(plays(&mut fx).len(), 20);
     }
 
+    /// Ours: Settings' Ambient Sounds scales the zone scenery's loops (a persistent generator's looping element) and
+    /// silences them at 0; other sounds keep their level.
+    #[test]
+    fn ambience_scales_scenery_loops() {
+        let run = |amb: f32| {
+            let mut fx = crate::fx::Effects::new();
+            fx.ambience = amb;
+            let mut water = Sound::new(2009, true);
+            (water.elem, water.gen_persistent, water.res, water.vol) = (Some(1), true, (0, 1), 100);
+            let mut spell = Sound::new(1500, false);
+            (spell.res, spell.vol) = ((0, 2), 100);
+            fx.sounds.extend([water, spell]);
+            fx.tick(&frame(0.5), &crate::fx::NoActors);
+            std::mem::take(&mut fx.sound_cmds)
+                .into_iter()
+                .filter_map(|c| if let SoundCmd::Play { se, vol, .. } = c { Some((se, vol)) } else { None })
+                .collect::<Vec<_>>()
+        };
+        let full = run(1.0);
+        let w = full.iter().find(|p| p.0 == 2009).expect("water plays").1;
+        let s = full.iter().find(|p| p.0 == 1500).expect("spell plays").1;
+        let half = run(0.5);
+        assert_eq!(half.iter().find(|p| p.0 == 2009).map(|p| p.1), Some((w as f32 * 0.5).round() as i32));
+        assert_eq!(half.iter().find(|p| p.0 == 1500).map(|p| p.1), Some(s));
+        let off = run(0.0);
+        assert!(off.iter().all(|p| p.0 != 2009), "{off:?}");
+        assert!(off.iter().any(|p| p.0 == 1500));
+    }
+
     /// A paused lobby scene: every voice stops, loops start again on its next tick (with its handle base), one-shots
     /// are gone; stop_sounds then has nothing left to stop.
     #[test]

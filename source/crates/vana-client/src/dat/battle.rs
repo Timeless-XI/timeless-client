@@ -334,6 +334,10 @@ impl BattleText {
         if id < 0x100 {
             return String::new();
         }
+        // Timeless XI: our custom monsters' own moves (dat/custom_model.rs), past the retail table.
+        if let Some(n) = super::custom_model::move_name(id) {
+            return n.to_string();
+        }
         decode_sjis(&Self::name_of(&self.mob_skills, id as u32 - 0x100))
     }
 
@@ -644,6 +648,9 @@ impl BattleText {
                     let id = work(a) as u16;
                     out.extend(if id < 0x100 {
                         Self::msg_of(&self.abilities, id as i32)
+                    } else if let Some(n) = super::custom_model::move_name(id) {
+                        // Timeless XI: our custom monsters' own moves (dat/custom_model.rs).
+                        n.as_bytes().to_vec()
                     } else {
                         Self::name_of(&self.mob_skills, id as u32 - 0x100)
                     });

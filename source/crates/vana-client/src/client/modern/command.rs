@@ -24,6 +24,8 @@ enum Kind {
     Friends,
     /// Timeless XI: Director Mode's window (timeless/director.rs).
     Director,
+    /// Timeless XI: HD Lab's window (timeless/hdlab.rs), listed only for a GM or on the developer's PC.
+    HdLab,
     /// Timeless XI: the master inventory (master.rs): Items as one row, every bag in it (owner 2026-12-11).
     Master,
     /// Timeless XI: Synthesis opens the Timeless Artisan mod's window (`//artisan`); without the mod, retail's
@@ -119,6 +121,7 @@ const TOP_MH: &[Entry] = &[
 ];
 
 const GM: Entry = Entry { label: "Game Master", icon: "icons/system", kind: Kind::Gm };
+const HDLAB: Entry = Entry { label: "HD Lab", icon: "icons/config", kind: Kind::HdLab };
 
 /// The top level: the Mog House's in the Mog House (not in Monstrosity, whose row 12 stays the map), and Game
 /// Master last for a GM.
@@ -135,6 +138,7 @@ fn top(w: &World) -> Vec<&'static Entry> {
             }
         })
         .chain((w.gm.level > 0).then_some(&GM))
+        .chain(super::super::timeless::hdlab::allowed(w).then_some(&HDLAB))
         .collect()
 }
 /// Timeless XI: Items in the Timeless interface, the master inventory in place of the bags' submenu.
@@ -189,7 +193,7 @@ fn disabled(w: &World, e: &Entry) -> bool {
         Kind::Roe => menu_disabled_on(w, 1).contains(&2),
         Kind::Artisan => !artisan_on(w) && menu_disabled_on(w, 0).contains(&10),
         Kind::Bag(c) => !bag_usable(w, c),
-        Kind::Sub(_) | Kind::Gm | Kind::Director | Kind::Friends | Kind::Master => false,
+        Kind::Sub(_) | Kind::Gm | Kind::Director | Kind::HdLab | Kind::Friends | Kind::Master => false,
     }
 }
 
@@ -217,6 +221,7 @@ pub fn key(w: &mut World, key: egui::Key) {
         | Kind::Master
         | Kind::Gm
         | Kind::Director
+        | Kind::HdLab
         | Kind::Friends
         | Kind::Bag(_) => None,
     };
@@ -279,6 +284,10 @@ pub fn bar_focus(w: &World) -> BarFocus {
         Kind::Master => BarFocus::Text("Items", "Every bag in one place: search, move and put things away.".into()),
         Kind::Gm => BarFocus::Text("Game Master", format!("GM commands for your level ({}).", w.gm.level)),
         Kind::Friends => BarFocus::Text("Friends", "See who is online and where, and add friends.".into()),
+        Kind::HdLab => BarFocus::Text(
+            "HD Lab",
+            "Compare the HD look with retail: one switch, saved views, test lights and the frame rate.".into(),
+        ),
         Kind::Director => BarFocus::Text(
             "Director Mode",
             "Film and photograph Vana'diel: free camera, shots, time, weather and looks (Ctrl+Shift+D).".into(),
@@ -326,6 +335,11 @@ fn pick(w: &mut World, e: &Entry) {
         }
         Kind::Director => {
             super::super::timeless::director::open(w);
+            w.menu = None;
+            w.sounds.push(Se::Select as u32);
+        }
+        Kind::HdLab => {
+            super::super::timeless::hdlab::open(w);
             w.menu = None;
             w.sounds.push(Se::Select as u32);
         }
@@ -404,6 +418,7 @@ pub fn draw(p: &mut Panels, w: &mut World) {
             | Kind::Master
             | Kind::Gm
             | Kind::Director
+            | Kind::HdLab
             | Kind::Friends
             | Kind::Bag(_) => pick(w, list_top[k]),
         }

@@ -690,6 +690,16 @@ fn scene_tab(ui: &mut egui::Ui, w: &mut World) {
         hint(ui, &format!("Server weather now: {}", WEATHERS.get(server_weather as usize).copied().unwrap_or("?")));
     }
     hint(ui, "A zone shows only the weathers its sky has; others fall back to its nearest.");
+    heading(ui, "Morning");
+    ui.horizontal(|ui| {
+        for (i, name) in ["The day's own", "Clear", "Ground mist", "Full mist"].iter().enumerate() {
+            let on = s.morning == i as u8;
+            if ui.add(egui::Button::selectable(on, RichText::new(*name).small().color(if on { gold() } else { text() }))).clicked() {
+                s.morning = i as u8;
+            }
+        }
+    });
+    hint(ui, "Each Vana'diel day's morning is clear, a ground mist or the full mist. Set the hour to about 6:00 to see it.");
     heading(ui, "Scenery");
     check(ui, &mut s.all_scenery, "Draw all of the zone's scenery");
     hint(

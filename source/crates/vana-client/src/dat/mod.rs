@@ -203,6 +203,7 @@ pub mod battle;
 pub mod blumagic;
 pub mod bump;
 pub mod character;
+pub mod custom_model;
 pub mod collision;
 pub mod cursor;
 pub mod dancer;
