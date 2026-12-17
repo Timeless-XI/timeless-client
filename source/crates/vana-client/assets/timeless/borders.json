@@ -10006,7 +10006,92 @@
   },
   {
    "_tag": "sandy_hall",
-   "_comment": "12-17: the back wall where East Ronfaure's wide gate hall (8.5 each side) meets Southern San d'Oria's narrower gate (6): Ronfaure's hall stone, just past the face (2 into San d'Oria), so the hall looks whole from Ronfaure. Hidden from San d'Oria (past its face).",
+   "_comment": "12-17 r2c66: East Ronfaure's own back wall where its wide gate hall (8.5 each side) meets Southern San d'Oria's narrower gate (6), just short of the face (2 into San d'Oria) so it is Ronfaure's, lit as Ronfaure's walls; ron_kab0 at its own scale. Plus the Windurst cover floor: one stone floor over both zones' floors across the seam (they flickered).",
+   "zone": 101,
+   "origin": [
+    79.181,
+    -62.0,
+    280.841
+   ],
+   "along": [
+    -0.7071,
+    0.0,
+    0.7071
+   ],
+   "like": 6672,
+   "panels": [
+    {
+     "zone": 101,
+     "mesh": "san_gate_in_m",
+     "model": 0,
+     "from": [
+      1.9,
+      5.95
+     ],
+     "to": [
+      1.9,
+      9.2
+     ],
+     "bottom": -0.2,
+     "top": 8.6,
+     "per": 0.07,
+     "rgb": [
+      128,
+      128,
+      128
+     ]
+    },
+    {
+     "zone": 101,
+     "mesh": "san_gate_in_m",
+     "model": 0,
+     "from": [
+      1.9,
+      -5.95
+     ],
+     "to": [
+      1.9,
+      -9.2
+     ],
+     "bottom": -0.2,
+     "top": 8.6,
+     "per": 0.07,
+     "rgb": [
+      128,
+      128,
+      128
+     ]
+    }
+   ],
+   "slabs": [
+    {
+     "zone": 101,
+     "mesh": "san_gate_in_m",
+     "model": 2,
+     "along": [
+      -1.5,
+      4.5
+     ],
+     "side": [
+      -8.4,
+      8.4
+     ],
+     "top": 0.04,
+     "bottom": 0.0,
+     "run": 0.2,
+     "slopes": [
+      "a0",
+      "a1"
+     ],
+     "per": 0.125,
+     "bright": 1.0,
+     "frame_uv": true
+    }
+   ]
+  },
+  {
+   "_tag": "sandy_floor",
+   "_comment": "12-17 r2c66: Southern San d'Oria, the same cover floor in the same frame (Windurst's way).",
    "zone": 230,
    "origin": [
     113.458,
@@ -10014,43 +10099,34 @@
     -57.351
    ],
    "along": [
-    0.7071,
+    -0.7071,
     0.0,
-    -0.7071
+    0.7071
    ],
    "like": 724,
-   "panels": [
+   "slabs": [
     {
      "zone": 101,
      "mesh": "san_gate_in_m",
-     "model": 0,
-     "from": [
-      -2.05,
-      5.9
+     "model": 2,
+     "along": [
+      -1.5,
+      4.5
      ],
-     "to": [
-      -2.05,
-      8.7
+     "side": [
+      -8.4,
+      8.4
      ],
+     "top": 0.04,
      "bottom": 0.0,
-     "top": 9.5,
-     "per": 0.25
-    },
-    {
-     "zone": 101,
-     "mesh": "san_gate_in_m",
-     "model": 0,
-     "from": [
-      -2.05,
-      -5.9
+     "run": 0.2,
+     "slopes": [
+      "a0",
+      "a1"
      ],
-     "to": [
-      -2.05,
-      -8.7
-     ],
-     "bottom": 0.0,
-     "top": 9.5,
-     "per": 0.25
+     "per": 0.125,
+     "bright": 1.0,
+     "frame_uv": true
     }
    ]
   }

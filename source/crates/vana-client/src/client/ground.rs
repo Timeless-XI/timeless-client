@@ -2737,7 +2737,21 @@ mod tex_probe {
                 for (i, md) in m.models.iter().enumerate() {
                     let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
                     for v in &md.vertices { for k in 0..3 { lo[k] = lo[k].min(v.pos[k]); hi[k] = hi[k].max(v.pos[k]); } }
-                    println!("  model {i} tex {:?} verts {} lo {:?} hi {:?}", md.texture, md.vertices.len(), lo, hi);
+                    // Texture repeats a yalm (median over neighbouring vertices) and the mean colour of upright faces.
+                    let mut r: Vec<f32> = md.vertices.windows(2).filter_map(|w| {
+                        let dp = glam::Vec3::from(w[0].pos).distance(glam::Vec3::from(w[1].pos));
+                        let du = glam::Vec2::from(w[0].uv).distance(glam::Vec2::from(w[1].uv));
+                        (dp > 0.3 && du > 0.0).then_some(du / dp)
+                    }).collect();
+                    r.sort_by(|a, b| a.partial_cmp(b).unwrap());
+                    let per = r.get(r.len() / 2).copied().unwrap_or(0.0);
+                    let (mut acc, mut n) = ([0f32; 4], 0f32);
+                    for v in md.vertices.iter().filter(|v| v.normal[1].abs() < 0.3) {
+                        for (k, b) in v.color.to_le_bytes().iter().enumerate() { acc[k] += *b as f32; }
+                        n += 1.0;
+                    }
+                    let col = acc.map(|a| (a / n.max(1.0)).round());
+                    println!("  model {i} tex {:?} verts {} lo {:?} hi {:?} per {per:.3} wallcol {col:?}", md.texture, md.vertices.len(), lo, hi);
                 }
             }
         }

@@ -1759,6 +1759,9 @@ pub struct Panel {
     pub per: f32,
     #[serde(default = "one")]
     pub bright: f32,
+    /// Its vertex colour (r, g, b; 128 is neutral, as the zone's own walls) instead of the texture's middle colour.
+    #[serde(default)]
+    pub rgb: Option<[u8; 3]>,
 }
 
 /// Another zone's model's texture, blending and middle colour (for Slab), loaded once per (zone, mesh, model).
@@ -2203,6 +2206,10 @@ pub fn dress(zone: u16, scene: &mut crate::dat::zone::ZoneScene) {
                 tex.name = tname.clone();
                 scene.textures.push(tex);
             }
+            let color = match pn.rgb {
+                Some([r, g, b]) => 0xff00_0000 | (r as u32) << 16 | (g as u32) << 8 | b as u32,
+                None => color,
+            };
             let col = {
                 let ch = |sh: u32| ((((color >> sh) & 0xff) as f32 * pn.bright).min(255.0) as u32) << sh;
                 (color & 0xff00_0000) | ch(16) | ch(8) | ch(0)
