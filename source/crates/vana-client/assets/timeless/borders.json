@@ -9349,6 +9349,108 @@
     "face": 0.0,
     "open_half_width": 35.0
    }
+  },
+  {
+   "name": "Southern San d'Oria <-> East Ronfaure",
+   "_comment": "12-17, built the Windurst way: the same gate tunnel in both zones (about 10 wide; floors y 0 in Southern San d'Oria, -62 in East Ronfaure), seam at the lines, walk-out (0.71, -0.71) on both sides (yaw 0), transform from the line centres, heights from the floors.",
+   "a": 230,
+   "a_line": "z6e0",
+   "a_centre": [
+    113.458,
+    -4.079,
+    -57.351
+   ],
+   "b": 101,
+   "b_line": "z2t2",
+   "b_centre": [
+    79.181,
+    -70.089,
+    280.841
+   ],
+   "cross_at_line": true,
+   "a_out": [
+    0.7071,
+    0.0,
+    -0.7071
+   ],
+   "yaw": 0.0,
+   "offset": [
+    -34.277,
+    -62.0,
+    338.192
+   ],
+   "draw": 150.0,
+   "load": 200.0,
+   "radius": 12.0,
+   "a_cut": {
+    "radius": 14.0,
+    "margin": 0.0,
+    "across_margin": 1.5
+   },
+   "b_cut": {
+    "radius": 14.0,
+    "margin": 0.0,
+    "across_margin": 1.5
+   },
+   "door": {
+    "zone": 101,
+    "half_width": 4.5,
+    "top": -100.0,
+    "bottom": -59.0,
+    "face": 7.0,
+    "open_half_width": 20.0
+   }
+  },
+  {
+   "name": "Bastok Mines <-> South Gustaberg",
+   "_comment": "12-17, built the Windurst way: the same gate tunnel in both zones (7 wide; floors y -1.5 in Bastok Mines, 0.8 in South Gustaberg), seam at the lines, walk-out -z on both sides (yaw 0), transform from the line centres, heights from the floors.",
+   "a": 234,
+   "a_line": "z6i0",
+   "a_centre": [
+    -15.961,
+    -5.475,
+    -136.018
+   ],
+   "b": 107,
+   "b_line": "z2z0",
+   "b_centre": [
+    580.03,
+    -3.225,
+    -301.76
+   ],
+   "cross_at_line": true,
+   "a_out": [
+    0.0,
+    0.0,
+    -1.0
+   ],
+   "yaw": 0.0,
+   "offset": [
+    595.991,
+    2.3,
+    -165.742
+   ],
+   "draw": 150.0,
+   "load": 200.0,
+   "radius": 12.0,
+   "a_cut": {
+    "radius": 14.0,
+    "margin": 0.0,
+    "across_margin": 1.5
+   },
+   "b_cut": {
+    "radius": 14.0,
+    "margin": 0.0,
+    "across_margin": 1.5
+   },
+   "door": {
+    "zone": 107,
+    "half_width": 3.0,
+    "top": -14.0,
+    "bottom": 3.8,
+    "face": 3.0,
+    "open_half_width": 6.0
+   }
   }
  ],
  "dress": [
