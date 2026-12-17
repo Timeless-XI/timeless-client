@@ -27,6 +27,8 @@ pub struct Scene<'a> {
     pub tufts: &'a [([f32; 3], u32)],
     /// The water surfaces round the camera (x, z, the level).
     pub water: &'a [[f32; 3]],
+    /// The zone's trees (x, foot y, z, height; render ZoneRenderer::tree_spots).
+    pub trees: &'a [[f32; 4]],
 }
 
 #[derive(Clone, Debug)]
@@ -233,6 +235,33 @@ impl Wildlife {
                 flier(&mut out, pos, vel, theta, 0.06, c, 0.92 * day, 0.0);
             }
         }
+        // Motes in the light under the trees (owner 2026-12-16, a final pass on Ronfaure): by day in fair weather, a few
+        // specks of pollen and dust drifting slowly in the air round the nearest trunks, each catching the sun now and
+        // then as it turns (a soft warm twinkle), never in the open where nothing would show them.
+        if day > 0.01 {
+            let mut near: Vec<&[f32; 4]> =
+                s.trees.iter().filter(|t| (t[0] - s.eye.x).powi(2) + (t[2] - s.eye.z).powi(2) < 18.0 * 18.0).collect();
+            near.sort_by(|a, b| {
+                let da = (a[0] - s.eye.x).powi(2) + (a[2] - s.eye.z).powi(2);
+                let db = (b[0] - s.eye.x).powi(2) + (b[2] - s.eye.z).powi(2);
+                da.total_cmp(&db)
+            });
+            for tr in near.iter().take(8) {
+                let h = place_hash([tr[0], tr[1], tr[2]]);
+                let reach = 1.5 + 0.2 * tr[3];
+                for k in 0..6u32 {
+                    let r = hash(h.wrapping_add(k * 7919));
+                    let ph = r * 40.0 + k as f32;
+                    let ang = r * std::f32::consts::TAU + t * 0.03 * (1.0 + r);
+                    let rad = reach * (0.35 + 0.6 * hash(h ^ (k * 31 + 5)));
+                    let up = 0.8 + 2.6 * hash(h ^ (k * 17 + 9)) + 0.25 * (t * 0.21 + ph).sin();
+                    let pos = Vec3::new(tr[0] + ang.cos() * rad + 0.3 * (t * 0.13 + ph).sin(), tr[1] - up, tr[2] + ang.sin() * rad);
+                    let glint = smooth(0.55, 1.0, 0.5 + 0.5 * (t * (0.7 + 0.5 * r) + ph).sin());
+                    let a = (0.08 + 0.42 * glint) * day;
+                    out.push(bit(Kind::Glow, pos, 0.028, [1.0, 0.93, 0.72], a, Vec3::ZERO, 1.0));
+                }
+            }
+        }
         // Dragonflies over the water: three to a surface, hovering and darting.
         if day > 0.01 {
             for (wi, w) in s.water.iter().enumerate() {
@@ -352,7 +381,7 @@ mod tests {
     #[test]
     fn by_time_and_weather() {
         let (tufts, water) = meadow();
-        let scene = |minute: f32, weather: u16| Scene { now: 100.0, minute, weather, eye: Vec3::new(0.0, -2.0, 0.0), player: Vec3::ZERO, tufts: &tufts, water: &water };
+        let scene = |minute: f32, weather: u16| Scene { now: 100.0, minute, weather, eye: Vec3::new(0.0, -2.0, 0.0), player: Vec3::ZERO, tufts: &tufts, water: &water, trees: &[] };
         let w = Wildlife::default();
         let noon = w.bits(&scene(12.0 * 60.0, 1));
         assert!(count(&noon, Kind::Wing3) >= 4, "butterflies, two wings each");
@@ -368,6 +397,22 @@ mod tests {
         }
     }
 
+    /// Motes drift in the light under the trees by day, round the nearest trunks only; none at night or in the rain.
+    #[test]
+    fn motes_under_the_trees() {
+        let (tufts, water) = meadow();
+        let trees = [[3.0, 0.0, 2.0, 6.0], [200.0, 0.0, 0.0, 6.0]];
+        let glows = |minute: f32, weather: u16| {
+            let w = Wildlife::default();
+            let s = Scene { now: 100.0, minute, weather, eye: Vec3::new(0.0, -2.0, 0.0), player: Vec3::ZERO, tufts: &tufts, water: &water, trees: &trees };
+            w.bits(&s).into_iter().filter(|b| b.kind == Kind::Glow).collect::<Vec<_>>()
+        };
+        let noon = glows(12.0 * 60.0, 1);
+        assert_eq!(noon.len(), 6, "six round the near tree, none round the far one");
+        assert!(noon.iter().all(|b| (b.pos.x - 3.0).abs() < 4.0 && b.pos.y < -0.5 && b.pos.y > -4.0));
+        assert!(glows(12.0 * 60.0, 6).is_empty(), "not in the rain");
+    }
+
     /// Running through the grass starts a few birds up ahead of you, and not again straight away; a flock comes by day.
     #[test]
     fn birds_start_up() {
@@ -377,7 +422,7 @@ mod tests {
         let mut flushed = false;
         for i in 0..40 {
             let player = Vec3::new(-10.0 + i as f32 * 0.6, 0.0, 0.0);
-            let s = Scene { now: t, minute: 12.0 * 60.0, weather: 1, eye: player - Vec3::Y * 2.0, player, tufts: &tufts, water: &water };
+            let s = Scene { now: t, minute: 12.0 * 60.0, weather: 1, eye: player - Vec3::Y * 2.0, player, tufts: &tufts, water: &water, trees: &[] };
             w.step(&s);
             flushed |= !w.birds.is_empty();
             t += 0.1;
@@ -385,11 +430,11 @@ mod tests {
         assert!(flushed, "running at 6 yalms a second");
         let n = w.birds.len();
         assert!((3..=5).contains(&n));
-        let s = Scene { now: t + 1.0, minute: 12.0 * 60.0, weather: 1, eye: Vec3::ZERO, player: Vec3::new(14.0, 0.0, 0.0), tufts: &tufts, water: &water };
+        let s = Scene { now: t + 1.0, minute: 12.0 * 60.0, weather: 1, eye: Vec3::ZERO, player: Vec3::new(14.0, 0.0, 0.0), tufts: &tufts, water: &water, trees: &[] };
         assert!(w.bits(&s).iter().filter(|b| b.kind == Kind::Wing3 && b.age > 0.5).all(|b| b.pos.y < -0.5), "up and away");
         // A flock within three minutes
         for k in 0..400 {
-            let s = Scene { now: t + 2.0 + k as f32 * 0.5, minute: 12.0 * 60.0, weather: 1, eye: Vec3::ZERO, player: Vec3::ZERO, tufts: &tufts, water: &water };
+            let s = Scene { now: t + 2.0 + k as f32 * 0.5, minute: 12.0 * 60.0, weather: 1, eye: Vec3::ZERO, player: Vec3::ZERO, tufts: &tufts, water: &water, trees: &[] };
             w.step(&s);
         }
         assert!(w.flock.is_some() || w.next_flock > 0.0);

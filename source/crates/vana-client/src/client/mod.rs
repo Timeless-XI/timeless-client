@@ -8721,6 +8721,9 @@ struct World {
     /// the mud; and the minute and weather they go by, while they are on here (Ronfaure, outdoors).
     wildlife: timeless::wildlife::Wildlife,
     wild_env: Option<(f32, u16)>,
+    /// Timeless XI: the Vana'diel minute while outdoors (None indoors or under a fixed light): the custom monsters'
+    /// breath shows in the cool of the night and early morning (`breath`).
+    outdoor_minute: Option<f32>,
     /// Timeless XI: the Barkback's bark smouldering after a fire spell (client/timeless/smoulder.rs), drawn with the mud.
     smoulder: timeless::smoulder::Smoulder,
     /// Timeless XI: camera jolts due from our custom monsters' big moments: when, how hard, where (`custom_kicks`).
@@ -11479,6 +11482,7 @@ impl App {
                             smoulder: Default::default(),
                             wildlife: Default::default(),
                             wild_env: None,
+                            outdoor_minute: None,
                             mud_fx: None,
                             water_fx: None,
                             drift: Vec::new(),
@@ -21663,6 +21667,7 @@ fn world_lighting(cx: &WorldDraw, w: &mut World, r: &mut ZoneRenderer, wf: &Worl
         // Timeless XI (Dappled Sunlight): the nearest trees' canopies over the ground
         // Timeless XI (Wildlife): on outdoors in Ronfaure, by the hour and the weather
         w.wild_env = (cx.cfg.wildlife && hd && outdoor && !fixed).then_some((minute, ev_weather.unwrap_or(w.weather)));
+        w.outdoor_minute = (outdoor && !fixed).then_some(minute);
         // Timeless XI (Ronfaure looks): clouds' shadows, the meadow to the horizon and the wind's waves across it
         r.land = if hd && outdoor && !fixed {
             timeless::daylight::land(ev_weather.unwrap_or(w.weather), cx.cfg.cloud_shadows, cx.cfg.ground_cover > 0, r.trees[2].max(1.0), now)
@@ -21821,6 +21826,8 @@ struct Cue {
     own_until: Option<f32>,
     /// And that move brings its own particles and sound (dat/custom_model.rs `own_fx`): the effect's give way.
     own_fx: bool,
+    /// When it last engaged (its threat display's snort is timed from it).
+    engaged_at: Option<f32>,
 }
 
 /// Timeless XI: custom monsters' own moments. Engaging (status 0 to 1) plays the model's engage motion once (the
@@ -21841,6 +21848,7 @@ fn custom_cues(w: &mut World, wf: &WorldFrame) {
             let mut c = was.unwrap_or(Cue { status, ..Default::default() });
             if was.is_some() && c.status != status {
                 if c.status == 0 && status == 1 {
+                    c.engaged_at = Some(now);
                     if let Some((motion, at, _)) = e.engage {
                         let ch = w.actors.get(&id).and_then(|a| a.character.clone());
                         if let Some(ch) = ch {
@@ -22239,6 +22247,94 @@ fn eyeshine(w: &World, wf: &WorldFrame) -> Vec<crate::render::halo::Halo> {
                     colour: [0.55, 0.95, 0.45],
                     size: 0.05 / spread,
                     level: 0.4 * fade,
+                });
+            }
+        }
+    }
+    out
+}
+
+/// Timeless XI (owner 2026-12-16, a final pass on the Barkback): a custom monster's breath and snorts from its snout.
+/// The threat display's snort blows a burst of breath down at the ground and kicks up dust there; in a fight it
+/// breathes hard (a puff every 2.4 s), out of one slowly (every 3.6 s); the breath shows in the cool of the night
+/// and early morning outdoors (19:00 to 08:00), the snort's dust always.
+fn breath(w: &World, wf: &WorldFrame, now: f32) -> Vec<crate::render::mud::Bit> {
+    use crate::render::mud::{Bit, Kind};
+    let mut out = Vec::new();
+    let cool = w.outdoor_minute.map_or(0.0, |m| {
+        let h = m / 60.0;
+        // Full from 21:00 to 06:00, fading in from 19:00 and out by 08:00
+        if h >= 12.0 { smoothstep_f(19.0, 21.0, h) } else { 1.0 - smoothstep_f(6.0, 8.0, h) }
+    });
+    for (id, a) in &w.actors {
+        let Some(e) = crate::dat::custom_model::entry_of_key(&a.key) else { continue };
+        let Some(sn) = crate::dat::custom_model::snout_of(e.id) else { continue };
+        if a.character.is_none() || wf.hidden.contains(id) || wf.model_hidden.contains(id) {
+            continue;
+        }
+        let Some(p) = wf.places.get(id) else { continue };
+        if matches!(p.status, 2 | 3) || p.pos.distance(wf.camera.eye) > 40.0 {
+            continue;
+        }
+        let model = actor_frame(p, a) * glam::Mat4::from_scale(a.axes.unwrap_or(Vec3::splat(a.scale)));
+        let bones = if a.bones.is_empty() { &a.rest } else { &a.bones };
+        let Some(b) = bones.get(sn.bone as usize) else { continue };
+        let tip = model.transform_point3(b.at(sn.at));
+        let dir = model.transform_vector3(b.q * sn.dir).normalize_or_zero();
+        let s = a.axes.unwrap_or(Vec3::splat(a.scale)).x.max(0.1);
+        let seed = (*id % 1000) as f32 / 1000.0;
+        // The threat display's snort (the engage cue's second), a burst down at the ground
+        let snort = w.tl_cues.get(id).and_then(|c| c.engaged_at).zip(e.engage).map(|(t0, (_, at, _))| now - t0 - at);
+        if let Some(t) = snort.filter(|t| (0.0..1.6).contains(t)) {
+            let k = t / 1.6;
+            for j in 0..3 {
+                let spread = Vec3::new((j as f32 - 1.0) * 0.25, 0.0, 0.0);
+                let pos = tip + (dir + spread) * (0.25 + 0.9 * k.sqrt()) * s * 0.5 - Vec3::Y * 0.05 * k;
+                out.push(Bit {
+                    kind: Kind::Puff,
+                    pos,
+                    size: (0.12 + 0.35 * k.sqrt()) * s * 0.5,
+                    colour: [0.86, 0.87, 0.88, 0.32 * cool * (1.0 - k).powf(1.4)],
+                    seed: seed + j as f32 * 0.31,
+                    age: k,
+                    dir: Vec3::ZERO,
+                    stretch: 1.0,
+                });
+            }
+            // Dust blown off the ground under the snout, rolling out
+            let ground = Vec3::new(tip.x, p.pos.y, tip.z) + Vec3::new(dir.x, 0.0, dir.z).normalize_or_zero() * 0.3 * s;
+            for j in 0..5 {
+                let ang = seed * 6.28 + j as f32 * 1.26;
+                let out_dir = Vec3::new(ang.cos(), 0.0, ang.sin());
+                out.push(Bit {
+                    kind: Kind::Puff,
+                    pos: ground + out_dir * (0.15 + 0.7 * k.sqrt()) * s * 0.5 - Vec3::Y * (0.08 + 0.15 * k) * s,
+                    size: (0.1 + 0.3 * k.sqrt()) * s * 0.5,
+                    colour: [0.55, 0.47, 0.36, 0.45 * (1.0 - k).powf(1.2) * smoothstep_f(0.0, 0.08, k)],
+                    seed: seed + 0.5 + j as f32 * 0.17,
+                    age: k,
+                    dir: Vec3::ZERO,
+                    stretch: 1.0,
+                });
+            }
+        }
+        // Breathing, in the cool
+        if cool > 0.01 {
+            let every = if p.status == 1 { 2.4 } else { 3.6 };
+            let t = (now + seed * every) % every;
+            let life = 1.3;
+            if t < life {
+                let k = t / life;
+                let strength = if p.status == 1 { 0.26 } else { 0.16 };
+                out.push(Bit {
+                    kind: Kind::Puff,
+                    pos: tip + dir * (0.1 + 0.55 * k.sqrt()) * s * 0.5 - Vec3::Y * 0.06 * k * s,
+                    size: (0.07 + 0.22 * k.sqrt()) * s * 0.5,
+                    colour: [0.86, 0.87, 0.88, strength * cool * (1.0 - k).powf(1.5) * smoothstep_f(0.0, 0.1, k)],
+                    seed: seed + (now / every).floor() * 0.37,
+                    age: k,
+                    dir: Vec3::ZERO,
+                    stretch: 1.0,
                 });
             }
         }
@@ -23669,6 +23765,7 @@ fn draw_effects(
                 w.smoulder.ids().into_iter().filter_map(|id| mud_seen(w, id).map(|s| (id, s))).collect();
             bits.extend(w.smoulder.bits(now, |id| at.get(&id).copied()));
         }
+        bits.extend(breath(w, wf, now));
         // Wildlife: the grass and water round the camera are its places
         if let Some((minute, weather)) = w.wild_env {
             let eye = camera.eye;
@@ -23680,7 +23777,7 @@ fn draw_effects(
                 .map(|t| ([t.at[0], t.at[1], t.at[2]], t.look[3].floor() as u32))
                 .collect();
             let water: Vec<[f32; 3]> = r.water.iter().filter(|s| s[3] > 0.0).map(|s| [s[0], s[1], s[2]]).collect();
-            let scene = timeless::wildlife::Scene { now, minute, weather, eye, player: w.pos, tufts: &tufts, water: &water };
+            let scene = timeless::wildlife::Scene { now, minute, weather, eye, player: w.pos, tufts: &tufts, water: &water, trees: &r.tree_spots };
             w.wildlife.step(&scene);
             bits.extend(w.wildlife.bits(&scene));
         }
