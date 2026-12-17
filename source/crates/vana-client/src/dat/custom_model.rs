@@ -35,6 +35,9 @@ pub struct Entry {
     /// Eyes that catch the light after dark (animal eyeshine): each eye's front and the way it looks, in Blender
     /// coordinates (metres, +Y to the tail, Z up), carried by the head bone.
     pub eyes: &'static [([f32; 3], [f32; 3])],
+    /// The tip of its snout (Blender coordinates, carried by the head bone): where its breath and snorts come from
+    /// (client/mod.rs `breath`).
+    pub snout: Option<[f32; 3]>,
     /// A motion played once when it engages (a threat display), the second into it its base's sound scheduler
     /// fires, and that scheduler (the base's own sounds); client/mod.rs `custom_cues`.
     pub engage: Option<(&'static str, f32, &'static str)>,
@@ -156,6 +159,8 @@ pub const MODELS: &[Entry] = &[Entry {
     // From boar_game.blend: each eyeball's front, 4 mm out along the rim's normal.
     eyes: &[([-0.2386, -0.7892, 0.6779], [-0.7984, -0.4831, 0.3595]), ([0.2372, -0.7889, 0.6781], [0.7981, -0.4832, 0.3599])],
     // The snort on frame 51 of 66 (1.7 s): the buffalo's attack grunt ('vatk' picks one of four).
+    // The snout's tip (boar_game.blend: the front of the head mesh, between the tusks)
+    snout: Some([0.0, -1.21, 0.44]),
     engage: Some(("thr0", 1.7, "vatk")),
     // The sapling droops about 1.1 s into the death; its leaves come off from a small tree's height.
     death_leaves: Some((1.1, 1.6)),
@@ -222,6 +227,14 @@ static CROWNS: std::sync::Mutex<Vec<(u16, Crown)>> = std::sync::Mutex::new(Vec::
 /// Custom model `model`'s crown, once it has been built.
 pub fn crown_of(model: u16) -> Option<Crown> {
     CROWNS.lock().ok().and_then(|c| c.iter().find(|x| x.0 == model).map(|x| x.1))
+}
+
+/// The snouts of the custom models built so far (the tip, its way forward and a little down), by model id.
+static SNOUTS: std::sync::Mutex<Vec<(u16, Eye)>> = std::sync::Mutex::new(Vec::new());
+
+/// Custom model `model`'s snout, once it has been built.
+pub fn snout_of(model: u16) -> Option<Eye> {
+    SNOUTS.lock().ok().and_then(|s| s.iter().find(|x| x.0 == model).map(|x| x.1))
 }
 
 /// The eyes of the custom models built so far, by model id.
@@ -698,6 +711,19 @@ fn build(e: &Entry, bytes: &[u8], base: Character) -> Result<Character> {
             all.retain(|m| m.0 != e.id);
             all.push((e.id, list));
         }
+        if let Some(s) = e.snout
+            && let Ok(mut all) = SNOUTS.lock()
+        {
+            all.retain(|m| m.0 != e.id);
+            all.push((
+                e.id,
+                Eye {
+                    bone: head as u16,
+                    at: x.q.inverse() * (blender_dir(s) * e.scale - x.t),
+                    dir: (x.q.inverse() * blender_dir([0.0, -1.0, -0.45])).normalize_or_zero(),
+                },
+            ));
+        }
     }
     // The crown: the vertices the sapling bone carries most, the top third of them (Y is down) its leaves.
     if let Some(sb) = named("sapling") {
@@ -993,6 +1019,12 @@ mod tests {
             let d = w[e.bone as usize].q * e.dir;
             assert!(d.x > 0.3 && d.z.signum() == p[0].signum(), "eye looks {d:?}");
         }
+        // The snout on the head, at its tip, breathing forward and a little down (Y is down)
+        let sn = snout_of(MODELS[0].id).expect("snout");
+        let at = w[sn.bone as usize].at(sn.at);
+        assert!(at.distance(blender_dir(MODELS[0].snout.unwrap()) * MODELS[0].scale) < 1e-3, "snout at {at:?}");
+        let d = w[sn.bone as usize].q * sn.dir;
+        assert!(d.x > 0.8 && d.y > 0.2 && d.z.abs() < 0.05, "snout breathes {d:?}");
         // The crown is the sapling's leaves: high over the back (Y is down), a hand's reach across.
         let c = crown_of(MODELS[0].id).expect("crown");
         let at = w[c.bone as usize].at(c.at);
