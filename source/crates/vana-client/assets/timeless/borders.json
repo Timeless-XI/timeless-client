@@ -9828,6 +9828,42 @@
      "frame_uv": true
     }
    ]
+  },
+  {
+   "_comment": "12-17 owner: North Gustaberg's grass tufts (_gu_w05_m) and the dead trees on the rim just by the first line (z2y2) are North's alone (South has bare dirt there), so they vanished as you crossed: hidden within 45 yalms of the line. Frame: origin North's line centre, along into South.",
+   "zone": 106,
+   "origin": [
+    0.735,
+    -5.555,
+    -79.065
+   ],
+   "along": [
+    0.0,
+    0.0,
+    -1.0
+   ],
+   "like": 3914,
+   "hide": [
+    2194,
+    2207,
+    2209,
+    2217
+   ],
+   "clear": [
+    {
+     "names": [
+      "_gu_w05_m"
+     ],
+     "along": [
+      -45.0,
+      45.0
+     ],
+     "side": [
+      -40.0,
+      40.0
+     ]
+    }
+   ]
   }
  ]
 }

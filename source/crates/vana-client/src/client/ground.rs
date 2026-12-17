@@ -2688,3 +2688,32 @@ mod seam_fit {
         }
     }
 }
+
+#[cfg(test)]
+mod place_probe {
+    /// PLACES="zone,x,z,r;...": placements within r of (x, z), with their mesh size.
+    #[test]
+    #[ignore]
+    fn place_probe() {
+        let cfg = crate::config::Config::load();
+        let index = crate::dat::DatIndex::open(&cfg.ffxi_dir()).unwrap();
+        let dll = std::fs::read(crate::dat::ffximain(&cfg.ffxi_dir())).unwrap();
+        let keys = crate::dat::zone::Keys::from_ffximain(&dll).unwrap();
+        for p in std::env::var("PLACES").unwrap().split(';') {
+            let v: Vec<f32> = p.split(',').map(|x| x.trim().parse().unwrap()).collect();
+            let file = index.read(crate::dat::zone::file_id(v[0] as u32)).unwrap();
+            let scene = crate::dat::zone::load_scene(&keys, &file).unwrap();
+            println!("zone {} near {},{} r {}:", v[0], v[1], v[2], v[3]);
+            for (i, pl) in scene.placements.iter().enumerate() {
+                let (dx, dz) = (pl.translate[0] - v[1], pl.translate[2] - v[2]);
+                if (dx * dx + dz * dz).sqrt() > v[3] {
+                    continue;
+                }
+                let size = scene.meshes.iter().find(|m| m.name == pl.name).map_or(-1.0, |m| {
+                    (glam::Vec3::from(m.max) - glam::Vec3::from(m.min)).length()
+                });
+                println!("  {i} {:?} at {:.1},{:.1},{:.1} size {:.1} id {:x}", pl.name, pl.translate[0], pl.translate[1], pl.translate[2], size, pl.id);
+            }
+        }
+    }
+}
