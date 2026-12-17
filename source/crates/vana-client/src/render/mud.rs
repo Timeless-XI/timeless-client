@@ -7,7 +7,7 @@ use super::{Gpu, Put};
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3};
 
-const WGSL: &str = r#"
+pub const WGSL: &str = r#"
 struct U {
     view_proj: mat4x4<f32>,
     right: vec4<f32>,
@@ -410,7 +410,11 @@ impl Mud {
     pub fn new(gpu: &Gpu, format: wgpu::TextureFormat) -> Self {
         let device = &gpu.device;
         let module =
-            device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("mud"), source: wgpu::ShaderSource::Wgsl(WGSL.into()) });
+            device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("mud"),
+                // Timeless XI (dev builds): a live override in place of the built-in (render/devshader.rs)
+                source: wgpu::ShaderSource::Wgsl(super::devshader::source("mud", WGSL).into()),
+            });
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("mud"),
             entries: &[wgpu::BindGroupLayoutEntry {

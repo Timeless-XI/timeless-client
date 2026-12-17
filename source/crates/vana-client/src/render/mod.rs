@@ -24,6 +24,7 @@ pub mod postfx;
 pub mod waterfx;
 pub mod atmos;
 pub mod cover;
+pub mod devshader;
 pub mod drift;
 pub mod scale;
 pub mod screenfx;
@@ -86,6 +87,15 @@ impl PipeCache {
     pub fn zone(&self, format: wgpu::TextureFormat) -> ZonePipes {
         let mut z = self.zone.lock().unwrap_or_else(|e| e.into_inner());
         z.entry(format).or_insert_with(|| ZonePipes::new(&self.device, format)).clone()
+    }
+
+    /// Timeless XI (dev builds, render/devshader.rs): every format's zone pipelines built again from `src`, their bind
+    /// group layouts kept, so the renderers made from them take the new ones (`ZoneRenderer::use_pipes`).
+    pub fn reload_zone(&self, src: &str) {
+        let mut z = self.zone.lock().unwrap_or_else(|e| e.into_inner());
+        for (f, p) in z.iter_mut() {
+            *p = ZonePipes::build(&self.device, *f, src, Some(p));
+        }
     }
 }
 
@@ -1299,6 +1309,32 @@ fn shine_wrap() -> f32 {
 }
 
 impl ZoneRenderer {
+    /// Timeless XI (dev builds): this renderer's pipelines from the cache again after a live reload of zone.wgsl
+    /// (PipeCache::reload_zone); its buffers, textures and bind groups stay (the layouts are the same).
+    pub fn use_pipes(&mut self, gpu: &Gpu) {
+        let p = gpu.pipes.zone(self.color_format);
+        self.scenery_bump = p.scenery_bump;
+        self.scenery = p.scenery;
+        self.scenery_furn = p.scenery_furn;
+        self.scenery_fringe = p.scenery_fringe;
+        self.scenery_wire = p.scenery_wire;
+        self.actor_pipeline = p.actor_pipeline;
+        self.sky_pipeline = p.sky_pipeline;
+        self.line_pipeline = p.line_pipeline;
+        self.world_pipelines = p.world_pipelines;
+        self.cull_pipes = p.cull;
+        self.skin_pipeline = p.skin_pipeline;
+        self.shine_pipeline = p.shine_pipeline;
+        self.refract_pipeline = p.refract_pipeline;
+        self.sil_pipeline = p.sil_pipeline;
+        self.sun_depth_pipeline = p.sun_depth_pipeline;
+        self.sun_depth_lamped_pipeline = p.sun_depth_lamped_pipeline;
+        self.lamp_depth_pipeline = p.lamp_depth_pipeline;
+        self.skin_solid_pipeline = p.skin_solid_pipeline;
+        self.faded_pipeline = p.faded_pipeline;
+        self.faded_clear_pipeline = p.faded_clear_pipeline;
+    }
+
     /// The wireframe pipeline for a cull while a mod has it on.
     fn wire(&self, c: usize) -> Option<&wgpu::RenderPipeline> {
         self.scenery_wire.as_ref().filter(|_| self.wireframe).map(|w| &w[c])
@@ -1405,11 +1441,20 @@ pub struct ZonePipes {
 
 impl ZonePipes {
     fn new(device: &wgpu::Device, color_format: wgpu::TextureFormat) -> Self {
+        // Timeless XI (dev builds): a live override in place of the built-in (render/devshader.rs)
+        Self::build(device, color_format, &devshader::source("zone", include_str!("zone.wgsl")), None)
+    }
+
+    /// The pipelines from `src`; with `keep`, its bind group layouts kept (a live shader reload: the renderers' bind
+    /// groups were made against them).
+    fn build(device: &wgpu::Device, color_format: wgpu::TextureFormat, src: &str, keep: Option<&ZonePipes>) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("zone"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("zone.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(src.into()),
         });
-        let globals_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        let globals_layout = match keep {
+            Some(k) => k.globals_layout.clone(),
+            None => device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("globals"),
             entries: &[
                 wgpu::BindGroupLayoutEntry {
@@ -1474,8 +1519,11 @@ impl ZonePipes {
                     count: None,
                 },
             ],
-        });
-        let texture_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            }),
+        };
+        let texture_layout = match keep {
+            Some(k) => k.texture_layout.clone(),
+            None => device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("texture"),
             entries: &[
                 wgpu::BindGroupLayoutEntry {
@@ -1495,7 +1543,8 @@ impl ZonePipes {
                     count: None,
                 },
             ],
-        });
+            }),
+        };
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("zone"),
             bind_group_layouts: &[Some(&globals_layout), Some(&texture_layout)],
@@ -1546,7 +1595,9 @@ impl ZonePipes {
                 cache: None,
             })
         };
-        let pose_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        let pose_layout = match keep {
+            Some(k) => k.pose_layout.clone(),
+            None => device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("poses"),
             entries: &[wgpu::BindGroupLayoutEntry {
                 binding: 0,
@@ -1558,7 +1609,8 @@ impl ZonePipes {
                 },
                 count: None,
             }],
-        });
+            }),
+        };
         let skin_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("skinned"),
             bind_group_layouts: &[Some(&globals_layout), Some(&texture_layout), Some(&pose_layout)],
@@ -1736,7 +1788,9 @@ impl ZonePipes {
             cache: None,
         });
         // The shadow silhouette (FUN_100329e0): flat white into a shadow layer, no depth, no culling.
-        let sil_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        let sil_layout = match keep {
+            Some(k) => k.sil_layout.clone(),
+            None => device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("shadow silhouette"),
             entries: &[wgpu::BindGroupLayoutEntry {
                 binding: 0,
@@ -1748,7 +1802,8 @@ impl ZonePipes {
                 },
                 count: None,
             }],
-        });
+            }),
+        };
         let sil_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("shadow silhouette"),
             layout: Some(&device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -1833,7 +1888,9 @@ impl ZonePipes {
         let sun_depth_lamped_pipeline = shadow_depth("sun shadow depth (lamp lit)", true, "vs_skinned_sun_lamped");
         let lamp_depth_pipeline = shadow_depth("lamp shadow depth", false, "vs_skinned_silhouette");
         // The shine overlay (FUN_10024e10's second pass): additive (SRCALPHA / ONE), z tested (as drawn) but not written.
-        let shine_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        let shine_layout = match keep {
+            Some(k) => k.shine_layout.clone(),
+            None => device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("shine"),
             entries: &[wgpu::BindGroupLayoutEntry {
                 binding: 0,
@@ -1845,8 +1902,11 @@ impl ZonePipes {
                 },
                 count: None,
             }],
-        });
-        let shine_wrap_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            }),
+        };
+        let shine_wrap_layout = match keep {
+            Some(k) => k.shine_wrap_layout.clone(),
+            None => device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("shine with vertices"),
             entries: &[
                 wgpu::BindGroupLayoutEntry {
@@ -1870,7 +1930,8 @@ impl ZonePipes {
                     count: None,
                 },
             ],
-        });
+            }),
+        };
         let shine_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("actor shine"),
             layout: Some(&device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -2165,7 +2226,7 @@ impl ZonePipes {
                 })
             });
         // Culling binds the globals (camera, voyage, door parts) at group 0 and its buffers at group 3.
-        let cull_layout = cull::layout(device);
+        let cull_layout = keep.map_or_else(|| cull::layout(device), |k| k.cull_layout.clone());
         let cull_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("cull"),
             bind_group_layouts: &[Some(&globals_layout), None, None, Some(&cull_layout)],
