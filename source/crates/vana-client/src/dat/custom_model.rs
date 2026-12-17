@@ -264,7 +264,12 @@ pub fn entry(model: u16) -> Option<&'static Entry> {
     MODELS.iter().find(|e| e.id == model)
 }
 
-/// Where a custom model's file is looked for: beside the exe, beside an FFXI_CONFIG copy, then the data dir.
+/// The mod that carries the models and their sounds to players (timeless-client `mods/timeless-models`, a required
+/// mod in the catalogue, so they arrive and update without a client release).
+pub const MODELS_MOD: &str = "timeless-models";
+
+/// Where a custom model's file is looked for: beside the exe, beside an FFXI_CONFIG copy, the data dir, then the
+/// timeless-models mod's `custom_models` folder.
 pub fn find_file(name: &str) -> Option<PathBuf> {
     let mut dirs = Vec::new();
     if let Some(d) = std::env::current_exe().ok().and_then(|e| e.parent().map(|p| p.to_path_buf())) {
@@ -276,6 +281,7 @@ pub fn find_file(name: &str) -> Option<PathBuf> {
         }
     }
     dirs.push(crate::config::data_dir().join("custom_models"));
+    dirs.push(crate::config::mods_dir().join(MODELS_MOD).join("custom_models"));
     dirs.into_iter().map(|d| d.join(name)).find(|p| p.is_file())
 }
 
