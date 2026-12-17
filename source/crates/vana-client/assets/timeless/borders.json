@@ -9394,12 +9394,14 @@
    },
    "door": {
     "zone": 101,
-    "half_width": 4.5,
+    "half_width": 9.0,
     "top": -100.0,
     "bottom": -59.0,
     "face": 7.0,
     "open_half_width": 20.0
-   }
+   },
+   "cross_at_face": true,
+   "props_by_base": false
   },
   {
    "name": "Bastok Mines <-> South Gustaberg",
@@ -9450,7 +9452,9 @@
     "bottom": 3.8,
     "face": 3.0,
     "open_half_width": 6.0
-   }
+   },
+   "cross_at_face": true,
+   "props_by_base": false
   }
  ],
  "dress": [

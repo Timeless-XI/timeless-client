@@ -53,6 +53,11 @@ pub struct Border {
     /// the handover is one place both ways whatever order the two lines come in, a step past it each way.
     #[serde(default)]
     pub cross_at_face: bool,
+    /// Ours (12-17): props (meshes under 60 yalms) stand or go whole by their base. Default: on union / cross_at_face
+    /// / morph / own borders. Off for gate borders, whose tunnel pieces are props by size (both zones' copies went
+    /// whole to the other side of the face: a hole of sky).
+    #[serde(default)]
+    pub props_by_base: Option<bool>,
     /// Ours (2026-12-16): the zone you are in is not cut at the face at all; the zone across, drawn first and pushed
     /// back in depth, only shows where this zone has nothing. For borders over shared ground whose two copies differ
     /// by a fraction of a yalm (La Theine / West Ronfaure): a cut there left a crack of sky along the face.
@@ -416,7 +421,7 @@ impl Border {
     pub fn seam(&self, zone: u16, radius: f32, margin: f32) -> Option<crate::render::Seam> {
         let (n, c) = self.face(zone)?;
         // Cut where n.p - n.c - margin > 0 (radius 0: nothing by the disc; a portal may still cut).
-        Some(crate::render::Seam { normal: n, d: -n.dot(c) - margin, centre: c, radius: radius.max(0.0), portal: None, keep: None, own: None, whole_props: false, props_by_base: self.union || self.cross_at_face || self.morph.is_some() || self.own.is_some() })
+        Some(crate::render::Seam { normal: n, d: -n.dot(c) - margin, centre: c, radius: radius.max(0.0), portal: None, keep: None, own: None, whole_props: false, props_by_base: self.props_by_base.unwrap_or(self.union || self.cross_at_face || self.morph.is_some() || self.own.is_some()) })
     }
 
     /// `zone`'s cut as the zone you are in: within its radius, and past its line wherever the door shows the zone
