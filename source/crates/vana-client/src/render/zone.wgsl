@@ -125,6 +125,10 @@ fn own_cell(w: vec3<f32>) -> i32 {
 }
 
 fn seam_cut_at(w: vec3<f32>, anchor: vec4<f32>) -> bool {
+    // The zone across on a union border: its props are drawn whole wherever they stand (Seam::whole_props).
+    if (anchor.w > 0.5 && u.seam_centre.w > 1.5) {
+        return false;
+    }
     if (u.seam_centre.w > 0.5 && anchor.w > 0.5) {
         let oa = own_cell(anchor.xyz);
         if (oa >= 0) {

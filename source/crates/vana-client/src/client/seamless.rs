@@ -416,7 +416,7 @@ impl Border {
     pub fn seam(&self, zone: u16, radius: f32, margin: f32) -> Option<crate::render::Seam> {
         let (n, c) = self.face(zone)?;
         // Cut where n.p - n.c - margin > 0 (radius 0: nothing by the disc; a portal may still cut).
-        Some(crate::render::Seam { normal: n, d: -n.dot(c) - margin, centre: c, radius: radius.max(0.0), portal: None, keep: None, own: None })
+        Some(crate::render::Seam { normal: n, d: -n.dot(c) - margin, centre: c, radius: radius.max(0.0), portal: None, keep: None, own: None, whole_props: false })
     }
 
     /// `zone`'s cut as the zone you are in: within its radius, and past its line wherever the door shows the zone
@@ -508,6 +508,9 @@ impl Border {
         s.portal = self.portal(zone);
         // Its gatehouse, seen from the other zone, is drawn whole.
         s.keep = (zone == self.door.zone).then(|| self.keep(zone, true)).flatten();
+        // Union: the zone across fills only the gaps in yours (pushed back in depth), so its props needn't stop at
+        // the face (12-17, Gustaberg: South's rim trees vanished as you crossed into North).
+        s.whole_props = self.union;
         if self.own.is_some() {
             s.portal = None;
             s.keep = None;

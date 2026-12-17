@@ -367,6 +367,11 @@ pub struct Seam {
     pub keep: Option<Keep>,
     /// Ours (2026-12-16): who draws where near the border, by column (seamless.rs Own).
     pub own: Option<OwnCut>,
+    /// Ours (12-17): props (trees, rocks, decals: the draws with an anchor) are never cut, whole wherever they stand.
+    /// The zone across on a union border: it is pushed back in depth and shows only where the zone you are in has
+    /// nothing, so a prop both zones have hides behind yours, and one only it has (Gustaberg's rim trees) stays on
+    /// both sides of the crossing instead of vanishing as you cross.
+    pub whole_props: bool,
 }
 
 /// Ours (seamless, 2026-12-16): near a border the scenery's light is blended per pixel with the other zone's: by the
@@ -4326,7 +4331,7 @@ impl ZoneRenderer {
             weather: self.weather,
             looks: [self.soft_skin as u32 as f32, 0.0, 0.0, 0.0],
             seam: self.seam.map_or([0.0; 4], |c| [c.normal.x, 0.0, c.normal.z, c.d]),
-            seam_centre: self.seam.map_or([0.0; 4], |c| [c.centre.x, c.centre.z, c.radius, 1.0]),
+            seam_centre: self.seam.map_or([0.0; 4], |c| [c.centre.x, c.centre.z, c.radius, if c.whole_props { 2.0 } else { 1.0 }]),
             portal: self.seam.and_then(|c| c.portal).map_or([0.0; 4], |p| [p.normal.x, p.normal.z, p.d, if p.hide_inside { 2.0 } else { 1.0 }]),
             door: self.seam.and_then(|c| c.portal).map_or([0.0; 4], |p| [p.centre.x, p.centre.z, p.half_width, 0.0]),
             door_y: self.seam.and_then(|c| c.portal).map_or([0.0; 4], |p| [p.top, p.bottom, 0.0, 0.0]),
