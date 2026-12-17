@@ -531,6 +531,14 @@ pub fn patch_game(ffxi: &Path) -> Result<Report> {
     Ok(rep)
 }
 
+/// Timeless XI (pinned game files): the main set and the HD faces taken out of the game at `ffxi` (Square Enix's
+/// bytes put back where ours are still there, the files they added removed), so its files can be checked as Square
+/// Enix made them. [`repatch`] puts them back.
+pub fn unpatch_all(ffxi: &Path) -> Result<()> {
+    restore(ffxi, &dir())?;
+    restore(ffxi, &hd_dir().join("state"))
+}
+
 /// After a game update: the patch set downloaded last, written again where the update put Square Enix's bytes back.
 pub fn repatch(ffxi: &Path) -> Result<Report> {
     let v = std::fs::read_to_string(dir().join("latest.txt")).context("no Timeless patch set downloaded yet")?;
