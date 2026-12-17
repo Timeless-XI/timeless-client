@@ -1,6 +1,6 @@
 # Timeless Models
 
-The files of TimelessXI's own monsters, delivered like any required mod so players get them (and their updates)
+The files of Timeless XI's own monsters, delivered like any required mod so players get them (and their updates)
 without a client release. The client (build 55+) looks for a custom model's files beside the exe, beside the
 config, in its data folder, then here (`mods/timeless-models/custom_models`).
 

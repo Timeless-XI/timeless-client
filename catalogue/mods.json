@@ -4117,13 +4117,13 @@
       "authors": [
         "Timeless XI"
       ],
-      "description": "TimelessXI's own monsters' models and sounds, made for the server: the Barkback Boar of the Ronfaure woods (his model, animations and voice). Nothing to set: the client (build 55 and later) reads them from this folder. Without it, these monsters can't be seen or heard.",
+      "description": "Timeless XI's own monsters' models and sounds, made for the server: the Barkback Boar of the Ronfaure woods (his model, animations and voice). Nothing to set: the client (build 55 and later) reads them from this folder. Without it, these monsters can't be seen or heard.",
       "files": [
         {
           "path": "README.md",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-models/README.md",
-          "sha256": "e20f8e8ac7926ebe5030ddfe2121c7f615239ca0526382ac0d32f23342573ae6",
-          "size": 724
+          "sha256": "a28e94e4668e902fe448f1455b4404216332c411ce2281d3d6affb155d35a323",
+          "size": 725
         },
         {
           "path": "custom_models/barkback_boar.glb",
@@ -4566,14 +4566,14 @@
         {
           "path": "init.lua",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-models/init.lua",
-          "sha256": "b25e9cb003630c5ce724bcb413f1001618daeec7ee612e2972fb0b2554ddf64e",
-          "size": 519
+          "sha256": "57348c101bc97d06ef45d6e5d1301c673c6f074d54271cca7e2fbe78e6541905",
+          "size": 520
         },
         {
           "path": "mod.toml",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-models/mod.toml",
-          "sha256": "5383e5e9884b7d3c58a82c551532b4de322be393a31b0922f90e897bdd633cee",
-          "size": 372
+          "sha256": "ef16d1279a4de2686f976fe0e86468e5a9ef521fc00d77f04eba806d9b81ef36",
+          "size": 373
         }
       ],
       "required": true
