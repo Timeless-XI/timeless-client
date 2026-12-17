@@ -58,6 +58,10 @@ pub struct Border {
     /// whole to the other side of the face: a hole of sky).
     #[serde(default)]
     pub props_by_base: Option<bool>,
+    /// Ours (12-17): the zone across's overlap short of the face (across_margin) only within the door (render
+    /// Portal::band_in_door).
+    #[serde(default)]
+    pub band_in_door: bool,
     /// Ours (2026-12-16): the zone you are in is not cut at the face at all; the zone across, drawn first and pushed
     /// back in depth, only shows where this zone has nothing. For borders over shared ground whose two copies differ
     /// by a fraction of a yalm (La Theine / West Ronfaure): a cut there left a crack of sky along the face.
@@ -539,6 +543,7 @@ impl Border {
             top: self.door.top + dy,
             bottom: self.door.bottom + dy,
             hide_inside: false,
+            band_in_door: self.band_in_door,
         })
     }
 

@@ -9401,7 +9401,8 @@
     "open_half_width": 9.0
    },
    "cross_at_face": true,
-   "props_by_base": false
+   "props_by_base": false,
+   "band_in_door": true
   },
   {
    "name": "Bastok Mines <-> South Gustaberg",
@@ -9451,10 +9452,11 @@
     "top": -7.5,
     "bottom": 3.8,
     "face": 3.0,
-    "open_half_width": 6.0
+    "open_half_width": 3.4
    },
    "cross_at_face": true,
-   "props_by_base": false
+   "props_by_base": false,
+   "band_in_door": true
   }
  ],
  "dress": [
@@ -9973,7 +9975,7 @@
   },
   {
    "_tag": "bastok_reskin",
-   "_comment": "12-17 owner: one look through the Bastok Mines / South Gustaberg gate tunnel. South Gustaberg's half of the tunnel walls (iriguti00_m model 4, gate_k01) drawn in Bastok Mines' tunnel stone (guard01 model 0, kabe2_h); its two lamps by the face hidden (Bastok Mines' own stand there: they showed double).",
+   "_comment": "12-17 owner: one look through the Bastok Mines / South Gustaberg gate tunnel. South Gustaberg's half of the tunnel walls (iriguti00_m model 4, gate_k01) drawn in Bastok Mines' tunnel stone (guard01 model 0, kabe2_h).",
    "zone": 107,
    "origin": [
     580.03,
@@ -9986,10 +9988,7 @@
     -1.0
    ],
    "like": 254,
-   "hide": [
-    1618,
-    1620
-   ],
+   "hide": [],
    "reskin": [
     {
      "mesh": "iriguti00_m",

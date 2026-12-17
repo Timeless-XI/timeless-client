@@ -471,6 +471,10 @@ pub struct Portal {
     pub bottom: f32,
     /// The zone you are in: hidden where seen through the opening (the zone across is drawn there), not outside it.
     pub hide_inside: bool,
+    /// Ours (12-17): the zone across, short of the face (its overlap of `across_margin`), only within the opening's
+    /// width and height (else its scenery crossing the face plane anywhere along it showed as slivers in the sky:
+    /// Bastok Mines' mountain over South Gustaberg).
+    pub band_in_door: bool,
 }
 
 /// Windowed mode's light boost (FUN_1000be50, the SetLight wrapper FUN_1000bf30's helper; only while config 0034 !=
@@ -4338,7 +4342,7 @@ impl ZoneRenderer {
             seam: self.seam.map_or([0.0; 4], |c| [c.normal.x, 0.0, c.normal.z, c.d]),
             seam_centre: self.seam.map_or([0.0; 4], |c| [c.centre.x, c.centre.z, c.radius, if c.whole_props { 2.0 } else if c.props_by_base { 3.0 } else { 1.0 }]),
             portal: self.seam.and_then(|c| c.portal).map_or([0.0; 4], |p| [p.normal.x, p.normal.z, p.d, if p.hide_inside { 2.0 } else { 1.0 }]),
-            door: self.seam.and_then(|c| c.portal).map_or([0.0; 4], |p| [p.centre.x, p.centre.z, p.half_width, 0.0]),
+            door: self.seam.and_then(|c| c.portal).map_or([0.0; 4], |p| [p.centre.x, p.centre.z, p.half_width, if p.band_in_door { 1.0 } else { 0.0 }]),
             door_y: self.seam.and_then(|c| c.portal).map_or([0.0; 4], |p| [p.top, p.bottom, 0.0, 0.0]),
             keep_a: self.seam.and_then(|c| c.keep).map_or([0.0; 4], |k| [k.centre.x, k.centre.z, k.inward.x, k.inward.z]),
             keep_b: self.seam.and_then(|c| c.keep).map_or([0.0; 4], |k| [k.depth, k.half_side, k.top, k.floor]),
