@@ -157,6 +157,18 @@ pub fn action_icon_dump(out: &Path) -> Result<()> {
 /// `tex-export`: every stock file's images (files with a skipped prefix left out) once each as `<key>.png` in `out`,
 /// and `manifest.tsv` (file id, chunk index, key, name).
 pub fn export(out: &Path) -> Result<()> {
+    export_some(out, &[], &[])
+}
+
+/// Whether an image named `name` in file `id` is wanted: every one when `files` and `names` are empty, else those in
+/// the listed files and with one of the name prefixes (Timeless XI's tree pack: the Ronfaures' `ron_w*` / `ron_k*`).
+pub fn wanted(id: u32, name: &str, files: &[u32], names: &[String]) -> bool {
+    (files.is_empty() || files.contains(&id)) && (names.is_empty() || names.iter().any(|n| name.trim().starts_with(n.as_str())))
+}
+
+/// `tex-export --files .. --names ..`: as `export`, only the images `wanted` picks; tex-pack then rebuilds just those
+/// files with just those images upscaled (the rest stay stock).
+pub fn export_some(out: &Path, files: &[u32], names: &[String]) -> Result<()> {
     let cfg = crate::config::Config::load();
     let index = dat::DatIndex::open_stock(&cfg.ffxi_dir())?;
     std::fs::create_dir_all(out)?;
@@ -173,6 +185,9 @@ pub fn export(out: &Path) -> Result<()> {
                     if id >= n {
                         break;
                     }
+                    if !files.is_empty() && !files.contains(&id) {
+                        continue;
+                    }
                     let Ok(bytes) = index.read(id) else { continue };
                     let imgs = images(&bytes);
                     if imgs.is_empty() {
@@ -184,7 +199,7 @@ pub fn export(out: &Path) -> Result<()> {
                     }
                     for (k, p) in imgs {
                         let Ok(t) = dat::zone::parse_img(p) else { continue };
-                        if t.width * 4 > MAX_SIDE || t.height * 4 > MAX_SIDE {
+                        if t.width * 4 > MAX_SIDE || t.height * 4 > MAX_SIDE || !wanted(id, &t.name, files, names) {
                             continue;
                         }
                         let key = key(&t);
@@ -592,6 +607,20 @@ pub fn slim(pack: &Path, out: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The tree pack's filter: no lists take everything; otherwise the file and a name prefix must match (the tree
+    /// pack's ron_w0 / ron_w1 / ron_k0 leave Ronfaure's ground ron_wf and walls ron_kab0 stock).
+    #[test]
+    fn wanted_filters_files_and_names() {
+        assert!(wanted(5, "anything", &[], &[]));
+        let files = vec![200, 201];
+        let names: Vec<String> = ["ron_w0", "ron_w1", "ron_k0"].map(String::from).to_vec();
+        assert!(wanted(200, "ron_w01c  ", &files, &names));
+        assert!(wanted(201, "ron_k01c", &files, &names));
+        assert!(!wanted(200, "ron_wf", &files, &names));
+        assert!(!wanted(200, "ron_kab0", &files, &names));
+        assert!(!wanted(202, "ron_w01c", &files, &names));
+    }
 
     #[test]
     fn chunk_round_trip() {

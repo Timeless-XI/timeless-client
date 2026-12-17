@@ -125,6 +125,9 @@ pub(super) fn steps(w: &mut World, places: &HashMap<u32, Place>, points: Vec<(u6
         // +0x128 bit 8 (Sneak) silences the step; the dust and prints stay.
         let silent =
             if id == w.my_id { w.my_plate.marks.silent } else { w.entities.get(&id).is_some_and(|e| e.marks.silent) };
+        // Timeless: one of our models with its own voice plays its own steps (timeless/beast_sounds.rs); the base
+        // model's footstep kind would add the borrowed animal's (the buffalo's hooves) on top. Dust and prints stay.
+        let silent = silent || own_steps(w, id);
         log::debug!(
             "footstep {id:#x} {} level {level}{}",
             String::from_utf8_lossy(&name),
@@ -132,6 +135,11 @@ pub(super) fn steps(w: &mut World, places: &HashMap<u32, Place>, points: Vec<(u6
         );
         w.effects.footstep(id, ch.files.first().copied(), pl.pos, (!silent).then_some(name), dust, print, rain, level);
     }
+}
+
+/// Timeless: whether `id` is a custom model with its own voice, whose steps `BeastSounds` plays.
+fn own_steps(w: &World, id: u32) -> bool {
+    w.actors.get(&id).and_then(|a| crate::dat::custom_model::entry_of_key(&a.key)).is_some_and(|e| e.voice.is_some())
 }
 
 /// The surface digit of a step's sound name: surface 3 sounds as 2 in areas 704..706 (scene +0x1cf, FUN_1018b500).

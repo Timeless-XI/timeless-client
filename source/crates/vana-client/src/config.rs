@@ -157,6 +157,132 @@ pub struct SavedLogin {
     pub unknown: serde_json::Map<String, serde_json::Value>,
 }
 
+/// Timeless XI: every setting that changes how the world looks beyond retail and takes effect at once (HD Lab's
+/// switch, client/timeless/hdlab.rs, turns them all to RETAIL and back). Not here: the HD texture pack, texture
+/// sharpness (anisotropy, mipmaps) and the draw distance, which need textures or the zone loaded again.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HdLook {
+    pub antialias: u32,
+    pub grading: u32,
+    pub lamp_lights: bool,
+    pub smooth_lights: bool,
+    pub night_lighting: bool,
+    pub modern_weather: bool,
+    pub modern_sun: bool,
+    pub bloom: bool,
+    pub light_shafts: bool,
+    pub caustics: bool,
+    pub fog_glow: bool,
+    pub water_fx: bool,
+    pub drift: bool,
+    pub tree_sway: bool,
+    pub leaf_light: bool,
+    pub soft_leaves: bool,
+    pub tree_fade: bool,
+    pub tree_far: bool,
+    pub ground_cover: u32,
+    pub solid_grass: bool,
+    pub dapple: bool,
+    pub morning_mist: bool,
+    pub haze: bool,
+    pub cloud_shadows: bool,
+    pub wildlife: bool,
+    pub actor_shadows: u32,
+    pub ssao: bool,
+}
+
+macro_rules! hd_fields {
+    ($m:ident) => {
+        $m!(
+            antialias,
+            grading,
+            lamp_lights,
+            smooth_lights,
+            night_lighting,
+            modern_weather,
+            modern_sun,
+            bloom,
+            light_shafts,
+            caustics,
+            fog_glow,
+            water_fx,
+            drift,
+            tree_sway,
+            leaf_light,
+            soft_leaves,
+            tree_fade,
+            tree_far,
+            ground_cover,
+            solid_grass,
+            dapple,
+            morning_mist,
+            haze,
+            cloud_shadows,
+            wildlife,
+            actor_shadows,
+            ssao
+        )
+    };
+}
+
+impl HdLook {
+    /// Retail's look: every one off.
+    pub const RETAIL: HdLook = HdLook {
+        antialias: 0,
+        grading: 0,
+        lamp_lights: false,
+        smooth_lights: false,
+        night_lighting: false,
+        modern_weather: false,
+        modern_sun: false,
+        bloom: false,
+        light_shafts: false,
+        caustics: false,
+        fog_glow: false,
+        water_fx: false,
+        drift: false,
+        tree_sway: false,
+        leaf_light: false,
+        soft_leaves: false,
+        tree_fade: false,
+        tree_far: false,
+        ground_cover: 0,
+        solid_grass: false,
+        dapple: false,
+        morning_mist: false,
+        haze: false,
+        cloud_shadows: false,
+        wildlife: false,
+        actor_shadows: 0,
+        ssao: false,
+    };
+
+    pub fn of(c: &Config) -> HdLook {
+        macro_rules! take {
+            ($($f:ident),*) => { HdLook { $($f: c.$f),* } };
+        }
+        hd_fields!(take)
+    }
+
+    pub fn put(&self, c: &mut Config) {
+        macro_rules! give {
+            ($($f:ident),*) => {{ $(c.$f = self.$f;)* }};
+        }
+        hd_fields!(give);
+    }
+
+    /// How many of them are on (beyond retail).
+    pub fn count_on(&self) -> usize {
+        let r = HdLook::RETAIL;
+        let mut n = 0;
+        macro_rules! count {
+            ($($f:ident),*) => {{ $(n += usize::from(self.$f != r.$f);)* }};
+        }
+        hd_fields!(count);
+        n
+    }
+}
+
 /// Server names compare without case or outer spaces ("PlayOnline", "playonline").
 fn same_server(a: &str, b: &str) -> bool {
     a.trim().eq_ignore_ascii_case(b.trim())
@@ -275,6 +401,50 @@ pub struct Config {
     pub modern_weather: bool,
     /// With Modern weather: frost creeps in at the screen's edges in a blizzard's gusts (Screen Frost).
     pub screen_frost: bool,
+    /// Timeless XI (Settings' Daylight, client/timeless/daylight.rs): Modern moves the sun and moon smoothly along a
+    /// tilted arc with the Vana'diel hour (long shadows at dawn and dusk, warm low light); false is retail's.
+    pub modern_sun: bool,
+    /// Timeless XI (Settings' Bloom): a soft glow bleeding from bright lights.
+    pub bloom: bool,
+    /// Timeless XI (Settings' Light Shafts): beams of sunlight through gaps toward the sun.
+    pub light_shafts: bool,
+    /// Timeless XI (Settings' Water Caustics): rippling light near water.
+    pub caustics: bool,
+    /// Timeless XI (Settings' Fog Glow): in fog and mist the lamps' light scatters into big soft halos.
+    pub fog_glow: bool,
+    /// Timeless XI (Settings' Water Reflections, render/waterfx.rs): water mirrors what is round it, ripples, deepens
+    /// and foams.
+    pub water_fx: bool,
+    /// Timeless XI (Settings' Weather Particles, render/drift.rs): leaves, pollen, spray and sand on the wind.
+    pub drift: bool,
+    /// Timeless XI (Settings' Ambient Sounds): the level, 0..100, of the zone's ambient loop and its looping scenery
+    /// sounds (running water, fountains, machinery); 100 is retail's.
+    pub ambience: u32,
+    /// Timeless XI (Settings > Extras > Trees, zone.wgsl tree_sway): trees and grass move in the wind.
+    pub tree_sway: bool,
+    /// Timeless XI (Trees: Light Through Leaves): leaves glow with the sun behind them; deep leaves are shaded.
+    pub leaf_light: bool,
+    /// Timeless XI (Trees: Soft Leaf Edges): cut-out edges blended (zone.wgsl fs_alpha_fringe).
+    pub soft_leaves: bool,
+    /// Timeless XI (Trees: Fade In): trees and grass dissolve in at the draw distance instead of popping.
+    pub tree_fade: bool,
+    /// Timeless XI (Trees: Tree Distance Far): trees drawn a quarter further.
+    pub tree_far: bool,
+    /// Timeless XI (Trees: Ground Cover, render/cover.rs): 0 off, 1 grass, 2 grass, flowers, ferns and mushrooms.
+    pub ground_cover: u32,
+    /// Timeless XI (Trees: 3D Grass, render/cover.rs vs_blades): near the camera the grass and flowers are real
+    /// blades and petals rather than cards.
+    pub solid_grass: bool,
+    /// Timeless XI (Trees: Dappled Sunlight, zone.wgsl dapple): the sun through the trees on the ground.
+    pub dapple: bool,
+    /// Timeless XI (Air: Morning Mist, render/atmos.rs): low mist at dawn, after rain and in fog.
+    pub morning_mist: bool,
+    /// Timeless XI (Air: Distance Haze, render/atmos.rs): far scenery fades toward the horizon's colour.
+    pub haze: bool,
+    /// Timeless XI (Air: Cloud Shadows, zone.wgsl `cloud_shade`): the shadows of passing clouds on the land.
+    pub cloud_shadows: bool,
+    /// Timeless XI (Ground & Air: Wildlife, client/timeless/wildlife.rs): butterflies, dragonflies, fireflies, birds.
+    pub wildlife: bool,
     /// Character shadows: 0 retail's (blob / silhouette), 1 real (a shadow map from the sun, render/sunshadow.rs,
     /// retail's where there is no sun). Not a retail option.
     pub actor_shadows: u32,
@@ -282,6 +452,10 @@ pub struct Config {
     pub shadow_map: u32,
     /// Ambient occlusion on the scenery (render/ssao.rs). Not a retail option.
     pub ssao: bool,
+    /// Timeless XI: HD Lab's switch (client/timeless/hdlab.rs) holds the HD settings here while the world shows
+    /// retail's look; never saved: `save` writes the held values, so the file always keeps the player's own.
+    #[serde(skip)]
+    pub hd_held: Option<HdLook>,
     /// The Game Master window (ours, client/gm.rs): its request (c2s 0x1F0) goes out at a zone-in only while this is
     /// on and only to a private server. No Settings row: only a server with its GM extension can use it, so it is set
     /// in config.json by hand.
@@ -671,9 +845,30 @@ impl Default for Config {
             own_light: true,
             modern_weather: true,
             screen_frost: true,
+            modern_sun: true,
+            bloom: true,
+            light_shafts: true,
+            caustics: true,
+            fog_glow: true,
+            water_fx: true,
+            drift: true,
+            ambience: 100,
+            tree_sway: true,
+            leaf_light: true,
+            soft_leaves: true,
+            tree_fade: true,
+            tree_far: true,
+            ground_cover: 2,
+            solid_grass: true,
+            dapple: true,
+            morning_mist: true,
+            haze: true,
+            cloud_shadows: true,
+            wildlife: true,
             actor_shadows: 0,
             shadow_map: 2048,
             ssao: false,
+            hd_held: None,
             timers_dock: 0,
             timers_out: true,
             timers_folded: 0,
@@ -885,8 +1080,21 @@ impl Config {
     pub fn save(&self) -> Result<()> {
         let path = config_path();
         std::fs::create_dir_all(path.parent().unwrap())?;
-        std::fs::write(path, serde_json::to_vec_pretty(self)?)?;
+        std::fs::write(path, serde_json::to_vec_pretty(&self.to_save())?)?;
         Ok(())
+    }
+
+    /// What goes to the file: with HD Lab's switch off, the HD settings it holds, not the retail look shown.
+    pub fn to_save(&self) -> std::borrow::Cow<'_, Config> {
+        match self.hd_held {
+            Some(h) => {
+                let mut c = self.clone();
+                h.put(&mut c);
+                c.hd_held = None;
+                std::borrow::Cow::Owned(c)
+            }
+            None => std::borrow::Cow::Borrowed(self),
+        }
     }
 
     pub fn ffxi_dir(&self) -> PathBuf {
@@ -948,6 +1156,32 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// HD Lab's switch: retail's look turns every HD effect off; the held values go back exactly, and the file only
+    /// ever gets the player's own.
+    #[test]
+    fn hd_switch_holds_and_saves_the_players_settings() {
+        let mut c = Config { ground_cover: 1, ssao: true, actor_shadows: 1, bloom: false, ..Config::default() };
+        let mine = HdLook::of(&c);
+        assert!(mine.count_on() > 5);
+        assert_eq!(HdLook::RETAIL.count_on(), 0);
+        c.hd_held = Some(mine);
+        HdLook::RETAIL.put(&mut c);
+        assert_eq!(HdLook::of(&c), HdLook::RETAIL);
+        assert!(!c.ssao && c.ground_cover == 0 && !c.tree_sway && !c.night_lighting);
+        // What would be saved is the player's own
+        let saved = c.to_save();
+        assert_eq!(HdLook::of(&saved), mine);
+        assert!(saved.hd_held.is_none());
+        let json = serde_json::to_value(&*saved).unwrap();
+        assert_eq!(json["ground_cover"], 1);
+        assert!(json.get("hd_held").is_none());
+        // Back on
+        let held = c.hd_held.take().unwrap();
+        held.put(&mut c);
+        assert_eq!(HdLook::of(&c), mine);
+        assert!(matches!(c.to_save(), std::borrow::Cow::Borrowed(_)));
+    }
 
     /// 2026-11-16: Per Character turned off on Nine's RDM (on there, off everywhere else) left the mod off, the new
     /// "RDM" key never switched. Now the new key takes the state it had; other characters and jobs keep theirs.

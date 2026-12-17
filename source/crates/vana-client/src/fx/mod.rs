@@ -67,6 +67,23 @@ pub trait Actors {
     fn sound_muted(&self, _id: u32) -> bool {
         false
     }
+    /// Timeless XI: the actor's sound `name` (4cc) from `file` is muted (a custom model's base model's own voice).
+    fn voice_muted(&self, _id: u32, _file: u32, _name: u32) -> bool {
+        false
+    }
+
+    /// Timeless XI: one of `id`'s own TP moves brings its own particles and sound (dat/custom_model.rs `own_fx`): the
+    /// retail effect its mob skill borrows still runs (its messages and holds) but starts no particles and plays no
+    /// sound.
+    fn own_fx(&self, _id: u32) -> bool {
+        false
+    }
+
+    /// Timeless XI: `id` is a custom monster with its own sounds, its fall among them: its effects' body-hitting-the-
+    /// floor sounds (op 0x78) stay quiet.
+    fn own_fall(&self, _id: u32) -> bool {
+        false
+    }
     /// The model's files (vtable +0x1e0), without the motion files. None by default: `files` mixes the two, and
     /// a motion file taken for the model's would pass the lookups that only search the model (op 0x2c's any-name
     /// Afb, the equipment schedulers).
@@ -1180,6 +1197,8 @@ pub struct Effects {
     /// Ours (Settings' Weather Modern, client/storm.rs): a weather the zone has no folder for takes its milder kin's
     /// (a blizzard a snowfall's) before retail's `suny`.
     pub weather_kin: bool,
+    /// Ours (Settings' Ambient Sounds): 0..1 on the zone scenery's looping sounds (running water, fountains).
+    pub ambience: f32,
     /// Update op 0x60's screen flash from the last readback: the bytes the elements add to renderer +0x324..+0x326
     /// (FUN_10014f70; B, G, R as in the element colour), a frame or two late.
     pub flash: [u8; 3],
@@ -1361,6 +1380,7 @@ impl Effects {
             sub_lib: None,
             covered: false,
             weather_kin: false,
+            ambience: 1.0,
             flash: [0; 3],
             sounds: Vec::new(),
             stream_fade: None,
@@ -3065,7 +3085,12 @@ impl Effects {
             if s.grace > 0.0 {
                 s.grace -= f.dt;
             }
-            let r = if s.stream {
+            // Ours: Settings' Ambient Sounds turns the zone's looping scenery sounds down (or off).
+            let scenery = s.loops && s.elem.is_some() && s.gen_persistent && !s.stream;
+            let vol = if scenery { (vol as f32 * self.ambience).round() as i32 } else { vol };
+            let r = if scenery && vol <= 0 {
+                None
+            } else if s.stream {
                 Some((vol, 64))
             } else {
                 sound::attenuate(s.pan_in, vol, pos, f.eye, f.view, s.near, s.far, s.keep, s.ymode, f.focal)
