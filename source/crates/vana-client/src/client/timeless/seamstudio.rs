@@ -248,6 +248,8 @@ pub struct Studio {
     dress_changed: Option<Instant>,
     /// The zone the studio last saw you in (to carry its camera over a crossing).
     pub last_zone: Option<u16>,
+    /// When Save last wrote the file (the watch doesn't take it for Blender's).
+    pub saved_at: Option<Instant>,
 }
 
 /// FFXI_SEAM_STUDIO set, or the developer's PC, or a GM.
@@ -528,6 +530,7 @@ pub fn border_now(w: &World) -> Option<&'static super::super::seamless::Border> 
 /// Each frame: the document put in force once a change has rested, the switched-off placements shown off, the border
 /// kept to the one you are near.
 pub fn step(w: &mut World) {
+    watch(w);
     if !w.seamstudio.open {
         return;
     }
@@ -575,6 +578,48 @@ pub fn step(w: &mut World) {
         && t.elapsed().as_secs() > 30
     {
         w.seamstudio.rebuilding = None;
+    }
+}
+
+/// Blender (tools/blender/timeless_seam.py) wrote FFXI_BORDERS's file: it is put in force and both zones built
+/// again, at once, wherever you stand (checked once a second; the developer's PC / FFXI_SEAM_STUDIO only).
+fn watch(w: &mut World) {
+    if !enabled() {
+        return;
+    }
+    static LAST: std::sync::Mutex<Option<(Instant, Option<std::time::SystemTime>)>> = std::sync::Mutex::new(None);
+    let Ok(path) = std::env::var("FFXI_BORDERS") else { return };
+    let mut g = LAST.lock().unwrap();
+    if g.is_some_and(|(t, _)| t.elapsed().as_secs_f32() < 1.0) {
+        return;
+    }
+    let mtime = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
+    let before = g.map(|(_, m)| m);
+    *g = Some((Instant::now(), mtime));
+    drop(g);
+    // The first look only notes the time; a write by the studio's own Save is no news either.
+    let Some(before) = before else { return };
+    if before == mtime || w.seamstudio.saved_at.is_some_and(|t| t.elapsed().as_secs_f32() < 3.0) {
+        return;
+    }
+    let Ok(text) = std::fs::read_to_string(&path) else { return };
+    match super::super::seamless::set_table(&text) {
+        Ok(()) => {
+            if let Ok(v) = serde_json::from_str::<Value>(&text) {
+                w.seamstudio.doc = Some(v);
+                w.seamstudio.dirty = false;
+            }
+            w.seamstudio.built_dress = w.seamstudio.doc.as_ref().map(|d| d["dress"].to_string());
+            w.seamstudio.rebuild_here = true;
+            w.seamstudio.rebuild_across = true;
+            w.seamstudio.rebuilding = Some(Instant::now());
+            log::info!("seam studio: {path} changed: in force, rebuilding");
+            super::angler::chat_note(w, "Seam: Blender's changes are in; rebuilding the zones.");
+        }
+        Err(e) => {
+            log::warn!("seam studio: {path}: {e}");
+            super::angler::chat_note(w, &format!("Seam: borders file didn't read ({e})."));
+        }
     }
 }
 
@@ -775,6 +820,7 @@ pub fn save(w: &mut World) {
     match std::fs::write(&path, text) {
         Ok(()) => {
             w.seamstudio.dirty = false;
+            w.seamstudio.saved_at = Some(Instant::now());
             w.seamstudio.say(format!("Saved to {}", path.display()));
         }
         Err(e) => w.seamstudio.say(format!("Couldn't save to {}: {e}", path.display())),

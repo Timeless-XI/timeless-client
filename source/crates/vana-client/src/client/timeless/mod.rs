@@ -20,6 +20,7 @@ pub mod friends;
 pub mod hdicon;
 pub mod hdlab;
 pub mod seamstudio;
+pub mod seamexport;
 pub mod hdname;
 pub mod hotbar;
 pub mod mguide;

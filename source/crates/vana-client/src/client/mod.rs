@@ -175,6 +175,11 @@ mod textcmd;
 mod tilt;
 /// Timeless XI: the Timeless interface's own features (the hotbars).
 mod timeless;
+
+/// Timeless XI: a seamless border's zones written out for Blender (timeless/seamexport.rs).
+pub fn seam_export(border: &str, out: &std::path::Path, reach: f32) -> Result<()> {
+    timeless::seamexport::export(border, out, reach)
+}
 /// Timeless XI: the Timeless Aquarium, for the item and furniture tables (dat/items.rs, dat/furniture.rs).
 pub(crate) use timeless::aquarium;
 // Timeless XI: the Vanity Mirror's item, for the item and furniture tables (dat/items.rs, dat/furniture.rs).

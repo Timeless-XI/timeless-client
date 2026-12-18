@@ -1033,6 +1033,16 @@ enum Cmd {
         #[arg(long, default_value_t = 600)]
         ticks: u32,
     },
+    /// Write a seamless border's two zones near the line out for Blender (tools/blender/timeless_seam.py).
+    SeamExport {
+        /// The border's name (or part of it), as in borders.json.
+        border: String,
+        /// The folder to write manifest.json, geo.bin and tex/ into.
+        out: PathBuf,
+        /// Yalms from the line's centre.
+        #[arg(long, default_value_t = 45.0)]
+        reach: f32,
+    },
     /// Render a zone offscreen to a PNG. Coordinates are game units (Y points down).
     ZoneShot {
         /// The scene number (0x00A's scene): the zone id below 256; from 256 the zone-in's (Western Adoulin
@@ -1720,6 +1730,7 @@ fn main() -> Result<()> {
         }
         Cmd::FxSoak { out, cycles, ticks, settle, model } => fx_soak(&out, cycles, ticks, settle, model),
         Cmd::WeatherSweep { out, zones, ticks } => weather_sweep(&out, zones, ticks),
+        Cmd::SeamExport { border, out, reach } => client::seam_export(&border, &out, reach),
         Cmd::ZoneShot { zone, out, eye, target, hour, weather, effects, moon, start, sched, sub, voyage, with } => {
             use glam::Vec3;
             let cfg = config::Config::load();

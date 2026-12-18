@@ -1691,6 +1691,72 @@ pub fn studio_textures(zone: u16) -> Vec<String> {
     STUDIO_TEX.lock().unwrap().iter().find(|(z, _)| *z == zone).map(|(_, l)| l.clone()).unwrap_or_default()
 }
 
+/// Ours (Seam Studio / Blender, 12-18): a placement put elsewhere: its translate, rotate and scale as the MZB keeps
+/// them (rotate in radians, FUN_10179430's order). Its collision stays where it was.
+#[derive(Clone, Debug, Deserialize)]
+pub struct Place {
+    pub placement: u32,
+    pub translate: [f32; 3],
+    pub rotate: [f32; 3],
+    pub scale: [f32; 3],
+}
+
+/// Ours (Blender, 12-18): another placement of one of the zone's meshes, anywhere, with its collision.
+#[derive(Clone, Debug, Deserialize)]
+pub struct CopyOf {
+    pub mesh: String,
+    pub translate: [f32; 3],
+    pub rotate: [f32; 3],
+    pub scale: [f32; 3],
+}
+
+/// Ours (Blender, 12-18): a shape made by hand, in the zone's own coordinates (y down), in parts each drawn with a
+/// model's texture (`zone`'s `mesh` model `model`). Upward faces are walked on, the rest block (`solid`).
+#[derive(Clone, Debug, Deserialize)]
+pub struct Shape {
+    #[serde(default)]
+    pub name: String,
+    pub parts: Vec<ShapePart>,
+    #[serde(default = "yes")]
+    pub solid: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct ShapePart {
+    pub zone: u16,
+    pub mesh: String,
+    pub model: usize,
+    /// x, y, z per vertex.
+    pub pos: Vec<f32>,
+    /// u, v per vertex.
+    pub uv: Vec<f32>,
+    /// Triangles (three vertex numbers each).
+    pub tris: Vec<u32>,
+    /// Vertex colour (128 neutral); the texture's own model colour if unset.
+    #[serde(default)]
+    pub rgb: Option<[u8; 3]>,
+}
+
+/// What each dressing made, by placement (for Blender's export): (zone, placement, dressing origin, list, number).
+static MADE: std::sync::Mutex<Vec<(u16, u32, [f32; 3], String, usize)>> = std::sync::Mutex::new(Vec::new());
+
+fn note_made(zone: u16, d: &Dress, kind: &str, k: usize, placement: u32) {
+    MADE.lock().unwrap().push((zone, placement, d.origin, kind.to_string(), k));
+}
+
+/// The dressings' made placements noted since `clear_made` (Blender's export).
+pub fn made_list() -> Vec<(u16, u32, [f32; 3], String, usize)> {
+    MADE.lock().unwrap().clone()
+}
+
+pub fn clear_made() {
+    MADE.lock().unwrap().clear();
+}
+
 /// Models of a placement not drawn (Dress::hide_models).
 #[derive(Clone, Debug, Deserialize)]
 pub struct HideModels {
@@ -1729,6 +1795,15 @@ pub struct Dress {
     /// floor or wall texture switched off near the line while the rest of the piece stays.
     #[serde(default)]
     pub hide_models: Vec<HideModels>,
+    /// Ours (12-18): placements moved, turned or scaled.
+    #[serde(default)]
+    pub place: Vec<Place>,
+    /// Ours (12-18): more placements of the zone's meshes.
+    #[serde(default)]
+    pub copies: Vec<CopyOf>,
+    /// Ours (12-18): shapes made by hand (Blender).
+    #[serde(default)]
+    pub shapes: Vec<Shape>,
     /// Ours (12-17): placements moved (by, in the zone's own coordinates; y down). The gate tunnel's wall lamps stand
     /// at the same spots in both zones but at other heights (South Gustaberg's 3.3 yalms above Bastok Mines'): the
     /// pair at the line showed twice and jumped as you crossed. Hiding one zone's left its glow behind.
@@ -1979,7 +2054,9 @@ pub fn dress(zone: u16, scene: &mut crate::dat::zone::ZoneScene) {
     }
     // Loaded again (Seam Studio's rebuild): the lamps it hid last time are found again below.
     HIDDEN_LAMPS.lock().unwrap().retain(|(z, _)| *z != zone);
-    for d in dressings().iter().filter(|d| d.zone == zone) {
+    for (nth, d) in dressings().iter().filter(|d| d.zone == zone).enumerate() {
+        // Each dressing's made pieces named apart (a zone's second dressing had its slab0 drawn as the first's).
+        let made = |kind: &str, k: usize| if nth == 0 { format!("seam_{kind}{k}") } else { format!("seam_d{nth}_{kind}{k}") };
         let Some(like) = scene.placements.get(d.like as usize).cloned() else {
             log::warn!("seamless: dress {zone}: no placement {}", d.like);
             continue;
@@ -2013,6 +2090,11 @@ pub fn dress(zone: u16, scene: &mut crate::dat::zone::ZoneScene) {
             });
             scene.meshes.push(m);
             scene.placements[pi as usize].name = name;
+        }
+        for pl in &d.place {
+            if let Some(p) = scene.placements.get_mut(pl.placement as usize) {
+                (p.translate, p.rotate, p.scale) = (pl.translate, pl.rotate, pl.scale);
+            }
         }
         for sh in &d.shift {
             if let Some(p) = scene.placements.get_mut(sh.placement as usize) {
@@ -2059,7 +2141,7 @@ pub fn dress(zone: u16, scene: &mut crate::dat::zone::ZoneScene) {
                 scene.meshes.push(m);
             }
         }
-        for piece in &d.pieces {
+        for (pk, piece) in d.pieces.iter().enumerate() {
             let Some(mesh) = scene.meshes.iter().find(|m| m.name == piece.mesh) else {
                 log::warn!("seamless: dress {zone}: no mesh {}", piece.mesh);
                 continue;
@@ -2087,6 +2169,7 @@ pub fn dress(zone: u16, scene: &mut crate::dat::zone::ZoneScene) {
                 }
             }
             let i = scene.placements.len() as u32;
+            note_made(zone, d, "pieces", pk, i);
             scene.placements.push(p);
             for k in &lists {
                 if let Some(l) = scene.camera_lists.get_mut(k) {
@@ -2148,7 +2231,7 @@ pub fn dress(zone: u16, scene: &mut crate::dat::zone::ZoneScene) {
                 v.pos = (Vec3::from(v.pos) - mid).to_array();
             }
             let (lo, hi) = (lo - mid, hi - mid);
-            let name = format!("seam_ramp{k}");
+            let name = made("ramp", k);
             scene.meshes.push(crate::dat::zone::Mmb {
                 name: name.clone(),
                 min: lo.to_array(),
@@ -2169,6 +2252,7 @@ pub fn dress(zone: u16, scene: &mut crate::dat::zone::ZoneScene) {
             p.rotate = [0.0; 3];
             p.scale = [1.0; 3];
             let i = scene.placements.len() as u32;
+            note_made(zone, d, "ramps", k, scene.placements.len() as u32);
             scene.placements.push(p);
             for k in &lists {
                 if let Some(l) = scene.camera_lists.get_mut(k) {
@@ -2316,7 +2400,7 @@ pub fn dress(zone: u16, scene: &mut crate::dat::zone::ZoneScene) {
                 v.pos = (Vec3::from(v.pos) - mid).to_array();
             }
             let (lo, hi) = (lo - mid, hi - mid);
-            let name = format!("seam_slab{k}");
+            let name = made("slab", k);
             scene.meshes.push(crate::dat::zone::Mmb {
                 name: name.clone(),
                 min: lo.to_array(),
@@ -2344,6 +2428,7 @@ pub fn dress(zone: u16, scene: &mut crate::dat::zone::ZoneScene) {
                 p.lights = w.lights;
             }
             let i = scene.placements.len() as u32;
+            note_made(zone, d, "slabs", k, scene.placements.len() as u32);
             scene.placements.push(p);
             for k in &lists {
                 if let Some(l) = scene.camera_lists.get_mut(k) {
@@ -2413,7 +2498,7 @@ pub fn dress(zone: u16, scene: &mut crate::dat::zone::ZoneScene) {
             for v in &mut vertices {
                 v.pos = (Vec3::from(v.pos) - mid).to_array();
             }
-            let name = format!("seam_panel{k}");
+            let name = made("panel", k);
             scene.meshes.push(crate::dat::zone::Mmb {
                 name: name.clone(),
                 min: (lo - mid).to_array(),
@@ -2442,9 +2527,145 @@ pub fn dress(zone: u16, scene: &mut crate::dat::zone::ZoneScene) {
                 p.lights = w.lights;
             }
             let i = scene.placements.len() as u32;
+            note_made(zone, d, "panels", k, scene.placements.len() as u32);
             scene.placements.push(p);
             for k in &lists {
                 if let Some(l) = scene.camera_lists.get_mut(k) {
+                    l.push(i);
+                }
+            }
+        }
+        for (k, c) in d.copies.iter().enumerate() {
+            let Some(mesh) = scene.meshes.iter().find(|m| m.name == c.mesh).cloned() else {
+                log::warn!("seamless: dress {zone}: no mesh {} to copy", c.mesh);
+                continue;
+            };
+            let mut p = like.clone();
+            p.name = c.mesh.clone();
+            (p.translate, p.rotate, p.scale) = (c.translate, c.rotate, c.scale);
+            let m = Mat4::from_cols_array_2d(&p.matrix());
+            let nm = glam::Mat3::from_mat4(m);
+            for md in &mesh.models {
+                for t in crate::client::furniture::model_tris_pub(md) {
+                    let w = t.map(|v| m.transform_point3(v));
+                    let vn: Vec3 =
+                        md.vertices.iter().filter(|v| t.contains(&Vec3::from(v.pos))).map(|v| nm * Vec3::from(v.normal)).sum();
+                    let n = (w[2] - w[0]).cross(w[1] - w[0]);
+                    tris.push(if n.dot(vn) < 0.0 { [w[0], w[2], w[1]] } else { w });
+                }
+            }
+            let i = scene.placements.len() as u32;
+            note_made(zone, d, "copies", k, i);
+            scene.placements.push(p);
+            for l in &lists {
+                if let Some(l) = scene.camera_lists.get_mut(l) {
+                    l.push(i);
+                }
+            }
+        }
+        for (k, sh) in d.shapes.iter().enumerate() {
+            let mut models = Vec::new();
+            let mut all: Vec<Vec3> = Vec::new();
+            for part in &sh.parts {
+                let Some((mut tex, blending, color)) = borrowed(part.zone, &part.mesh, part.model) else { continue };
+                let tname = format!("seam {} {}", part.zone, tex.name.trim());
+                if !scene.textures.iter().any(|t| t.name == tname) {
+                    tex.name = tname.clone();
+                    scene.textures.push(tex);
+                }
+                let color = match part.rgb {
+                    Some([r, g, b]) => 0xff00_0000 | (r as u32) << 16 | (g as u32) << 8 | b as u32,
+                    None => color,
+                };
+                let n = part.pos.len() / 3;
+                let pts: Vec<Vec3> = (0..n).map(|i| Vec3::new(part.pos[i * 3], part.pos[i * 3 + 1], part.pos[i * 3 + 2])).collect();
+                let tri: Vec<[usize; 3]> = part
+                    .tris
+                    .chunks_exact(3)
+                    .map(|t| [t[0] as usize, t[1] as usize, t[2] as usize])
+                    .filter(|t| t.iter().all(|&q| q < n))
+                    .collect();
+                // Smooth normals from the faces round each vertex.
+                let mut nrm = vec![Vec3::ZERO; n];
+                for t in &tri {
+                    let f = (pts[t[1]] - pts[t[0]]).cross(pts[t[2]] - pts[t[0]]);
+                    for &q in t {
+                        nrm[q] += f;
+                    }
+                }
+                for t in &tri {
+                    let w = t.map(|q| pts[q]);
+                    let f = (w[1] - w[0]).cross(w[2] - w[0]).normalize_or_zero();
+                    // y down: an upward face's normal points to -y.
+                    if f.y.abs() > 0.6 {
+                        // As the pieces' faces: (w2 - w0) x (w1 - w0) points out of the floor (up, -y).
+                        tris.push(if f.y > 0.0 { w } else { [w[0], w[2], w[1]] });
+                    } else if sh.solid {
+                        walls.push(w);
+                    }
+                }
+                // Both faces drawn (each with its own normal), in runs of at most 30000 vertices.
+                for chunk in tri.chunks(5000) {
+                    let mut vertices = Vec::new();
+                    let mut indices: Vec<u16> = Vec::new();
+                    for face in 0..2 {
+                        for t in chunk {
+                            let base = vertices.len() as u16;
+                            for &q in t {
+                                let nn = nrm[q].normalize_or_zero();
+                                vertices.push(crate::dat::zone::Vertex {
+                                    pos: pts[q].to_array(),
+                                    normal: (if face == 0 { nn } else { -nn }).to_array(),
+                                    color,
+                                    uv: [part.uv.get(q * 2).copied().unwrap_or(0.0), part.uv.get(q * 2 + 1).copied().unwrap_or(0.0)],
+                                    delta: [0.0; 3],
+                                });
+                            }
+                            indices.extend(if face == 0 { [base, base + 1, base + 2] } else { [base, base + 2, base + 1] });
+                        }
+                    }
+                    all.extend(vertices.iter().map(|v| Vec3::from(v.pos)));
+                    models.push(crate::dat::zone::Model { texture: tname.clone(), blending, vertices, indices, strip: false });
+                }
+            }
+            if models.is_empty() {
+                continue;
+            }
+            let (lo, hi) = all.iter().fold((Vec3::MAX, Vec3::MIN), |(a, b), v| (a.min(*v), b.max(*v)));
+            let mid = (lo + hi) / 2.0;
+            for md in &mut models {
+                for v in &mut md.vertices {
+                    v.pos = (Vec3::from(v.pos) - mid).to_array();
+                }
+            }
+            let name = made("shape", k);
+            scene.meshes.push(crate::dat::zone::Mmb {
+                name: name.clone(),
+                min: (lo - mid).to_array(),
+                max: (hi - mid).to_array(),
+                models,
+                animated: false,
+                mesh_type: 0,
+            });
+            let mut p = like.clone();
+            p.name = name;
+            p.translate = mid.to_array();
+            p.rotate = [0.0; 3];
+            p.scale = [1.0; 3];
+            if let Some(w) = scene
+                .placements
+                .iter()
+                .filter(|q| !q.name.starts_with("seam_") && q.lights.iter().any(|l| *l != 0))
+                .filter(|q| Vec3::from(q.translate).distance(mid) < 30.0)
+                .min_by(|a, b| Vec3::from(a.translate).distance_squared(mid).total_cmp(&Vec3::from(b.translate).distance_squared(mid)))
+            {
+                p.lights = w.lights;
+            }
+            let i = scene.placements.len() as u32;
+            note_made(zone, d, "shapes", k, i);
+            scene.placements.push(p);
+            for l in &lists {
+                if let Some(l) = scene.camera_lists.get_mut(l) {
                     l.push(i);
                 }
             }
@@ -2603,7 +2824,7 @@ pub fn dress(zone: u16, scene: &mut crate::dat::zone::ZoneScene) {
             for v in &mut vertices {
                 v.pos = (Vec3::from(v.pos) - mid).to_array();
             }
-            let name = format!("seam_fillet{k}");
+            let name = made("fillet", k);
             scene.meshes.push(crate::dat::zone::Mmb {
                 name: name.clone(),
                 min: (lo - mid).to_array(),
@@ -2618,6 +2839,7 @@ pub fn dress(zone: u16, scene: &mut crate::dat::zone::ZoneScene) {
             p.rotate = [0.0; 3];
             p.scale = [1.0; 3];
             let i = scene.placements.len() as u32;
+            note_made(zone, d, "fillets", k, scene.placements.len() as u32);
             scene.placements.push(p);
             for l in &lists {
                 if let Some(l) = scene.camera_lists.get_mut(l) {
