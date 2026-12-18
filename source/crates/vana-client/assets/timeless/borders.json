@@ -308,27 +308,27 @@
    "load": 200.0,
    "radius": 12.0,
    "a_cut": {
-    "radius": 14.0,
+    "radius": 4.5,
     "margin": 0.0,
     "across_margin": 1.5
    },
    "b_cut": {
-    "radius": 14.0,
+    "radius": 4.5,
     "margin": 0.0,
     "across_margin": 1.5
    },
    "band_in_door": true,
    "door": {
     "zone": 240,
-    "half_width": 6.0,
+    "half_width": 3.6,
     "top": -15.1,
     "bottom": -5.1,
     "face": -4.0,
-    "open_half_width": 6.5
+    "open_half_width": 4.1
    },
    "off": true,
    "props_by_base": false,
-   "_comment": "12-18, WORK IN PROGRESS (off): the two sides don't model the same path (seam_fit NONE). Waters has a covered walkway running straight past its line; Port has an open trench 12.5 wide with a frame arch. Transform from the walk directions (yaw -0.3491), line centre to line centre, floors -2.5 / -8.1. props_by_base false; door in Port 6 each side, face -4 (the cut 4 yalms short of Waters' line otherwise), band_in_door. From Waters: the walkway ends into Port's trench (good). From Port: its trench walls past the face are cut beside the walkway and show sky and flat banks: needs Jeuno-style work (dress walls / fences) before it can ship."
+   "_comment": "12-18: the two sides don't model the same path (seam_fit NONE): Waters has a covered walkway running straight past its line; Port an open trench 12.5 wide with a frame arch. Built like a culvert / cut-and-cover tunnel end (real-world headwall + splayed wing walls): Waters' walkway is drawn into Port's trench up to the face (-4 into Port), and Port gets a portal of its own trench-wall stone around the walkway's mouth (dress port_waters_abutment). Transform from the walk directions (yaw -0.3491), line centre to line centre, floors -2.5 / -8.1; props_by_base false; door = the walkway (3.6 each side) with band_in_door, cuts 4.5 (Port's trench walls stay beside it)."
   },
   {
    "name": "East Ronfaure <-> West Ronfaure (z2t0/z2s4)",
@@ -10381,6 +10381,87 @@
     }
    ],
    "off": true
+  },
+  {
+   "_tag": "port_waters_abutment",
+   "off": true,
+   "zone": 240,
+   "origin": [
+    -114.594,
+    -8.1,
+    215.791
+   ],
+   "along": [
+    0.34,
+    0.0,
+    0.94
+   ],
+   "like": 180,
+   "panels": [
+    {
+     "zone": 240,
+     "mesh": "wi_mou12",
+     "model": 1,
+     "from": [
+      -4.0,
+      3.5
+     ],
+     "to": [
+      -6.5,
+      7.5
+     ],
+     "bottom": -0.5,
+     "top": 7.5,
+     "per": 0.084,
+     "rgb": [
+      128,
+      128,
+      128
+     ]
+    },
+    {
+     "zone": 240,
+     "mesh": "wi_mou12",
+     "model": 1,
+     "from": [
+      -4.0,
+      -3.5
+     ],
+     "to": [
+      -6.5,
+      -7.5
+     ],
+     "bottom": -0.5,
+     "top": 7.5,
+     "per": 0.084,
+     "rgb": [
+      128,
+      128,
+      128
+     ]
+    },
+    {
+     "zone": 240,
+     "mesh": "wi_mou12",
+     "model": 1,
+     "from": [
+      -4.0,
+      8.0
+     ],
+     "to": [
+      -4.0,
+      -8.0
+     ],
+     "bottom": 6.4,
+     "top": 10.0,
+     "per": 0.084,
+     "rgb": [
+      128,
+      128,
+      128
+     ]
+    }
+   ]
   }
  ]
 }
