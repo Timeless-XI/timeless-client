@@ -66,8 +66,8 @@ pub struct Border {
     /// Portal::band_in_door).
     #[serde(default)]
     pub band_in_door: bool,
-    /// Ours (12-17): no shared lamp light at this border (each zone lights its own scenery with its own lamps, as
-    /// retail): where the face is at a gate (San d'Oria's portcullis) the two zones meet only through the gate, and the
+    /// Ours (12-17): no shared per-pixel border light here (each zone's scenery keeps its own lamps; the other
+    /// zone's lamps near the line still light it too, as added lights): where the face is at a gate (San d'Oria's portcullis) the two zones meet only through the gate, and the
     /// shared set (weaker than a zone's own lamp data) lit the hall's last 6 yalms differently from the rest: a hard
     /// warm / cold line across the walls and floor.
     #[serde(default)]
@@ -217,7 +217,7 @@ pub fn own_light_of(me: Vec3, k: f32) -> (Vec3, f32, [f32; 3], f32) {
 pub fn shared_lights(zone: u16) -> Vec<super::night::Light> {
     let s = SHARED_GLOWS.lock().unwrap();
     let mut out = Vec::new();
-    for b in borders().iter().filter(|b| b.cross_at_line && !b.no_shared_light) {
+    for b in borders().iter().filter(|b| b.cross_at_line) {
         let Some((other, _)) = b.from(zone) else { continue };
         let Some((_, xf)) = b.from(other) else { continue };
         // Fresh only: a zone no longer drawn stops sharing.
