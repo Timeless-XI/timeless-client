@@ -16646,6 +16646,14 @@ impl App {
             _ if world.map.is_some() || world.cnq.is_some() => {}
             // Timeless XI: the custom looks' free camera takes the drag (middle button: up / down).
             _ if world.looks.cam.on => timeless::looks::cam_drag(world, dx, dy, self.middle_down),
+            // Timeless XI: Seam Studio's camera takes the drag while it has the view (Shift / middle: move, Ctrl: up
+            // and down).
+            _ if world.seamstudio.open && world.seamstudio.camera_on => {
+                let has = |k: &[KeyCode]| k.iter().any(|k| self.held_keys.contains(k));
+                let pan = self.middle_down || has(&[KeyCode::ShiftLeft, KeyCode::ShiftRight]);
+                let lift = has(&[KeyCode::ControlLeft, KeyCode::ControlRight]);
+                timeless::seamstudio::drag(world, dx as f32, dy as f32, pan, lift);
+            }
             // Timeless XI: Director Mode's camera takes the drag while it has the view.
             _ if world.director.open
                 && world.director.mode != timeless::director::GAME
@@ -25152,6 +25160,11 @@ impl ApplicationHandler for App {
                     let k = self.ui_k;
                     let at = self.last_cursor.map(|c| (c.0 as f32 * k.0, c.1 as f32 * k.1));
                     if at.is_some_and(|p| minimap::wheel(world, p, d)) {
+                        return;
+                    }
+                    // Timeless XI: Seam Studio's camera comes closer or goes further.
+                    if world.seamstudio.open && world.seamstudio.camera_on {
+                        timeless::seamstudio::zoom(world, d);
                         return;
                     }
                     // A focused list takes the wheel (FUN_10125360: 0x16 / 0x17 to the focus window).

@@ -791,6 +791,30 @@ pub fn camera(w: &World) -> Option<Camera> {
     Some(Camera { eye, target: o.target, up: super::director::up_of(dir, 0.0), fov_y: game.fov_y })
 }
 
+/// A drag in the view with the studio camera: turn round the target; `pan` moves the target across the ground,
+/// `lift` up and down.
+pub fn drag(w: &mut World, dx: f32, dy: f32, pan: bool, lift: bool) {
+    let Some(o) = w.seamstudio.orbit.as_mut() else { return };
+    if pan {
+        let fwd = Vec3::new(o.yaw.cos(), 0.0, o.yaw.sin());
+        let right = Vec3::new(-fwd.z, 0.0, fwd.x);
+        let k = o.dist * 0.0025;
+        o.target += right * -dx * k + fwd * dy * k;
+    } else if lift {
+        o.target.y += dy * o.dist * 0.002;
+    } else {
+        o.yaw += dx * 0.006;
+        o.pitch = (o.pitch + dy * 0.005).clamp(-1.2, 1.5);
+    }
+}
+
+/// The wheel with the studio camera: closer (up) or further.
+pub fn zoom(w: &mut World, d: f32) {
+    if let Some(o) = w.seamstudio.orbit.as_mut() {
+        o.dist = (o.dist * (1.0 - d * 0.12)).clamp(1.5, 150.0);
+    }
+}
+
 /// The studio camera, starting where the game camera is, looking at the line.
 pub fn start_camera(w: &mut World) {
     let Some(b) = border_now(w) else { return };
