@@ -1081,8 +1081,9 @@ fn dapple(p: vec3<f32>) -> f32 {
 fn cloud_cover(p: vec3<f32>) -> f32 {
   let cov = u.info.w;
   let sun = u.sun.xyz;
+  // No clouds or no sun: no cloud's shadow (zone.wgsl's the same).
   if (cov <= 0.001 || sun.y < 0.05) {
-    return 1.0;
+    return 0.0;
   }
   let q = p.xz - sun.xz * (70.0 / sun.y);
   let dir = vec2<f32>(cos(u.wind.x), sin(u.wind.x));
