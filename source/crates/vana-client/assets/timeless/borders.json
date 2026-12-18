@@ -257,12 +257,12 @@
    "a_cut": {
     "radius": 14.0,
     "margin": 0.0,
-    "across_margin": 0.3
+    "across_margin": 1.5
    },
    "b_cut": {
     "radius": 14.0,
     "margin": 0.0,
-    "across_margin": 0.3
+    "across_margin": 1.5
    },
    "off": true,
    "door": {
@@ -273,7 +273,7 @@
     "face": -2.09,
     "open_half_width": 5.0
    },
-   "_comment": "12-18 in town, the Woods way: the same covered walkway in both zones (floors y about -5, walk-out +x on both sides). Transform from seam_fit's tuned fit (yaw -0.06, offset 9.6 along z from the line centres: the line boxes aren't centred on the walkway); door face from seam_fit. Then 0.15 more along z and 0.12 up (a crack of sky along the roof's crown otherwise). Not yet tested in game. band_in_door with the door 4.5 wide each side (the walkway plus its grass banks): the zone you're in fills the gaps where the two trenches differ (sky under the walls otherwise).",
+   "_comment": "12-18 in town, the Woods way: the same covered walkway in both zones (floors y about -5, walk-out +x on both sides). Transform from seam_fit's tuned fit (yaw -0.06, offset 9.6 along z from the line centres: the line boxes aren't centred on the walkway); door face from seam_fit. Then 0.15 more along z and 0.12 up (a crack of sky along the roof's crown otherwise). Not yet tested in game. band_in_door with the door 4.5 wide each side (the walkway plus its grass banks): the zone you're in fills the gaps where the two trenches differ (sky under the walls otherwise). across_margin 1.5: the other zone's floor starts 1.5 short of the face, over the gap where the two floors meet (a line of sky across the path otherwise).",
    "band_in_door": true
   },
   {
