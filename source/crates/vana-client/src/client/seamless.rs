@@ -137,6 +137,18 @@ pub fn main_light_blend(zone: Option<u16>, pos: Vec3) -> Option<crate::render::L
 /// other side of the handover was lit differently (a patch that switched as you moved).
 static SHARED_GLOWS: std::sync::Mutex<Vec<(u16, Vec<(Vec3, u32)>, std::time::Instant)>> = std::sync::Mutex::new(Vec::new());
 
+/// Ours (12-17): where a dress's hidden placements stand (zone, its coordinates): a lamp hidden by Dress::hide.
+static HIDDEN_LAMPS: std::sync::Mutex<Vec<(u16, Vec3)>> = std::sync::Mutex::new(Vec::new());
+
+/// Whether `p` is a hidden placement's lamp (its glow, flame or light: within 1.5 across and 4 up or down of it).
+fn hidden_lamp(zone: u16, p: Vec3) -> bool {
+    HIDDEN_LAMPS
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|(z, q)| *z == zone && Vec2::new(p.x - q.x, p.z - q.z).length() < 1.5 && (p.y - q.y).abs() < 4.0)
+}
+
 /// How near the face (yalms) a lamp is shared with the other zone.
 const SHARE_REACH: f32 = 14.0;
 
@@ -222,6 +234,9 @@ pub fn shared_lights(zone: u16) -> Vec<super::night::Light> {
 /// (within 60 yalms of the line's centre): that zone's own copy of the tunnel runs on there, and its lamps, glows and
 /// flames there are not shown (a ghost tunnel of lights over the other zone at night).
 pub fn past_own_line(zone: u16, p: Vec3) -> bool {
+    if hidden_lamp(zone, p) {
+        return true;
+    }
     // Only borders whose two sides are the same tunnel (cross_at_line): at the pilot, Lower Jeuno's gatehouse is drawn
     // past its line on purpose, lamps and all.
     borders().iter().filter(|b| b.cross_at_line).any(|b| {
@@ -1885,6 +1900,12 @@ pub fn dress(zone: u16, scene: &mut crate::dat::zone::ZoneScene) {
         for &h in &d.hide {
             if let Some(p) = scene.placements.get_mut(h as usize) {
                 p.id = 0xffff_ff01;
+                // Its lamp's glow, flame and light go with it (hiding only the model left a ghost lantern).
+                let mut g = HIDDEN_LAMPS.lock().unwrap();
+                let at = Vec3::from(p.translate);
+                if !g.iter().any(|(z, q)| *z == zone && q.distance(at) < 0.01) {
+                    g.push((zone, at));
+                }
             }
         }
         for sh in &d.shift {
