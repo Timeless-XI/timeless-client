@@ -248,8 +248,8 @@
    "yaw": -0.06,
    "offset": [
     -368.322,
-    -0.01,
-    88.78
+    -0.13,
+    88.93
    ],
    "draw": 150.0,
    "load": 200.0,
@@ -267,13 +267,14 @@
    "off": true,
    "door": {
     "zone": 239,
-    "half_width": 5.0,
-    "top": -15.0,
-    "bottom": -2.0,
+    "half_width": 4.5,
+    "top": -10.6,
+    "bottom": 0.4,
     "face": -2.09,
-    "open_half_width": 6.0
+    "open_half_width": 5.0
    },
-   "_comment": "12-18 in town, the Woods way: the same covered walkway in both zones (floors y about -5, walk-out +x on both sides). Transform from seam_fit's tuned fit (yaw -0.06, offset 9.6 along z from the line centres: the line boxes aren't centred on the walkway); door face from seam_fit. Not yet tested in game."
+   "_comment": "12-18 in town, the Woods way: the same covered walkway in both zones (floors y about -5, walk-out +x on both sides). Transform from seam_fit's tuned fit (yaw -0.06, offset 9.6 along z from the line centres: the line boxes aren't centred on the walkway); door face from seam_fit. Then 0.15 more along z and 0.12 up (a crack of sky along the roof's crown otherwise). Not yet tested in game. band_in_door with the door 4.5 wide each side (the walkway plus its grass banks): the zone you're in fills the gaps where the two trenches differ (sky under the walls otherwise).",
+   "band_in_door": true
   },
   {
    "name": "East Ronfaure <-> West Ronfaure (z2t0/z2s4)",
