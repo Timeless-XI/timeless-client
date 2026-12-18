@@ -3242,7 +3242,10 @@ fn world_hud(
             egui::Event::Copy if world.typing && fep::selection(world).is_some() => {
                 world.copied = fep::selected_text(world)
             }
-            egui::Event::Copy if world.log_selection.is_some() => world.copied = world.log_selection.clone(),
+            egui::Event::Copy if world.log_selection.is_some() => {
+                world.copied = world.log_selection.take();
+                world.log_selection_copied = true;
+            }
             egui::Event::Copy if world.typing => {}
             egui::Event::Copy if !event::active(world) => check_target(world),
             egui::Event::Cut if world.typing && fep::selection(world).is_some() => {
@@ -8312,6 +8315,9 @@ struct World {
     /// The modern chat window's selected lines (Ctrl+C copies them), and a paste its menu asked for (the clipboard read
     /// after the frame, given back as a paste).
     log_selection: Option<String>,
+    /// Ours: the chat window's line selection was just copied (Ctrl+C): chatsel::apply clears it, so the next Ctrl+C
+    /// is /check again (a selection stayed until a click in the lines, and Ctrl+C kept copying it).
+    log_selection_copied: bool,
     paste_request: bool,
     /// The auto-translate candidate list (menu fep) while open.
     fep: Option<fep::Fep>,
@@ -11264,6 +11270,7 @@ impl App {
                             chat_anchor: None,
                             copied: None,
                             log_selection: None,
+                            log_selection_copied: false,
                             paste_request: false,
                             fep: None,
                             cmd_tab: None,
@@ -24003,7 +24010,7 @@ fn draw_scene(
         r.set_shadow_texture(&gfx.gpu, &t, scene_fmt);
     }
     if let Some(g) = w.ground.as_ref() {
-        let casters = shadows::casters(&mut w.shadow_slots, g, shadow_modes, &scene_map);
+        let casters = shadows::casters(&mut w.shadow_slots, g, shadow_modes, &scene_map, w.night.own_slot);
         let sun = r.lighting.map_or([0.0; 4], |l| [l.actor_dir.x, l.actor_dir.y, l.actor_dir.z, 1.0]);
         perf::timed(
             || "shadows".into(),

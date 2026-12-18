@@ -129,11 +129,15 @@ pub fn modes(c: &Ctx, seen: &HashMap<u32, Seen>, eye: Vec3) -> Vec<(u32, u8, See
 }
 
 /// The casters to draw: `modes` of the actors drawn this frame (`actors`), their light slots and layers.
+/// `own_slot`: the player's own light's table slot (client/night.rs), left out of every caster's lights: retail casts
+/// from the strongest point light near the caster, and a light carried by the player isn't one a shadow should come
+/// from (a festive tree's silhouette swung away from us as we walked, and vanished as we reached it).
 pub fn casters<'a>(
     slots: &mut Slots,
     ground: &Ground,
     modes: Vec<(u32, u8, Seen)>,
     actors: &HashMap<u32, &'a crate::render::ActorGpu>,
+    own_slot: Option<u32>,
 ) -> Vec<crate::render::shadow::Caster<'a>> {
     let list: Vec<(u32, u8, Seen)> = modes.into_iter().filter(|m| actors.contains_key(&m.0)).collect();
     let ids: Vec<u32> = list.iter().map(|l| l.0).collect();
@@ -152,7 +156,7 @@ pub fn casters<'a>(
                 mode: m,
                 pos: s.pos,
                 corners: s.corners,
-                lights: actors.get(&id).map_or([0; 4], |a| a.lights),
+                lights: actors.get(&id).map_or([0; 4], |a| without_own(a.lights, own_slot)),
                 state,
                 fresh,
                 cells: (m != 2).then(|| ground.decal_range(s.pos)).flatten(),
@@ -161,6 +165,20 @@ pub fn casters<'a>(
             }
         })
         .collect()
+}
+
+/// `lights` (table slot + 1, 0 none) without the player's own light, the rest moved up.
+fn without_own(lights: [u8; 4], own_slot: Option<u32>) -> [u8; 4] {
+    let Some(own) = own_slot else { return lights };
+    let mut out = [0u8; 4];
+    let mut n = 0;
+    for l in lights {
+        if l != 0 && u32::from(l) != own + 1 {
+            out[n] = l;
+            n += 1;
+        }
+    }
+    out
 }
 
 /// "system  kage_tex" from file 0x1b8c (ROM/27/81: folder `maru`, image `kage`).
@@ -186,5 +204,19 @@ mod tests {
         // 7 keeps its slot, 9's is freed and taken by 11.
         assert_eq!(s.assign(&[7, 11]), vec![(0, false), (1, true)]);
         assert_eq!(s.assign(&[11]), vec![(1, false)]);
+    }
+}
+
+#[cfg(test)]
+mod own_light_tests {
+    use super::without_own;
+
+    #[test]
+    fn the_players_own_light_casts_no_shadow() {
+        // Slot 12 is the player's own light: table entry 13
+        assert_eq!(without_own([13, 5, 0, 0], Some(12)), [5, 0, 0, 0]);
+        assert_eq!(without_own([4, 13, 7, 0], Some(12)), [4, 7, 0, 0]);
+        assert_eq!(without_own([4, 5, 0, 0], Some(12)), [4, 5, 0, 0]);
+        assert_eq!(without_own([13, 0, 0, 0], None), [13, 0, 0, 0]);
     }
 }

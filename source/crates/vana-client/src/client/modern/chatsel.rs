@@ -248,6 +248,10 @@ pub fn draw_menu(ctx: &egui::Context, m: &Modern) {
 /// After the chat window: the chat line's caret and selection from the mouse, the menu's pick, and the lines'
 /// selection for Ctrl+C.
 pub fn apply(m: &Modern, w: &mut World) {
+    if std::mem::take(&mut w.log_selection_copied) {
+        *m.log_sel.borrow_mut() = None;
+        *m.log_text.borrow_mut() = None;
+    }
     w.log_selection = m.log_text.borrow().clone().filter(|t| !t.is_empty());
     let req = m.line_req.take();
     if w.typing
