@@ -9735,6 +9735,60 @@
    },
    "off": true,
    "_comment": "12-18: seam_fit NONE. Walls has a covered walkway past its line; Woods a narrow trench (about 7 wide, as wide as the walkway) with a frame arch further in. Built as Waters <-> Port: the walkway drawn into Woods' trench up to the face (-4 into Woods), and a portal of Woods' trench stone round its mouth (dress woods_walls_abutment: lintel up 5-8.5, short wing walls). Transform from the line boxes (yaw 0.3491), line centre to line centre, 0.6 down (floors -2.5 / -3.8, matched by eye); door the walkway (3.6, top just over its roof, so the lintel isn't cut), cuts 4.5, across_margin 0.3 (1.5 put the walkway's front in front of the lintel)."
+  },
+  {
+   "name": "Port Windurst <-> Windurst Woods",
+   "a": 240,
+   "a_line": "z6o4",
+   "a_centre": [
+    230.555,
+    -11.658,
+    179.926
+   ],
+   "b": 241,
+   "b_line": "z6p2",
+   "b_centre": [
+    -94.202,
+    -1.707,
+    -72.738
+   ],
+   "cross_at_line": true,
+   "a_out": [
+    0.95,
+    0.0,
+    0.3
+   ],
+   "yaw": 0.3875,
+   "offset": [
+    -238.91057523608157,
+    10.5,
+    -327.3694419053975
+   ],
+   "draw": 150.0,
+   "load": 200.0,
+   "radius": 12.0,
+   "props_by_base": false,
+   "a_cut": {
+    "radius": 14.0,
+    "margin": 0.0,
+    "across_margin": 1.5
+   },
+   "b_cut": {
+    "radius": 14.0,
+    "margin": 0.0,
+    "across_margin": 1.5
+   },
+   "door": {
+    "zone": 241,
+    "half_width": 5.5,
+    "top": -8.0,
+    "bottom": 5.6,
+    "face": 0.0,
+    "open_half_width": 6.0
+   },
+   "off": true,
+   "band_in_door": true,
+   "_comment": "12-18: seam_fit NONE, but both sides are dirt trenches about 9 wide, curving differently. Walk directions from the retail arrival points (yaw 0.3875; the line boxes' 0.698 looked as good), trench centre to trench centre (slices), floors -8.2 / +2.3 (10.5). band_in_door with the door the trench's width (5.5) and across_margin 1.5: the zone you're in fills the trench walls' feet (sky wedges otherwise). Left: a diagonal edge where the two dirt floors meet."
   }
  ],
  "dress": [
