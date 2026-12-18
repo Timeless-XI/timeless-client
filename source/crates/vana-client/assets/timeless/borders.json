@@ -9681,6 +9681,60 @@
    "band_up": 3.0,
    "band_down": 4.0,
    "off": true
+  },
+  {
+   "name": "Windurst Walls <-> Windurst Woods",
+   "a": 239,
+   "a_line": "z6n2",
+   "a_centre": [
+    100.505,
+    -7.09,
+    -166.49
+   ],
+   "b": 241,
+   "b_line": "z6p4",
+   "b_centre": [
+    -60.725,
+    -7.184,
+    91.983
+   ],
+   "cross_at_line": true,
+   "a_out": [
+    0.0,
+    0.0,
+    -1.0
+   ],
+   "yaw": 0.3491,
+   "offset": [
+    -212.116,
+    -0.6,
+    214.053
+   ],
+   "draw": 150.0,
+   "load": 200.0,
+   "radius": 12.0,
+   "props_by_base": false,
+   "a_cut": {
+    "radius": 4.5,
+    "margin": 0.0,
+    "across_margin": 0.3
+   },
+   "b_cut": {
+    "radius": 4.5,
+    "margin": 0.0,
+    "across_margin": 0.3
+   },
+   "band_in_door": true,
+   "door": {
+    "zone": 241,
+    "half_width": 3.6,
+    "top": -10.3,
+    "bottom": -0.8,
+    "face": -4.0,
+    "open_half_width": 4.1
+   },
+   "off": true,
+   "_comment": "12-18: seam_fit NONE. Walls has a covered walkway past its line; Woods a narrow trench (about 7 wide, as wide as the walkway) with a frame arch further in. Built as Waters <-> Port: the walkway drawn into Woods' trench up to the face (-4 into Woods), and a portal of Woods' trench stone round its mouth (dress woods_walls_abutment: lintel up 5-8.5, short wing walls). Transform from the line boxes (yaw 0.3491), line centre to line centre, 0.6 down (floors -2.5 / -3.8, matched by eye); door the walkway (3.6, top just over its roof, so the lintel isn't cut), cuts 4.5, across_margin 0.3 (1.5 put the walkway's front in front of the lintel)."
   }
  ],
  "dress": [
@@ -10414,9 +10468,9 @@
      "top": 7.5,
      "per": 0.084,
      "rgb": [
-      128,
-      128,
-      128
+      110,
+      110,
+      110
      ]
     },
     {
@@ -10435,9 +10489,9 @@
      "top": 7.5,
      "per": 0.084,
      "rgb": [
-      128,
-      128,
-      128
+      110,
+      110,
+      110
      ]
     },
     {
@@ -10456,9 +10510,90 @@
      "top": 10.0,
      "per": 0.084,
      "rgb": [
-      128,
-      128,
-      128
+      110,
+      110,
+      110
+     ]
+    }
+   ]
+  },
+  {
+   "_tag": "woods_walls_abutment",
+   "off": true,
+   "zone": 241,
+   "origin": [
+    -60.725,
+    -3.8,
+    91.983
+   ],
+   "along": [
+    -0.34,
+    0.0,
+    0.94
+   ],
+   "like": 36,
+   "panels": [
+    {
+     "zone": 241,
+     "mesh": "wi_misr06",
+     "model": 1,
+     "from": [
+      -4.2,
+      3.4
+     ],
+     "to": [
+      -6.0,
+      4.6
+     ],
+     "bottom": -0.5,
+     "top": 7.5,
+     "per": 0.077,
+     "rgb": [
+      110,
+      110,
+      110
+     ]
+    },
+    {
+     "zone": 241,
+     "mesh": "wi_misr06",
+     "model": 1,
+     "from": [
+      -4.2,
+      -3.4
+     ],
+     "to": [
+      -6.0,
+      -4.6
+     ],
+     "bottom": -0.5,
+     "top": 7.5,
+     "per": 0.077,
+     "rgb": [
+      110,
+      110,
+      110
+     ]
+    },
+    {
+     "zone": 241,
+     "mesh": "wi_misr06",
+     "model": 1,
+     "from": [
+      -4.2,
+      7.0
+     ],
+     "to": [
+      -4.2,
+      -7.0
+     ],
+     "bottom": 5.0,
+     "top": 8.5,
+     "per": 0.077,
+     "rgb": [
+      110,
+      110,
+      110
      ]
     }
    ]
