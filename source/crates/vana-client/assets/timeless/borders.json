@@ -9411,6 +9411,7 @@
    "cross_at_face": true,
    "props_by_base": false,
    "band_in_door": true,
+   "no_shared_light": true,
    "off": true
   },
   {

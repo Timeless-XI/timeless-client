@@ -66,6 +66,12 @@ pub struct Border {
     /// Portal::band_in_door).
     #[serde(default)]
     pub band_in_door: bool,
+    /// Ours (12-17): no shared lamp light at this border (each zone lights its own scenery with its own lamps, as
+    /// retail): where the face is at a gate (San d'Oria's portcullis) the two zones meet only through the gate, and the
+    /// shared set (weaker than a zone's own lamp data) lit the hall's last 6 yalms differently from the rest: a hard
+    /// warm / cold line across the walls and floor.
+    #[serde(default)]
+    pub no_shared_light: bool,
     /// Ours (12-17): above the door's top, that band reaches this much wider than the door (the arch ceiling's
     /// shoulders: cut at the door's width they left slivers of sky beside the arch rib; Bastok Mines). The wall lamps
     /// stand below the top, so stay out of it. 0: off.
@@ -184,8 +190,9 @@ pub fn border_lights(
     let (n, c) = borders()
         .iter()
         .filter(|b| b.cross_at_line)
-        .filter_map(|b| b.face(zone))
-        .find(|(_, c)| Vec2::new(pos.x - c.x, pos.z - c.z).length() < 80.0)?;
+        .filter_map(|b| b.face(zone).map(|f| (b, f)))
+        .find(|(_, (_, c))| Vec2::new(pos.x - c.x, pos.z - c.z).length() < 80.0)
+        .and_then(|(b, f)| (!b.no_shared_light).then_some(f))?;
     let rgb = |c: u32| [((c >> 16) & 0xff) as f32 / 128.0, ((c >> 8) & 0xff) as f32 / 128.0, (c & 0xff) as f32 / 128.0];
     let mut lights: Vec<(Vec3, f32, [f32; 3], f32)> = glows
         .iter()
@@ -210,7 +217,7 @@ pub fn own_light_of(me: Vec3, k: f32) -> (Vec3, f32, [f32; 3], f32) {
 pub fn shared_lights(zone: u16) -> Vec<super::night::Light> {
     let s = SHARED_GLOWS.lock().unwrap();
     let mut out = Vec::new();
-    for b in borders().iter().filter(|b| b.cross_at_line) {
+    for b in borders().iter().filter(|b| b.cross_at_line && !b.no_shared_light) {
         let Some((other, _)) = b.from(zone) else { continue };
         let Some((_, xf)) = b.from(other) else { continue };
         // Fresh only: a zone no longer drawn stops sharing.
@@ -2224,6 +2231,19 @@ pub fn dress(zone: u16, scene: &mut crate::dat::zone::ZoneScene) {
             p.translate = mid.to_array();
             p.rotate = [0.0; 3];
             p.scale = [1.0; 3];
+            // Its lamps: those of the nearest placement of the floor it is drawn as (as the panels).
+            if let Some(w) = scene
+                .placements
+                .iter()
+                .filter(|q| !q.name.starts_with("seam_") && q.lights.iter().any(|l| *l != 0))
+                .filter(|q| Vec3::from(q.translate).distance(mid) < 30.0)
+                .min_by(|a, b| {
+                    Vec3::from(a.translate).distance_squared(mid).total_cmp(&Vec3::from(b.translate).distance_squared(mid))
+                })
+            {
+                log::info!("seamless: dress piece lights {:?} from {} (at {:?})", w.lights, w.name, w.translate);
+                p.lights = w.lights;
+            }
             let i = scene.placements.len() as u32;
             scene.placements.push(p);
             for k in &lists {
@@ -2268,7 +2288,9 @@ pub fn dress(zone: u16, scene: &mut crate::dat::zone::ZoneScene) {
                         }
                         vertices.push(crate::dat::zone::Vertex {
                             pos: p.to_array(),
-                            normal: (if face == 0 { n } else { -n }).to_array(),
+                            // Each face's normal toward the side it is seen from (as drawn, the face seen from the
+                            // hall had the wall's far side's normal: unlit beside the lamp in front of it).
+                            normal: (if face == 0 { -n } else { n }).to_array(),
                             color: col,
                             uv: [u * len * pn.per, (1.0 - v) * hgt * pn.per],
                             delta: [0.0; 3],
@@ -2306,6 +2328,20 @@ pub fn dress(zone: u16, scene: &mut crate::dat::zone::ZoneScene) {
             p.translate = mid.to_array();
             p.rotate = [0.0; 3];
             p.scale = [1.0; 3];
+            // Its lamps: those of the nearest placement of the wall it is drawn as (the `like` placement's lights are
+            // a floor's elsewhere in the hall: the back wall stood unlit beside the lamp in front of it).
+            if let Some(w) = scene
+                .placements
+                .iter()
+                .filter(|q| !q.name.starts_with("seam_") && q.lights.iter().any(|l| *l != 0))
+                .filter(|q| Vec3::from(q.translate).distance(mid) < 30.0)
+                .min_by(|a, b| {
+                    Vec3::from(a.translate).distance_squared(mid).total_cmp(&Vec3::from(b.translate).distance_squared(mid))
+                })
+            {
+                log::info!("seamless: dress piece lights {:?} from {} (at {:?})", w.lights, w.name, w.translate);
+                p.lights = w.lights;
+            }
             let i = scene.placements.len() as u32;
             scene.placements.push(p);
             for k in &lists {
