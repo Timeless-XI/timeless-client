@@ -233,6 +233,7 @@ impl Task {
             Task::Deleted(_) => "deleted",
             Task::LobbyBack(_) => "lobby back",
             Task::ZoneLoaded(..) => "zone loaded",
+            Task::StudioReloaded(..) => "studio reloaded",
             Task::ZonePreloaded(..) => "zone preloaded",
             Task::AcrossFx(..) => "across effects",
             Task::AreaLoaded(..) => "area loaded",
@@ -287,6 +288,8 @@ enum Task {
     TwoFa(Result<auth::Reply>),
     /// Zone number, scene (map number) and the scene off the loader thread (boxed: the large variants).
     ZoneLoaded(u16, u16, Result<Box<ZoneData>>),
+    /// Timeless XI: Seam Studio's rebuild of the zone you are in (its dressings as edited).
+    StudioReloaded(u16, u16, Result<Box<ZoneData>>),
     /// A zone a zone line leads to, loaded ahead (client/preload.rs).
     ZonePreloaded(u16, u16, Result<Box<ZoneData>>),
     /// Seamless zoning: a copy of a preloaded zone's effect library (and DAT 0's) for the zone across (seamless_fx.rs).
@@ -8485,6 +8488,8 @@ struct World {
     director: timeless::director::Director,
     /// Timeless XI: HD Lab, the GM's before / after bench (timeless/hdlab.rs, the window in modern/tlhdlab.rs).
     hdlab: timeless::hdlab::HdLab,
+    /// Timeless XI: Seam Studio, the border designer (timeless/seamstudio.rs, the window in modern/tlseam.rs).
+    seamstudio: timeless::seamstudio::Studio,
     /// Config `modern_condense` (with `modern`): an action's battle lines merge (combat::condense).
     condense: bool,
     /// The lines later records of their action merge into, and the last action's serial.
@@ -11362,6 +11367,7 @@ impl App {
                             tlmap_save: false,
                             director: Default::default(),
                             hdlab: Default::default(),
+                            seamstudio: Default::default(),
                             condense: self.cfg.modern_condense,
                             condensed: Vec::new(),
                             condensed_targets: Vec::new(),
@@ -12049,6 +12055,7 @@ impl App {
                 }
             }
             Task::ZoneLoaded(zone_id, map_no, result) => self.zone_loaded(zone_id, map_no, result.map(|d| *d), None),
+            Task::StudioReloaded(zone_id, map_no, result) => self.studio_reloaded(zone_id, map_no, result.map(|d| *d)),
             Task::ZonePreloaded(zone_id, map_no, result) => self.preloaded(zone_id, map_no, result.map(|d| *d)),
             Task::AcrossFx(zone_id, Some(lib), global) => {
                 let (keys, knock) = (self.keys_table.clone(), self.knock_table);
@@ -12259,6 +12266,7 @@ impl App {
                     gfx.config.format.remove_srgb_suffix(),
                 ));
                 seamless::note_stand_ins(zone_id, seamless::stand_ins(zone_id, &scene.placements));
+                timeless::seamstudio::note_scene(&mut world.seamstudio, zone_id, &scene);
                 log::info!("preload: zone {zone_id} loaded in {ms:.0} ms; streaming to the GPU");
                 p.ready = Some(preload::Ready { data: (scene, ground, weather, geometry, fx), gpu: (r, names) });
             }
@@ -12268,6 +12276,51 @@ impl App {
             }
             (Ok(_), None) => world.preload = None,
         }
+    }
+
+    /// Timeless XI: Seam Studio's rebuild of the zone you are in is back: its scenery, ground and collision swapped
+    /// for the new build where you stand (no zone change: the rest of the world, the server and you stay as they are).
+    fn studio_reloaded(&mut self, zone_id: u16, map_no: u16, result: Result<ZoneData>) {
+        let Phase::World(world) = &mut self.phase else { return };
+        if world.zone != Some(zone_id) || world.scene != Some(map_no) {
+            return;
+        }
+        let (mut scene, ground, _weather, geometry, _fx) = match result {
+            Ok(d) => d,
+            Err(e) => {
+                log::warn!("seam studio: rebuilding zone {zone_id}: {e:#}");
+                world.seamstudio.say(format!("Rebuild failed: {e:#}"));
+                return;
+            }
+        };
+        seamless::note_stand_ins(zone_id, seamless::stand_ins(zone_id, &scene.placements));
+        timeless::seamstudio::note_scene(&mut world.seamstudio, zone_id, &scene);
+        let names: Vec<String> = scene.textures.iter().map(|t| t.name.clone()).collect();
+        let asked = world.sub.asked.take();
+        world.sub = subarea::SubArea::new(
+            scene.regions.clone(),
+            scene.collision.take(),
+            geometry.light_keys.clone(),
+            geometry.area_keys.clone(),
+            names,
+        );
+        world.sub.asked = asked;
+        if let Some(gfx) = &self.gfx {
+            world.effects.reg.light_keys = geometry.light_keys.clone();
+            let r = ZoneRenderer::streamed(
+                &gfx.gpu,
+                geometry,
+                std::mem::take(&mut scene.textures),
+                gfx.config.format.remove_srgb_suffix(),
+            );
+            seamless::drop_later(world.renderer.replace(r));
+            world.zone_uploading = Some(Instant::now());
+        }
+        world.ground = Some(ground);
+        world.lamps = Default::default();
+        world.doors = Default::default();
+        seamless::drop_later(scene);
+        log::info!("seam studio: zone {zone_id} rebuilt");
     }
 
     /// A zone's data is in (Task::ZoneLoaded, or a preload the zone-in took, whose renderer is already streaming).
@@ -12306,6 +12359,7 @@ impl App {
                 );
                 world.sub.asked = asked;
                 seamless::note_stand_ins(zone_id, seamless::stand_ins(zone_id, &scene.placements));
+                timeless::seamstudio::note_scene(&mut world.seamstudio, zone_id, &scene);
                 perf_laps.lap("sub-areas+names");
                 let old_weather = std::mem::replace(&mut world.zone_weather, weather);
                 perf_laps.lap("weather (old dropped)");
@@ -14346,6 +14400,26 @@ impl App {
             );
             perf::timed(|| "zone swap (preloaded) total".into(), || self.zone_loaded(zone_id, map_no, Ok(r.data), Some(r.gpu)));
         }
+        // Timeless XI: Seam Studio's rebuilds: the zone across loads again as a preload; the zone you are in on a
+        // thread (studio_reloaded swaps it in).
+        let studio_here = match &mut self.phase {
+            Phase::World(w) => {
+                if std::mem::take(&mut w.seamstudio.rebuild_across) {
+                    w.preload = None;
+                    seamless::drop_later(w.seam_back.take());
+                }
+                if std::mem::take(&mut w.seamstudio.rebuild_here) { w.zone.zip(w.scene) } else { None }
+            }
+            _ => None,
+        };
+        if let Some((zone_id, map_no)) = studio_here {
+            let bump = self.cfg.tool("0017") != 0 && map_no != 182;
+            if let Ok((index, keys)) = self.game_data() {
+                self.spawn(move || {
+                    Task::StudioReloaded(zone_id, map_no, load_zone_data(&index, &keys, zone_id, map_no, bump, false).map(Box::new))
+                });
+            }
+        }
         let want = match &mut self.phase {
             Phase::World(w) => {
                 // The zone just left's ground goes once its preload is back (seamless.rs floor_ground).
@@ -15335,6 +15409,8 @@ impl App {
         timeless::director::poll(world);
         // Timeless XI: HD Lab's views waiting for the ground, and its before / after pictures.
         timeless::hdlab::step(world);
+        // Timeless XI: Seam Studio's edits put in force, its preview of what it hides.
+        timeless::seamstudio::step(world);
         if world.director.open {
             use KeyCode as Kc;
             let held = |k: &[Kc]| k.iter().any(|k| self.held_keys.contains(k));
@@ -16752,6 +16828,7 @@ impl App {
         // Then Director Mode's (timeless/director.rs) when it has the view.
         // Then HD Lab's saved view (timeless/hdlab.rs) while one is in force.
         let mut c = timeless::looks::free_camera(world)
+            .or_else(|| timeless::seamstudio::camera(world))
             .or_else(|| timeless::hdlab::camera(world))
             .or_else(|| timeless::director::camera(world))
             .or_else(|| rig_camera(world))
@@ -19095,6 +19172,11 @@ impl App {
                 if world.hdlab.open {
                     let m = self.modern.get_or_insert_with(|| modern::Modern::new(ctx));
                     m.tl_hdlab(ctx, world);
+                }
+                // Timeless XI: Seam Studio's window and its marks (timeless/seamstudio.rs).
+                if world.seamstudio.open {
+                    let m = self.modern.get_or_insert_with(|| modern::Modern::new(ctx));
+                    m.tl_seam(ctx, world);
                 }
                 // What the Config windows and the settings screen hand to the app.
                 let keys = [world.cam_keys[1] as u32, world.cam_keys[0] as u32];
@@ -21708,7 +21790,10 @@ fn world_prepare(cx: &mut WorldDraw, gfx: &Gfx, fg: &mut FrameGpu, w: &mut World
     };
     // Timeless XI: Director Mode's hour and moon are held as an event's clock is (timeless/director.rs).
     // Timeless XI: HD Lab's test light, on this screen only (timeless/hdlab.rs).
-    let ev_clock = timeless::director::clock(w).or_else(|| timeless::hdlab::clock(w)).or_else(|| event::clock(w));
+    let ev_clock = timeless::seamstudio::clock(w)
+        .or_else(|| timeless::director::clock(w))
+        .or_else(|| timeless::hdlab::clock(w))
+        .or_else(|| event::clock(w));
     // The Lua HUD's portraits: each wanted actor's face camera, or its whole body (client/portrait.rs).
     portrait_cams.extend(w.lua.portraits_wanted().into_iter().take(portrait::SLOTS).filter_map(|p| {
         let cam = if p.body || preview::is(p.entity) {
@@ -23977,8 +24062,9 @@ fn draw_scene(
     // zone you are in.
     // Seamless zoning: this zone's stand-ins for the zone across aren't drawn while the border is within its range.
     if let Some(z) = w.zone {
-        let hide = seamless::across(w.zone, draw_pos).and_then(|_| seamless::stand_in_of(z)).unwrap_or_default();
+        let hide = seamless::hidden_of(z, seamless::across(w.zone, draw_pos).is_some());
         r.set_seam_hidden(&gfx.gpu, &hide);
+        r.set_studio_textures(&seamless::studio_textures(z));
     }
     let near = (w.zone, draw_pos, &mut w.preload, &mut w.seam_back);
     let across = seamless::draw_neighbour(near, r, &gfx.gpu, &mut fg.encoder, &scene_raw, &scene_depth, camera, aspect);

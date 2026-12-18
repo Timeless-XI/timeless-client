@@ -5,7 +5,6 @@
 
 use glam::{Mat4, Vec2, Vec3};
 use serde::Deserialize;
-use std::sync::OnceLock;
 
 const TABLE: &str = include_str!("../../assets/timeless/borders.json");
 
@@ -366,17 +365,54 @@ struct File {
     borders: Vec<Border>,
 }
 
-pub fn borders() -> &'static [Border] {
-    static T: OnceLock<Vec<Border>> = OnceLock::new();
+/// The borders and dressings in force: the built-in table (or FFXI_BORDERS) at start; Seam Studio (timeless/
+/// seamstudio.rs) puts an edited one in its place while you work (set_table). Each table is kept for the run (a few
+/// hundred KB a swap, local tool only), so the slices handed out stay good.
+static TABLE_NOW: std::sync::RwLock<Option<(&'static [Border], &'static [Dress])>> = std::sync::RwLock::new(None);
+
+fn parse_table(text: &str) -> Result<(Vec<Border>, Vec<Dress>), String> {
+    let f = serde_json::from_str::<File>(text).map_err(|e| format!("borders: {e}"))?;
+    let d = serde_json::from_str::<DressFile>(text).map_err(|e| format!("dress: {e}"))?;
+    Ok((
+        f.borders.into_iter().filter(|b| !b.off || all_on()).collect(),
+        d.dress.into_iter().filter(|d| !d.off || all_on()).collect(),
+    ))
+}
+
+fn table_now() -> (&'static [Border], &'static [Dress]) {
+    if let Some(t) = *TABLE_NOW.read().unwrap() {
+        return t;
+    }
+    let mut g = TABLE_NOW.write().unwrap();
+    if let Some(t) = *g {
+        return t;
+    }
     // FFXI_BORDERS=<path>: a borders.json read at start instead of the built-in one (for working on a border).
     let text = std::env::var("FFXI_BORDERS").ok().and_then(|p| std::fs::read_to_string(p).ok());
-    T.get_or_init(|| match serde_json::from_str::<File>(text.as_deref().unwrap_or(TABLE)) {
-        Ok(f) => f.borders.into_iter().filter(|b| !b.off || all_on()).collect(),
-        Err(e) => {
-            log::warn!("seamless: borders.json: {e}");
-            Vec::new()
-        }
-    })
+    let (b, d) = parse_table(text.as_deref().unwrap_or(TABLE)).unwrap_or_else(|e| {
+        log::warn!("seamless: borders.json: {e}");
+        (Vec::new(), Vec::new())
+    });
+    let t: (&'static [Border], &'static [Dress]) = (Box::leak(b.into_boxed_slice()), Box::leak(d.into_boxed_slice()));
+    *g = Some(t);
+    t
+}
+
+/// Seam Studio: an edited borders.json in force from now on (the transform and cuts at once; the dressings at the
+/// zones' next load). Err: it didn't parse (the table in force stays).
+pub fn set_table(text: &str) -> Result<(), String> {
+    let (b, d) = parse_table(text)?;
+    *TABLE_NOW.write().unwrap() = Some((Box::leak(b.into_boxed_slice()), Box::leak(d.into_boxed_slice())));
+    Ok(())
+}
+
+/// The text the table in force was first read from (FFXI_BORDERS's file, else the built-in one).
+pub fn table_text() -> String {
+    std::env::var("FFXI_BORDERS").ok().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_else(|| TABLE.to_string())
+}
+
+pub fn borders() -> &'static [Border] {
+    table_now().0
 }
 
 /// FFXI_SEAMLESS_ALL: the borders and dressings marked `off` (not shipped yet) are used too.
@@ -985,9 +1021,8 @@ pub fn draw_neighbour(
     r.seam = border.seam_across(to);
     // Its light blended with ours near the face; ours, next frame, with its light as drawn now.
     r.light_blend = border.light_plane(to).zip(main.lighting).map(|(plane, other)| crate::render::LightBlend { plane, other });
-    if let Some(h) = stand_in_of(to) {
-        r.set_seam_hidden(gpu, &h);
-    }
+    r.set_seam_hidden(gpu, &hidden_of(to, true));
+    r.set_studio_textures(&studio_textures(to));
     // It draws first: it clears and draws the sky; the zone you are in then draws over it.
     (r.clear_color, r.clear_depth) = (true, true);
     // The zone just left (no preload yet) keeps the list it was drawn with as the zone you were in (its far view
@@ -1616,6 +1651,53 @@ pub fn stand_in_of(zone: u16) -> Option<Vec<u32>> {
     STAND_INS.lock().unwrap().iter().find(|(z, _)| *z == zone).map(|(_, l)| l.clone())
 }
 
+/// Seam Studio's preview: placements switched off in a zone (not saved until the studio saves them as `hide`).
+static STUDIO_HIDE: std::sync::Mutex<Vec<(u16, Vec<u32>)>> = std::sync::Mutex::new(Vec::new());
+
+pub fn set_studio_hidden(zone: u16, list: Vec<u32>) {
+    let mut g = STUDIO_HIDE.lock().unwrap();
+    g.retain(|(z, _)| *z != zone);
+    if !list.is_empty() {
+        g.push((zone, list));
+    }
+}
+
+pub fn clear_studio_hidden() {
+    STUDIO_HIDE.lock().unwrap().clear();
+}
+
+/// What a zone's renderer leaves out: its stand-ins for the zone across (`near`: that border is in range), and Seam
+/// Studio's switched-off placements.
+pub fn hidden_of(zone: u16, near: bool) -> Vec<u32> {
+    let mut v = if near { stand_in_of(zone).unwrap_or_default() } else { Vec::new() };
+    if let Some((_, l)) = STUDIO_HIDE.lock().unwrap().iter().find(|(z, _)| *z == zone) {
+        v.extend_from_slice(l);
+    }
+    v
+}
+
+/// Seam Studio's preview: texture names switched off in a zone, by renderer (texture slot by name).
+static STUDIO_TEX: std::sync::Mutex<Vec<(u16, Vec<String>)>> = std::sync::Mutex::new(Vec::new());
+
+pub fn set_studio_textures(zone: u16, names: Vec<String>) {
+    let mut g = STUDIO_TEX.lock().unwrap();
+    g.retain(|(z, _)| *z != zone);
+    if !names.is_empty() {
+        g.push((zone, names));
+    }
+}
+
+pub fn studio_textures(zone: u16) -> Vec<String> {
+    STUDIO_TEX.lock().unwrap().iter().find(|(z, _)| *z == zone).map(|(_, l)| l.clone()).unwrap_or_default()
+}
+
+/// Models of a placement not drawn (Dress::hide_models).
+#[derive(Clone, Debug, Deserialize)]
+pub struct HideModels {
+    pub placement: u32,
+    pub models: Vec<usize>,
+}
+
 /// A placement moved by a dressing (Dress::shift).
 #[derive(Clone, Debug, Deserialize)]
 pub struct Shift {
@@ -1643,6 +1725,10 @@ pub struct Dress {
     /// Placements not drawn (their collision stays).
     #[serde(default)]
     pub hide: Vec<u32>,
+    /// Ours (Seam Studio, 12-18): models of one placement not drawn (that placement's mesh copied without them): a
+    /// floor or wall texture switched off near the line while the rest of the piece stays.
+    #[serde(default)]
+    pub hide_models: Vec<HideModels>,
     /// Ours (12-17): placements moved (by, in the zone's own coordinates; y down). The gate tunnel's wall lamps stand
     /// at the same spots in both zones but at other heights (South Gustaberg's 3.3 yalms above Bastok Mines'): the
     /// pair at the line showed twice and jumped as you crossed. Hiding one zone's left its glow behind.
@@ -1868,15 +1954,7 @@ struct DressFile {
 }
 
 pub fn dressings() -> &'static [Dress] {
-    static T: OnceLock<Vec<Dress>> = OnceLock::new();
-    let text = std::env::var("FFXI_BORDERS").ok().and_then(|p| std::fs::read_to_string(p).ok());
-    T.get_or_init(|| match serde_json::from_str::<DressFile>(text.as_deref().unwrap_or(TABLE)) {
-        Ok(f) => f.dress.into_iter().filter(|d| !d.off || all_on()).collect(),
-        Err(e) => {
-            log::warn!("seamless: borders.json dress: {e}");
-            Vec::new()
-        }
-    })
+    table_now().1
 }
 
 impl Dress {
@@ -1899,6 +1977,8 @@ pub fn dress(zone: u16, scene: &mut crate::dat::zone::ZoneScene) {
     if std::env::var_os("FFXI_NO_DRESS").is_some() {
         return;
     }
+    // Loaded again (Seam Studio's rebuild): the lamps it hid last time are found again below.
+    HIDDEN_LAMPS.lock().unwrap().retain(|(z, _)| *z != zone);
     for d in dressings().iter().filter(|d| d.zone == zone) {
         let Some(like) = scene.placements.get(d.like as usize).cloned() else {
             log::warn!("seamless: dress {zone}: no placement {}", d.like);
@@ -1914,6 +1994,25 @@ pub fn dress(zone: u16, scene: &mut crate::dat::zone::ZoneScene) {
                     g.push((zone, at));
                 }
             }
+        }
+        // All of a placement's entries at once, by its mesh as loaded (one entry a texture, from Seam Studio).
+        let mut cuts: std::collections::BTreeMap<u32, std::collections::BTreeSet<usize>> = Default::default();
+        for hm in &d.hide_models {
+            cuts.entry(hm.placement).or_default().extend(hm.models.iter().copied());
+        }
+        for (pi, models) in cuts {
+            let Some(p) = scene.placements.get(pi as usize) else { continue };
+            let Some(mi) = scene.meshes.iter().position(|m| m.name == p.name) else { continue };
+            let name = format!("{}~cut{pi}", scene.meshes[mi].name);
+            let mut m = scene.meshes[mi].clone();
+            m.name = name.clone();
+            let mut k = 0;
+            m.models.retain(|_| {
+                k += 1;
+                !models.contains(&(k - 1))
+            });
+            scene.meshes.push(m);
+            scene.placements[pi as usize].name = name;
         }
         for sh in &d.shift {
             if let Some(p) = scene.placements.get_mut(sh.placement as usize) {

@@ -735,6 +735,9 @@ pub struct ZoneRenderer {
     camera_list: (u32, Option<f32>),
     /// Ours (seamless zoning): placements not drawn (another zone's stand-in for what the zone across draws itself).
     seam_hidden: std::collections::HashSet<u32>,
+    /// Ours (Seam Studio): the zone's texture names by slot - 1, and the slots switched off (their draws skipped).
+    tex_names: Vec<String>,
+    studio_tex: std::collections::HashSet<usize>,
     /// Per placement its variant group and whether it is the group's simplest mesh (ZoneScene::variant_groups).
     variants: Vec<Option<(u32, bool)>>,
     /// All scenery in one vertex and one index buffer, uploaded once; draws keep the file order.
@@ -3091,6 +3094,7 @@ impl ZoneRenderer {
     pub fn new(gpu: &Gpu, scene: &ZoneScene, color_format: wgpu::TextureFormat) -> Self {
         let geo = ZoneGeometry::build(scene);
         let mut r = Self::empty(gpu, &geo, scene.textures.len(), color_format, false);
+        r.tex_names = scene.textures.iter().map(|t| t.name.clone()).collect();
         for (buf, bytes) in [&r.vertices, &r.indices, &r.instances].into_iter().zip(geo.parts()) {
             gpu.queue.put(buf, 0, bytes);
         }
@@ -3110,6 +3114,7 @@ impl ZoneRenderer {
         color_format: wgpu::TextureFormat,
     ) -> Self {
         let mut r = Self::empty(gpu, &geo, textures.len(), color_format, true);
+        r.tex_names = textures.iter().map(|t| t.name.clone()).collect();
         r.pending = textures.into_iter().enumerate().map(|(i, t)| (i + 1, t, None)).collect();
         r.geo_pending = Some((geo, 0));
         r
@@ -3319,6 +3324,8 @@ impl ZoneRenderer {
             leak: geo.leak.clone().map(leak::LeakState::new),
             camera_list: (0, None),
             seam_hidden: Default::default(),
+            tex_names: Vec::new(),
+            studio_tex: Default::default(),
             variants: geo.variants.clone(),
             lights,
             light_keys: geo.light_keys.clone(),
@@ -3478,6 +3485,20 @@ impl ZoneRenderer {
         // Again with the list in force (or none), now leaving these out.
         self.camera_list = (u32::MAX, None);
         self.set_camera_list(gpu, l, far);
+    }
+
+    /// Ours (Seam Studio): the textures named not drawn (their draws skipped), the rest as they were.
+    pub fn set_studio_textures(&mut self, names: &[String]) {
+        if names.is_empty() && self.studio_tex.is_empty() {
+            return;
+        }
+        self.studio_tex = self
+            .tex_names
+            .iter()
+            .enumerate()
+            .filter(|(_, n)| names.iter().any(|m| m.trim() == n.trim()))
+            .map(|(i, _)| i + 1)
+            .collect();
     }
 
     /// Ours: the `far` of the camera list in force (seamless.rs: the zone across takes the same).
@@ -5590,6 +5611,9 @@ impl ZoneRenderer {
         pipe: &mut usize,
         culled: Option<(&cull::Cull, &wgpu::Buffer, &[bool])>,
     ) {
+        if self.studio_tex.contains(&d.texture) {
+            return;
+        }
         self.draw_scenery_pipes(pass, d, mode, bound, pipe, culled, false)
     }
 
@@ -5601,6 +5625,9 @@ impl ZoneRenderer {
         bound: &mut usize,
         culled: Option<(&cull::Cull, &wgpu::Buffer, &[bool])>,
     ) {
+        if self.studio_tex.contains(&d.texture) {
+            return;
+        }
         let runs = d.runs();
         let live = |k: usize| !runs[k].1.is_empty() && culled.is_none_or(|(c, _, shown)| shown[c.run_of(d.args[k])]);
         for (k, (c, range)) in runs.clone().into_iter().enumerate() {

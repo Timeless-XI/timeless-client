@@ -26,6 +26,8 @@ enum Kind {
     Director,
     /// Timeless XI: HD Lab's window (timeless/hdlab.rs), listed only for a GM or on the developer's PC.
     HdLab,
+    /// Timeless XI: Seam Studio (timeless/seamstudio.rs), listed with HD Lab's rule (or FFXI_SEAM_STUDIO).
+    SeamStudio,
     /// Timeless XI: the master inventory (master.rs): Items as one row, every bag in it (owner 2026-12-11).
     Master,
     /// Timeless XI: Synthesis opens the Timeless Artisan mod's window (`//artisan`); without the mod, retail's
@@ -122,6 +124,7 @@ const TOP_MH: &[Entry] = &[
 
 const GM: Entry = Entry { label: "Game Master", icon: "icons/system", kind: Kind::Gm };
 const HDLAB: Entry = Entry { label: "HD Lab", icon: "icons/config", kind: Kind::HdLab };
+const SEAM: Entry = Entry { label: "Seam Studio", icon: "icons/map", kind: Kind::SeamStudio };
 
 /// The top level: the Mog House's in the Mog House (not in Monstrosity, whose row 12 stays the map), and Game
 /// Master last for a GM.
@@ -139,6 +142,7 @@ fn top(w: &World) -> Vec<&'static Entry> {
         })
         .chain((w.gm.level > 0).then_some(&GM))
         .chain(super::super::timeless::hdlab::allowed(w).then_some(&HDLAB))
+        .chain(super::super::timeless::seamstudio::allowed(w).then_some(&SEAM))
         .collect()
 }
 /// Timeless XI: Items in the Timeless interface, the master inventory in place of the bags' submenu.
@@ -193,7 +197,7 @@ fn disabled(w: &World, e: &Entry) -> bool {
         Kind::Roe => menu_disabled_on(w, 1).contains(&2),
         Kind::Artisan => !artisan_on(w) && menu_disabled_on(w, 0).contains(&10),
         Kind::Bag(c) => !bag_usable(w, c),
-        Kind::Sub(_) | Kind::Gm | Kind::Director | Kind::HdLab | Kind::Friends | Kind::Master => false,
+        Kind::Sub(_) | Kind::Gm | Kind::Director | Kind::HdLab | Kind::SeamStudio | Kind::Friends | Kind::Master => false,
     }
 }
 
@@ -222,6 +226,7 @@ pub fn key(w: &mut World, key: egui::Key) {
         | Kind::Gm
         | Kind::Director
         | Kind::HdLab
+        | Kind::SeamStudio
         | Kind::Friends
         | Kind::Bag(_) => None,
     };
@@ -284,6 +289,10 @@ pub fn bar_focus(w: &World) -> BarFocus {
         Kind::Master => BarFocus::Text("Items", "Every bag in one place: search, move and put things away.".into()),
         Kind::Gm => BarFocus::Text("Game Master", format!("GM commands for your level ({}).", w.gm.level)),
         Kind::Friends => BarFocus::Text("Friends", "See who is online and where, and add friends.".into()),
+        Kind::SeamStudio => BarFocus::Text(
+            "Seam Studio",
+            "Design a seamless border: fit, cuts, pieces and textures on or off, walls, floors and lamps (/seam).".into(),
+        ),
         Kind::HdLab => BarFocus::Text(
             "HD Lab",
             "Compare the HD look with retail: one switch, saved views, test lights and the frame rate.".into(),
@@ -335,6 +344,11 @@ fn pick(w: &mut World, e: &Entry) {
         }
         Kind::Director => {
             super::super::timeless::director::open(w);
+            w.menu = None;
+            w.sounds.push(Se::Select as u32);
+        }
+        Kind::SeamStudio => {
+            super::super::timeless::seamstudio::open(w);
             w.menu = None;
             w.sounds.push(Se::Select as u32);
         }
@@ -419,6 +433,7 @@ pub fn draw(p: &mut Panels, w: &mut World) {
             | Kind::Gm
             | Kind::Director
             | Kind::HdLab
+            | Kind::SeamStudio
             | Kind::Friends
             | Kind::Bag(_) => pick(w, list_top[k]),
         }

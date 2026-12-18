@@ -736,6 +736,17 @@ pub(super) fn run_unfiltered(w: &mut World, line: &str, mode: Mode) {
         }
         return;
     }
+    // Timeless XI: /seam opens or closes Seam Studio (timeless/seamstudio.rs), the developer's border designer.
+    if first.eq_ignore_ascii_case("/seam") || first.eq_ignore_ascii_case("/seamstudio") {
+        if super::timeless::seamstudio::allowed(w) {
+            if w.seamstudio.open {
+                super::timeless::seamstudio::close(w);
+            } else {
+                super::timeless::seamstudio::open(w);
+            }
+        }
+        return;
+    }
     // Timeless XI: /look (/appearance) opens the custom look window; /look on|off|reset.
     if first.eq_ignore_ascii_case("/look") || first.eq_ignore_ascii_case("/appearance") {
         if super::timeless::looks::dev_enabled() {
