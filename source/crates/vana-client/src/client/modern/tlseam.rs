@@ -707,10 +707,16 @@ fn dresses_here(w: &World, zone: u16, across: u16) -> Vec<(u16, usize, String)> 
 fn build_section(ui: &mut egui::Ui, w: &mut World, zone: u16, across: u16) {
     hint(
         ui,
-        "A dressing adds to a zone near the line: walls (panels), raised floors (slabs) and copies of the zone's own \
-         pieces, in a frame at the line (along into the other zone, side to the left, up). Outlines show in the view \
-         at once; Rebuild zones builds them.",
+        "To add a wall or a raised floor: 1. Studio camera on; drag in the view (Shift-drag moves) until the cross \
+         is where you want it. 2. Pick the dressing of the zone the cross is in (or make one). 3. Add a wall / Add a \
+         raised floor. It is built a second later (Rebuild by itself). Then drag its numbers, or Move to the cross.",
     );
+    let cross_zone = if st::across_face(w, st::aim_point(w)) { across } else { zone };
+    ui.label(RichText::new(format!("The cross is in zone {cross_zone} ({})", if cross_zone == zone { "this side" } else { "across the line" })).color(sand()));
+    let mut auto = !w.seamstudio.manual_rebuild;
+    if ui.checkbox(&mut auto, RichText::new("Rebuild by itself").color(text())).on_hover_text("Off: only the Rebuild zones button builds walls, floors and lamps.").changed() {
+        w.seamstudio.manual_rebuild = !auto;
+    }
     let list = dresses_here(w, zone, across);
     ui.horizontal_wrapped(|ui| {
         for (z, i, label) in &list {
@@ -735,7 +741,20 @@ fn build_section(ui: &mut egui::Ui, w: &mut World, zone: u16, across: u16) {
         Some((z, m, k)) => hint(ui, &format!("Brush: {m} model {k} (zone {z}). Pick another in Elements.")),
         None => hint(ui, "No brush yet: pick a piece in Elements (or Pick in view) and choose Use texture."),
     }
-    let Some(di) = w.seamstudio.dress_edit.filter(|i| list.iter().any(|(_, j, _)| j == i)) else { return };
+    let Some(di) = w.seamstudio.dress_edit.filter(|i| list.iter().any(|(_, j, _)| j == i)) else {
+        hint(ui, "Pick a dressing above (or make one) to add walls and floors to it.");
+        return;
+    };
+    let dz = list.iter().find(|(_, j, _)| *j == di).map_or(zone, |(z, _, _)| *z);
+    if dz != cross_zone {
+        ui.label(
+            RichText::new(format!(
+                "This dressing is zone {dz}'s, but the cross is in zone {cross_zone}: anything of zone {dz}'s on \
+                 zone {cross_zone}'s side of the line is cut away and won't show. Pick (or make) zone {cross_zone}'s."
+            ))
+            .color(red()),
+        );
+    }
     let base = format!("dress/{di}");
     let pth = |s: &str| format!("{base}/{s}");
     let split = |s: &String| -> Vec<String> { s.split('/').map(String::from).collect() };
@@ -792,6 +811,7 @@ fn build_section(ui: &mut egui::Ui, w: &mut World, zone: u16, across: u16) {
                     field(ui, w, "bright", format!("{pp}/bright"), 0.01);
                 });
                 colour_field(ui, w, &pp);
+                mover(ui, w, di, "panels", k);
                 ui.horizontal(|ui| {
                     if ui.small_button("Use brush texture").clicked() {
                         set_source(w, &pp);
@@ -805,7 +825,7 @@ fn build_section(ui: &mut egui::Ui, w: &mut World, zone: u16, across: u16) {
                 });
             });
     }
-    if ui.button("Add a wall").on_hover_text("4 yalms wide, 5 high, across the line's mouth, in the brush texture.").clicked() {
+    if ui.button("Add a wall").on_hover_text("4 yalms wide, 5 high, at the cross (where the studio camera looks), in the brush texture.").clicked() {
         add_panel(w, di);
     }
     // Slabs
@@ -862,6 +882,7 @@ fn build_section(ui: &mut egui::Ui, w: &mut World, zone: u16, across: u16) {
                     }
                 }
             });
+            mover(ui, w, di, "slabs", k);
             ui.horizontal(|ui| {
                 if ui.small_button("Use brush texture").clicked() {
                     set_source(w, &pp);
@@ -875,7 +896,7 @@ fn build_section(ui: &mut egui::Ui, w: &mut World, zone: u16, across: u16) {
             });
         });
     }
-    if ui.button("Add a raised floor").on_hover_text("Over the line, 8 wide, just above the floor, in the brush texture.").clicked() {
+    if ui.button("Add a raised floor").on_hover_text("3 by 6 yalms at the cross (where the studio camera looks), just above the floor there, in the brush texture.").clicked() {
         add_slab(w, di);
     }
     // Pieces
@@ -895,6 +916,7 @@ fn build_section(ui: &mut egui::Ui, w: &mut World, zone: u16, across: u16) {
                 field(ui, w, "side", format!("{pp}/out/1"), 0.02);
                 field(ui, w, "scale", format!("{pp}/scale"), 0.01);
             });
+            mover(ui, w, di, "pieces", k);
             if ui.small_button(RichText::new("Remove").color(red())).clicked() {
                 remove = Some(("pieces", k));
             }
@@ -996,9 +1018,15 @@ fn brush_or_default(w: &World, di: usize) -> (u16, String, usize) {
     (dz, m, 0)
 }
 
+/// Where a new wall or floor goes in dressing `di`'s frame: the camera's centre (the cross) on its floor.
+fn spot(w: &World, di: usize) -> (f32, f32, f32) {
+    st::in_frame(w, di, st::aim_point(w)).unwrap_or((0.0, 0.0, 0.0))
+}
+
 fn add_panel(w: &mut World, di: usize) {
     let (z, m, k) = brush_or_default(w, di);
-    let e = json!({ "zone": z, "mesh": m, "model": k, "from": [0.0, 2.0], "to": [0.0, -2.0], "bottom": 0.0, "top": 5.0, "per": 0.1 });
+    let (a, s, up) = spot(w, di);
+    let e = json!({ "zone": z, "mesh": m, "model": k, "from": [num(a), num(s + 2.0)], "to": [num(a), num(s - 2.0)], "bottom": num(up - 0.5), "top": num(up + 5.0), "per": 0.1 });
     w.seamstudio.edit(|d| {
         let p = &mut d["dress"][di]["panels"];
         if !p.is_array() {
@@ -1006,17 +1034,106 @@ fn add_panel(w: &mut World, di: usize) {
         }
         p.as_array_mut().unwrap().push(e);
     });
+    w.seamstudio.say("Wall added at the cross: Rebuild shows it.");
 }
 
 fn add_slab(w: &mut World, di: usize) {
     let (z, m, k) = brush_or_default(w, di);
-    let e = json!({ "zone": z, "mesh": m, "model": k, "along": [-1.0, 1.0], "side": [-4.0, 4.0], "top": 0.05, "bottom": -0.3, "run": 0.4, "slopes": ["a0", "a1"], "per": 0.2, "bright": 1.0, "frame_uv": true });
+    let (a, s, up) = spot(w, di);
+    let e = json!({ "zone": z, "mesh": m, "model": k, "along": [num(a - 1.5), num(a + 1.5)], "side": [num(s - 3.0), num(s + 3.0)], "top": num(up + 0.08), "bottom": num(up - 0.3), "run": 0.4, "slopes": ["a0", "a1"], "per": 0.2, "bright": 1.0, "frame_uv": true });
     w.seamstudio.edit(|d| {
         let p = &mut d["dress"][di]["slabs"];
         if !p.is_array() {
             *p = json!([]);
         }
         p.as_array_mut().unwrap().push(e);
+    });
+    w.seamstudio.say("Floor added at the cross: Rebuild shows it.");
+}
+
+/// Moves a wall, floor or piece so its middle is at the cross (its height kept above the floor there).
+fn move_here(w: &mut World, di: usize, what: &str, k: usize) {
+    let (a, s, up) = spot(w, di);
+    let Some(e) = w.seamstudio.doc.as_ref().map(|d| d["dress"][di][what][k].clone()) else { return };
+    let what = what.to_string();
+    w.seamstudio.edit(|d| {
+        let x = &mut d["dress"][di][what.as_str()][k];
+        match what.as_str() {
+            "panels" => {
+                let (ma, ms) = ((f(&e["from"][0]) + f(&e["to"][0])) * 0.5, (f(&e["from"][1]) + f(&e["to"][1])) * 0.5);
+                for key in ["from", "to"] {
+                    x[key][0] = num(f(&e[key][0]) - ma + a);
+                    x[key][1] = num(f(&e[key][1]) - ms + s);
+                }
+                let h = f(&e["top"]) - f(&e["bottom"]);
+                x["bottom"] = num(up - 0.5);
+                x["top"] = num(up - 0.5 + h);
+            }
+            "slabs" => {
+                let (ha, hs) = ((f(&e["along"][1]) - f(&e["along"][0])) * 0.5, (f(&e["side"][1]) - f(&e["side"][0])) * 0.5);
+                x["along"] = json!([num(a - ha), num(a + ha)]);
+                x["side"] = json!([num(s - hs), num(s + hs)]);
+                let t = f(&e["top"]) - f(&e["bottom"]);
+                x["top"] = num(up + 0.08);
+                x["bottom"] = num(up + 0.08 - t);
+            }
+            _ => x["at"] = json!([num(a), num(s), num(up)]),
+        }
+    });
+}
+
+/// Nudges a wall, floor or piece by (along, side, up).
+fn nudge(w: &mut World, di: usize, what: &str, k: usize, da: f32, ds: f32, du: f32) {
+    let what = what.to_string();
+    w.seamstudio.edit(|d| {
+        let x = &mut d["dress"][di][what.as_str()][k];
+        let add = |v: &mut Value, dd: f32| *v = num(f(v) + dd);
+        match what.as_str() {
+            "panels" => {
+                for key in ["from", "to"] {
+                    add(&mut x[key][0], da);
+                    add(&mut x[key][1], ds);
+                }
+                add(&mut x["bottom"], du);
+                add(&mut x["top"], du);
+            }
+            "slabs" => {
+                for i in 0..2 {
+                    add(&mut x["along"][i], da);
+                    add(&mut x["side"][i], ds);
+                }
+                add(&mut x["top"], du);
+                add(&mut x["bottom"], du);
+            }
+            _ => {
+                add(&mut x["at"][0], da);
+                add(&mut x["at"][1], ds);
+                add(&mut x["at"][2], du);
+            }
+        }
+    });
+}
+
+/// The move row under a wall, floor or piece.
+fn mover(ui: &mut egui::Ui, w: &mut World, di: usize, what: &str, k: usize) {
+    ui.horizontal(|ui| {
+        if ui.small_button("Move to the cross").on_hover_text("Its middle goes where the studio camera looks (the cross).").clicked() {
+            move_here(w, di, what, k);
+        }
+        for (l, da, ds, du, tip) in [
+            ("< along", -0.25, 0.0, 0.0, "Back toward this dressing's zone"),
+            ("along >", 0.25, 0.0, 0.0, "On into the other zone"),
+            ("left", 0.0, 0.25, 0.0, "Side +"),
+            ("right", 0.0, -0.25, 0.0, "Side -"),
+            ("up", 0.0, 0.0, 0.1, ""),
+            ("down", 0.0, 0.0, -0.1, ""),
+        ] {
+            let r = ui.small_button(l);
+            let r = if tip.is_empty() { r } else { r.on_hover_text(tip) };
+            if r.clicked() {
+                nudge(w, di, what, k, da, ds, du);
+            }
+        }
     });
 }
 
@@ -1158,6 +1275,13 @@ fn overlay(ctx: &Context, w: &World) {
             painter.text(sp + vec2(0.0, -r - 4.0), egui::Align2::CENTER_BOTTOM, format!("{} #{}", it.name, it.index), egui::FontId::proportional(13.0), col);
         }
     };
+    if s.camera_on
+        && let Some(p) = to(st::aim_point(w))
+    {
+        let c = Color32::from_rgb(240, 240, 240);
+        painter.line_segment([p - vec2(9.0, 0.0), p + vec2(9.0, 0.0)], Stroke::new(1.5, c));
+        painter.line_segment([p - vec2(0.0, 9.0), p + vec2(0.0, 9.0)], Stroke::new(1.5, c));
+    }
     if let Some((z, i)) = s.hover {
         mark(z, i, sand(), true);
     }

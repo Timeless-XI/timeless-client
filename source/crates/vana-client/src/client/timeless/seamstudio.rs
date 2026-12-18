@@ -241,6 +241,11 @@ pub struct Studio {
     pub rebuild_across: bool,
     pub rebuilding: Option<Instant>,
     pub note: Option<(String, Instant)>,
+    /// Rebuild by itself once the dressings have changed and rested (on by default).
+    pub manual_rebuild: bool,
+    /// The dressings as last built (to see when they changed), and since when they differ.
+    built_dress: Option<String>,
+    dress_changed: Option<Instant>,
 }
 
 /// FFXI_SEAM_STUDIO set, or the developer's PC, or a GM.
@@ -385,6 +390,10 @@ pub fn open(w: &mut World) {
         }
     }
     pick_border(w);
+    let s = &mut w.seamstudio;
+    if s.built_dress.is_none() {
+        s.built_dress = s.doc.as_ref().map(|d| d["dress"].to_string());
+    }
     // The zone you are in is listed from a fresh load (its scene was gone by the time the window opened).
     if w.zone.is_some_and(|z| w.seamstudio.scene(z).is_none()) {
         w.seamstudio.rebuild_here = true;
@@ -529,6 +538,22 @@ pub fn step(w: &mut World) {
                 Err(e) => w.seamstudio.error = Some(e),
             }
         }
+    }
+    // The dressings changed: built again once they have rested a moment (a drag rests when let go).
+    if due && let Some(d) = &w.seamstudio.doc {
+        let now = d["dress"].to_string();
+        if w.seamstudio.built_dress.as_deref() != Some(now.as_str()) {
+            w.seamstudio.dress_changed = Some(Instant::now());
+        } else {
+            w.seamstudio.dress_changed = None;
+        }
+    }
+    if !w.seamstudio.manual_rebuild
+        && w.seamstudio.rebuilding.is_none()
+        && w.seamstudio.pending.is_none()
+        && w.seamstudio.dress_changed.is_some_and(|t| t.elapsed().as_secs_f32() > 0.8)
+    {
+        rebuild(w);
     }
     if w.seamstudio.border.is_none() {
         pick_border(w);
@@ -773,6 +798,8 @@ pub fn rebuild(w: &mut World) {
         return;
     }
     w.seamstudio.pending = None;
+    w.seamstudio.dress_changed = None;
+    w.seamstudio.built_dress = w.seamstudio.doc.as_ref().map(|d| d["dress"].to_string());
     w.seamstudio.rebuild_here = true;
     w.seamstudio.rebuild_across = true;
     w.seamstudio.rebuilding = Some(Instant::now());
@@ -789,6 +816,33 @@ pub fn camera(w: &World) -> Option<Camera> {
     let eye = o.eye();
     let dir = (o.target - eye).normalize_or(Vec3::Z);
     Some(Camera { eye, target: o.target, up: super::director::up_of(dir, 0.0), fov_y: game.fov_y })
+}
+
+/// Where new walls, floors and pieces go, in the zone you are in: the studio camera's centre (the cross in the view),
+/// else your feet.
+pub fn aim_point(w: &World) -> Vec3 {
+    match w.seamstudio.orbit.filter(|_| w.seamstudio.camera_on) {
+        Some(o) => o.target,
+        None => w.pos,
+    }
+}
+
+/// A point of the zone you are in in dressing `di`'s frame: (along, side, the floor's height up from the origin).
+pub fn in_frame(w: &World, di: usize, here: Vec3) -> Option<(f32, f32, f32)> {
+    let d = w.seamstudio.doc.as_ref()?["dress"].get(di)?.clone();
+    let dz = d["zone"].as_u64()? as u16;
+    let p = to_here(w, dz)?.inverse().transform_point3(here);
+    let (o, al) = (v3(&d["origin"])?, v3(&d["along"])?.normalize_or(Vec3::Z));
+    let side = Vec3::new(-al.z, 0.0, al.x);
+    let rel = p - o;
+    let floor = floor_at(w, dz, p).unwrap_or(p.y);
+    Some((rel.dot(al), rel.dot(side), o.y - floor))
+}
+
+/// Whether a point of the zone you are in is past the face, in the zone across (from your side of the line).
+pub fn across_face(w: &World, here: Vec3) -> bool {
+    let (Some(b), Some(z)) = (border_now(w), w.zone) else { return false };
+    b.face(z).is_some_and(|(n, c)| n.dot(here - c) > 0.0)
 }
 
 /// A drag in the view with the studio camera: turn round the target; `pan` moves the target across the ground,
