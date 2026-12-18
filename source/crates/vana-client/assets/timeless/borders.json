@@ -9707,7 +9707,7 @@
    "yaw": 0.3491,
    "offset": [
     -212.116,
-    -0.6,
+    -0.8,
     214.053
    ],
    "draw": 150.0,
@@ -9717,7 +9717,7 @@
    "a_cut": {
     "radius": 4.5,
     "margin": 0.0,
-    "across_margin": 0.3
+    "across_margin": 0.9
    },
    "b_cut": {
     "radius": 4.5,
@@ -9734,7 +9734,7 @@
     "open_half_width": 4.1
    },
    "off": true,
-   "_comment": "12-18: seam_fit NONE. Walls has a covered walkway past its line; Woods a narrow trench (about 7 wide, as wide as the walkway) with a frame arch further in. Built as Waters <-> Port: the walkway drawn into Woods' trench up to the face (-4 into Woods), and a portal of Woods' trench stone round its mouth (dress woods_walls_abutment: lintel up 5-8.5, short wing walls). Transform from the line boxes (yaw 0.3491), line centre to line centre, 0.6 down (floors -2.5 / -3.8, matched by eye); door the walkway (3.6, top just over its roof, so the lintel isn't cut), cuts 4.5, across_margin 0.3 (1.5 put the walkway's front in front of the lintel)."
+   "_comment": "12-18: seam_fit NONE. Walls has a covered walkway past its line; Woods a narrow trench (about 7 wide, as wide as the walkway) with a frame arch further in. Built as Waters <-> Port: the walkway drawn into Woods' trench up to the face (-4 into Woods), and a portal of Woods' trench stone round its mouth (dress woods_walls_abutment: lintel up 5-8.5, short wing walls). Transform from the line boxes (yaw 0.3491), line centre to line centre, 0.8 down (floors -2.5 / -3.8; 0.6 left a line of sky along the floor joint in game, 0.3 a wide one); door the walkway (3.6, top just over its roof, so the lintel isn't cut), cuts 4.5, across_margin 0.9 on Walls' side (1.5 put the walkway's front in front of the lintel)."
   },
   {
    "name": "Port Windurst <-> Windurst Woods",
