@@ -267,6 +267,13 @@ fn view_section(ui: &mut egui::Ui, w: &mut World) {
                 o.yaw += std::f32::consts::PI;
             }
         }
+        if ui
+            .button("Stand across")
+            .on_hover_text("Puts you on the other side of the line (local server's !pos), so you see the seam as that zone does. The camera stays where it was.")
+            .clicked()
+        {
+            st::stand_across(w);
+        }
         if ui.button("From above").clicked() {
             st::start_camera(w);
             if let Some(o) = w.seamstudio.orbit.as_mut() {
@@ -707,12 +714,21 @@ fn dresses_here(w: &World, zone: u16, across: u16) -> Vec<(u16, usize, String)> 
 fn build_section(ui: &mut egui::Ui, w: &mut World, zone: u16, across: u16) {
     hint(
         ui,
-        "To add a wall or a raised floor: 1. Studio camera on; drag in the view (Shift-drag moves) until the cross \
-         is where you want it. 2. Pick the dressing of the zone the cross is in (or make one). 3. Add a wall / Add a \
-         raised floor. It is built a second later (Rebuild by itself). Then drag its numbers, or Move to the cross.",
+        "Put the cross (the studio camera's centre: drag in the view, Shift-drag slides it) where you want something, \
+         then Add. It goes into the dressing of whichever zone the cross is in, on either side of the line, and is \
+         built a second later. Fine-tune with its numbers, the nudge buttons, or Move to the cross (which carries it \
+         over to the other zone's dressing if the cross is across the line).",
     );
     let cross_zone = if st::across_face(w, st::aim_point(w)) { across } else { zone };
     ui.label(RichText::new(format!("The cross is in zone {cross_zone} ({})", if cross_zone == zone { "this side" } else { "across the line" })).color(sand()));
+    ui.horizontal(|ui| {
+        if ui.button(RichText::new("Add a wall at the cross").strong().color(text())).clicked() {
+            add_routed(w, cross_zone, "panels");
+        }
+        if ui.button(RichText::new("Add a raised floor at the cross").strong().color(text())).clicked() {
+            add_routed(w, cross_zone, "slabs");
+        }
+    });
     let mut auto = !w.seamstudio.manual_rebuild;
     if ui.checkbox(&mut auto, RichText::new("Rebuild by itself").color(text())).on_hover_text("Off: only the Rebuild zones button builds walls, floors and lamps.").changed() {
         w.seamstudio.manual_rebuild = !auto;
@@ -825,8 +841,8 @@ fn build_section(ui: &mut egui::Ui, w: &mut World, zone: u16, across: u16) {
                 });
             });
     }
-    if ui.button("Add a wall").on_hover_text("4 yalms wide, 5 high, at the cross (where the studio camera looks), in the brush texture.").clicked() {
-        add_panel(w, di);
+    if ui.button("Add a wall").on_hover_text("4 yalms wide, 5 high, at the cross, in the brush texture.").clicked() {
+        add_routed(w, cross_zone, "panels");
     }
     // Slabs
     ui.label(RichText::new("Raised floors (slabs)").color(sand()));
@@ -896,8 +912,8 @@ fn build_section(ui: &mut egui::Ui, w: &mut World, zone: u16, across: u16) {
             });
         });
     }
-    if ui.button("Add a raised floor").on_hover_text("3 by 6 yalms at the cross (where the studio camera looks), just above the floor there, in the brush texture.").clicked() {
-        add_slab(w, di);
+    if ui.button("Add a raised floor").on_hover_text("3 by 6 yalms at the cross, just above the floor there, in the brush texture.").clicked() {
+        add_routed(w, cross_zone, "slabs");
     }
     // Pieces
     ui.label(RichText::new("Copied pieces").color(sand()));
@@ -1052,7 +1068,46 @@ fn add_slab(w: &mut World, di: usize) {
 }
 
 /// Moves a wall, floor or piece so its middle is at the cross (its height kept above the floor there).
+/// A wall or floor at the cross, in the dressing of the zone the cross is in (made if there is none).
+fn add_routed(w: &mut World, cross_zone: u16, what: &str) {
+    let Some(di) = st::dress_for(w, cross_zone) else {
+        w.seamstudio.say("No border here to build on.");
+        return;
+    };
+    w.seamstudio.dress_edit = Some(di);
+    if what == "panels" { add_panel(w, di) } else { add_slab(w, di) }
+}
+
 fn move_here(w: &mut World, di: usize, what: &str, k: usize) {
+    // The cross across the line: the piece goes over into that zone's dressing first.
+    let (Some(b), Some(here)) = (st::border_now(w), w.zone) else { return };
+    let cross_zone = if st::across_face(w, st::aim_point(w)) { b.from(here).map_or(here, |(z, _)| z) } else { here };
+    let dz = w.seamstudio.doc.as_ref().and_then(|d| d["dress"][di]["zone"].as_u64()).unwrap_or(0) as u16;
+    if dz != cross_zone {
+        let Some(e) = w.seamstudio.doc.as_ref().map(|d| d["dress"][di][what][k].clone()) else { return };
+        let Some(ti) = st::dress_for(w, cross_zone) else { return };
+        let what_s = what.to_string();
+        let mut e2 = e.clone();
+        if e2.get("zone").is_some() && e2["zone"].as_u64() == Some(dz as u64) && what == "pieces" {
+            e2["zone"] = json!(cross_zone);
+        }
+        w.seamstudio.edit(|d| {
+            if let Some(a) = d["dress"][di][what_s.as_str()].as_array_mut() {
+                if k < a.len() {
+                    a.remove(k);
+                }
+            }
+            let p = &mut d["dress"][ti][what_s.as_str()];
+            if !p.is_array() {
+                *p = json!([]);
+            }
+            p.as_array_mut().unwrap().push(e2);
+        });
+        let nk = w.seamstudio.doc.as_ref().and_then(|d| d["dress"][ti][what].as_array()).map_or(0, |a| a.len() - 1);
+        w.seamstudio.dress_edit = Some(ti);
+        w.seamstudio.say(format!("Carried over to zone {cross_zone}'s dressing."));
+        return move_here(w, ti, what, nk);
+    }
     let (a, s, up) = spot(w, di);
     let Some(e) = w.seamstudio.doc.as_ref().map(|d| d["dress"][di][what][k].clone()) else { return };
     let what = what.to_string();

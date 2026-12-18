@@ -246,6 +246,8 @@ pub struct Studio {
     /// The dressings as last built (to see when they changed), and since when they differ.
     built_dress: Option<String>,
     dress_changed: Option<Instant>,
+    /// The zone the studio last saw you in (to carry its camera over a crossing).
+    pub last_zone: Option<u16>,
 }
 
 /// FFXI_SEAM_STUDIO set, or the developer's PC, or a GM.
@@ -529,6 +531,7 @@ pub fn step(w: &mut World) {
     if !w.seamstudio.open {
         return;
     }
+    carry(w);
     let due = w.seamstudio.pending.is_some_and(|t| t.elapsed().as_secs_f32() > 0.12);
     if due {
         w.seamstudio.pending = None;
@@ -843,6 +846,44 @@ pub fn in_frame(w: &World, di: usize, here: Vec3) -> Option<(f32, f32, f32)> {
 pub fn across_face(w: &World, here: Vec3) -> bool {
     let (Some(b), Some(z)) = (border_now(w), w.zone) else { return false };
     b.face(z).is_some_and(|(n, c)| n.dot(here - c) > 0.0)
+}
+
+/// Puts your character on the other side of the line (the local server's !pos), level with the cross or with you,
+/// 2.5 yalms past the face; the studio camera is carried along (step).
+pub fn stand_across(w: &mut World) {
+    let (Some(b), Some(here)) = (border_now(w), w.zone) else { return };
+    let Some((other, m)) = b.from(here) else { return };
+    let Some((n, c)) = b.face(here) else { return };
+    let p = if w.seamstudio.camera_on { aim_point(w) } else { w.pos };
+    let along = n.dot(p - c);
+    // Mirror over the face, at least 2.5 yalms into the other zone.
+    let mine = p - n * along + n * (-along).max(2.5);
+    let dest = m.transform_point3(mine);
+    let y = floor_at(w, other, dest).unwrap_or(dest.y);
+    let line = format!("!pos {:.2} {:.2} {:.2} {other}", dest.x, y, dest.z);
+    log::info!("seam studio: {line}");
+    super::super::textcmd::run(w, &line, super::super::textcmd::Mode::Typed);
+    w.seamstudio.say(format!("Over to zone {other}..."));
+}
+
+/// The zone changed under the studio: its camera carried over with the border's transform.
+pub fn carry(w: &mut World) {
+    let Some(now) = w.zone else { return };
+    let Some(was) = w.seamstudio.last_zone.replace(now) else { return };
+    if was == now {
+        return;
+    }
+    let Some(b) = border_now(w) else { return };
+    let Some((to, m)) = b.from(was) else { return };
+    if to != now {
+        return;
+    }
+    if let Some(o) = w.seamstudio.orbit.as_mut() {
+        let f = Vec3::new(o.yaw.cos(), 0.0, o.yaw.sin());
+        let f2 = m.transform_vector3(f);
+        o.target = m.transform_point3(o.target);
+        o.yaw = f2.z.atan2(f2.x);
+    }
 }
 
 /// A drag in the view with the studio camera: turn round the target; `pan` moves the target across the ground,
