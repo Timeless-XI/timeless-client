@@ -25040,7 +25040,7 @@ impl ApplicationHandler for App {
         if let Some(m) = window.current_monitor() {
             crate::gamecfg::set_desktop(m.size().width, m.size().height);
         }
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_with_display_handle(Box::new(
+        let instance = crate::render::create_instance(wgpu::InstanceDescriptor::new_with_display_handle(Box::new(
             event_loop.owned_display_handle(),
         )));
         let surface = instance.create_surface(window.clone()).expect("creating the surface");

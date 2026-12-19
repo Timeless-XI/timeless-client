@@ -91,6 +91,18 @@ impl PipeCache {
     }
 }
 
+/// Restrict backend initialization before any driver probing. Choosing an adapter
+/// later is too late to prevent an OpenGL driver from loading on Windows.
+pub(crate) fn create_instance(desc: wgpu::InstanceDescriptor) -> wgpu::Instance {
+    #[cfg(target_os = "windows")]
+    let desc = wgpu::InstanceDescriptor {
+        backends: desc.backends & (wgpu::Backends::DX12 | wgpu::Backends::VULKAN),
+        ..desc
+    };
+    log::info!("Initializing graphics backends: {:?}", desc.backends);
+    wgpu::Instance::new(desc)
+}
+
 /// The GPUs that can draw to `surface` (or any, headless), by name.
 pub fn adapter_names(instance: &wgpu::Instance, surface: Option<&wgpu::Surface>) -> Vec<String> {
     let mut names: Vec<String> = pollster::block_on(instance.enumerate_adapters(wgpu::Backends::all()))
@@ -239,7 +251,7 @@ impl Gpu {
     }
 
     pub fn headless() -> Result<Self> {
-        Self::new(wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle()), None)
+        Self::new(crate::render::create_instance(wgpu::InstanceDescriptor::new_without_display_handle()), None)
     }
 }
 

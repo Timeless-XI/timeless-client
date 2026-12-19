@@ -988,7 +988,7 @@ pub fn topbar_shot(
                 let mut s = super::settings::SettingsUi::open_kind(&cfg, [width, height], kind);
                 s.in_game = true;
                 s.gpus = crate::render::adapter_names(
-                    &wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle()),
+                    &crate::render::create_instance(wgpu::InstanceDescriptor::new_without_display_handle()),
                     None,
                 );
                 s.s.gpu = s.gpus.first().cloned().unwrap_or_default();
