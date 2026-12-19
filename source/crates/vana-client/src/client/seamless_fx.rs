@@ -8,7 +8,7 @@
 //! from its warm copy (its lanterns went out and came back slowly when its effects started over after the crossing),
 //! and the copy of the zone crossed into cross-fades out over fx::SEAM_SECS as the zone's own effects fade in.
 
-use super::seamless::{carry_camera, near};
+use super::seamless::{carry_camera, visible_border};
 use crate::fx::{lib::Library, Effects};
 use glam::{Mat4, Vec3};
 use std::collections::{HashMap, HashSet};
@@ -59,6 +59,8 @@ pub struct NightCfg {
 /// What the zone you are in lends its warm copy: its renderer (light, clip, light table) and ground.
 pub struct Home<'a> {
     pub renderer: &'a crate::render::ZoneRenderer,
+    // Both cameras share this frame's projection and screen-space depth.
+    pub depth: (&'a wgpu::TextureView, Mat4),
     pub ground: Option<&'a super::ground::Ground>,
     pub light_keys: &'a [u32],
     pub lamp_lights: bool,
@@ -107,6 +109,14 @@ impl Across {
             }
         }
         was
+    }
+
+    pub(super) fn arrival_lamps(&self, zone: u16, keys: &[u32]) -> Option<super::lamps::Lamps> {
+        // Only carry slots from the renderer just seen across this crossing.
+        self.slots.iter().find(|s| {
+            s.zone == zone && s.across_since.is_some() && s.fx.reg.light_keys.as_slice() == keys
+                && !s.lamps.glows.is_empty()
+        }).map(|s| s.lamps.on_arrival())
     }
 
     fn make_slot(&mut self, zone: u16, light_keys: &[u32]) -> bool {
@@ -170,7 +180,7 @@ impl Across {
             self.slots.clear();
             return;
         };
-        let Some(border) = near(zone, pos, |b| b.draw) else {
+        let Some(border) = visible_border(zone, pos) else {
             self.slots.clear();
             return;
         };
@@ -206,7 +216,7 @@ impl Across {
         if let Some(i) = self.slots.iter().position(|s| s.zone == to) {
             let s = &mut self.slots[i];
             s.home_at = None;
-            step_across(s, to, xf, pos, border, r, ground, gpu, encoder, camera, f, scene_fmt, cfg);
+            step_across(s, to, xf, pos, border, r, ground, gpu, encoder, camera, f, scene_fmt, cfg, home.depth);
         }
         self.step_home(zone, home, gpu, encoder, camera, f, scene_fmt);
     }
@@ -249,8 +259,13 @@ impl Across {
             ..*f
         };
         let eye = camera.eye;
-        s.fx.hide = Some(Box::new(move |p| super::seamless::past_own_line(zone, p)));
+        let cut = r.seam;
+        s.fx.hide = Some(Box::new(move |p| {
+            super::seamless::past_own_line(zone, p)
+                || cut.as_ref().is_some_and(|seam| super::seamless::hidden(seam, p, eye))
+        }));
         s.fx.own_face = super::seamless::own_face(zone, eye);
+        s.fx.guest_gate = None;
         // Hidden but for the fade (the zone's own effects drawn in its place).
         s.fx.seam_fade = fading.map_or(1.0, |t| t * t * (3.0 - 2.0 * t));
         // Just come from being the zone across: its lamp and placed-light copy (its Lamp Lights, the player's own
@@ -274,7 +289,7 @@ impl Across {
                 .as_ref()
                 .map(|l| (l.dir, crate::render::boosted(l.diffuse, b), crate::render::boosted(l.ambient, b))),
         );
-        eg.set_depth(None);
+        eg.set_depth(Some(home.depth));
         eg.update(gpu, encoder, &mut s.fx, &af);
         if fading.is_some() {
             s.cam = Some(*camera);
@@ -359,6 +374,7 @@ fn step_across(
     f: &crate::fx::Frame,
     scene_fmt: wgpu::TextureFormat,
     cfg: &NightCfg,
+    depth: (&wgpu::TextureView, Mat4),
 ) {
     let c = carry_camera(camera, xf);
     let view = c.view();
@@ -374,10 +390,24 @@ fn step_across(
     };
     // What its border cut hides (Jeuno's own lamps past its tunnel mouth, over Rolanberry) isn't drawn.
     let eye = c.eye;
-    s.fx.hide = border.seam_across(to).map(|seam| -> Box<dyn Fn(Vec3) -> bool> {
+    s.fx.hide = r.seam.or_else(|| border.seam_across(to)).map(|seam| -> Box<dyn Fn(Vec3) -> bool> {
         Box::new(move |p| super::seamless::hidden(&seam, p, eye) || super::seamless::past_own_line(to, p))
     });
-    s.fx.own_face = super::seamless::own_face(to, eye);
+    // The carried eye can be far outside the destination's approach.
+    // Always clip its lamps at the same active gate as the geometry.
+    s.fx.own_face = if border.cross_at_line {
+        border.face(to).map(|(n, c)| (n, c, 60.0))
+    } else {
+        super::seamless::own_face(to, eye)
+    };
+    // A gate light may originate inside the opening, yet its sprite can
+    // span the entire sky. Clip the visible rays as well as the emitter.
+    s.fx.guest_gate = match border.a_line.as_str() {
+        "z6e0" | "z6e2" | "z6i0" | "z6f6" | "z6f2" | "z6f8" | "z6i4" => {
+            border.portal(to).map(|p| [p.half_width, p.top - p.centre.y, p.bottom - p.centre.y])
+        }
+        _ => None,
+    };
     s.fx.seam_fade = 0.0;
     tick(&mut s.fx, &af, ground);
     let eg = s.gpu.get_or_insert_with(|| crate::render::effects::EffectsGpu::new(gpu, scene_fmt));
@@ -388,7 +418,7 @@ fn step_across(
             .as_ref()
             .map(|l| (l.dir, crate::render::boosted(l.diffuse, b), crate::render::boosted(l.ambient, b))),
     );
-    eg.set_depth(None);
+    eg.set_depth(Some(depth));
     // Its lamps and night, as the zone you are in's are made (client/mod.rs night_frame), for its renderer.
     let new_lamps = s.lamps.update(&mut s.fx, ground, cfg.lamp_lights).is_some();
     let (outdoor, fixed) = r.lighting.map_or((false, false), |l| (l.sky.is_some(), l.fixed));
@@ -405,7 +435,7 @@ fn step_across(
     let glows: Vec<_> = s.lamps.glows.iter().filter(|g| shown(g.pos)).cloned().collect();
     super::seamless::share_glows(to, &glows);
     let shared: Vec<(super::night::Light, bool)> =
-        super::seamless::shared_lights(to).into_iter().map(|l| (l, false)).collect();
+        super::seamless::shared_lights(to, xf.transform_point3(pos)).into_iter().map(|l| (l, false)).collect();
     // Ours: the player's own light, carried into its coordinates, when either side wants it (night.rs). A copy
     // that has run only warm starts its own light from this zone's.
     if s.across_since.is_none() {

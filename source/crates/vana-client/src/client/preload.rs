@@ -40,7 +40,13 @@ pub fn step(w: &mut super::World, on: bool) -> Option<(u16, u16)> {
             .and_then(|b| b.from(zone))
             .map(|(to, _)| (to, map_of(to)))
     };
-    if !on && across(1.25).is_none() {
+    // The native bridge needs its own warm renderer, but is never drawn
+    // as a neighbouring map. Prefer the nearest line on shared approaches.
+    let bridge = {
+        nearest(&w.zone_lines, zone, w.pos, 60.0)
+            .filter(|&(to, _)| super::zonefade::swift_pair(zone, to))
+    };
+    if !on && bridge.is_none() && across(1.25).is_none() {
         if w.preload.as_ref().is_some_and(|p| !p.claimed) {
             log::info!("preload: off, zone dropped");
             w.preload = None;
@@ -51,7 +57,7 @@ pub fn step(w: &mut super::World, on: bool) -> Option<(u16, u16)> {
     {
         return None;
     }
-    let seam = across(1.0);
+    let seam = bridge.or_else(|| across(1.0));
     let want = seam.or_else(|| if on { nearest(&w.zone_lines, zone, w.pos, RANGE) } else { None });
     if let Some(p) = &w.preload {
         let have = (p.zone, p.map);

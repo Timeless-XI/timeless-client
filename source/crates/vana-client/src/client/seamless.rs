@@ -5,7 +5,6 @@
 
 use glam::{Mat4, Vec2, Vec3};
 use serde::Deserialize;
-use std::sync::OnceLock;
 
 const TABLE: &str = include_str!("../../assets/timeless/borders.json");
 
@@ -25,6 +24,12 @@ pub struct Border {
     pub b_centre: [f32; 3],
     /// A -> B: b = rotY(yaw) * a + offset, with x' = x cos - z sin, z' = x sin + z cos (the server's sense).
     pub yaw: f32,
+    /// Share an outdoor light frame across rotated maps.
+    #[serde(default)]
+    pub shared_sun: bool,
+    /// Joined open terrain has no ceiling to mask the edge of a rectangular portal.
+    #[serde(default)]
+    pub open_trench: bool,
     pub offset: [f32; 3],
     /// Yalms from the line within which the other zone is drawn.
     pub draw: f32,
@@ -66,6 +71,12 @@ pub struct Border {
     /// Portal::band_in_door).
     #[serde(default)]
     pub band_in_door: bool,
+    /// Ours (12-17): no shared per-pixel border light here (each zone's scenery keeps its own lamps; the other
+    /// zone's lamps near the line still light it too, as added lights): where the face is at a gate (San d'Oria's portcullis) the two zones meet only through the gate, and the
+    /// shared set (weaker than a zone's own lamp data) lit the hall's last 6 yalms differently from the rest: a hard
+    /// warm / cold line across the walls and floor.
+    #[serde(default)]
+    pub no_shared_light: bool,
     /// Ours (12-17): above the door's top, that band reaches this much wider than the door (the arch ceiling's
     /// shoulders: cut at the door's width they left slivers of sky beside the arch rib; Bastok Mines). The wall lamps
     /// stand below the top, so stay out of it. 0: off.
@@ -137,6 +148,18 @@ pub fn main_light_blend(zone: Option<u16>, pos: Vec3) -> Option<crate::render::L
 /// other side of the handover was lit differently (a patch that switched as you moved).
 static SHARED_GLOWS: std::sync::Mutex<Vec<(u16, Vec<(Vec3, u32)>, std::time::Instant)>> = std::sync::Mutex::new(Vec::new());
 
+/// Ours (12-17): where a dress's hidden placements stand (zone, its coordinates): a lamp hidden by Dress::hide.
+static HIDDEN_LAMPS: std::sync::Mutex<Vec<(u16, Vec3)>> = std::sync::Mutex::new(Vec::new());
+
+/// Whether `p` is a hidden placement's lamp (its glow, flame or light: within 1.5 across and 4 up or down of it).
+fn hidden_lamp(zone: u16, p: Vec3) -> bool {
+    HIDDEN_LAMPS
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|(z, q)| *z == zone && Vec2::new(p.x - q.x, p.z - q.z).length() < 1.5 && (p.y - q.y).abs() < 4.0)
+}
+
 /// How near the face (yalms) a lamp is shared with the other zone.
 const SHARE_REACH: f32 = 14.0;
 
@@ -169,22 +192,38 @@ pub fn border_lights(
     glows: &[super::lamps::Glow],
     own: Option<(Vec3, f32)>,
 ) -> Option<crate::render::BorderLights> {
-    let (n, c) = borders()
+    let (gate, (n, c)) = borders()
         .iter()
         .filter(|b| b.cross_at_line)
-        .filter_map(|b| b.face(zone))
-        .find(|(_, c)| Vec2::new(pos.x - c.x, pos.z - c.z).length() < 80.0)?;
+        .filter_map(|b| b.face(zone).map(|f| (b, f)))
+        .filter(|(_, (_, c))| ground_dist(pos, *c) < 80.0)
+        .min_by(|(_, (_, a)), (_, (_, b))| ground_dist(pos, *a).total_cmp(&ground_dist(pos, *b)))
+        .filter(|(b, _)| !b.no_shared_light && !isolated_fixtures(b))?;
     let rgb = |c: u32| [((c >> 16) & 0xff) as f32 / 128.0, ((c >> 8) & 0xff) as f32 / 128.0, (c & 0xff) as f32 / 128.0];
     let mut lights: Vec<(Vec3, f32, [f32; 3], f32)> = glows
         .iter()
         .filter(|g| Vec2::new(g.pos.x - c.x, g.pos.z - c.z).length() < SHARE_REACH)
         .map(|g| (g.pos, 8.0, rgb(g.colour), 20.0))
         .collect();
-    lights.extend(shared_lights(zone).into_iter().map(|l| (l.pos, l.range, l.colour, l.intensity)));
+    lights.extend(shared_lights(zone, pos).into_iter().map(|l| (l.pos, l.range, l.colour, l.intensity)));
+    // A data-light-only gate (e.g. Port Bastok) has no glow meshes.
+    // A player-only replacement would erase the fixture lighting near the
+    // seam. Both renderers already apply own_light in the native path.
+    if lights.is_empty() {
+        return None;
+    }
     if let Some((me, k)) = own.filter(|(_, k)| *k > 0.01) {
         lights.push(own_light_of(me, k));
     }
-    Some(crate::render::BorderLights { normal: n, point: c, reach: 10.0, blend: 6.0, lights })
+    // West Ronfaure's long gatehouse extends well beyond the crossing plane.
+    // Centre the per-pixel blend inside the passage, in either map's frame.
+    let (point, blend) = if gate.a_line == "z6f2" {
+        let into_tunnel = if zone == gate.door.zone { -n } else { n };
+        (c + into_tunnel * 3.5, 10.5)
+    } else {
+        (c, 6.0)
+    };
+    Some(crate::render::BorderLights { normal: n, point, reach: 10.0, blend, lights })
 }
 
 /// The player's own light at the feet `me`, eased `k` (as client/night.rs places it): position, range, colour,
@@ -193,17 +232,26 @@ pub fn own_light_of(me: Vec3, k: f32) -> (Vec3, f32, [f32; 3], f32) {
     (me + Vec3::new(0.0, -2.2, 0.0), 10.0, [0.9, 0.76, 0.56], 4.0 * k)
 }
 
+// Solid gate returns occlude the adjacent map's lamps. Disable both
+// synthetic copies, while preserving native fixtures and the player's light.
+fn isolated_fixtures(b: &Border) -> bool {
+    matches!(b.a_line.as_str(), "z2t0" | "z6i0" | "z6f8")
+}
+
 /// The other zone's shared lamps as lights in `zone`'s coordinates (as Lamp Lights lights a lamp with no data light:
 /// its glow's colour, range 8, intensity 20; no halo, the other zone draws its own).
-pub fn shared_lights(zone: u16) -> Vec<super::night::Light> {
+pub fn shared_lights(zone: u16, pos: Vec3) -> Vec<super::night::Light> {
     let s = SHARED_GLOWS.lock().unwrap();
     let mut out = Vec::new();
-    for b in borders().iter().filter(|b| b.cross_at_line) {
+    for b in near(zone, pos, |b| b.draw).filter(|b| b.cross_at_line && !isolated_fixtures(b)).into_iter() {
         let Some((other, _)) = b.from(zone) else { continue };
         let Some((_, xf)) = b.from(other) else { continue };
         // Fresh only: a zone no longer drawn stops sharing.
         for (_, glows, _) in s.iter().filter(|(z, _, at)| *z == other && at.elapsed().as_secs_f32() < 0.5) {
             for &(p, c) in glows {
+                if !b.face(other).is_some_and(|(_, face)| ground_dist(p, face) < SHARE_REACH) {
+                    continue;
+                }
                 let ch = |sh: u32| ((c >> sh) & 0xff) as f32 / 128.0;
                 out.push(super::night::Light {
                     pos: xf.transform_point3(p),
@@ -222,9 +270,12 @@ pub fn shared_lights(zone: u16) -> Vec<super::night::Light> {
 /// (within 60 yalms of the line's centre): that zone's own copy of the tunnel runs on there, and its lamps, glows and
 /// flames there are not shown (a ghost tunnel of lights over the other zone at night).
 pub fn past_own_line(zone: u16, p: Vec3) -> bool {
+    if hidden_lamp(zone, p) {
+        return true;
+    }
     // Only borders whose two sides are the same tunnel (cross_at_line): at the pilot, Lower Jeuno's gatehouse is drawn
     // past its line on purpose, lamps and all.
-    borders().iter().filter(|b| b.cross_at_line).any(|b| {
+    borders().iter().filter(|b| b.cross_at_line && b.on_approach(zone, p)).any(|b| {
         // Past the face both sides cut at (where this zone stops being drawn).
         let Some((n, c)) = b.face(zone) else { return false };
         let o = Vec2::new(p.x - c.x, p.z - c.z);
@@ -236,7 +287,7 @@ pub fn past_own_line(zone: u16, p: Vec3) -> bool {
 /// `cross_at_line` border (Windurst Woods has no list between x 128 and 130.5, its old zone line: list 0 there drew the
 /// whole zone, its far backdrop flashing on screen as the camera trailed over the line): 3 yalms inside the face.
 pub fn list_probe(zone: u16, eye: Vec3) -> Option<Vec3> {
-    borders().iter().filter(|b| b.cross_at_line).filter_map(|b| b.face(zone)).find_map(|(n, c)| {
+    visible_border(zone, eye).filter(|b| b.cross_at_line)?.face(zone).and_then(|(n, c)| {
         let d = (eye - c).dot(n);
         let side = (eye - c) - n * d;
         (d > -4.0 && d < 30.0 && Vec2::new(side.x, side.z).length() < 60.0).then(|| eye - n * (d + 3.0))
@@ -248,7 +299,7 @@ pub fn list_probe(zone: u16, eye: Vec3) -> Option<Vec3> {
 pub fn own_face(zone: u16, p: Vec3) -> Option<(Vec3, Vec3, f32)> {
     borders()
         .iter()
-        .filter(|b| b.cross_at_line)
+        .filter(|b| b.cross_at_line && b.on_approach(zone, p))
         .filter_map(|b| b.face(zone))
         .map(|(n, c)| (n, c, Vec2::new(p.x - c.x, p.z - c.z).length()))
         .filter(|x| x.2 < 120.0)
@@ -326,6 +377,9 @@ pub struct Door {
     /// The opening's half width for drawing (the gatehouse's mouth, wider than the walkable door); half_width if unset.
     #[serde(default)]
     pub open_half_width: Option<f32>,
+    /// An open bridge can see the whole harbor while the approach is only the road.
+    #[serde(default)]
+    pub approach_half_width: Option<f32>,
     pub top: f32,
     pub bottom: f32,
 }
@@ -344,17 +398,29 @@ struct File {
     borders: Vec<Border>,
 }
 
-pub fn borders() -> &'static [Border] {
-    static T: OnceLock<Vec<Border>> = OnceLock::new();
-    // FFXI_BORDERS=<path>: a borders.json read at start instead of the built-in one (for working on a border).
-    let text = std::env::var("FFXI_BORDERS").ok().and_then(|p| std::fs::read_to_string(p).ok());
-    T.get_or_init(|| match serde_json::from_str::<File>(text.as_deref().unwrap_or(TABLE)) {
-        Ok(f) => f.borders.into_iter().filter(|b| !b.off || all_on()).collect(),
-        Err(e) => {
+fn parse_table(text: &str) -> Result<(Vec<Border>, Vec<Dress>), String> {
+    let f = serde_json::from_str::<File>(text).map_err(|e| format!("borders: {e}"))?;
+    let d = serde_json::from_str::<DressFile>(text).map_err(|e| format!("dress: {e}"))?;
+    Ok((
+        f.borders.into_iter().filter(|b| !b.off || all_on()).collect(),
+        d.dress.into_iter().filter(|d| !d.off || all_on()).collect(),
+    ))
+}
+
+fn table_now() -> (&'static [Border], &'static [Dress]) {
+    static DATA: std::sync::OnceLock<(Vec<Border>, Vec<Dress>)> = std::sync::OnceLock::new();
+    let (b, d) = DATA.get_or_init(|| {
+        let text = std::env::var("FFXI_BORDERS").ok().and_then(|p| std::fs::read_to_string(p).ok());
+        parse_table(text.as_deref().unwrap_or(TABLE)).unwrap_or_else(|e| {
             log::warn!("seamless: borders.json: {e}");
-            Vec::new()
-        }
-    })
+            (Vec::new(), Vec::new())
+        })
+    });
+    (b, d)
+}
+
+pub fn borders() -> &'static [Border] {
+    table_now().0
 }
 
 /// FFXI_SEAMLESS_ALL: the borders and dressings marked `off` (not shipped yet) are used too.
@@ -443,7 +509,7 @@ impl Border {
     pub fn seam(&self, zone: u16, radius: f32, margin: f32) -> Option<crate::render::Seam> {
         let (n, c) = self.face(zone)?;
         // Cut where n.p - n.c - margin > 0 (radius 0: nothing by the disc; a portal may still cut).
-        Some(crate::render::Seam { normal: n, d: -n.dot(c) - margin, centre: c, radius: radius.max(0.0), portal: None, keep: None, own: None, whole_props: false, props_by_base: self.props_by_base.unwrap_or(self.union || self.cross_at_face || self.morph.is_some() || self.own.is_some()) })
+        Some(crate::render::Seam { normal: n, d: -n.dot(c) - margin, centre: c, radius: radius.max(0.0), portal: None, keep: None, own: None, whole_props: false, whole_trees: self.open_trench, props_by_base: self.props_by_base.unwrap_or(self.union || self.cross_at_face || self.morph.is_some() || self.own.is_some()) })
     }
 
     /// `zone`'s cut as the zone you are in: within its radius, and past its line wherever the door shows the zone
@@ -475,6 +541,61 @@ impl Border {
             bits,
             two: o.two,
         })
+    }
+
+    /// Use the same world-space cut before and after the swap. The portal's
+    /// eye-dependent upper edge otherwise slices the canopy across the arch.
+    /// Keep the walkable footprint independent of this scenery-only extension.
+    pub fn scenery_cut(&self, zone: u16, across: bool) -> Option<crate::render::Seam> {
+        if self.open_trench && !self.bastok_gate() {
+            return self.seam(zone, 10000.0, self.cut(zone)?.across_margin);
+        }
+        if across { self.seam_across(zone) } else { self.seam_here(zone) }
+    }
+
+    fn bastok_gate(&self) -> bool {
+        matches!(self.a, 234..=236)
+    }
+
+    fn bounded_gate(&self) -> bool {
+        self.bastok_gate() || matches!((self.a, self.b), (230, 231 | 100 | 101) | (231, 100))
+    }
+
+    /// Bastok has streets behind the gate plane and a harbor alongside
+    /// the Markets bridge. Preload as usual, but draw the other scene
+    /// only on approach. Side streets must retain their own skyline.
+    pub fn on_approach(&self, zone: u16, pos: Vec3) -> bool {
+        if !self.bounded_gate() {
+            return true;
+        }
+        let Some((n, centre)) = self.face(zone) else { return false };
+        // Metalworks has an upper landing directly over the Markets
+        // approach. Its floor and camera must never see the lower tunnel.
+        if (self.a, self.b) == (235, 237) {
+            let Some(door) = self.portal(zone) else { return false };
+            if pos.y < door.top - 0.5 || pos.y > door.bottom + 0.5 {
+                return false;
+            }
+        }
+        let delta = pos - centre;
+        let side = (n.x * delta.z - n.z * delta.x).abs();
+        let along = delta.dot(n);
+        let width = self.door.approach_half_width.or(self.door.open_half_width).unwrap_or(self.door.half_width);
+        along <= self.radius && side <= width + 6.0 + (-along * 0.25).clamp(0.0, 12.0)
+    }
+
+    /// At the Port Bastok tunnel a close camera can pass the gate before
+    /// the zone packet, or trail it on arrival. Choose the two complementary
+    /// portal masks together so the old skyline never fills the opening.
+    pub fn eye_across(&self, zone: u16, eye: Vec3) -> bool {
+        if !self.bounded_gate() {
+            return false;
+        }
+        let Some((n, p)) = self.face(zone) else { return false };
+        let d = eye - p;
+        let side = n.x * d.z - n.z * d.x;
+        d.dot(n) > 0.0 && side.abs() <= self.door.approach_half_width.or(self.door.open_half_width).unwrap_or(self.door.half_width)
+            && ground_dist(eye, p) < self.radius
     }
 
     pub fn seam_here(&self, zone: u16) -> Option<crate::render::Seam> {
@@ -595,8 +716,84 @@ pub fn near(zone: u16, pos: Vec3, reach: impl Fn(&Border) -> f32) -> Option<&'st
         .map(|(_, b)| b)
 }
 
-/// Whether the zone line `tag` of `zone` is a seamless border's.
-#[allow(dead_code)] // the crossing (next round)
+// Sky history is separate from sharing the sun. The field joins keep
+// their own light directions, but their cloud layers still need continuity.
+pub fn carry_clouds(from: u16, to: u16) -> bool {
+    matches!((from, to), (106 | 191, 107) | (107, 106 | 191))
+}
+
+// Keep sky history and the mist/haze fade on the same gate pairs.
+pub fn ronfaure_gate(from: u16, to: u16) -> bool {
+    matches!((from, to), (230, 100 | 101) | (100 | 101, 230) | (231, 100) | (100, 231))
+}
+
+pub fn keep_sky(c: Crossing) -> bool {
+    carry_clouds(c.from, c.to) || ronfaure_gate(c.from, c.to)
+}
+
+#[test]
+fn gustaberg_cloud_pairs() {
+    for (a,b) in [(106,107),(107,191)] {
+        assert!(carry_clouds(a,b) && carry_clouds(b,a));
+    }
+    assert!(!carry_clouds(234,107));
+    assert!(!carry_clouds(106,191));
+}
+
+/// A preloaded actor must be visible through the same opening as its floor.
+/// Both northern exits send actors from zone 100, at different elevations.
+pub fn guest_visible(zone: u16, other: u16, pos: Vec3, eye: Vec3, feet: Vec3) -> bool {
+    let Some(b) = visible_border(zone, pos) else { return false };
+    let Some((to, xf)) = b.from(zone) else { return false };
+    if to != other { return false; }
+    // Match draw_neighbour, including ownership grids, side streets,
+    // camera crossings and gatehouse cutouts. A point just above the
+    // floor avoids rejecting a guard because of a sub-step elevation.
+    let swapped = b.eye_across(zone, eye);
+    let Some(cut) = b.scenery_cut(to, !swapped) else { return false };
+    let point = xf.transform_point3(feet - Vec3::Y * 0.1);
+    if hidden(&cut, point, xf.transform_point3(eye)) { return false }
+    if !b.bounded_gate() || swapped { return true }
+    let Some(p) = b.portal(zone) else { return false };
+    let a = (eye - p.centre).dot(p.normal);
+    let d = (feet - p.centre).dot(p.normal);
+    if d < -0.1 { return false }
+    if a >= 0.0 { return true }
+    let hit = eye.lerp(feet, -a / (d.max(0.0) - a));
+    let delta = hit - p.centre;
+    let side = p.normal.x * delta.z - p.normal.z * delta.x;
+    side.abs() <= p.half_width && hit.y >= p.top && hit.y <= p.bottom
+
+}
+
+#[test]
+fn sandoria_guest_requires_the_active_destination() {
+    for b in borders().iter().filter(|b| matches!(b.a, 230..=242)) {
+        let (n, mid) = b.face(b.a).unwrap();
+        let eye = mid - n * 4.0;
+        assert!(!guest_visible(b.a, u16::MAX, eye, eye, mid + n * 3.0));
+    }
+}
+
+#[test]
+fn sandoria_guests_follow_the_opening() {
+    for b in borders().iter().filter(|b| b.a == 231 && b.b == 100) {
+        let p = b.portal(231).unwrap();
+        let mid = Vec3::new(p.centre.x, (p.top + p.bottom) * 0.5, p.centre.z);
+        let eye = mid - p.normal * 6.0;
+        let guard = mid + p.normal * 3.0;
+        assert!(guest_visible(231, 100, eye, eye, guard));
+        assert!(!guest_visible(231, 100, eye, eye, guard + Vec3::Z * 20.0));
+        assert!(!guest_visible(231, 100, eye, eye, guard - Vec3::Y * 20.0));
+        assert!(!guest_visible(231, 100, eye, eye, eye));
+    }
+}
+
+pub fn visible_border(zone: u16, pos: Vec3) -> Option<&'static Border> {
+    near(zone, pos, |b| b.draw).filter(|b| b.on_approach(zone, pos))
+}
+
+#[allow(dead_code)]
 pub fn is_seamless_line(zone: u16, tag: &str) -> bool {
     borders().iter().any(|b| b.line(zone).is_some_and(|l| tag.starts_with(l)))
 }
@@ -677,7 +874,7 @@ pub fn covered_across(
     if !past_face(zone, eye) {
         return false;
     }
-    let Some((to, xf)) = near(zone, eye, |b| b.draw).and_then(|b| b.from(zone)) else { return false };
+    let Some((to, xf)) = visible_border(zone, eye).and_then(|b| b.from(zone)) else { return false };
     let g = preload
         .as_ref()
         .filter(|p| p.zone == to)
@@ -689,7 +886,7 @@ pub fn covered_across(
 
 /// Whether `pos` is past the seam's face toward the zone across (any distance along it).
 fn past_face(zone: u16, pos: Vec3) -> bool {
-    near(zone, pos, |b| b.draw)
+    visible_border(zone, pos)
         .and_then(|b| b.seam_here(zone))
         .is_some_and(|s| s.normal.x * pos.x + s.normal.z * pos.z + s.d > 0.0)
 }
@@ -698,7 +895,7 @@ fn past_face(zone: u16, pos: Vec3) -> bool {
 /// past the face: the zone across's gatehouse stands there).
 pub fn in_footprint(zone: Option<u16>, pos: Vec3) -> bool {
     let Some(zone) = zone else { return false };
-    let Some(b) = near(zone, pos, |b| b.draw) else { return false };
+    let Some(b) = visible_border(zone, pos) else { return false };
     // An ownership mask: we stand on the zone across's ground wherever it draws the column.
     if let Some(o) = b.own_cut(zone) {
         return o.mine_at(pos) == Some(false);
@@ -751,7 +948,7 @@ pub fn set_cam_across(
     back: &Option<(u16, super::ground::Ground)>,
 ) {
     let across = zone.and_then(|zone| {
-        let b = near(zone, pos, |b| b.draw)?;
+        let b = visible_border(zone, pos)?;
         // A union border's two grounds are near copies of each other: the camera keeps to the zone you are in (the one
         // just left, drawn across, was hit by the camera behind you and pulled it in for a frame: Batallia / Jugner).
         if b.union {
@@ -866,10 +1063,25 @@ pub fn hidden(s: &crate::render::Seam, p: Vec3, eye: Vec3) -> bool {
     false
 }
 
+/// Use a sample inside the actual trench while the carried camera is in
+/// the other map's placeholder terrain. Both renderers use the same rule.
+pub fn scenery_eye(zone: u16, eye: Vec3) -> Vec3 {
+    let Some(b) = near(zone, eye, |b| b.draw).filter(|b| b.open_trench) else { return eye };
+    let Some((n, c)) = b.face(zone) else { return eye };
+    let delta = eye - c;
+    let d = delta.dot(n);
+    let lateral = Vec3::new(-n.z, 0.0, n.x);
+    if d <= -4.0 || delta.dot(lateral).abs() > 15.0 {
+        return eye;
+    }
+    let t = smooth((d + 4.0) / 4.0);
+    eye - n * (d + 4.0) * t - lateral * delta.dot(lateral) * t
+}
+
 /// Each frame, before the zone pass: the zone you are in is cut past a seamless border within its draw range.
 pub fn main_seam(zone: Option<u16>, pos: Vec3) -> Option<crate::render::Seam> {
     let zone = zone?;
-    near(zone, pos, |b| b.draw).and_then(|b| b.seam_here(zone))
+    visible_border(zone, pos).and_then(|b| b.seam_here(zone))
 }
 
 /// Each frame, after the zone pass: the zone across a seamless border within its draw range, once loaded (the
@@ -883,7 +1095,7 @@ pub fn draw_neighbour(
         &mut Option<super::preload::Preload>,
         &mut Option<(u16, crate::render::ZoneRenderer)>,
     ),
-    main: &crate::render::ZoneRenderer,
+    main: &mut crate::render::ZoneRenderer,
     gpu: &crate::render::Gpu,
     encoder: &mut wgpu::CommandEncoder,
     color: &wgpu::TextureView,
@@ -892,8 +1104,8 @@ pub fn draw_neighbour(
     aspect: f32,
 ) -> bool {
     let Some(zone) = zone else { return false };
-    let Some((to, xf)) = near(zone, pos, |b| b.draw).and_then(|b| b.from(zone)) else { return false };
-    let Some(border) = near(zone, pos, |b| b.draw) else { return false };
+    let Some(border) = visible_border(zone, pos) else { return false };
+    let Some((to, xf)) = border.from(zone) else { return false };
     // The zone across: its preload once ready; until then the zone just left, kept from the crossing.
     // The zone just left stays until the preload of it is wholly on the GPU: a half-streamed zone shows holes and
     // untextured (black) walls for a moment.
@@ -915,7 +1127,7 @@ pub fn draw_neighbour(
     // Ours: its camera list under the carried eye, as it is drawn when you stand in it (Windurst Woods' far trees
     // showed from East Sarutabaruta, then went at the crossing: drawn across with no list, then with its own).
     let list = ready.as_ref().map_or(0, |rd| {
-        let eye = xf.transform_point3(camera.eye);
+        let eye = scenery_eye(to, xf.transform_point3(camera.eye));
         match rd.data.1.camera_list(eye) {
             0 => list_probe(to, eye).map_or(0, |e| rd.data.1.camera_list(e)),
             l => l,
@@ -960,12 +1172,22 @@ pub fn draw_neighbour(
     (r.bump_mode, r.smooth_lights, r.mod_clear, r.mod_ambient) =
         (main.bump_mode, main.smooth_lights, main.mod_clear, main.mod_ambient);
     // The zone across draws only on its own side of the line, all of it; not its stand-ins for this zone.
-    r.seam = border.seam_across(to);
+    let swapped = border.eye_across(zone, camera.eye);
+    if border.open_trench || border.bounded_gate() {
+        main.seam = border.scenery_cut(zone, swapped);
+    }
+    if border.shared_sun || border.open_trench {
+        // Preloads start with tree effects disabled. Refresh even the retained
+        // renderer so a handoff cannot switch leaf light or soft edges on/off.
+        r.trees = super::timeless::daylight::trees_across(main.trees, zone, to);
+        r.wet = main.wet;
+        r.shadow_level = main.shadow_level;
+        r.shadow_soft = main.shadow_soft;
+    }
+    r.seam = border.scenery_cut(to, !swapped);
     // Its light blended with ours near the face; ours, next frame, with its light as drawn now.
     r.light_blend = border.light_plane(to).zip(main.lighting).map(|(plane, other)| crate::render::LightBlend { plane, other });
-    if let Some(h) = stand_in_of(to) {
-        r.set_seam_hidden(gpu, &h);
-    }
+    r.set_seam_hidden(gpu, &hidden_of(to, true));
     // It draws first: it clears and draws the sky; the zone you are in then draws over it.
     (r.clear_color, r.clear_depth) = (true, true);
     // The zone just left (no preload yet) keeps the list it was drawn with as the zone you were in (its far view
@@ -994,6 +1216,11 @@ pub fn crossing(from: Option<u16>, to: u16) -> Option<Mat4> {
 /// Whether `pos` is within a seamless line's door (lines that aren't seamless: always).
 pub fn through_door(zone: u16, tag: &str, pos: Vec3) -> bool {
     let Some(b) = borders().iter().find(|b| b.line(zone).is_some_and(|l| tag.starts_with(l))) else { return true };
+    // Both floors overlap in map view. The line, like the camera and
+    // scenery, must be restricted to the lower passage.
+    if (b.a, b.b) == (235, 237) && !b.on_approach(zone, pos) {
+        return false;
+    }
     let (Some(n), Some(c)) = (b.out_of(zone), b.centre(zone)) else { return true };
     let side = Vec3::new(-n.z, 0.0, n.x).normalize_or_zero();
     if (pos - c).dot(side).abs() > b.door.half_width + 0.5 {
@@ -1123,7 +1350,7 @@ pub fn clip_of(zone: u16) -> Option<[f32; 2]> {
 /// The zone across a border near `pos`, if any (within its draw range).
 pub fn across(zone: Option<u16>, pos: Vec3) -> Option<u16> {
     let zone = zone?;
-    near(zone, pos, |b| b.draw)?.from(zone).map(|(to, _)| to)
+    visible_border(zone, pos)?.from(zone).map(|(to, _)| to)
 }
 
 /// Each zone's night as last drawn while it was the zone you are in: Uniforms::night, the slot levels and the lamps
@@ -1274,23 +1501,204 @@ pub fn set_across_env(e: Option<(u16, crate::dat::weather::Env)>) {
 static SKY_SHARE: std::sync::Mutex<Option<(u16, f32)>> = std::sync::Mutex::new(None);
 const SKY_REACH: f32 = 15.0;
 
-/// Each frame before `morph`: the zone across's share of the sky where `pos` stands in `zone`.
-pub fn set_sky_share(zone: Option<u16>, pos: Vec3) {
+/// Rotate only after easing and the daylight preset. The two frames differ by
+/// the map yaw at every position. Reverse traversal swaps the weights.
+pub fn turn_sun(l: &mut crate::dat::weather::Lighting, angle: f32) {
+    if l.fixed || angle == 0.0 {
+        return;
+    }
+    let m = rot_y(angle);
+    for d in [&mut l.dir, &mut l.actor_dir] {
+        *d = m.transform_vector3(*d);
+    }
+    for i in [0, 2] {
+        l.two[i] = m.transform_vector3(l.two[i]);
+    }
+}
+
+fn sky_weight(b: &Border, z: u16, pos: Vec3) -> Option<f32> {
+    let (n, c) = if b.cross_at_face {
+        b.face(z)?
+    } else if b.shared_sun {
+        // Both line centres expressed in the same frame, including lateral offsets.
+        let (other, _) = b.from(z)?;
+        let (_, back) = b.from(other)?;
+        (b.out_of(z)?, (b.centre(z)? + back.transform_point3(b.centre(other)?)) * 0.5)
+    } else {
+        (b.out_of(z)?, b.centre(z)?)
+    };
+    let delta = Vec2::new(pos.x - c.x, pos.z - c.z);
+    let d = delta.dot(Vec2::new(n.x, n.z).normalize_or_zero());
+    let k = smooth((d + SKY_REACH) / (2.0 * SKY_REACH));
+    let radius = delta.length();
+    let fade = if b.shared_sun { smooth((60.0 - radius) / 15.0) } else { 1.0 };
+    // West Ronfaure also has a Swift exit to the same city, 40 yalms
+    // sideways. Fade the stitched sky out before reaching that approach.
+    let lateral = if b.a_line == "z6f2" {
+        let side = (n.x * delta.y - n.z * delta.x).abs();
+        smooth((30.0 - side) / 10.0)
+    } else {
+        1.0
+    };
+    (radius < 60.0).then_some(k * fade * lateral)
+}
+
+/// Set the environment mix and return the main and neighbour light rotations.
+pub fn set_sky_share(zone: Option<u16>, pos: Vec3, to: Option<u16>) -> (f32, Option<f32>) {
+    let mut turns = (0.0, None);
     let share = zone.and_then(|z| {
-        borders().iter().filter(|b| b.cross_at_line).find_map(|b| {
+        // Two gates can lead to the same map. Match the scenery renderer's choice.
+        near(z, pos, |b| b.draw).filter(|b| b.cross_at_line).and_then(|b| {
             let (other, _) = b.from(z)?;
-            // Measured from where the crossing happens: the face on cross_at_face borders (12-17: Ronfaure's lines
-            // lie 18 and 39 yalms apart with the crossing midway; measured from each zone's own line the mix was
-            // 9 % / 0 % the other zone's on one side of the crossing and 91 % / 100 % on the other, so sky, light and
-            // shadows snapped at the crossing). Halfway at the crossing from either side: nothing changes there.
-            let (n, c) = if b.cross_at_face { b.face(z)? } else { (b.out_of(z)?, b.centre(z)?) };
-            let d = Vec2::new(pos.x - c.x, pos.z - c.z).dot(Vec2::new(n.x, n.z).normalize_or_zero());
-            let t = ((d + SKY_REACH) / (2.0 * SKY_REACH)).clamp(0.0, 1.0);
-            let k = t * t * (3.0 - 2.0 * t);
-            (k > 0.001 && Vec2::new(pos.x - c.x, pos.z - c.z).length() < 60.0).then_some((other, k))
+            let k = sky_weight(b, z, pos).unwrap_or(0.0);
+            if b.shared_sun {
+                if Some(other) != to {
+                    return None;
+                }
+                let yaw = if z == b.a { b.yaw } else { -b.yaw };
+                turns = (-yaw * k, Some(yaw * (1.0 - k)));
+                return Some((other, k));
+            }
+            (k > 0.001).then_some((other, k))
         })
     });
     *SKY_SHARE.lock().unwrap() = share;
+    turns
+}
+
+/// Offscreen two-zone preview. Use the eye as the observer when no player is present.
+pub fn preview_sun(
+    border: &Border,
+    zone: u16,
+    eye: Vec3,
+    minute: f32,
+    modern: bool,
+    here: crate::dat::weather::Env,
+    there: crate::dat::weather::Env,
+) -> (crate::dat::weather::Lighting, crate::dat::weather::Lighting) {
+    use crate::dat::weather::{Env, Lighting};
+    let k = sky_weight(border, zone, eye).unwrap_or(0.0);
+    let mixed = Env::lerp(&here, &there, k);
+    let mut l = Lighting::from_env(&mixed, minute);
+    if modern {
+        super::timeless::daylight::apply(&mut l, minute);
+    }
+    let mut other = l;
+    l.draw_dist = here.draw_dist;
+    other.draw_dist = there.draw_dist;
+    let yaw = if zone == border.a { border.yaw } else { -border.yaw };
+    turn_sun(&mut l, -yaw * k);
+    turn_sun(&mut other, yaw * (1.0 - k));
+    (l, other)
+}
+
+/// With local DATs, measure the floor discontinuity across the rendered join,
+/// including both limits of the overlapping ground used by in_footprint.
+#[test]
+#[ignore]
+fn windurst_ground_profiles() {
+    measure_ground_profiles(238..=241);
+}
+
+#[test]
+#[ignore]
+fn sandoria_ground_profiles() {
+    measure_ground_profiles(230..=232);
+}
+
+#[test]
+#[ignore]
+fn bastok_ground_profiles() {
+    measure_ground_profiles(234..=236);
+}
+
+#[cfg(test)]
+fn measure_ground_profiles(zones: std::ops::RangeInclusive<u16>) {
+    use super::ground::Ground;
+    use crate::{config::Config, dat};
+    let dir = Config::load().ffxi_dir();
+    let index = dat::DatIndex::open(&dir).unwrap();
+    let keys = dat::zone::Keys::from_ffximain(&std::fs::read(dat::ffximain(&dir)).unwrap()).unwrap();
+    let load = |zone: u16| {
+        let file = index.read(dat::zone::file_id(zone as u32)).unwrap();
+        let mut scene = dat::zone::load_scene(&keys, &file).unwrap();
+        dress(zone, &mut scene);
+        Ground::build(&scene)
+    };
+    for b in borders().iter().filter(|b| zones.contains(&b.a) && b.shared_sun) {
+        let (a, c) = (load(b.a), load(b.b));
+        let (n, mut origin) = b.face(b.a).unwrap();
+        origin.y = match (b.a, b.b) {
+            (238, 115) | (241, 116) => -5.0,
+            (240, 115) => -8.0,
+            (240, 241) => -7.8,
+            (230, 231) => -2.0,
+            (230, _) => 0.0,
+            (231, 100) if b.a_line == "z6f8" => -4.0,
+            (231, 100) => 7.0,
+            (231, _) => 12.0,
+            (234, 107) => -1.5,
+            (234, 235) => 12.0,
+            (234, 172) => -8.3,
+            (235, 237) => -10.0,
+            (235, 107) => -10.2,
+            (236, 106) => 8.32,
+            _ => -2.5,
+        };
+        let lateral = Vec3::new(-n.z, 0.0, n.x);
+        for at in [-b.b_cut.across_margin, 0.0, b.a_cut.across_margin] {
+            let mut worst = 0.0_f32;
+            let mut missing = 0;
+            for i in -8..=8 {
+                let p = origin + n * at + lateral * (i as f32 * (b.door.half_width - 0.25).min(2.0) / 8.0);
+                let q = b.a_to_b().transform_point3(p);
+                let left = a.settle(p.x, p.z, p.y);
+                let right = c.settle(q.x, q.z, q.y).map(|y| y - b.offset[1]);
+                if let (Some(x), Some(y)) = (left, right) {
+                    worst = worst.max((x - y).abs());
+                    if i == 0 {
+                        println!("{} at {at}: centre {x:.3} / {y:.3}", b.name);
+                    }
+                } else {
+                    missing += 1;
+                }
+            }
+            println!("  max gap {worst:.4}, missing {missing}/17");
+            if b.shared_sun {
+                assert_eq!(missing, 0);
+                assert!(worst < 0.001, "{} at {at}: {worst}", b.name);
+            }
+        }
+    }
+}
+
+#[test]
+fn windurst_light_frames_agree() {
+    let table: serde_json::Value = serde_json::from_str(TABLE).unwrap();
+    let mut capitals = [0; 3];
+    for row in table["borders"].as_array().unwrap() {
+        let b: Border = serde_json::from_value(row.clone()).unwrap();
+        if !b.shared_sun { continue; }
+        match b.a {
+            230..=232 => capitals[0] += 1,
+            234..=236 => capitals[1] += 1,
+            238..=241 => capitals[2] += 1,
+            _ => {}
+        }
+        let xf = b.a_to_b();
+        for i in -20..=20 {
+            let p = Vec3::from(b.a_centre) + b.out_of(b.a).unwrap() * i as f32;
+            let a = sky_weight(&b, b.a, p).unwrap();
+            let c = sky_weight(&b, b.b, xf.transform_point3(p)).unwrap();
+            assert!((a + c - 1.0).abs() < 0.00001, "{}", b.name);
+            let sun = Vec3::new(0.6, -0.8, 0.0);
+            let left = rot_y(-b.yaw * a).transform_vector3(sun);
+            let right = rot_y(b.yaw * c).transform_vector3(sun);
+            assert!(xf.transform_vector3(left).distance(right) < 0.00001);
+        }
+    }
+    // Only stitched borders share sunlight. The native bridge uses each map's sky.
+    assert_eq!(capitals, [4, 3, 5]);
 }
 
 /// The sky, clear colour and fog of `e` turned toward the zone across's by its share (set_sky_share).
@@ -1395,7 +1803,12 @@ static LATCH: std::sync::Mutex<Option<(u16, String)>> = std::sync::Mutex::new(No
 /// A zone-in from `from` into `to`: latch the line back if they share a seamless border.
 pub fn zoned(from: Option<u16>, to: u16) {
     let line = from.and_then(|f| {
-        borders().iter().find(|b| b.from(f).is_some_and(|(t, _)| t == to)).and_then(|b| b.line(to)).map(String::from)
+        // Two Northern San d'Oria gates lead to West Ronfaure. Latch
+        // the return line of the actual transform, not the first pair.
+        let active = crossing_now().filter(|c| c.from == f && c.to == to);
+        borders().iter().find(|b| b.from(f).is_some_and(|(t, xf)| {
+            t == to && active.is_none_or(|c| c.xf == xf)
+        })).and_then(|b| b.line(to)).map(String::from)
     });
     if let Some(l) = &line {
         log::info!("seamless: arrived over {l}; it is latched until we step off it");
@@ -1440,9 +1853,85 @@ pub fn touching<'a>(
 mod tests {
     use super::*;
 
+    // Retain the original rotated geometry as a fixture. This route ships as Swift.
+    fn pilot() -> Border {
+        serde_json::from_str(r#"{
+            "name": "Rolanberry Fields <-> Lower Jeuno",
+            "a": 110,
+            "a_line": "z326",
+            "a_centre": [
+                340.051,
+                17.423,
+                613.388
+            ],
+            "b": 245,
+            "b_line": "z6t0",
+            "b_centre": [
+                -123.065,
+                -4.435,
+                -200.691
+            ],
+            "a_out": [
+                0.0,
+                0.0,
+                1.0
+            ],
+            "yaw": -0.5235988,
+            "offset": [
+                -724.252,
+                -23.851,
+                -561.875
+            ],
+            "draw": 180.0,
+            "load": 220.0,
+            "radius": 45.0,
+            "a_cut": {
+                "radius": 9.0,
+                "margin": 0.0,
+                "across_margin": 0.0
+            },
+            "b_cut": {
+                "radius": 30.0,
+                "margin": 1.0,
+                "across_margin": 0.0
+            },
+            "door": {
+                "zone": 245,
+                "half_width": 6.5,
+                "top": -13.0,
+                "bottom": 3.0,
+                "face": 8.0,
+                "open_half_width": 10.0
+            },
+            "stand_ins": [
+                {
+                    "zone": 110,
+                    "names": [
+                        "ju_e01_m"
+                    ]
+                }
+            ],
+            "gate": {
+                "depth": 31.0,
+                "half_side": 13.1,
+                "height": 19.0,
+                "floor": 0.0,
+                "cut_half_side": 9.0,
+                "wing_side": 9.5,
+                "wing_depth": 1.0
+            }
+        }"#).unwrap()
+    }
+
     #[test]
     fn table_loads_and_round_trips() {
-        let b = &borders()[0];
+        for b in borders() {
+            let (to, xf) = b.from(b.a).unwrap();
+            let p = Vec3::from(b.a_centre);
+            let back = b.from(to).unwrap().1.transform_point3(xf.transform_point3(p));
+            assert!(back.distance(p) < 1e-3, "{}", b.name);
+        }
+        let b = &pilot();
         assert_eq!((b.a, b.b), (110, 245));
         let (to, xf) = b.from(110).unwrap();
         assert_eq!(to, 245);
@@ -1464,7 +1953,16 @@ mod tests {
         // The lines' centres are the same place (lateral and height aside).
         for b in borders().iter().filter(|b| !b.cross_at_face) {
             let p = b.a_to_b().transform_point3(Vec3::from(b.a_centre));
-            assert!(ground_dist(p, Vec3::from(b.b_centre)) < 0.5, "{}: {p}", b.name);
+            let delta = p - Vec3::from(b.b_centre);
+            let n = b.out_of(b.b).unwrap().normalize();
+            // A fitted path can shift sideways, but both line centres must still
+            // be inside the doorway and the planes must agree along travel.
+            let side = Vec3::new(-n.z, 0.0, n.x);
+            assert!(delta.dot(n).abs() < 0.5, "{}: {p}", b.name);
+            assert!(delta.dot(side).abs() < b.door.half_width, "{}: {p}", b.name);
+            if !b.open_trench {
+                assert!(ground_dist(p, Vec3::from(b.b_centre)) < 0.5, "{}: {p}", b.name);
+            }
         }
     }
 
@@ -1489,7 +1987,7 @@ mod tests {
 
     #[test]
     fn yaw_carries() {
-        let b = &borders()[0];
+        let b = &pilot();
         let xf = b.a_to_b();
         // Walking into Jeuno in Rolanberry (+z) is walking into Lower Jeuno at (0.5, 0.866) there.
         let y = carry_yaw(0.0, xf);
@@ -1503,24 +2001,28 @@ mod tests {
         let other = Region { name: "z6t2abcd".into(), ..Default::default() };
         let lines = [back.clone(), other.clone()];
         // Arrived in Lower Jeuno from Rolanberry, standing on the line back: not sent back.
-        zoned(Some(110), 245);
-        assert!(touching(Some(245), &lines, Vec3::from(borders()[0].b_centre), |r| r.name == back.name).is_none());
+        let pos = Vec3::from(pilot().b_centre);
+        zoned(Some(241), 116);
+        assert_eq!(LATCH.lock().unwrap().as_ref().unwrap().1, "z380");
+        // Exercise legacy region latching without enabling the pilot in the release.
+        *LATCH.lock().unwrap() = Some((245, "z6t0".into()));
+        assert!(touching(Some(245), &lines, pos, |r| r.name == back.name).is_none());
         // Still on it: still latched. Another line works meanwhile.
         assert_eq!(
-            touching(Some(245), &lines, Vec3::from(borders()[0].b_centre), |_| true).map(|r| r.name.as_str()),
+            touching(Some(245), &lines, pos, |_| true).map(|r| r.name.as_str()),
             Some("z6t2abcd")
         );
         // Stepped off, then back on: it zones.
-        assert!(touching(Some(245), &lines, Vec3::from(borders()[0].b_centre), |_| false).is_none());
+        assert!(touching(Some(245), &lines, pos, |_| false).is_none());
         assert_eq!(
-            touching(Some(245), &lines, Vec3::from(borders()[0].b_centre), |r| r.name == back.name)
+            touching(Some(245), &lines, pos, |r| r.name == back.name)
                 .map(|r| r.name.as_str()),
             Some("z6t0z327")
         );
         // A zone-in that is not over a border latches nothing.
         zoned(Some(244), 245);
         assert_eq!(
-            touching(Some(245), &lines, Vec3::from(borders()[0].b_centre), |r| r.name == back.name)
+            touching(Some(245), &lines, pos, |r| r.name == back.name)
                 .map(|r| r.name.as_str()),
             Some("z6t0z327")
         );
@@ -1528,7 +2030,7 @@ mod tests {
 
     #[test]
     fn cuts_face_each_other() {
-        let b = &borders()[0];
+        let b = &pilot();
         // Rolanberry cuts towards Jeuno (+z), Lower Jeuno towards Rolanberry; a point past the Rolanberry line is in
         // Jeuno's half once carried over (not cut there).
         let (sa, sb) = (b.seam(110, 150.0, 1.0).unwrap(), b.seam(245, 150.0, 1.0).unwrap());
@@ -1542,17 +2044,18 @@ mod tests {
     }
 
     #[test]
-    fn rolanberry_line_zones_only_through_the_door() {
-        let b = &borders()[0];
+    fn only_physical_gates_restrict_the_doorway() {
+        let b = borders().iter().find(|b| b.a_line == "z6f2").unwrap();
         let c = Vec3::from(b.a_centre);
-        assert!(through_door(110, "z326z6t1", c + Vec3::new(5.0, 0.0, 0.0)));
-        assert!(!through_door(110, "z326z6t1", c + Vec3::new(20.0, 0.0, 0.0)));
-        assert!(through_door(110, "z322abcd", c + Vec3::new(20.0, 0.0, 0.0)));
+        assert!(through_door(231, "z6f2z2s3", c));
+        assert!(!through_door(231, "z6f2z2s3", c + Vec3::Z * 20.0));
+        assert!(through_door(231, "z6f8z2sb", c + Vec3::Z * 20.0));
+        assert!(through_door(110, "z326z6t1", Vec3::from(pilot().a_centre) + Vec3::X * 20.0));
     }
 
     #[test]
     fn carried_pos_keeps_our_spot() {
-        let b = &borders()[0];
+        let b = &pilot();
         let xf = b.a_to_b();
         let old = Vec3::from(b.a_centre) + Vec3::new(1.0, 0.0, 2.0);
         let server = xf.transform_point3(Vec3::from(b.a_centre)) + Vec3::new(0.0, 5.0, 0.0);
@@ -1565,7 +2068,7 @@ mod tests {
 
     #[test]
     fn camera_ignores_what_the_seam_hides() {
-        let b = &borders()[0];
+        let b = &pilot();
         let s = b.seam_here(110).unwrap();
         // Inside Rolanberry's cut (the gatehouse's footprint): hidden, so the camera passes it.
         let c = Vec3::from(b.a_centre);
@@ -1594,6 +2097,76 @@ pub fn stand_in_of(zone: u16) -> Option<Vec<u32>> {
     STAND_INS.lock().unwrap().iter().find(|(z, _)| *z == zone).map(|(_, l)| l.clone())
 }
 
+pub fn hidden_of(zone: u16, near: bool) -> Vec<u32> {
+    if near { stand_in_of(zone).unwrap_or_default() } else { Vec::new() }
+}
+
+/// Ours (Seam Studio / Blender, 12-18): a placement put elsewhere: its translate, rotate and scale as the MZB keeps
+/// them (rotate in radians, FUN_10179430's order). Its collision stays where it was.
+#[derive(Clone, Debug, Deserialize)]
+pub struct Place {
+    pub placement: u32,
+    pub translate: [f32; 3],
+    pub rotate: [f32; 3],
+    pub scale: [f32; 3],
+}
+
+/// Ours (Blender, 12-18): another placement of one of the zone's meshes, anywhere, with its collision.
+#[derive(Clone, Debug, Deserialize)]
+pub struct CopyOf {
+    pub mesh: String,
+    pub translate: [f32; 3],
+    pub rotate: [f32; 3],
+    pub scale: [f32; 3],
+}
+
+/// Ours (Blender, 12-18): a shape made by hand, in the zone's own coordinates (y down), in parts each drawn with a
+/// model's texture (`zone`'s `mesh` model `model`). Upward faces are walked on, the rest block (`solid`).
+#[derive(Clone, Debug, Deserialize)]
+pub struct Shape {
+    #[serde(default)]
+    pub name: String,
+    pub parts: Vec<ShapePart>,
+    #[serde(default = "yes")]
+    pub solid: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct ShapePart {
+    pub zone: u16,
+    pub mesh: String,
+    pub model: usize,
+    /// x, y, z per vertex.
+    pub pos: Vec<f32>,
+    /// u, v per vertex.
+    pub uv: Vec<f32>,
+    /// Triangles (three vertex numbers each).
+    pub tris: Vec<u32>,
+    /// Vertex colour (128 neutral); the texture's own model colour if unset.
+    #[serde(default)]
+    pub rgb: Option<[u8; 3]>,
+    /// Optional per-vertex grayscale for the baked shade at trench walls.
+    #[serde(default)]
+    pub shade: Vec<u8>,
+    /// Backing surfaces and material overlays must never add a second floor or wall.
+    #[serde(default)]
+    pub visual_only: bool,
+    /// 0 exposes the surface beneath, 128 is fully opaque.
+    #[serde(default)]
+    pub opacity: Vec<u8>,
+}
+
+/// Models of a placement not drawn (Dress::hide_models).
+#[derive(Clone, Debug, Deserialize)]
+pub struct HideModels {
+    pub placement: u32,
+    pub models: Vec<usize>,
+}
+
 /// A placement moved by a dressing (Dress::shift).
 #[derive(Clone, Debug, Deserialize)]
 pub struct Shift {
@@ -1618,9 +2191,26 @@ pub struct Dress {
     pub pieces: Vec<Piece>,
     #[serde(default)]
     pub fences: Vec<Fence>,
+    /// Collision for an existing visible span beyond the old zone trigger.
+    /// Start, end and half-width in this dressing's horizontal frame.
+    #[serde(default)]
+    pub deck: Option<[f32; 3]>,
     /// Placements not drawn (their collision stays).
     #[serde(default)]
     pub hide: Vec<u32>,
+    /// Ours (Seam Studio, 12-18): models of one placement not drawn (that placement's mesh copied without them): a
+    /// floor or wall texture switched off near the line while the rest of the piece stays.
+    #[serde(default)]
+    pub hide_models: Vec<HideModels>,
+    /// Ours (12-18): placements moved, turned or scaled.
+    #[serde(default)]
+    pub place: Vec<Place>,
+    /// Ours (12-18): more placements of the zone's meshes.
+    #[serde(default)]
+    pub copies: Vec<CopyOf>,
+    /// Ours (12-18): shapes made by hand (Blender).
+    #[serde(default)]
+    pub shapes: Vec<Shape>,
     /// Ours (12-17): placements moved (by, in the zone's own coordinates; y down). The gate tunnel's wall lamps stand
     /// at the same spots in both zones but at other heights (South Gustaberg's 3.3 yalms above Bastok Mines'): the
     /// pair at the line showed twice and jumped as you crossed. Hiding one zone's left its glow behind.
@@ -1846,15 +2436,7 @@ struct DressFile {
 }
 
 pub fn dressings() -> &'static [Dress] {
-    static T: OnceLock<Vec<Dress>> = OnceLock::new();
-    let text = std::env::var("FFXI_BORDERS").ok().and_then(|p| std::fs::read_to_string(p).ok());
-    T.get_or_init(|| match serde_json::from_str::<DressFile>(text.as_deref().unwrap_or(TABLE)) {
-        Ok(f) => f.dress.into_iter().filter(|d| !d.off || all_on()).collect(),
-        Err(e) => {
-            log::warn!("seamless: borders.json dress: {e}");
-            Vec::new()
-        }
-    })
+    table_now().1
 }
 
 impl Dress {
@@ -1877,7 +2459,25 @@ pub fn dress(zone: u16, scene: &mut crate::dat::zone::ZoneScene) {
     if std::env::var_os("FFXI_NO_DRESS").is_some() {
         return;
     }
-    for d in dressings().iter().filter(|d| d.zone == zone) {
+    // Port Bastok: the Rye Bridge stair visibility list omits both pieces
+    // flanking the far cliff. Preserve every other visibility decision.
+    if zone == 236 {
+        let part = |name: &str| scene.placements.iter().position(|p| p.name == name).map(|i| i as u32);
+        if let (Some(left), Some(mid), Some(right)) =
+            (part("mntd_x10z03"), part("mntd_x11z03"), part("mntd_x11z04"))
+        {
+            for list in scene.camera_lists.values_mut().filter(|l| l.contains(&mid)) {
+                for i in [left, right] {
+                    if !list.contains(&i) { list.push(i); }
+                }
+            }
+        }
+    }
+    // Loaded again (Seam Studio's rebuild): the lamps it hid last time are found again below.
+    HIDDEN_LAMPS.lock().unwrap().retain(|(z, _)| *z != zone);
+    for (nth, d) in dressings().iter().filter(|d| d.zone == zone).enumerate() {
+        // Each dressing's made pieces named apart (a zone's second dressing had its slab0 drawn as the first's).
+        let made = |kind: &str, k: usize| if nth == 0 { format!("seam_{kind}{k}") } else { format!("seam_d{nth}_{kind}{k}") };
         let Some(like) = scene.placements.get(d.like as usize).cloned() else {
             log::warn!("seamless: dress {zone}: no placement {}", d.like);
             continue;
@@ -1885,6 +2485,36 @@ pub fn dress(zone: u16, scene: &mut crate::dat::zone::ZoneScene) {
         for &h in &d.hide {
             if let Some(p) = scene.placements.get_mut(h as usize) {
                 p.id = 0xffff_ff01;
+                // Its lamp's glow, flame and light go with it (hiding only the model left a ghost lantern).
+                let mut g = HIDDEN_LAMPS.lock().unwrap();
+                let at = Vec3::from(p.translate);
+                if !g.iter().any(|(z, q)| *z == zone && q.distance(at) < 0.01) {
+                    g.push((zone, at));
+                }
+            }
+        }
+        // All of a placement's entries at once, by its mesh as loaded (one entry a texture, from Seam Studio).
+        let mut cuts: std::collections::BTreeMap<u32, std::collections::BTreeSet<usize>> = Default::default();
+        for hm in &d.hide_models {
+            cuts.entry(hm.placement).or_default().extend(hm.models.iter().copied());
+        }
+        for (pi, models) in cuts {
+            let Some(p) = scene.placements.get(pi as usize) else { continue };
+            let Some(mi) = scene.meshes.iter().position(|m| m.name == p.name) else { continue };
+            let name = format!("{}~cut{pi}", scene.meshes[mi].name);
+            let mut m = scene.meshes[mi].clone();
+            m.name = name.clone();
+            let mut k = 0;
+            m.models.retain(|_| {
+                k += 1;
+                !models.contains(&(k - 1))
+            });
+            scene.meshes.push(m);
+            scene.placements[pi as usize].name = name;
+        }
+        for pl in &d.place {
+            if let Some(p) = scene.placements.get_mut(pl.placement as usize) {
+                (p.translate, p.rotate, p.scale) = (pl.translate, pl.rotate, pl.scale);
             }
         }
         for sh in &d.shift {
@@ -2021,7 +2651,7 @@ pub fn dress(zone: u16, scene: &mut crate::dat::zone::ZoneScene) {
                 v.pos = (Vec3::from(v.pos) - mid).to_array();
             }
             let (lo, hi) = (lo - mid, hi - mid);
-            let name = format!("seam_ramp{k}");
+            let name = made("ramp", k);
             scene.meshes.push(crate::dat::zone::Mmb {
                 name: name.clone(),
                 min: lo.to_array(),
@@ -2189,7 +2819,7 @@ pub fn dress(zone: u16, scene: &mut crate::dat::zone::ZoneScene) {
                 v.pos = (Vec3::from(v.pos) - mid).to_array();
             }
             let (lo, hi) = (lo - mid, hi - mid);
-            let name = format!("seam_slab{k}");
+            let name = made("slab", k);
             scene.meshes.push(crate::dat::zone::Mmb {
                 name: name.clone(),
                 min: lo.to_array(),
@@ -2203,6 +2833,19 @@ pub fn dress(zone: u16, scene: &mut crate::dat::zone::ZoneScene) {
             p.translate = mid.to_array();
             p.rotate = [0.0; 3];
             p.scale = [1.0; 3];
+            // Its lamps: those of the nearest placement of the floor it is drawn as (as the panels).
+            if let Some(w) = scene
+                .placements
+                .iter()
+                .filter(|q| !q.name.starts_with("seam_") && q.lights.iter().any(|l| *l != 0))
+                .filter(|q| Vec3::from(q.translate).distance(mid) < 30.0)
+                .min_by(|a, b| {
+                    Vec3::from(a.translate).distance_squared(mid).total_cmp(&Vec3::from(b.translate).distance_squared(mid))
+                })
+            {
+                log::info!("seamless: dress piece lights {:?} from {} (at {:?})", w.lights, w.name, w.translate);
+                p.lights = w.lights;
+            }
             let i = scene.placements.len() as u32;
             scene.placements.push(p);
             for k in &lists {
@@ -2247,7 +2890,9 @@ pub fn dress(zone: u16, scene: &mut crate::dat::zone::ZoneScene) {
                         }
                         vertices.push(crate::dat::zone::Vertex {
                             pos: p.to_array(),
-                            normal: (if face == 0 { n } else { -n }).to_array(),
+                            // Each face's normal toward the side it is seen from (as drawn, the face seen from the
+                            // hall had the wall's far side's normal: unlit beside the lamp in front of it).
+                            normal: (if face == 0 { -n } else { n }).to_array(),
                             color: col,
                             uv: [u * len * pn.per, (1.0 - v) * hgt * pn.per],
                             delta: [0.0; 3],
@@ -2271,7 +2916,7 @@ pub fn dress(zone: u16, scene: &mut crate::dat::zone::ZoneScene) {
             for v in &mut vertices {
                 v.pos = (Vec3::from(v.pos) - mid).to_array();
             }
-            let name = format!("seam_panel{k}");
+            let name = made("panel", k);
             scene.meshes.push(crate::dat::zone::Mmb {
                 name: name.clone(),
                 min: (lo - mid).to_array(),
@@ -2285,6 +2930,20 @@ pub fn dress(zone: u16, scene: &mut crate::dat::zone::ZoneScene) {
             p.translate = mid.to_array();
             p.rotate = [0.0; 3];
             p.scale = [1.0; 3];
+            // Its lamps: those of the nearest placement of the wall it is drawn as (the `like` placement's lights are
+            // a floor's elsewhere in the hall: the back wall stood unlit beside the lamp in front of it).
+            if let Some(w) = scene
+                .placements
+                .iter()
+                .filter(|q| !q.name.starts_with("seam_") && q.lights.iter().any(|l| *l != 0))
+                .filter(|q| Vec3::from(q.translate).distance(mid) < 30.0)
+                .min_by(|a, b| {
+                    Vec3::from(a.translate).distance_squared(mid).total_cmp(&Vec3::from(b.translate).distance_squared(mid))
+                })
+            {
+                log::info!("seamless: dress piece lights {:?} from {} (at {:?})", w.lights, w.name, w.translate);
+                p.lights = w.lights;
+            }
             let i = scene.placements.len() as u32;
             scene.placements.push(p);
             for k in &lists {
@@ -2292,6 +2951,170 @@ pub fn dress(zone: u16, scene: &mut crate::dat::zone::ZoneScene) {
                     l.push(i);
                 }
             }
+        }
+        for c in &d.copies {
+            let Some(mesh) = scene.meshes.iter().find(|m| m.name == c.mesh).cloned() else {
+                log::warn!("seamless: dress {zone}: no mesh {} to copy", c.mesh);
+                continue;
+            };
+            let mut p = like.clone();
+            p.name = c.mesh.clone();
+            (p.translate, p.rotate, p.scale) = (c.translate, c.rotate, c.scale);
+            let m = Mat4::from_cols_array_2d(&p.matrix());
+            let nm = glam::Mat3::from_mat4(m);
+            for md in &mesh.models {
+                for t in crate::client::furniture::model_tris_pub(md) {
+                    let w = t.map(|v| m.transform_point3(v));
+                    let vn: Vec3 =
+                        md.vertices.iter().filter(|v| t.contains(&Vec3::from(v.pos))).map(|v| nm * Vec3::from(v.normal)).sum();
+                    let n = (w[2] - w[0]).cross(w[1] - w[0]);
+                    tris.push(if n.dot(vn) < 0.0 { [w[0], w[2], w[1]] } else { w });
+                }
+            }
+            let i = scene.placements.len() as u32;
+            scene.placements.push(p);
+            for l in &lists {
+                if let Some(l) = scene.camera_lists.get_mut(l) {
+                    l.push(i);
+                }
+            }
+        }
+        for (k, sh) in d.shapes.iter().enumerate() {
+            let mut models = Vec::new();
+            let mut all: Vec<Vec3> = Vec::new();
+            for part in &sh.parts {
+                let Some((mut tex, blending, color)) = borrowed(part.zone, &part.mesh, part.model) else { continue };
+                let feather = !part.opacity.is_empty() && part.opacity.len() == part.pos.len() / 3;
+                let prefix = if feather { "seam ground" } else { "seam" };
+                let tname = format!("{prefix} {} {}", part.zone, tex.name.trim());
+                if !scene.textures.iter().any(|t| t.name == tname) {
+                    tex.name = tname.clone();
+                    if feather {
+                        // Ground textures carry an unrelated mask for retail's second material.
+                        // Only the approach gradient controls alpha on this private copy.
+                        for pixel in tex.rgba_mut().chunks_exact_mut(4) {
+                            pixel[3] = 255;
+                        }
+                        tex.dxt = None;
+                    }
+                    scene.textures.push(tex);
+                }
+                let color = match part.rgb {
+                    Some([r, g, b]) => 0xff00_0000 | (r as u32) << 16 | (g as u32) << 8 | b as u32,
+                    None => color,
+                };
+                let n = part.pos.len() / 3;
+                let pts: Vec<Vec3> = (0..n).map(|i| Vec3::new(part.pos[i * 3], part.pos[i * 3 + 1], part.pos[i * 3 + 2])).collect();
+                let tri: Vec<[usize; 3]> = part
+                    .tris
+                    .chunks_exact(3)
+                    .map(|t| [t[0] as usize, t[1] as usize, t[2] as usize])
+                    .filter(|t| t.iter().all(|&q| q < n))
+                    .collect();
+                // Smooth normals from the faces round each vertex.
+                let mut nrm = vec![Vec3::ZERO; n];
+                for t in &tri {
+                    // The renderer uses the same winding as the walkable slabs above.
+                    let f = (pts[t[2]] - pts[t[0]]).cross(pts[t[1]] - pts[t[0]]);
+                    for &q in t {
+                        nrm[q] += f;
+                    }
+                }
+                for t in tri.iter().filter(|_| !part.visual_only) {
+                    let w = t.map(|q| pts[q]);
+                    let f = (w[1] - w[0]).cross(w[2] - w[0]).normalize_or_zero();
+                    // y down: an upward face's normal points to -y.
+                    if f.y.abs() > 0.6 {
+                        // As the pieces' faces: (w2 - w0) x (w1 - w0) points out of the floor (up, -y).
+                        tris.push(if f.y > 0.0 { w } else { [w[0], w[2], w[1]] });
+                    } else if sh.solid {
+                        walls.push(w);
+                    }
+                }
+                // Both faces drawn (each with its own normal), in runs of at most 30000 vertices.
+                // Keep the shared centre depth-writing. Only triangles on the
+                // approaches use the blend pass, with the same smooth normals.
+                let (edges, core): (Vec<_>, Vec<_>) =
+                    tri.into_iter().partition(|t| feather && t.iter().any(|&q| part.opacity[q] < 128));
+                for (chunk, blending) in core.chunks(5000).map(|chunk| (chunk, blending))
+                    .chain(edges.chunks(5000).map(|chunk| (chunk, (blending & 0x0fff) | 0x8000)))
+                {
+                    let mut vertices = Vec::new();
+                    let mut indices: Vec<u16> = Vec::new();
+                    for face in 0..2 {
+                        for t in chunk {
+                            let base = vertices.len() as u16;
+                            for &q in t {
+                                let nn = nrm[q].normalize_or_zero();
+                                let mut tint = part.shade.get(q).map_or(color, |&v| {
+                                    0xff00_0000 | u32::from(v) * 0x010101
+                                });
+                                if feather {
+                                    tint = (tint & 0xffffff) | (u32::from(part.opacity[q]) << 24);
+                                }
+                                vertices.push(crate::dat::zone::Vertex {
+                                    pos: pts[q].to_array(),
+                                    normal: (if face == 0 { nn } else { -nn }).to_array(),
+                                    color: tint,
+                                    uv: [part.uv.get(q * 2).copied().unwrap_or(0.0), part.uv.get(q * 2 + 1).copied().unwrap_or(0.0)],
+                                    delta: [0.0; 3],
+                                });
+                            }
+                            indices.extend(if face == 0 { [base, base + 1, base + 2] } else { [base, base + 2, base + 1] });
+                        }
+                    }
+                    all.extend(vertices.iter().map(|v| Vec3::from(v.pos)));
+                    models.push(crate::dat::zone::Model { texture: tname.clone(), blending, vertices, indices, strip: false });
+                }
+            }
+            if models.is_empty() {
+                continue;
+            }
+            let (lo, hi) = all.iter().fold((Vec3::MAX, Vec3::MIN), |(a, b), v| (a.min(*v), b.max(*v)));
+            let mid = (lo + hi) / 2.0;
+            for md in &mut models {
+                for v in &mut md.vertices {
+                    v.pos = (Vec3::from(v.pos) - mid).to_array();
+                }
+            }
+            let name = made("shape", k);
+            scene.meshes.push(crate::dat::zone::Mmb {
+                name: name.clone(),
+                min: (lo - mid).to_array(),
+                max: (hi - mid).to_array(),
+                models,
+                animated: false,
+                mesh_type: 0,
+            });
+            let mut p = like.clone();
+            p.name = name;
+            p.translate = mid.to_array();
+            p.rotate = [0.0; 3];
+            p.scale = [1.0; 3];
+            if let Some(w) = scene
+                .placements
+                .iter()
+                .filter(|q| !q.name.starts_with("seam_") && q.lights.iter().any(|l| *l != 0))
+                .filter(|q| Vec3::from(q.translate).distance(mid) < 30.0)
+                .min_by(|a, b| Vec3::from(a.translate).distance_squared(mid).total_cmp(&Vec3::from(b.translate).distance_squared(mid)))
+            {
+                p.lights = w.lights;
+            }
+            let i = scene.placements.len() as u32;
+            scene.placements.push(p);
+            for l in &lists {
+                if let Some(l) = scene.camera_lists.get_mut(l) {
+                    l.push(i);
+                }
+            }
+        }
+        if let Some([start, end, width]) = d.deck {
+            let a = d.point(start, -width, 0.);
+            let b = d.point(end, -width, 0.);
+            let c = d.point(end, width, 0.);
+            let e = d.point(start, width, 0.);
+            // Collision uses (third - first) cross (second - first), y down.
+            tris.extend([[a, c, b], [a, e, c]]);
         }
         for f in &d.fences {
             for w in f.points.windows(2) {
@@ -2447,7 +3270,7 @@ pub fn dress(zone: u16, scene: &mut crate::dat::zone::ZoneScene) {
             for v in &mut vertices {
                 v.pos = (Vec3::from(v.pos) - mid).to_array();
             }
-            let name = format!("seam_fillet{k}");
+            let name = made("fillet", k);
             scene.meshes.push(crate::dat::zone::Mmb {
                 name: name.clone(),
                 min: (lo - mid).to_array(),
@@ -2479,5 +3302,137 @@ pub fn dress(zone: u16, scene: &mut crate::dat::zone::ZoneScene) {
             tris.len(),
             walls.len()
         );
+    }
+}
+
+
+#[cfg(test)]
+mod city_passage_tests {
+    use super::*;
+
+    #[test]
+    fn sandoria_gates_select_the_correct_passage() {
+        check_passages(230..=232, 4);
+    }
+
+    #[test]
+    fn bastok_gates_select_the_correct_passage() {
+        check_passages(234..=236, 3);
+    }
+
+    fn check_passages(zones: std::ops::RangeInclusive<u16>, expected: usize) {
+        let (table, _) = parse_table(TABLE).unwrap();
+        let mut count = 0;
+        for b in table.iter().filter(|b| zones.contains(&b.a)) {
+            count += 1;
+            assert!(b.shared_sun && b.cross_at_line);
+            for zone in [b.a, b.b] {
+                let (n, face) = b.face(zone).unwrap();
+                let (other, xf) = b.from(zone).unwrap();
+                let (_, far) = b.face(other).unwrap();
+                assert!(ground_dist(xf.transform_point3(face), far) < 0.001);
+                for step in [0., 4., 12.] {
+                    let p = face - n * step;
+                    let picked = near(zone, p, |q| q.draw).unwrap();
+                    assert_eq!(picked.name, b.name);
+                    let k = sky_weight(b, zone, p).unwrap();
+                    assert!((k + sky_weight(b, other, xf.transform_point3(p)).unwrap() - 1.).abs() < 0.00001);
+                }
+            }
+        }
+        if all_on() { assert_eq!(count, expected); }
+    }
+}
+
+
+#[test]
+fn northern_gate_lighting_matches_both_views() {
+    let swift_gate = Vec3::new(-177.516, -65.0, 420.0);
+    assert!(visible_border(100, swift_gate).is_none());
+    let gate = borders().iter().find(|b| b.a_line == "z6f2").unwrap();
+    assert_eq!(sky_weight(gate, 100, swift_gate).unwrap_or_default(), 0.0);
+    let (_, xf) = gate.from(100).unwrap();
+    let sample = |zone| {
+        let (n, p) = gate.face(zone).unwrap();
+        let lamp = super::lamps::Glow { pos: p, slot: None, colour: 0x80808080 };
+        let mix = border_lights(zone, p, &[lamp], None).unwrap();
+        let inward = if zone == 100 { -n } else { n };
+        for distance in [0.0, 3.5, 7.5] {
+            assert!((p + inward * distance - mix.point).dot(n).abs() < 0.4 * mix.blend);
+        }
+        mix.point
+    };
+    assert!(xf.transform_point3(sample(100)).distance(sample(231)) < 0.001);
+}
+
+#[test]
+fn bastok_lamps_keep_native_lighting_with_player_light() {
+    let gate = borders().iter().find(|b| b.a == 236 && b.b == 106).unwrap();
+    for zone in [gate.a, gate.b] {
+        let (_, p) = gate.face(zone).unwrap();
+        for level in [0.0, 0.05, 1.0] {
+            assert!(border_lights(zone, p, &[], Some((p, level))).is_none());
+        }
+        let lamp = super::lamps::Glow { pos: p, slot: None, colour: 0x80808080 };
+        let mix = border_lights(zone, p, &[lamp], Some((p, 1.0))).unwrap();
+        assert_eq!(mix.lights.len(), 2);
+        assert_eq!(mix.lights[1], own_light_of(p, 1.0));
+    }
+}
+
+#[test]
+fn bastok_view_follows_eye_before_and_after_handoff() {
+    let b = borders().iter().find(|b| b.a == 236 && b.b == 106).unwrap();
+    for z in [b.a, b.b] {
+        let (to, xf) = b.from(z).unwrap();
+        let (n, p) = b.face(z).unwrap();
+        for distance in [-4.0, -0.05, 0.05, 1.5, 4.0] {
+            let eye = p + n * distance;
+            let crossed = b.eye_across(z, eye);
+            assert_eq!(crossed, distance > 0.0);
+            assert_ne!(crossed, b.eye_across(to, xf.transform_point3(eye)));
+            let portal = b.scenery_cut(z, crossed).unwrap().portal.unwrap();
+            assert!(portal.normal.dot(eye) + portal.d > 0.0);
+        }
+    }
+}
+
+#[test]
+fn bastok_bridge_uses_native_lines_and_scenery() {
+    for (zone, tag) in [(237,"z6l0"), (235,"z6j6"), (231,"z6f8"), (100,"z2sa"),
+                        (234,"z6i2"), (235,"z6j0"), (234,"z6i4"), (172,"z4s0")] {
+        assert!(!is_seamless_line(zone, tag));
+        assert!(super::zonefade::swift(Some(zone), tag).is_some());
+    }
+    assert!(visible_border(237, Vec3::new(-6., 0., 0.)).is_none());
+    assert_eq!(past_line(237, "z6l0", Vec3::ZERO), None);
+    assert!(!is_seamless_line(236, "z6k2"));
+    assert!(!is_seamless_line(235, "z6j2"));
+    assert!(visible_border(236, Vec3::new(-167., -1., -53.)).is_none());
+    for b in borders().iter().filter(|b| b.bastok_gate()) {
+        for z in [b.a, b.b] {
+            let (n, p) = b.face(z).unwrap();
+            assert!(b.on_approach(z, p - n * 20.0));
+            assert!(!b.on_approach(z, p + Vec3::new(-n.z, 0.0, n.x) * 40.0));
+            assert!(b.scenery_cut(z, true).unwrap().portal.is_some());
+        }
+    }
+}
+
+#[test]
+fn sandoria_gate_support_and_grilles() {
+    for b in borders().iter().filter(|b| b.a == 230 && b.bounded_gate()) {
+        let (to, xf) = b.from(230).unwrap();
+        let (n, p) = b.face(230).unwrap();
+        for d in [-4.0, -0.05, 0.05, 4.0] {
+            let eye = p + d * n;
+            assert_ne!(b.eye_across(230, eye), b.eye_across(to, xf.transform_point3(eye)));
+        }
+        if to == 231 {
+            assert!(!b.band_in_door);
+            assert!((p.z - 54.415).abs() < 0.01);
+        } else {
+            assert!(b.door.half_width >= 3.38);
+        }
     }
 }

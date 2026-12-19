@@ -26,7 +26,7 @@ pub const SPOTS: usize = 8;
 struct Uniforms {
     view_proj: [[f32; 4]; 4],
     inv_view_proj: [[f32; 4]; 4],
-    /// The eye, w 0.
+    /// The eye, w 1 to preserve dry bank pixels in Ronfaure.
     eye: [f32; 4],
     /// The way the sunlight travels (y down), w its strength (0 at night).
     sun: [f32; 4],
@@ -151,8 +151,11 @@ fn waves(p: vec2<f32>, t: f32) -> vec2<f32> {
       t_hit = t;
     }
   }
+  // Dry pixels already exist in the loaded target. Avoid filtering them a second time.
+  if (!hit && u.eye.w > 0.5) { return textureLoad(scene, px, 0); }
   if (!hit) { return c; }
 
+  if (u.eye.w > 0.5 && d0 < 1.0 && far.y <= level - 0.02) { return textureLoad(scene, px, 0); }
   let tsec = u.params.x;
   let q = eye + ray * t_hit;
   let slope = waves(q.xz, tsec);
@@ -247,11 +250,17 @@ fn waves(p: vec2<f32>, t: f32) -> vec2<f32> {
   let tint = mix(vec3<f32>(0.09, 0.12, 0.10), vec3<f32>(0.02, 0.04, 0.05), night);
   if (deep > 0.02) {
     let k = 0.5 + 0.42 * (1.0 - exp(-deep * 1.5));
-    under = mix(under, tint, clamp(k, 0.0, 0.92));
+    // Give submerged beds a little more depth while retaining the surface reflections.
+    let absorption = select(0.0, 0.067 * smoothstep(0.10, 0.42, deep), u.eye.w > 0.5);
+    under = mix(under, tint, clamp(k + absorption, 0.0, 0.92));
   }
   // The shore: where what's drawn is the water mesh itself (deep about 0) the water is whole; over the bed it fades
   // in over its first 0.3 yalms of depth; on the bank (drawn above the surface) there is none, so no hard line
-  let shore = select(smoothstep(0.02, 0.3, deep), 1.0, abs(deep) < 0.02 || d0 >= 1.0);
+  // Leave a short transition at the bank for depth reconstruction error on slopes.
+  // An actual surface mesh at zero depth still receives full reflections.
+  let start = select(0.02, 0.09, u.eye.w > 0.5);
+  let shore = select(smoothstep(start, 0.3, deep), 1.0, abs(deep) < 0.02 || d0 >= 1.0);
+  if (u.eye.w > 0.5 && shore == 0.0) { return textureLoad(scene, px, 0); }
   // Still, dark water mirrors well: about a third looking straight down, nearly all at a low angle (owner,
   // 2026-12-14: at the old fresnel's 18% the reflections were hardly seen); what it mirrors a shade darker and
   // greener, as through the water's own colour
@@ -294,6 +303,7 @@ pub struct WaterFx {
 
 /// One frame's water, as the pass takes it.
 pub struct Frame {
+    pub preserve_bank: bool,
     pub view_proj: Mat4,
     pub eye: Vec3,
     /// The way the sunlight travels, and its strength (0 at night).
@@ -432,7 +442,7 @@ impl WaterFx {
         let u = Uniforms {
             view_proj: f.view_proj.to_cols_array_2d(),
             inv_view_proj: f.view_proj.inverse().to_cols_array_2d(),
-            eye: [f.eye.x, f.eye.y, f.eye.z, 0.0],
+            eye: [f.eye.x, f.eye.y, f.eye.z, f.preserve_bank as u32 as f32],
             sun: [f.sun.x, f.sun.y, f.sun.z, f.sun_strength],
             params: [f.seconds.rem_euclid(1000.0), f.water.len().min(SPOTS) as f32, f.strength, f.night],
             size: [w as f32, h as f32, self.format.is_srgb() as u32 as f32, 0.0],
@@ -643,6 +653,7 @@ fn h(p: vec2<f32>) -> f32 {{ return fract(sin(dot(floor(p), vec2<f32>(127.1, 311
         let before = read(&gpu);
         let mut fx = super::WaterFx::new(&gpu, format);
         let frame = super::Frame {
+            preserve_bank: true,
             view_proj: vp,
             eye,
             sun: glam::Vec3::new(0.3, 0.9, 0.3).normalize(),

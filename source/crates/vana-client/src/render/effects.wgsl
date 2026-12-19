@@ -42,6 +42,14 @@ struct Params {
 // FUN_10044f10: the element's view-space position (+0x188) as the transform places it: camera-relative (flags bit 2)
 // elements are view_rot x pos (bit 3 too: pos itself), flag 0x20000 the parent's translation in view space plus pos
 // (y negated for a billboard), the rest view x the world position.
+// rot_y uses the opposite sign from the border's XZ transform.
+// Use this in the draw matrix as well as the occlusion and fade calculations.
+fn sky_rotation(parent: u32) -> mat3x3<f32> {
+    var angle = 0.0;
+    if (parent != NONE) { angle = slot_f(parent, S_SEAM_TURN); }
+    return rot_y(-angle);
+}
+
 fn view_pos(b: u32, parent: u32) -> vec3<f32> {
     let flags = el[b + E_FLAGS];
     let pos = ev3(b, E_POS);
@@ -53,17 +61,7 @@ fn view_pos(b: u32, parent: u32) -> vec3<f32> {
     }
     if ((flags & 4u) != 0u) {
         if ((flags & 8u) != 0u) { return pos; }
-        // Ours: the old zone's sky kept over a seamless crossing, turned with it (fx/mod.rs seam_turn).
-        var q = pos;
-        if (parent != NONE) {
-            let a = slot_f(parent, S_SEAM_TURN);
-            if (a != 0.0) {
-                let c = cos(a);
-                let s = sin(a);
-                q = vec3<f32>(pos.x * c - pos.z * s, pos.y, pos.x * s + pos.z * c);
-            }
-        }
-        return (p.view_rot * vec4<f32>(q, 0.0)).xyz;
+        return (p.view_rot * vec4<f32>(sky_rotation(parent) * pos, 0.0)).xyz;
     }
     return (p.view * vec4<f32>(world_of(b, parent), 1.0)).xyz;
 }
@@ -284,7 +282,7 @@ fn fade_dist(b: u32, parent: u32) -> f32 {
     let fl = el[b + E_FLAGS];
     var v: vec3<f32>;
     if ((fl & 4u) != 0u) {
-        if ((fl & 8u) != 0u) { v = ev3(b, E_POS); } else { v = (p.view_rot * vec4<f32>(ev3(b, E_POS), 0.0)).xyz; }
+        if ((fl & 8u) != 0u) { v = ev3(b, E_POS); } else { v = (p.view_rot * vec4<f32>(sky_rotation(parent) * ev3(b, E_POS), 0.0)).xyz; }
     } else {
         v = (p.view * vec4<f32>(world_of(b, parent), 1.0)).xyz;
     }
@@ -751,13 +749,20 @@ fn update(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (has_p) { wpos = (pm * vec4<f32>(pos * a, 1.0)).xyz; }
     let bboard = (flags & 1u) != 0u && (flags & 0x1c0u) == 0u;
     let screen = (flags & 4u) != 0u && (flags & 8u) != 0u;
+    var sky_pos = pos;
+    if ((flags & 0x2000cu) == 4u && parent != NONE && slot_f(parent, S_SEAM_TURN) != 0.0) {
+        let carry = sky_rotation(parent);
+        sky_pos = carry * pos;
+        // A billboard follows the view. A cloud mesh also needs its basis carried.
+        if (!bboard) { l3 = carry * l3; }
+    }
     var e: vec3<f32>;
     if ((flags & 0x20000u) != 0u) {
         var t = vec3<f32>(0.0);
         if (has_p) { t = pm[3].xyz; }
         e = (p.view * vec4<f32>(t, 1.0)).xyz + vec3<f32>(pos.x, select(pos.y, -pos.y, bboard), pos.z);
     } else if ((flags & 4u) != 0u) {
-        if ((flags & 8u) != 0u) { e = pos; } else { e = (p.view_rot * vec4<f32>(pos, 0.0)).xyz; }
+        if ((flags & 8u) != 0u) { e = pos; } else { e = (p.view_rot * vec4<f32>(sky_pos, 0.0)).xyz; }
     } else {
         e = (p.view * vec4<f32>(wpos, 1.0)).xyz;
     }
@@ -790,7 +795,7 @@ fn update(@builtin(global_invocation_id) gid: vec3<u32>) {
         }
         mv = mat4x4<f32>(vec4<f32>(c0, 0.0), vec4<f32>(c1, 0.0), vec4<f32>(m3[2], 0.0), vec4<f32>(t, 1.0));
     } else if ((flags & 4u) != 0u) {
-        mv = xm * mat4x4<f32>(vec4<f32>(l3[0], 0.0), vec4<f32>(l3[1], 0.0), vec4<f32>(l3[2], 0.0), vec4<f32>(pos, 1.0));
+        mv = xm * mat4x4<f32>(vec4<f32>(l3[0], 0.0), vec4<f32>(l3[1], 0.0), vec4<f32>(l3[2], 0.0), vec4<f32>(sky_pos, 1.0));
     } else if ((flags & 0x20000u) != 0u) {
         mv = mat4x4<f32>(vec4<f32>(l3[0], 0.0), vec4<f32>(l3[1], 0.0), vec4<f32>(l3[2], 0.0), vec4<f32>(e, 1.0));
     } else {
@@ -1036,15 +1041,30 @@ struct Draw {
     seam: vec4<f32>,
     seam_c: vec4<f32>,
     seam_up: vec4<f32>,
+    guest_gate: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> d: Draw;
 
 fn seam_cut_fx(v: vec4<f32>) -> bool {
-    if (v.w < 0.5 || d.seam_c.w <= 0.0) { return false; }
+    if (d.seam_c.w <= 0.0) { return false; }
+    // The eye is the origin in this view. Only rays through the opening
+    // can see the other map. Once the eye crosses, its walls own the depth.
+    if (d.guest_gate.x > 0.0 && d.seam.w > 0.001) {
+        let toward = -dot(d.seam.xyz, v.xyz);
+        if (toward <= 0.00001) { return true; }
+        let hit = v.xyz * (d.seam.w / toward) - d.seam_c.xyz;
+        let side = dot(hit, cross(d.seam.xyz, d.seam_up.xyz));
+        let height = dot(hit, d.seam_up.xyz);
+        if (abs(side) > d.guest_gate.x || height < d.guest_gate.y || height > d.guest_gate.z) { return true; }
+    }
+    if (v.w < 0.5) { return false; }
     if (dot(d.seam.xyz, v.xyz) + d.seam.w <= 0.0) { return false; }
     let o = v.xyz - d.seam_c.xyz;
-    let h = o - d.seam_up.xyz * dot(o, d.seam_up.xyz);
+    // Map Y grows downward. The local gate is not an infinite sky mask.
+    let y = dot(o, d.seam_up.xyz);
+    if (d.seam_up.w > 0.0 && y < -d.seam_up.w) { return false; }
+    let h = o - d.seam_up.xyz * y;
     return dot(h, h) < d.seam_c.w * d.seam_c.w;
 }
 @group(0) @binding(1) var<storage, read> douts: array<f32>;

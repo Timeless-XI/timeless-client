@@ -58,6 +58,17 @@ const LAST: u32 = 254;
 const REACH: f32 = 16.0;
 
 impl Lamps {
+    /// Keep the destination's last scan through the first second while its effects start.
+    pub(super) fn on_arrival(&self) -> Self {
+        Self {
+            list: self.list.clone(),
+            glows: self.glows.clone(),
+            data: self.data.clone(),
+            at: Some(Instant::now()),
+            counts: self.counts,
+        }
+    }
+
     /// Every second: the lamps from the zone's effects (none while `on` is off); Some when the list changed.
     pub fn update(&mut self, fx: &mut Effects, ground: Option<&Ground>, on: bool) -> Option<Vec<Lamp>> {
         if self.at.is_some_and(|t| t.elapsed().as_secs_f32() < 1.0) {
@@ -191,6 +202,20 @@ pub fn offer(lamps: &[Lamp], pos: Vec3, lights: &mut [u8; 4]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sandoria_warm_lamp_survives_arrival() {
+        let mut warm = Lamps::default();
+        warm.at = Some(Instant::now() - std::time::Duration::from_secs(2));
+        warm.glows.push(Glow { pos: Vec3::X, slot: Some(1), colour: 0x80604020 });
+        warm.list.push(Lamp { pos: Vec3::X, slot: 1, template: OWN, colour: 0x80604020 });
+        warm.data.push((Vec3::Y, 0));
+        let arrived = warm.on_arrival();
+        assert_eq!(arrived.list, warm.list);
+        assert_eq!(arrived.glows, warm.glows);
+        assert_eq!(arrived.data, warm.data);
+        assert!(arrived.at > warm.at);
+    }
 
     /// San d'Oria's gate tunnel: four glows by the door lights stay theirs; two glows of one lamp merge; a lamp by a
     /// wall at x = 0 stands 0.7 out from it; slots follow the zone's keys.

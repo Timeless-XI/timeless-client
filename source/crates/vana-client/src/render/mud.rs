@@ -56,7 +56,7 @@ fn vs(v: In, @builtin(vertex_index) vi: u32) -> Out {
         along = normalize(along);
         let across = vec3<f32>(-along.z, 0.0, along.x);
         q = q + along * c.x * s * v.dir.w + across * c.y * s - vec3<f32>(0.0, 0.03, 0.0);
-    } else if (kind == 1u) {
+    } else if (kind == 1u || kind == 9u) {
         // Stretched along its flight as the camera sees it.
         let r = u.right.xyz;
         let up = u.up.xyz;
@@ -65,7 +65,8 @@ fn vs(v: In, @builtin(vertex_index) vi: u32) -> Out {
         f = normalize(f);
         let a = r * f.x + up * f.y;
         let b = r * -f.y + up * f.x;
-        q = q + a * c.y * s * v.look.w + b * c.x * s;
+        let foreshorten = select(1.0, max(0.22, length(vec2<f32>(dot(v.dir.xyz, r), dot(v.dir.xyz, up)))), kind == 9u);
+        q = q + a * c.y * s * v.look.w * foreshorten + b * c.x * s;
     } else if (kind == 4u || kind == 7u) {
         // A leaf: turned by dir.x, its width by dir.y (flipping over as it flutters); dir.z 1 lying on the ground.
         // Wings (kind 7) the same: their spread by dir.y, beating.
@@ -222,23 +223,52 @@ fn fs(i: Out) -> @location(0) vec4<f32> {
                 a = i.colour.a;
             }
         }
+    } else if (kind == 9u) {
+        let x = abs(i.uv.x);
+        let y = i.uv.y;
+        let dragon = i.look.w > 5.0;
+        let abdomen = select(0.34, 0.29, dragon) * smoothstep(-1.0, -0.68, y);
+        let thorax = 0.64 * (1.0 - smoothstep(0.03, 0.29, abs(y - 0.25)));
+        let head = length(vec2<f32>((x - 0.26) * 1.38, (y - 0.49) * 3.8));
+        let width = max(abdomen, thorax);
+        let body = (1.0 - smoothstep(width * 0.63, width + 0.08, x)) * (1.0 - smoothstep(0.39, 0.55, y));
+        let eye = 1.0 - smoothstep(0.40, 0.62, head);
+        let feeler = (1.0 - smoothstep(0.025, 0.081, abs(x - (y - 0.37) * 1.45)))
+            * smoothstep(0.52, 0.63, y) * (1.0 - smoothstep(0.93, 1.0, y));
+        a = max(max(body, eye), select(feeler, 0.0, dragon)) * i.colour.a;
+        let bands = 1.0 - 0.38 * smoothstep(0.72, 0.99, cos(y * 46.0));
+        rgb *= (1.08 - 0.52 * x) * mix(bands, 1.0, smoothstep(0.0, 0.22, y));
+        rgb = mix(rgb, rgb * 0.40 + vec3<f32>(0.13) * (1.0 - smoothstep(0.0, 0.25, head)), eye);
     } else if (kind == 8u) {
         // One wing seen in 3D: uv.x along the body (+1 the head), uv.y out from the body (-1 the root .. 1 the tip).
         let along = i.uv.x;
         let o = i.uv.y * 0.5 + 0.5;
         if (i.look.z < 0.5) {
-            // A butterfly's: a broad forewing and a rounder hindwing, soft-edged, a little light through them, the
-            // colour deepening toward the root, faint veins running out, a soft darker rim
-            let fore = length(vec2<f32>((along - 0.22) / 0.62, (o - 0.55) / 0.5));
-            let hind = length(vec2<f32>((along + 0.42) / 0.45, (o - 0.42) / 0.42));
-            let w = min(fore, hind);
-            if (w < 1.0) {
-                a = (1.0 - smoothstep(0.78, 1.0, w)) * i.colour.a * 0.94;
-                let rim = smoothstep(0.7, 0.98, w);
-                let vein = 1.0 - 0.1 * smoothstep(0.8, 1.0, abs(sin(atan2(o + 0.05, along) * 8.0)));
-                let root = mix(0.82, 1.0, smoothstep(0.0, 0.35, o));
-                rgb = rgb * (0.92 + 0.1 * (1.0 - w)) * (1.0 - 0.28 * rim) * vein * root;
-            }
+            // Scalloped hindwing, dark edging, pale marginal spots and a warm root.
+            let angle = atan2(o + 0.03, along);
+            let fore = length(vec2<f32>((along - 0.03 - 0.45 * o) / 0.52, (o - 0.49) / 0.51));
+            let hind = length(vec2<f32>((along + 0.25 + 0.30 * o) / 0.39, (o - 0.4) / 0.40));
+            let w = min(fore, hind + 0.035 * sin(angle * 31.0));
+            let vein = smoothstep(0.935, 1.0, cos(angle * 17.0 + 0.7 * o));
+            let rim = smoothstep(0.69, 0.91, w);
+            let spots = (1.0 - smoothstep(0.025, 0.085, abs(w - 0.84))) * smoothstep(0.48, 0.93, sin(angle * 24.0));
+            rgb *= mix(vec3<f32>(0.61, 0.46, 0.35), vec3<f32>(1.07), smoothstep(0.0, 0.48, o));
+            rgb *= 1.0 - 0.23 * vein;
+            rgb = mix(rgb, vec3<f32>(0.19, 0.15, 0.14), rim * 0.88);
+            rgb = mix(rgb, vec3<f32>(0.96, 0.89, 0.66), spots * 0.92);
+            a = (1.0 - smoothstep(0.91, 1.0, w)) * i.colour.a;
+        } else if (i.look.z > 1.5) {
+            // Dragonfly wings have separate hinges and a dark patch near the tip.
+            let rear = i.look.z > 2.5;
+            let axis = select(0.08 + 0.20 * o, -0.06 - 0.32 * o, rear);
+            let width = select(0.109, 0.148, rear) * sqrt(max(0.0, 1.0 - pow(abs(o * 2.0 - 1.0), 2.0)));
+            let side = (along - axis) / max(0.008, width);
+            let rim = smoothstep(0.57, 0.95, abs(side));
+            let crossbar = smoothstep(0.88, 1.0, cos(68.0 * o + side * 1.7));
+            let mark = smoothstep(0.77, 0.81, o) * (1.0 - smoothstep(0.86, 0.90, o)) * smoothstep(0.1, 0.45, side);
+            rgb = mix(rgb, vec3<f32>(0.14, 0.24, 0.22), rim * 0.64 + crossbar * 0.18);
+            rgb = mix(rgb, vec3<f32>(0.44, 0.26, 0.12), mark);
+            a = i.colour.a * (0.38 + 0.30 * rim + 0.14 * crossbar + 0.18 * mark) * (1.0 - smoothstep(0.88, 1.18, abs(side)));
         } else {
             // A small bird's: pointed, the chord narrowing out to the tip, brown, paler near the body
             let chord = 0.42 * (1.0 - o) + 0.06;
@@ -345,6 +375,8 @@ pub enum Kind {
     /// One wing in 3D (client/timeless/wildlife.rs): hinged on the body at `pos` along `dir`'s x / z, raised by
     /// `dir.y` (radians), on the side `stretch` (+1 / -1); `age` 0 a butterfly's, 1 a small bird's.
     Wing3,
+    /// Insect body, facing along its flight. Long abdomens distinguish dragonflies.
+    Insect,
 }
 
 /// One bit of mud to draw this frame.
@@ -555,7 +587,7 @@ fn instances(bits: &[Bit]) -> Vec<Instance> {
         Kind::Shard => 1,
         Kind::Leaf => 2,
         Kind::Wing => 2,
-        Kind::Wing3 => 2,
+        Kind::Wing3 | Kind::Insect => 2,
         Kind::Puff => 3,
         Kind::Glow => 4,
     };
@@ -574,6 +606,7 @@ fn instances(bits: &[Bit]) -> Vec<Instance> {
                 Kind::Shard => 6.0,
                 Kind::Wing => 7.0,
                 Kind::Wing3 => 8.0,
+                Kind::Insect => 9.0,
             };
             Instance {
                 pos_size: [b.pos.x, b.pos.y, b.pos.z, b.size],

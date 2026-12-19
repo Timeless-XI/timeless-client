@@ -20,9 +20,11 @@ pub mod occlusion;
 pub mod points;
 pub mod mirror;
 pub mod portrait;
+pub(crate) mod ronfaure_tree;
 pub mod postfx;
 pub mod waterfx;
 pub mod atmos;
+pub mod sky_carry;
 pub mod cover;
 pub mod drift;
 pub mod scale;
@@ -392,6 +394,7 @@ pub struct Seam {
     /// nothing, so a prop both zones have hides behind yours, and one only it has (Gustaberg's rim trees) stays on
     /// both sides of the crossing instead of vanishing as you cross.
     pub whole_props: bool,
+    pub whole_trees: bool,
     /// Ours (12-17): props stand or go whole by their base (r2c53). Not on the hand-built gate borders (Windurst
     /// Woods / East Sarutabaruta, Rolanberry / Lower Jeuno): their tunnel and gate pieces are props by size, and by
     /// their base each zone's copy went whole to the other side of the face, so both were hidden (a hole of sky in
@@ -707,6 +710,7 @@ pub struct ZoneRenderer {
     pub leaf_palette: Option<[[f32; 3]; 2]>,
     /// Timeless XI (Ground Cover): the zone's green ground (ZoneGeometry::cover).
     pub cover: Option<std::sync::Arc<cover::Field>>,
+    pub arrival_cover: Option<Box<cover::Cover>>,
     /// Where and when the water round the camera was last looked for (client/timeless/daylight.rs scan).
     pub water_scan: Option<(Vec3, f32)>,
     /// The next set_lamps is a moving light's (logged at debug, not info).
@@ -2861,7 +2865,23 @@ impl ZoneGeometry {
                 } else {
                     Vec::new()
                 };
-                let cut = |i: usize| if leafy.get(i).copied().unwrap_or(false) { 4u32 } else { 0 };
+                // Only the lamp glass in the Bastok gate atlases receives emission.
+                // Bit 4 (16) is free below the tangent/sway index at bit 8.
+                let panels = match (mesh.name.trim(), model.texture.trim()) {
+                    ("gateh_light", "model   bas_item") => Some((0.188, 0.249, 0.657, 0.750)),
+                    ("light_m", "model   gateston") => Some((0.375, 0.563, 0.500, 0.633)),
+                    _ => None,
+                };
+                let cut = |i: usize| {
+                    let leaf = if leafy.get(i).copied().unwrap_or(false) { 4u32 } else { 0 };
+                    let glass = panels.is_some_and(|(l, r, t, b)| {
+                        let [u, v] = model.vertices[i].uv;
+                        (l..=r).contains(&u) && (t..=b).contains(&v)
+                    });
+                    // Gustaberg uses baked wall halos, Port has data bulbs.
+                    let lamp = if mesh.name.trim() == "light_m" { 32 } else { 16 };
+                    leaf | if glass { lamp } else { 0 }
+                };
                 if indices.is_empty() || model.vertices.is_empty() {
                     continue;
                 }
@@ -3281,6 +3301,7 @@ impl ZoneRenderer {
             land: [0.0; 4],
             leaf_palette: geo.leaf_palette,
             cover: geo.cover.clone(),
+            arrival_cover: None,
             water_scan: None,
             lamps_quiet: false,
             scenery_bump: p.scenery_bump,
@@ -4179,9 +4200,23 @@ impl ZoneRenderer {
         }
     }
 
+    /// Keep NPC animation uploads behind the player and terrain. An
+    /// unfinished source keeps its place until upload_step drains it.
+    pub fn warming_npc(&mut self, ch: &std::sync::Arc<crate::dat::character::Character>) -> bool {
+        if ch.packed.is_none() || self.anim.ready(ch) {
+            return false;
+        }
+        self.anim.register(ch);
+        true
+    }
+
     /// All of a streamed zone is on the GPU with its mips.
+    pub fn terrain_uploaded(&self) -> bool {
+        self.geo_pending.is_none()
+    }
+
     pub fn ready(&self, gpu: &Gpu) -> bool {
-        self.geo_pending.is_none() && self.pending.is_empty() && gpu.mips_done() >= self.mips_seq
+        self.terrain_uploaded() && self.pending.is_empty() && gpu.mips_done() >= self.mips_seq
     }
 
     /// A model's next pieces: its animations (copied by the posing pass), its skinned vertices, its textures.
@@ -4592,9 +4627,9 @@ impl ZoneRenderer {
             night: self.night,
             slot_scale: bytemuck::cast(self.slot_scale),
             weather: self.weather,
-            looks: [self.soft_skin as u32 as f32, 0.0, 0.0, 0.0],
+            looks: [self.soft_skin as u32 as f32, seam_tint(), 0.0, 0.0],
             seam: self.seam.map_or([0.0; 4], |c| [c.normal.x, 0.0, c.normal.z, c.d]),
-            seam_centre: self.seam.map_or([0.0; 4], |c| [c.centre.x, c.centre.z, c.radius, if c.whole_props { 2.0 } else if c.props_by_base { 3.0 } else { 1.0 }]),
+            seam_centre: self.seam.map_or([0.0; 4], |c| [c.centre.x, c.centre.z, c.radius, if c.whole_trees { 4.0 } else if c.whole_props { 2.0 } else if c.props_by_base { 3.0 } else { 1.0 }]),
             portal: self.seam.and_then(|c| c.portal).map_or([0.0; 4], |p| [p.normal.x, p.normal.z, p.d, if p.hide_inside { 2.0 } else { 1.0 }]),
             door: self.seam.and_then(|c| c.portal).map_or([0.0; 4], |p| [p.centre.x, p.centre.z, p.half_width, p.band_half]),
             door_y: self.seam.and_then(|c| c.portal).map_or([0.0; 4], |p| [p.top, p.bottom, p.band_up, p.band_down]),
@@ -6062,4 +6097,10 @@ mod boost_tests {
         // 0xa0 / 255 -> trunc(0.627 x 128) = 80 bytes: 80 / 255, not 160 / 255.
         assert_eq!(crate::fx::elem::ambient_ref(Vec3::splat(160.0 / 255.0)).x * 255.0, 80.0);
     }
+}
+
+/// Ours (FFXI_SEAM_TINT, for working on a border): the zone across drawn tinted red, the zone you are in's fill blue.
+fn seam_tint() -> f32 {
+    static T: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
+    *T.get_or_init(|| if std::env::var_os("FFXI_SEAM_TINT").is_some() { 1.0 } else { 0.0 })
 }

@@ -361,6 +361,10 @@ pub fn carry(w: &mut World, xf: glam::Mat4) {
     w.camst.chase_from = at(w.camst.chase_from);
     w.camst.face = w.camst.face.map(|v| xf.transform_vector3(v));
     w.camst.path = w.camst.path.map(at);
+    // Mouse look is an absolute heading, unlike the stick's relative offsets.
+    if let Some((_, yaw)) = &mut w.camst.fp_mouse {
+        *yaw = super::seamless::carry_yaw(*yaw, xf);
+    }
     w.yaw = super::seamless::carry_yaw(w.yaw, xf);
 }
 

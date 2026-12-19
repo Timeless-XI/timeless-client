@@ -465,6 +465,7 @@ pub struct Instance {
     pub target_depth: f32,
     pub mslot: u32,
     pub weather: f32,
+    weather_start: f32,
     /// Ours: the turn its camera-relative elements take (slot SEAM_TURN): the old zone's sky over a seamless crossing.
     pub seam_turn: f32,
     /// Oldest first (the first is the one `model_hide` and `ramp_light` take); deaths are mostly at the front.
@@ -1199,6 +1200,10 @@ pub struct Effects {
     /// from that point the cut reaches; the zone's own effect meshes and sprites are not drawn past it, per pixel
     /// (the tunnels' night glow meshes, winr, reach past the face into the zone across).
     pub own_face: Option<(Vec3, Vec3, f32)>,
+    /// Height above a gate beyond which local sky effects must stay whole.
+    pub gate_height: f32,
+    /// Adjacent scene aperture relative to the face (half width, top, bottom).
+    pub guest_gate: Option<[f32; 3]>,
     /// Ours (client/seamless_fx.rs): its zone's own effects dimmed by this (0 shown .. 1 hidden): a warm copy of
     /// a zone fading out as the zone's own effects fade in after a crossing.
     pub seam_fade: f32,
@@ -1406,6 +1411,8 @@ impl Effects {
             hide: None,
             hide_at: None,
             own_face: None,
+            gate_height: 0.0,
+            guest_gate: None,
             seam_fade: 0.0,
             plate_lifts: Vec::new(),
             base_resets: Vec::new(),
@@ -1788,6 +1795,13 @@ impl Effects {
             .filter(|g| g.flags & 0x1000 != 0 && within(g.node) && !(covered && roofed(g)))
             .map(|g| g.node)
             .collect();
+        // A quick U-turn can interrupt a seam fade. Start each outgoing
+        // generator at its currently visible weight instead of reviving it.
+        for x in self.insts.iter_mut().flatten() {
+            if matches!(x.owner, Owner::Weather(_)) {
+                x.weather_start = x.weather;
+            }
+        }
         self.weather_serial += 1;
         let serial = self.weather_serial;
         log::info!("effects: weather {tag} over {seconds:.0} s: {} generators", gens.len());
@@ -1943,10 +1957,10 @@ impl Effects {
         let Some(new) = self.weathers.last_mut() else { return };
         new.remaining = (new.remaining - seconds).max(0.0);
         let wgt = if new.duration > 0.0 { (new.duration - new.remaining) / new.duration } else { 1.0 };
-        let (serial, done) = (new.serial, new.remaining <= 0.0);
+        let (serial, done, seam) = (new.serial, new.remaining <= 0.0, new.seam);
         for x in self.insts.iter_mut().flatten() {
             if let Owner::Weather(s) = x.owner {
-                x.weather = if s == serial { wgt } else { 1.0 - wgt };
+                x.weather = if s == serial { wgt } else if seam { x.weather_start * (1.0 - wgt) } else { 1.0 - wgt };
             }
         }
         if done && self.weathers.len() > 1 {
@@ -1998,6 +2012,7 @@ impl Effects {
             target_depth: 1.0,
             mslot,
             weather: 1.0,
+            weather_start: 1.0,
             seam_turn: 0.0,
             live: Default::default(),
             finished: false,
