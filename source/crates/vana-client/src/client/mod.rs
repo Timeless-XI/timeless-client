@@ -8066,6 +8066,10 @@ fn load_zone_data(
     seam_morph::veils(zone_id, &mut scene);
     let weather =
         crate::dat::weather::ZoneWeather::parse(&file).map_err(|e| log::warn!("zone {zone_id} weather: {e:#}")).ok();
+    // Refine only the visual mesh after ground and collision have been built.
+    if timeless::daylight::hd_test_zone(zone_id) {
+        crate::render::ronfaure_tree::refine(&mut scene);
+    }
     let geometry = Arc::new(crate::render::ZoneGeometry::build(&scene));
     let global = need_global
         .then(|| index.read(0).and_then(|f| crate::fx::lib::Library::load(0, f)))
@@ -22406,11 +22410,21 @@ fn world_lighting(cx: &WorldDraw, w: &mut World, r: &mut ZoneRenderer, wf: &Worl
         w.outdoor_minute = (outdoor && !fixed).then_some(minute);
         // Timeless XI (Ronfaure looks): clouds' shadows, the meadow to the horizon and the wind's waves across it
         r.land = if hd && outdoor && !fixed {
-            timeless::daylight::land(ev_weather.unwrap_or(w.weather), cx.cfg.cloud_shadows, cx.cfg.ground_cover > 0, r.trees[2].max(1.0), now)
+            // Bit 128 distinguishes Ronfaure with clouds disabled from legacy lighting elsewhere.
+            r.trees[0] = (r.trees[0] as u32 | 128) as f32;
+            let mut land = timeless::daylight::land(ev_weather.unwrap_or(w.weather), cx.cfg.cloud_shadows, cx.cfg.ground_cover > 0, r.trees[2].max(1.0), now);
+            land[0] *= (-timeless::daylight::to_sun(minute).y * 5.0).clamp(0.0, 1.0);
+            land
         } else {
             [0.0; 4]
         };
-        r.canopy = if cx.cfg.dapple && hd && outdoor && !fixed {
+        // Ground Cover uses the tree feet even if the independent dapple switch is off.
+        // Bit 64 is local to the two Ronfaure zones and resets with trees_uniform every frame.
+        let forest = hd && outdoor && !fixed && cx.cfg.ground_cover > 0;
+        if forest {
+            r.trees[0] = (r.trees[0] as u32 | 64) as f32;
+        }
+        r.canopy = if (cx.cfg.dapple || forest) && hd && outdoor && !fixed {
             timeless::daylight::canopy(&r.tree_spots, wf.camera.target)
         } else {
             [[0.0; 4]; 16]
@@ -22459,6 +22473,7 @@ fn world_lighting(cx: &WorldDraw, w: &mut World, r: &mut ZoneRenderer, wf: &Worl
         r.set_area_lights(lights);
     } else {
         r.trees = [0.0; 4];
+        r.land = [0.0; 4];
         r.canopy = [[0.0; 4]; 16];
         w.cover.set_field(None);
         w.air = None;
@@ -24803,6 +24818,7 @@ fn world_overlays(
         let day = r.lighting.map_or(0.0, |l| if l.fixed { 0.0 } else { l.diffuse.max_element().clamp(0.0, 1.0) });
         let night = w.night.sky.amount;
         let frame = crate::render::waterfx::Frame {
+            preserve_bank: timeless::daylight::hd_test_zone(w.zone.unwrap_or(0)),
             view_proj: camera.view_proj(tw as f32 / th as f32),
             eye: camera.eye,
             sun: r.lighting.map_or(glam::Vec3::Y, |l| l.dir),

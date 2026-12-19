@@ -476,26 +476,21 @@ fn dapple(p: vec3<f32>, sun: vec3<f32>) -> f32 {
     return shade;
 }
 
-// Timeless XI (Ronfaure looks): the shadow of a cloud passing over `p` (0 in sunlight .. 1 under a cloud). Clouds some
-// 70 yalms up, big soft shapes, drifting with the wind's heading (trees.w), faster in a stronger wind; land.x how
-// much of the sky they cover. The same as render/cover.rs's, so the grass darkens with the ground.
+// A continuous high cloud track, independent of ground gusts. Four orbits
+// per hour make the shader clock wrap without a jump. Speed stays near 1.2 yalms/s.
 fn cloud_cover(p: vec3<f32>, sun: vec3<f32>) -> f32 {
     let cov = u.land.x;
-    // No clouds (land.x 0: outside the HD zones, or a clear sky) or no sun: no cloud's shadow. (It answered 1, a full
-    // cloud's shadow, there: everywhere outside Ronfaure the sun on the scenery and actors fell to 35% while the bump-
-    // mapped pieces, which don't take clouds, kept it, so bumped and plain ground showed as hard-edged light and dark
-    // tiles: Windurst Woods, East Sarutabaruta, Build 55/56.)
-    if (cov <= 0.001 || sun.y < 0.05) {
-        return 0.0;
-    }
-    let q = p.xz - sun.xz * (70.0 / sun.y);
-    let dir = vec2<f32>(cos(u.trees.w), sin(u.trees.w));
-    let s = (q - dir * u.land.w * (1.2 + 1.5 * u.trees.z)) / 110.0;
-    let n0 = dnoise(s) * 0.6 + dnoise(s * 2.3 + vec2<f32>(17.0, 5.0)) * 0.3 + dnoise(s * 5.1 + vec2<f32>(3.0, 9.0)) * 0.1;
-    // Summed noise bunches round a half; spread it back out so the cover reads as a share of the sky
-    let n = clamp((n0 - 0.5) * 2.4 + 0.5, 0.0, 1.0);
-    let edge = 1.0 - cov;
-    return smoothstep(edge - 0.08, edge + 0.08, n);
+    // Preserve legacy lighting outside the two outdoor HD zones.
+    if (!tree_on(128u)) { return 0.0; }
+    if (cov <= 0.001 || sun.y <= 0.05) { return 0.0; }
+    let phase = u.land.w * (6.2831853 / 900.0);
+    let drift = 170.0 * vec2<f32>(sin(phase), cos(phase));
+    let s = (p.xz - drift - 38.0 * sun.xz) / 86.0;
+    let n = dnoise(s) * 0.69 + dnoise(s * 2.13 + vec2<f32>(17.0, 5.0)) * 0.24
+        + dnoise(s * 4.27 + vec2<f32>(3.0, 9.0)) * 0.07;
+    let edge = 0.76 - 0.50 * cov;
+    let shade = smoothstep(edge - 0.16, edge + 0.16, n);
+    return 0.38 * shade * smoothstep(0.0, 0.25, cov) * smoothstep(0.05, 0.28, sun.y);
 }
 
 // Timeless XI (Ronfaure looks): the wind seen across a meadow, bright silvery bands rolling along the wind's heading
@@ -531,13 +526,13 @@ fn meadow(rgb: vec3<f32>, t: vec4<f32>, p: vec3<f32>) -> vec3<f32> {
         return rgb;
     }
     let d = distance(p, u.eye.xyz);
-    // Kept to small numbers for the hash (far-off coordinates times a fine scale lose the sine's precision)
-    let pw = p.xz - 64.0 * floor(p.xz / 64.0);
+    // Keep the meadow continuous across 64-yalm boundaries.
+    let pw = p.xz;
     let hue = dnoise(p.xz / 14.0 + vec2<f32>(77.0, 3.0));
     let tone = vec3<f32>(0.96 + 0.1 * hue, 1.0 + 0.03 * hue, 1.05 - 0.15 * hue);
     let fine = 1.0 - smoothstep(10.0, 35.0, d);
     let mid = 1.0 - smoothstep(50.0, 160.0, d);
-    let blades = dnoise(pw * 11.0) * 0.6 + dnoise(pw * 23.0 + vec2<f32>(5.0, 1.0)) * 0.4;
+    let blades = 0.5 + ron_grain(pw * 6.8) * 0.36 + ron_grain(pw * 13.2) * 0.24;
     let tufts = dnoise(pw * 2.2 + vec2<f32>(9.0, 4.0));
     let clump = dnoise(p.xz / 3.0 + vec2<f32>(31.0, 7.0));
     let m = 1.0 + (blades - 0.5) * 0.38 * fine + (tufts - 0.5) * 0.26 * mid + (clump - 0.5) * 0.18;
@@ -551,6 +546,159 @@ fn meadow(rgb: vec3<f32>, t: vec4<f32>, p: vec3<f32>) -> vec3<f32> {
 // How leafy a texel is (green over red and blue), for the light through the leaves and the canopy's shade.
 fn leafy(t: vec4<f32>) -> f32 {
     return smoothstep(0.03, 0.12, t.g - 0.5 * (t.r + t.b));
+}
+
+// Ronfaure meadow only. Work in world yalms, before rain, snow and fog.
+// A small integer hash avoids the seams of wrapping high-frequency coordinates.
+fn ron_seed(cell: vec2<i32>) -> vec2<f32> {
+    var h = bitcast<vec2<u32>>(cell);
+    h = h * vec2<u32>(1597334677u, 3812015801u);
+    h = (h ^ h.yx) * vec2<u32>(2246822519u, 3266489917u);
+    h = (h ^ (h >> vec2<u32>(16u))) * vec2<u32>(3266489917u, 2246822519u);
+    return vec2<f32>(h >> vec2<u32>(8u)) * (1.0 / 16777216.0);
+}
+
+// Continuous simplex noise. Overlapping radial kernels avoid stamping a
+// discrete blade or stone at each regularly spaced cell centre.
+fn ron_grain(p: vec2<f32>) -> f32 {
+    let cell = floor(p + (p.x + p.y) * 0.366025404);
+    let a = p - cell + (cell.x + cell.y) * 0.211324865;
+    let step1 = select(vec2<f32>(0.0, 1.0), vec2<f32>(1.0, 0.0), a.x > a.y);
+    let b = a - step1 + 0.211324865;
+    let c = a - 0.577350269;
+    let w = max(vec3<f32>(0.0), 0.5 - vec3<f32>(dot(a,a), dot(b,b), dot(c,c)));
+    let g = vec3<f32>(
+        dot(a, ron_seed(vec2<i32>(cell)) - 0.5),
+        dot(b, ron_seed(vec2<i32>(cell + step1)) - 0.5),
+        dot(c, ron_seed(vec2<i32>(cell + 1.0)) - 0.5));
+    return 118.0 * dot(w * w, w * w * g);
+}
+
+fn ron_surface(base: vec3<f32>, pos: vec2<f32>, texel: vec3<f32>, dist: f32) -> vec3<f32> {
+    // A small continuous warp breaks up alignment between scales. Keep
+    // everything in world space so the grain stays still as the camera moves.
+    let warp = vec2<f32>(ron_grain(pos * 1.23), ron_grain(pos * 1.67 + 8.3));
+    let q = pos + warp * 0.095;
+    let moss = ron_grain(q * 3.1);
+    let turn = mat2x2<f32>(vec2<f32>(0.8, 0.6), vec2<f32>(-0.6, 0.8));
+    let fleck = ron_grain(turn * q * 10.7);
+    let grass = smoothstep(0.005, 0.085, texel.g - texel.r);
+    let tint = mix(vec3<f32>(0.07, 0.02, -0.05), vec3<f32>(-0.05, 0.05, -0.08), grass);
+    var detail = vec3<f32>(0.16 * moss + 0.18 * fleck) + tint * warp.x;
+    if (dist < 11.0) {
+        let grit = ron_grain(q * 26.3);
+        let grain = ron_grain(turn * q * 52.7);
+        detail += 0.25 * grit * (1.0 - smoothstep(3.0, 11.0, dist));
+        detail += 0.26 * grain * (1.0 - smoothstep(1.5, 5.5, dist));
+    }
+    return base * (1.0 + detail);
+}
+
+fn ron_floor(rgb: vec3<f32>, p: vec3<f32>, texel: vec3<f32>, dist: f32, slope: f32) -> vec3<f32> {
+    // Restrict detail to earth and grass. Leave grey paving and the river alone.
+    let soil = smoothstep(0.013, 0.096, max(texel.g, texel.r) - texel.b)
+        * (1.0 - smoothstep(0.065, 0.17, texel.r - texel.g));
+    let fade = soil * smoothstep(0.63, 0.95, slope) * (1.0 - smoothstep(12.0, 26.0, dist));
+    if (fade < 0.002) { return rgb; }
+
+    // Share the sixteen nearby canopy anchors. Reject trees on a different terrace.
+    var best = 100.0;
+    var delta = vec2<f32>(0.0);
+    var height = 0.0;
+    for (var j = 0u; j < 16u; j++) {
+        let tree = u.canopy[j];
+        let offset = p.xz - tree.xz;
+        let r2 = dot(offset, offset);
+        if (tree.w >= 4.0 && r2 < best && abs(tree.y - p.y) < 1.1 + 0.19 * sqrt(r2)) {
+            best = r2;
+            delta = offset;
+            height = tree.w;
+        }
+    }
+    let r = sqrt(best);
+    let size = clamp(height * 0.055, 0.45, 1.25);
+    let canopy = 1.0 - smoothstep(0.6, 2.1 + size * 2.8, r);
+    let mottle = dnoise(p.xz * 1.24);
+    let fines = dnoise(p.xz * 12.9) - 0.5;
+    let near = 1.0 - smoothstep(6.0, 16.0, dist);
+    let fringe = (1.0 - smoothstep(0.02, 0.135, abs(texel.r - texel.g))) * (mottle - 0.5);
+    var c = ron_surface(rgb, p.xz, texel, dist) * (1.0 + 0.12 * (mottle - 0.5));
+    c *= vec3<f32>(1.0 - 0.18 * fringe, 1.0 + 0.22 * fringe, 1.0 - 0.13 * fringe);
+    if (canopy > 0.0) {
+        let contact = 1.0 - smoothstep(0.15, size * 1.34, r);
+        c *= (1.0 - 0.32 * contact - 0.09 * canopy);
+        // Asymmetric buttress ridges with a dark trough on the downhill edge.
+        if (r < 2.1 * size && r > 0.02) {
+            let angle = atan2(delta.y, delta.x);
+            let ridge = sin(5.0 * angle + 1.6 * sin(3.0 * angle) + 2.6 * mottle + r);
+            let length_mask = 1.0 - smoothstep(0.35, 1.05 + mottle, r / size);
+            let raised = smoothstep(0.58, 0.98, ridge) * length_mask;
+            let shadow = smoothstep(0.22, 0.85, ridge) * length_mask;
+            let bark = dot(c, vec3<f32>(0.30, 0.58, 0.12)) * vec3<f32>(1.2, 0.87, 0.61);
+            c = mix(c * (1.0 - 0.33 * shadow), bark * (1.08 + fines * 0.34), raised);
+        }
+        // Scatter small, tapered leaf silhouettes in pockets of sheltered ground.
+        if (near > 0.0) {
+            let grid = p.xz * 3.7;
+            let seed = ron_seed(vec2<i32>(floor(grid)));
+            let a = seed.x * 6.283185;
+            let axis = vec2<f32>(cos(a), sin(a));
+            let v = fract(grid) - 0.5 + 0.34 * (seed - 0.5);
+            let q = vec2<f32>(dot(v, axis), dot(v, vec2<f32>(-axis.y, axis.x)));
+            let edge = abs(q.y + 0.023 * sin(q.x * 12.0)) * 2.4 + abs(q.x) * 0.85;
+            let mask = (1.0 - smoothstep(0.165, 0.215, edge)) * near * canopy
+                * smoothstep(0.44, 0.72, seed.y * 0.61 + mottle * 0.59);
+            let hue = mix(vec3<f32>(0.82, 0.55, 0.34), vec3<f32>(1.63, 1.18, 0.53), seed.x);
+            c = mix(c, hue * dot(c, vec3<f32>(0.3, 0.6, 0.1)), mask);
+        }
+    }
+    return mix(rgb, clamp(c, vec3<f32>(0.0), vec3<f32>(1.0)), fade);
+}
+
+fn ron_tree(rgb: vec3<f32>, v: VertexOut, t: vec4<f32>) -> vec3<f32> {
+    let p = v.snow.xyz;
+    let near = 1.0 - smoothstep(6.0, 25.0, v.range);
+    let colour = to_gamma(t.rgb);
+    let leaf = smoothstep(0.012, 0.085, colour.g - (colour.r + colour.b) * 0.5);
+    let cluster = ron_grain(p.xz * 0.81 + p.y * vec2<f32>(0.31, 0.72));
+    let outer = clamp(fol_canopy(v) * 0.76 + 0.26 + cluster * 0.34, 0.0, 1.0);
+    let hue = mix(vec3<f32>(0.81, 1.03, 0.94), vec3<f32>(1.22, 1.21, 0.94), outer);
+    let sunlit = clamp(u.sun_color.g, 0.0, 1.0);
+    var crown = rgb * hue + colour * vec3<f32>(0.10, 0.15, 0.059) * sunlit;
+    // Preserve the painted hue in backlit leaves without clipping to neon green.
+    crown /= 1.0 + 0.38 * max(0.0, crown.g - 0.46);
+    var wood = rgb * vec3<f32>(1.15, 1.09, 1.01);
+    if (near > 0.0) {
+        let fleck = ron_grain(p.xy * 6.4 + p.z * vec2<f32>(4.2, -2.7));
+        crown *= 1.0 + near * (0.19 * fleck + 0.16 * cluster);
+        if (leaf < 0.99) {
+            // Two overlapping projections keep longitudinal furrows continuous around the trunk.
+            let h = p.y;
+            let warp = 0.038 * cluster + 0.012 * fleck;
+            let q = p.xz + vec2<f32>(warp, -warp);
+            let a = vec2<f32>(q.x + 0.36 * q.y, h);
+            let b = vec2<f32>(q.y - 0.36 * q.x, h);
+            let ridge = ron_grain(a * vec2<f32>(6.3, 0.95)) + ron_grain(b * vec2<f32>(7.4, 1.1));
+            let fibre = ron_grain(a * vec2<f32>(28.0, 4.8)) + ron_grain(b * vec2<f32>(32.0, 5.3));
+            let crack = 1.0 - smoothstep(0.025, 0.15, abs(ridge - 0.22 + 0.11 * fibre));
+            let grain = 1.0 + 0.32 * ridge + 0.27 * fibre + 0.14 * fleck - 0.32 * crack;
+            let moss = (1.0 - smoothstep(0.10, 2.45, v.tsl.y + 0.73 * cluster))
+                * smoothstep(-0.23, 0.32, fleck + 0.4 * cluster + 0.22 * fibre);
+            let bark = wood * vec3<f32>(1.26, 1.19, 1.09) + colour * sunlit * 0.095;
+            let damp = vec3<f32>(0.84, 1.24, 0.65) * bark.g;
+            wood = mix(wood, mix(bark, damp, moss * 0.84) * max(0.36, grain), near);
+        }
+    }
+    return clamp(mix(wood, crown, leaf), vec3<f32>(0.0), vec3<f32>(1.0));
+}
+
+
+
+// Recover foliage coverage lost in distant mips. Match the solid and fringe passes.
+fn ron_leaf_alpha(v: VertexOut, alpha: f32, texel: vec4<f32>) -> f32 {
+    if (!tree_on(64u) || fol_kind(v) != 1u || (v.area & 0x7fffu) != 0u) { return alpha; }
+    let far_gain = smoothstep(12.0, 52.0, v.range);
+    return alpha * (1.0 + leafy(texel) * (0.12 + 0.21 * far_gain));
 }
 
 // A 4 x 4 ordered dither, for fading trees in without sorting them.
@@ -761,11 +909,22 @@ fn vs_main(v: VertexIn) -> VertexOut {
     var world = model * vec4<f32>(pos, 1.0);
     // Timeless XI (Trees): the wind in the trees and grass, and their fade in at the draw distance.
     let kind = v.area.w;
+    // Interpolate the unswayed position through the unused actor snow channels on scenery.
+    let rest_position = world.xyz;
+    var tree_height = 0.0;
     var canopy = 0.0;
     var fade = 0.0;
     if (kind != 0u) {
         let o = select(v.m3.xyz, (u.voyage * v.m3).xyz, voyaged);
         let up = o.y - world.y;
+        tree_height = up;
+        if (kind == 1u && tree_on(64u)) {
+            // Slight buttress at the foot, anchored to the placement. Keep distant branches unchanged.
+            let radial = world.xz - o.xz;
+            let base = (1.0 - smoothstep(0.05, 2.35, up)) * (1.0 - smoothstep(1.15, 2.1, length(radial)));
+            let flare = radial * base * (0.085 + 0.04 * sin(radial.x * 8.0 + radial.y * 5.0));
+            world += vec4<f32>(flare.x, 0.0, flare.y, 0.0);
+        }
         let r = length(world.xz - o.xz);
         canopy = clamp(r / max(2.5, 0.4 * up), 0.0, 1.0);
         if (tree_on(1u)) {
@@ -838,7 +997,7 @@ fn vs_main(v: VertexIn) -> VertexOut {
     // Timeless XI (Trees): the kind, fade and canopy for the fragment shaders (a '_' mesh is never drawn bumped).
     if (kind != 0u) {
         out.piece = kind | (u32(round(fade * 255.0)) << 8u);
-        out.tsl = vec3<f32>(canopy, 0.0, 0.0);
+        out.tsl = vec3<f32>(canopy, select(0.0, tree_height, tree_on(64u)), 0.0);
     }
     out.depth = out.clip.w;
     out.flash = vec2<f32>(0.0, 1.0);
@@ -860,6 +1019,9 @@ fn vs_main(v: VertexIn) -> VertexOut {
         }
     }
     out.tint = vec3<f32>(1.0);
+    if (kind == 1u && tree_on(64u)) {
+        out.snow = vec4<f32>(rest_position, 0.0);
+    }
     out.lights = v.lights;
     let ev10 = u32(u.area_info.x);
     out.area = select(v.area.x, ev10 | 0x8000u, (v.flags & 1u) != 0u && ev10 != 0u);
@@ -1292,14 +1454,16 @@ fn fs_alpha_test(in: VertexOut) -> @location(0) vec4<f32> {
     if (seam_cut_at(in.world, in.snow)) {
         discard;
     }
-    let color = textureSample(tex, samp, in.uv) * in.color * 2.0;
+    let sample_rgba = textureSample(tex, samp, in.uv);
+    let color = sample_rgba * in.color * 2.0;
+    let alpha = ron_leaf_alpha(in, color.a, sample_rgba);
     // Timeless XI (Trees): with Soft Leaf Edges the solid part stops a little inside the edge (the fringe pass,
     // fs_alpha_fringe, blends the rest); a fading tree drops pixels in a dither.
     if (tree_on(4u)) {
-        if (edge_cover(color.a) < 0.75) {
+        if (edge_cover(alpha) < 0.75) {
             discard;
         }
-    } else if (color.a <= 96.0 / 255.0) {
+    } else if (alpha <= 96.0 / 255.0) {
         discard;
     }
     if (fol_fade(in) > 0.0 && fol_fade(in) >= bayer4(in.clip.xy)) {
@@ -1324,7 +1488,7 @@ fn edge_cover(a: f32) -> f32 {
 fn fs_alpha_fringe(in: VertexOut) -> @location(0) vec4<f32> {
     let t = textureSample(tex, samp, in.uv);
     let color = t * in.color * 2.0;
-    let c = edge_cover(color.a);
+    let c = edge_cover(ron_leaf_alpha(in, color.a, t));
     if (c >= 0.75 || c <= 0.01 || seam_cut_at(in.world, in.snow)) {
         discard;
     }
@@ -1460,6 +1624,11 @@ fn lit_zone(in: VertexOut, t: vec4<f32>) -> vec4<f32> {
     // Timeless XI (Ronfaure looks): the grassy ground a meadow to the horizon
     if (slot == 0u && n.y < -0.6 && fol_kind(in) == 0u) {
         rgb = meadow(rgb, t, in.world);
+    }
+    if (tree_on(64u) && n.y < -0.6 && fol_kind(in) == 0u && in.range < 26.0) {
+        rgb = ron_floor(rgb, in.world, to_gamma(t.rgb), in.range, -n.y);
+    } else if (tree_on(64u) && slot == 0u && fol_kind(in) == 1u && in.range < 63.0) {
+        rgb = mix(rgb, ron_tree(rgb, in, t), 1.0 - smoothstep(38.0, 63.0, in.range));
     }
     rgb = snow_cover(rgb, lit, n, in.world);
     rgb = wet_ground(rgb, n, in.world, in.lights);
@@ -1852,7 +2021,20 @@ fn fs_bump(in: VertexOut) -> @location(0) vec4<f32> {
     let pts = mix(own_pts, border_points(in.world, n) * in.color.rgb, bw)
         + (1.0 - bw) * own_point(in.world, n) * in.color.rgb;
     let t3 = clamp(min(boost(ambient), vec3<f32>(1.0)) * 0.5 * in.color.rgb + pts, vec3<f32>(0.0), vec3<f32>(1.0));
-    var rgb = clamp(2.0 * (r1 * t2 + t3) * to_gamma(t0.rgb), vec3<f32>(0.0), vec3<f32>(1.0));
+    // Use the same cloud field as ordinary terrain and cover, including at material seams.
+    var cloud = 0.0;
+    if (tree_on(128u) && slot == 0u) {
+        cloud = cloud_cover(in.world, u.sun.xyz);
+    }
+    var canopy_light = 1.0;
+    if (tree_on(128u) && slot == 0u && n.y < -0.6) {
+        canopy_light = dapple(in.world, u.sun.xyz);
+    }
+    let lighting = (r1 * t2 * canopy_light * (1.0 - 0.65 * cloud) + t3) * (1.0 - 0.2 * cloud);
+    var rgb = clamp(2.0 * lighting * to_gamma(t0.rgb), vec3<f32>(0.0), vec3<f32>(1.0));
+    if (tree_on(64u) && n.y < -0.6 && in.range < 26.0) {
+        rgb = ron_floor(rgb, in.world, to_gamma(t0.rgb), in.range, -n.y);
+    }
     rgb = wet_ground(rgb, n, in.world, in.lights);
     rgb = caustics(rgb, n, in.world, 1.0);
     let f = clamp((fog.y - in.depth) / (fog.y - fog.x), 0.0, 1.0);

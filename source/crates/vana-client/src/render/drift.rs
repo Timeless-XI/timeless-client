@@ -32,6 +32,8 @@ impl Kind {
 /// One layer to draw this frame.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Layer {
+    /// Use the Ronfaure leaf shape and settling motion only in zones 100 and 101.
+    pub ronfaure: bool,
     pub kind: Kind,
     /// 0 .. 1 of the kind's count.
     pub density: f32,
@@ -260,7 +262,7 @@ fn leaf_vs(vi: u32, ii: u32) -> Out {
   let down = vec3<f32>(0.0, 1.0, 0.0);
   var world = start + windv * ft + side * sin(swing) * (0.35 + 0.35 * h2);
   var alpha = smoothstep(0.0, 0.6, tau);
-  var right = side * 0.62;
+  var right = side * select(0.62, 0.83, u.wind.w > 0.5);
   var up = ahead;
   var lit = 0.95;
   if (tau < fall) {
@@ -274,6 +276,16 @@ fn leaf_vs(vi: u32, ii: u32) -> Out {
     up = along;
     let n = normalize(cross(across, along));
     lit = 0.55 + 0.45 * abs(n.y);
+    if (u.wind.w > 0.5) {
+      // One smooth turn per tumble. Rotate about the midrib, then settle flat.
+      let airborne = smoothstep(0.0, 0.65, fall - tau);
+      let pitch = tip * airborne;
+      let bank = (cos(swing) * 0.72 + 6.283185 * smoothstep(0.76, 1.0, flip)) * airborne;
+      up = ahead * cos(pitch) + down * sin(pitch);
+      right = (side * cos(bank) + (down * cos(pitch) - ahead * sin(pitch)) * sin(bank)) * 0.83;
+      world.y = mix(gy - 0.04, world.y, airborne);
+      lit = 0.63 + 0.32 * abs(cos(bank) * cos(pitch));
+    }
   } else {
     // On the ground: lying flat, fading away.
     world.y = gy - 0.04;
@@ -285,7 +297,7 @@ fn leaf_vs(vi: u32, ii: u32) -> Out {
   if (alpha <= 0.002) {
     return o;
   }
-  let size = 0.11 + 0.08 * h3;
+  let size = select(0.11 + 0.08 * h3, 0.067 + 0.054 * h3, u.wind.w > 0.5);
   let c = corners[vi];
   let p = world + (right * c.x + up * c.y) * size;
   o.clip = u.view_proj * vec4<f32>(p, 1.0);
@@ -403,9 +415,14 @@ fn vnoise(p: vec2<f32>) -> f32 {
     // A leaf as FFXI paints them (Ronfaure's ron_k01c): slender and pointed at both ends on a short stem, soft and
     // a little mottled, the side toward the light lighter, a pale midrib, darkening to its rim; no hard lines.
     let y = i.uv.y;
-    let x = abs(i.uv.x);
+    let curve = select(0.0, (i.leaf.y - 0.5) * (1.0 - y*y) * 0.29, u.wind.w > 0.5);
+    let x = abs(i.uv.x - curve);
     let s = clamp((y + 0.82) / 1.78, 0.0, 1.0);
-    let half_w = 0.44 * pow(sin(3.14159 * pow(s, 0.9)), 0.85);
+    var half_w = 0.44 * pow(sin(3.14159 * pow(s, 0.9)), 0.85);
+    if (u.wind.w > 0.5) {
+      let lobes = 1.0 + 0.065 * sin(32.0*s + i.leaf.y * 5.0) + 0.027 * sin(83.0*s);
+      half_w *= (0.88 + 0.48 * i.leaf.y) * lobes;
+    }
     let blade = (1.0 - smoothstep(half_w - aa, half_w + aa, x)) * step(-0.82, y);
     let stem = (1.0 - smoothstep(0.025, 0.025 + aa, x)) * step(y, -0.76) * step(-1.0, y);
     a = max(blade, stem);
@@ -415,6 +432,12 @@ fn vnoise(p: vec2<f32>) -> f32 {
     let side = select(0.92, 1.06, i.uv.x < 0.0);
     let shade = side * (0.8 + 0.2 * s) * (1.0 - 0.45 * smoothstep(0.65, 1.0, edge)) * mottle;
     rgb = (rgb * shade + vec3<f32>(0.07, 0.09, 0.04) * rib) * i.leaf.x;
+    if (u.wind.w > 0.5) {
+      let vein = 1.0 - smoothstep(0.02, 0.15, abs(sin((s - x*0.34) * 21.0)));
+      let gold = vec3<f32>(1.16, 0.92, 0.69);
+      rgb *= mix(vec3<f32>(1.0), gold, smoothstep(0.6, 1.0, edge) * i.leaf.y);
+      rgb *= 1.0 + 0.18 * vein * (1.0 - edge) * (1.0 - smoothstep(0.03, 0.17, aa));
+    }
     rgb = mix(rgb, i.colour.rgb * 0.55 * i.leaf.x, stem * (1.0 - blade));
   } else if (i.kind == 3u) {
     a = (1.0 - abs(i.uv.x)) * (1.0 - smoothstep(0.3, 1.0, abs(i.uv.y)));
@@ -555,7 +578,7 @@ impl Drift {
                 right: [right.x, right.y, right.z, 0.0],
                 up: [up.x, up.y, up.z, 0.0],
                 centre: [centre.x, centre.y, centre.z, 22.0],
-                wind: [l.wind.x, l.wind.y, l.wind.z, 0.0],
+                wind: [l.wind.x, l.wind.y, l.wind.z, l.ronfaure as u32 as f32],
                 params: [
                     seconds.rem_euclid(36000.0),
                     l.kind as u32 as f32,

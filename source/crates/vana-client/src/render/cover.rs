@@ -67,12 +67,12 @@ pub const NEAR_FADE: f32 = 1.5;
 pub const NEAR_MAX: usize = 8000;
 pub const TUFT_VERTS: u32 = 252;
 
-/// Whether a kind of tuft is 3D near the camera (the shader's solid_kind): the grasses and the flowers.
+/// Whether a kind of tuft is 3D near the camera (the shader's solid_kind): grasses, flowers and mushrooms.
 pub fn solid_kind(kind: u32) -> bool {
-    matches!(kind, GRASS | FLOWER | WILD | SHORT | DRY | WEED)
+    matches!(kind, GRASS | FLOWER | MUSHROOM | WILD | SHORT | DRY | WEED)
 }
 
-/// The tufts drawn 3D from `eye`: the grasses and flowers within NEAR (and a little, for the crossfade's far side),
+/// The tufts drawn 3D from `eye`: grasses, flowers and mushrooms within NEAR (and a little, for the crossfade's far side),
 /// the nearest first when there are more than NEAR_MAX.
 pub fn near_tufts(tufts: &[Inst], eye: Vec3) -> Vec<Inst> {
     let mut near: Vec<(f32, Inst)> = tufts
@@ -246,6 +246,8 @@ pub struct Field {
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable, PartialEq)]
 pub struct Inst {
+    /// Change in ground Y per unit X and Z. Keeps scattered blades planted on hills.
+    pub slope: [f32; 2],
     pub at: [f32; 4],
     pub look: [f32; 4],
 }
@@ -443,7 +445,9 @@ impl Field {
         let mut out = Vec::new();
         let seed0 = (cell.0 as u32).wrapping_mul(2_654_435_761) ^ (cell.1 as u32).wrapping_mul(40_503);
         for (ti, t) in tris.iter().enumerate() {
-            let area = (t.p[1] - t.p[0]).cross(t.p[2] - t.p[0]).length() / 2.0;
+            let n = (t.p[1] - t.p[0]).cross(t.p[2] - t.p[0]);
+            let area = n.length() / 2.0;
+            let slope = if n.y.abs() > 1e-4 { [-n.x / n.y, -n.z / n.y] } else { [0.0; 2] };
             let seed = seed0 ^ (ti as u32).wrapping_mul(0x01000193);
             let want = area * DENSITY + hash(seed);
             for k in 0..(want as u32).min(400) {
@@ -506,9 +510,9 @@ impl Field {
                     GRASS
                 };
                 let size = match kind {
-                    GRASS | DRY => 0.13 + 0.11 * hash(s ^ 5),
+                    GRASS | DRY => 0.16 + 0.125 * hash(s ^ 5),
                     WILD => 0.28 + 0.14 * hash(s ^ 5),
-                    SHORT => 0.07 + 0.05 * hash(s ^ 5),
+                    SHORT => 0.095 + 0.065 * hash(s ^ 5),
                     FLOWER => 0.16 + 0.08 * hash(s ^ 5),
                     WEED => 0.14 + 0.08 * hash(s ^ 5),
                     _ => 0.08 + 0.06 * hash(s ^ 5),
@@ -517,6 +521,7 @@ impl Field {
                 // patches
                 let size = size * (0.6 + 0.4 * green.min(1.0).sqrt()) * (0.9 + 0.2 * lush);
                 out.push(Inst {
+                    slope,
                     at: [p.x, p.y, p.z, size],
                     look: [colour[0], colour[1], colour[2], kind as f32 + hash(s ^ 6) * 0.98],
                 });
@@ -524,15 +529,15 @@ impl Field {
                 // a meadow tuft has a few short ones crowded round its foot, a little lighter and yellower, on the
                 // ground's own slope
                 if matches!(kind, GRASS | WILD) && hash(s ^ 12) < 0.4 + 0.4 * lush {
-                    let n = (t.p[1] - t.p[0]).cross(t.p[2] - t.p[0]);
                     for j in 0..(1 + (hash(s ^ 13) * 3.0) as u32) {
                         let a = (hash(s ^ (20 + j)) + j as f32 / 3.0) * std::f32::consts::TAU;
                         let r = 0.12 + 0.22 * hash(s ^ (30 + j));
                         let (dx, dz) = (a.cos() * r, a.sin() * r);
-                        let dy = if n.y.abs() > 1e-4 { -(n.x * dx + n.z * dz) / n.y } else { 0.0 };
+                        let dy = slope[0] * dx + slope[1] * dz;
                         let lift = 1.03 + 0.06 * hash(s ^ (40 + j));
                         out.push(Inst {
-                            at: [p.x + dx, p.y + dy, p.z + dz, (0.06 + 0.05 * hash(s ^ (50 + j))) * (0.7 + 0.3 * green.min(1.0))],
+                            slope,
+                            at: [p.x + dx, p.y + dy, p.z + dz, (0.082 + 0.056 * hash(s ^ (50 + j))) * (0.7 + 0.3 * green.min(1.0))],
                             look: [
                                 (colour[0] * lift * 1.02).min(1.0),
                                 (colour[1] * lift).min(1.0),
@@ -873,7 +878,9 @@ fn bend_at(foot: vec3<f32>, seed: f32) -> Bend {
   var b: Bend;
   // The tips flutter in the wind
   let wdir = vec3<f32>(cos(u.wind.x), 0.0, sin(u.wind.x));
-  let flutter = sin(u.eye.w * (1.6 + seed) + foot.x * 0.7 + foot.z * 0.5) * 0.6 + 0.4;
+  // Neighbouring grass follows the same ripple with a little independent flutter.
+  let phase = dot(foot.xz, wdir.xz) * 1.65 - u.eye.w * 2.15;
+  let flutter = 0.36 + 0.41 * sin(phase) + 0.14 * sin(phase * 2.7 + seed * 6.2832);
   var lean = wdir * (0.05 + 0.08 * u.wind.y) * flutter;
   // Wind across the field: the breeze's slow swells, and a gust (the leaves' own) sweeping through downwind.
   // Gentle (owner, 2026-12-14: a strong wave that bent and brightened the grass made it seem to vanish and come
@@ -909,7 +916,7 @@ fn bend_at(foot: vec3<f32>, seed: f32) -> Bend {
 
 // Grass, flowers and weeds, which are 3D near the camera (vs_blades) and cards beyond
 fn solid_kind(kind: u32) -> bool {
-  return kind == 0u || kind == 1u || (kind >= 4u && kind <= 7u);
+  return kind == 0u || kind == 1u || (kind >= 3u && kind <= 7u);
 }
 
 // The meadow's flowers, by a flower's seed: 0 a daisy (a dozen thin white petals round a yellow disc), 1 a buttercup
@@ -1010,6 +1017,98 @@ fn dapple(p: vec3<f32>) -> f32 {
   return shade;
 }
 
+// Ronfaure fungi. A chestnut, honey or russet cap with a paler growing edge.
+// The distant card and the near mesh use the same seed, radius and palette.
+fn cap_radius(seed: f32) -> f32 {
+  return 0.48 + 0.18 * hash1(seed * 13.7);
+}
+
+fn cap_paint(seed: f32, q: vec2<f32>, detail: bool) -> vec3<f32> {
+  let r = length(q);
+  let tone = hash1(seed * 8.9);
+  var base = mix(vec3<f32>(0.42, 0.22, 0.12), vec3<f32>(0.71, 0.49, 0.24), tone);
+  if (seed > 0.74) { base = vec3<f32>(0.62, 0.235, 0.135); }
+  let mottling = vnoise(q * 5.5 + seed * 43.0);
+  var c = base * (0.86 + 0.28 * mottling + 0.11 * r);
+  if (detail) {
+    let grain = vnoise(q * 24.0 + seed * 17.0);
+    let flecks = smoothstep(0.66, 0.84, vnoise(q * 9.5 + seed * 81.0) + 0.16 * (grain - 0.5));
+    c *= 0.93 + 0.14 * grain;
+    c = mix(c, vec3<f32>(0.86, 0.76, 0.53), flecks * select(0.26, 0.78, seed > 0.74));
+  }
+  return mix(c, vec3<f32>(0.80, 0.66, 0.43), 0.78 * smoothstep(0.86, 1.01, r + 0.06 * (mottling - 0.5)));
+}
+
+// Twelve sectors for the cap (fan, shoulder, gills) and nine for the
+// two stem bands. 144 + 108 vertices, within the existing per-tuft draw.
+fn fungus(vi: u32, at: vec4<f32>, seed: f32, ground: vec3<f32>, dist: f32) -> Out {
+  var o: Out;
+  let quad_x = array<u32,6>(0u,1u,1u,0u,1u,0u);
+  let quad_y = array<u32,6>(0u,0u,1u,0u,1u,1u);
+  let lean = vec2<f32>(cos(seed * 31.0), sin(seed * 31.0)) * 0.105;
+  var theta = 0.0;
+  var radius = 0.0;
+  var h = 0.0;
+  var shift = lean;
+  var part = 8u;
+  var ny = 0.0;
+  var radial = 1.0;
+  var v = 0.0;
+  if (vi < 144u) {
+    let edge = vi / 12u;
+    let k = vi % 12u;
+    var sector = edge;
+    var ring = 0u;
+    if (k < 3u) {
+      sector += select(0u, 1u, k == 2u);
+      ring = select(1u, 0u, k == 0u);
+    } else if (k < 9u) {
+      sector += quad_x[k - 3u];
+      ring = 1u + quad_y[k - 3u];
+    } else {
+      part = 9u;
+      sector += select(0u, 1u, k == 10u);
+      ring = select(2u, 0u, k == 9u);
+    }
+    theta = f32(sector % 12u) * 0.52359878 + seed * 6.283185;
+    let wave = sin(3.0 * theta + 9.0 * seed);
+    let roundness = hash1(seed * 7.1);
+    let brim = 0.55 + 0.09 * roundness;
+    v = array<f32,3>(0.0, 0.64, 1.0)[ring];
+    h = array<f32,3>(1.0, 0.89 + 0.045 * roundness, brim)[ring];
+    h += v * (0.04 * wave + 0.055 * cos(theta + seed));
+    radius = cap_radius(seed) * v * (1.0 + 0.048 * wave);
+    ny = array<f32,3>(-1.0,-0.79,-0.20)[ring];
+    radial = v;
+    if (part == 9u) {
+      if (ring == 0u) { h = 0.68; }
+      ny = 1.0;
+      radial *= 0.16;
+    }
+  } else {
+    part = 10u;
+    let j = vi - 144u;
+    let band = j / 54u + quad_y[j % 6u];
+    theta = f32((j / 6u + quad_x[j % 6u]) % 9u) * 0.6981317;
+    h = array<f32,3>(-0.075, 0.30, 0.70)[band];
+    radius = array<f32,3>(0.195, 0.122, 0.096)[band];
+    shift *= array<f32,3>(0.0,0.25,1.0)[band];
+    v = h;
+    ny = -0.12;
+  }
+  let dir = vec2<f32>(cos(theta),sin(theta));
+  let xz = shift + radius * dir;
+  let world = at.xyz + vec3<f32>(xz.x, -h, xz.y) * at.w;
+  o.clip = u.view_proj * vec4<f32>(world, 1.0);
+  o.world = world;
+  o.normal = normalize(vec3<f32>(dir.x * radial, ny, dir.y * radial));
+  o.look = vec2<f32>(3.0 + 16.0 * f32(part), seed);
+  o.colour = ground;
+  o.uv = select(dir * v, vec2<f32>(dir.x + 0.56 * dir.y, h), part == 10u);
+  o.fade = smoothstep(u.near.x - u.near.y, u.near.x, dist);
+  return o;
+}
+
 @vertex fn vs(@builtin(vertex_index) vi: u32, @location(0) at: vec4<f32>, @location(1) look: vec4<f32>) -> Out {
   var corners = array<vec2<f32>, 6>(vec2(-1.0, 0.0), vec2(1.0, 0.0), vec2(1.0, 1.0), vec2(-1.0, 0.0), vec2(1.0, 1.0), vec2(-1.0, 1.0));
   var o: Out;
@@ -1025,6 +1124,8 @@ fn dapple(p: vec3<f32>) -> f32 {
   // Grows in at the edge of its reach; past 14 yalms every other tuft goes and the rest grow to cover for them,
   // so the distance doesn't shimmer with blades too fine to see
   var fade = smoothstep(reach - u.player.w, reach, dist);
+  // Only the outer fade shrinks a card. Keep its silhouette through the mesh transition.
+  let edge = fade;
   // Near the camera grass and flowers are 3D (vs_blades): the cards hand over to them across the crossfade
   if (solid_kind(kind) && u.near.x > 0.0) {
     let solid = 1.0 - smoothstep(u.near.x - u.near.y, u.near.x, dist);
@@ -1033,7 +1134,7 @@ fn dapple(p: vec3<f32>) -> f32 {
     }
     fade = max(fade, solid);
   }
-  var size = at.w * (1.0 - 0.5 * fade);
+  var size = at.w * (1.0 - 0.5 * edge);
   let thin = smoothstep(12.0, 16.0, dist);
   if (kind == 0u && seed < 0.5 * thin) {
     return o;
@@ -1056,13 +1157,13 @@ fn dapple(p: vec3<f32>) -> f32 {
   let t = normalize(toward);
   let right = vec3<f32>(t.y, 0.0, -t.x);
   let up = vec3<f32>(0.0, -1.0, 0.0);
-  var width = 1.1;
+  var width = 1.32;
   if (kind == 3u) {
     width = 0.8;
   } else if (kind == 4u) {
     width = 0.7;
   } else if (kind == 5u) {
-    width = 1.3;
+    width = 1.65;
   } else if (kind == 7u) {
     width = 1.4;
   }
@@ -1092,20 +1193,20 @@ fn dapple(p: vec3<f32>) -> f32 {
 // Timeless XI (Ronfaure looks): the clouds' shadows and the wind's silvery waves, as zone.wgsl's `cloud_shade` and
 // `wind_waves` work them out for the ground (u.info.w the clouds' cover, u.info.z the waves, u.wind.x the heading,
 // u.wind.y the wind's strength, u.eye.w seconds), so the tufts darken and shine with the meadow under them.
+// A continuous high cloud track, independent of ground gusts. Four orbits
+// per hour make the shader clock wrap without a jump. Speed stays near 1.2 yalms/s.
 fn cloud_cover(p: vec3<f32>) -> f32 {
-  let cov = u.info.w;
-  let sun = u.sun.xyz;
-  // No clouds or no sun: no cloud's shadow (zone.wgsl's the same).
-  if (cov <= 0.001 || sun.y < 0.05) {
-    return 0.0;
-  }
-  let q = p.xz - sun.xz * (70.0 / sun.y);
-  let dir = vec2<f32>(cos(u.wind.x), sin(u.wind.x));
-  let s = (q - dir * u.eye.w * (1.2 + 1.5 * u.wind.y)) / 110.0;
-  let n0 = vnoise(s) * 0.6 + vnoise(s * 2.3 + vec2<f32>(17.0, 5.0)) * 0.3 + vnoise(s * 5.1 + vec2<f32>(3.0, 9.0)) * 0.1;
-  let n = clamp((n0 - 0.5) * 2.4 + 0.5, 0.0, 1.0);
-  let edge = 1.0 - cov;
-  return smoothstep(edge - 0.08, edge + 0.08, n);
+    let cov = u.info.w;
+    let sun = u.sun.xyz;
+    if (cov <= 0.001 || sun.y <= 0.05) { return 0.0; }
+    let phase = u.eye.w * (6.2831853 / 900.0);
+    let drift = 170.0 * vec2<f32>(sin(phase), cos(phase));
+    let s = (p.xz - drift - 38.0 * sun.xz) / 86.0;
+    let n = vnoise(s) * 0.69 + vnoise(s * 2.13 + vec2<f32>(17.0, 5.0)) * 0.24
+        + vnoise(s * 4.27 + vec2<f32>(3.0, 9.0)) * 0.07;
+    let edge = 0.76 - 0.50 * cov;
+    let shade = smoothstep(edge - 0.16, edge + 0.16, n);
+    return 0.38 * shade * smoothstep(0.0, 0.25, cov) * smoothstep(0.05, 0.28, sun.y);
 }
 
 fn wind_waves(p: vec3<f32>) -> f32 {
@@ -1126,8 +1227,7 @@ fn wind_waves(p: vec3<f32>) -> f32 {
 // The sky over a tuft: the cloud's shadow on its sunlit part, and the wind's sheen along its upper half (`up` 0 root
 // .. 1 tip).
 fn sky_on(rgb: vec3<f32>, p: vec3<f32>, up: f32) -> vec3<f32> {
-  // As much as the ground under it darkens (its sky light a fifth, its sun two thirds): not more, or the tufts go
-  // black against the ground under a cloud
+  // Approximate the ground's mix of skylight and direct sun.
   var c = rgb * (1.0 - cloud_cover(p) * (0.2 + 0.25 * clamp(u.sun.w, 0.0, 1.0)));
   let wave = wind_waves(p) * smoothstep(0.15, 0.9, up);
   let silver = vec3<f32>(dot(c, vec3<f32>(0.3, 0.55, 0.15))) * vec3<f32>(1.12, 1.2, 1.08) + vec3<f32>(0.05);
@@ -1162,12 +1262,22 @@ fn bayer4(p: vec2<f32>) -> f32 {
   return (m[y * 4u + x] + 0.5) / 16.0;
 }
 
+// Bring the sampled ground colours on the blades into
+// the meadow's range before lighting, with a soft shoulder on bright patches.
+fn grass_colour(c: vec3<f32>, kind: u32) -> vec3<f32> {
+  if (kind == 0u || (kind >= 4u && kind <= 6u)) {
+    let leaf = c * vec3<f32>(1.57, 1.73, 1.49);
+    return 0.62 * leaf / (1.0 + 0.48 * leaf * leaf);
+  }
+  return c;
+}
+
 @fragment fn fs(i: Out) -> @location(0) vec4<f32> {
   let kind = u32(i.look.x);
   let seed = i.look.y;
   let x = i.uv.x;
   let y = i.uv.y;
-  let ground = i.colour;
+  let ground = grass_colour(i.colour, kind);
   var hit = false;
   var rgb = ground;
   if (kind == 0u || (kind >= 4u && kind <= 6u)) {
@@ -1176,17 +1286,17 @@ fn bayer4(p: vec2<f32>) -> f32 {
     // reach, lighter toward the tip, each blade and each tuft a slightly different green. Wild grass is a few tall
     // stalks going to seed over a little leaf; turf is short and close; a dry tuft is straw-coloured.
     var blades = 10u + u32(seed * 6.0);
-    var thick = 0.024;
+    var thick = 0.029;
     if (kind == 4u) {
       blades = 6u + u32(seed * 3.0);
       thick = 0.018;
     } else if (kind == 5u) {
       blades = 13u + u32(seed * 5.0);
-      thick = 0.03;
+      thick = 0.035;
     }
     let warm = hash1(seed * 3.7);
     var tint = mix(vec3<f32>(0.93, 1.0, 1.06), vec3<f32>(1.08, 1.03, 0.86), warm);
-    var tipc = mix(ground * 1.32, vec3<f32>(0.58, 0.62, 0.38) * (0.6 + ground.g), 0.25);
+    var tipc = mix(ground * 1.26, vec3<f32>(0.43, 0.51, 0.31) * (0.54 + ground.g), 0.18);
     if (kind == 6u) {
       tint = vec3<f32>(1.0);
       tipc = vec3<f32>(0.66, 0.6, 0.38) * (0.55 + ground.g);
@@ -1197,11 +1307,11 @@ fn bayer4(p: vec2<f32>) -> f32 {
       }
       let fb = f32(b);
       let hb = hash1(seed * 31.0 + fb * 7.7);
-      let base = (hb - 0.5) * 0.45;
+      let base = (hb - 0.5) * select(0.92, 0.45, kind == 4u);
       let curl = hash1(seed * 17.0 + fb * 3.1) - 0.5;
       // A few bend right over
-      let flop = select(1.0, 2.2, hash1(seed * 23.0 + fb * 5.3) > 0.82);
-      let tilt = curl * 1.1 * flop + base * 0.9;
+      let flop = select(1.0, 1.46, hash1(seed * 23.0 + fb * 5.3) > 0.82);
+      let tilt = curl * 0.74 * flop + base * 0.48;
       var tall = 0.4 + 0.6 * hash1(seed * 5.0 + fb * 11.3);
       // Wild grass: the first few are tall seed stalks
       let stalk = kind == 4u && b < 3u;
@@ -1243,10 +1353,10 @@ fn bayer4(p: vec2<f32>) -> f32 {
           if (paint.a > 0.5) {
             let ratio = paint.rgb / max(u.paint.rgb, vec3<f32>(0.02));
             let lum = dot(ratio, vec3<f32>(0.3, 0.55, 0.15));
-            brush = clamp(mix(vec3<f32>(lum), ratio, 0.35), vec3<f32>(0.8), vec3<f32>(1.22));
+            brush = clamp(mix(vec3<f32>(lum), ratio, 0.35), vec3<f32>(0.975), vec3<f32>(1.035));
           }
         }
-        var c = mix(ground * 0.95, tipc, s * s) * tint;
+        var c = mix(ground, tipc, s) * tint;
         if (stalk) {
           c = mix(ground * 0.9, vec3<f32>(0.62, 0.6, 0.4) * (0.6 + ground.g), s);
         }
@@ -1264,7 +1374,7 @@ fn bayer4(p: vec2<f32>) -> f32 {
     let r = length(bloom);
     let a = atan2(bloom.y, bloom.x) + seed * 6.28;
     let n = f32(petal_count(ft));
-    let size = select(0.17, 0.2, ft == 0u);
+    let size = select(0.12, 0.14, ft == 0u);
     let petal = size * (0.62 + 0.38 * abs(cos(n * 0.5 * a)));
     let disc = select(0.04, 0.065, ft == 0u);
     if (r < petal) {
@@ -1297,15 +1407,14 @@ fn bayer4(p: vec2<f32>) -> f32 {
       }
     }
   } else {
-    // A mushroom: a pale stem under a domed cap, muted brown
-    let cap = vec2<f32>(x / 0.95, (y - 0.55) / 0.45);
-    if (y > 0.55 && length(cap) < 1.0) {
+    let brim = 0.55 + 0.09 * hash1(seed * 7.1);
+    let cap = vec2<f32>(x * 0.8 / cap_radius(seed), (y - brim) / (1.0 - brim));
+    if (y >= brim && length(cap) < 1.0) {
       hit = true;
-      let brown = mix(vec3<f32>(0.55, 0.38, 0.26), vec3<f32>(0.62, 0.5, 0.36), seed);
-      rgb = brown * (0.8 + 0.25 * (1.0 - cap.y));
-    } else if (abs(x) < 0.22 && y <= 0.6) {
+      rgb = cap_paint(seed, vec2<f32>(cap.x, 1.0 - cap.y), false) * (0.76 + 0.24 * cap.y);
+    } else if (abs(x) < 0.23 - 0.18 * y && y < brim) {
       hit = true;
-      rgb = vec3<f32>(0.78, 0.74, 0.64) * (0.75 + 0.3 * y);
+      rgb = vec3<f32>(0.77, 0.66, 0.49) * (0.6 + 0.23 * sin(5.4 * y));
     }
   }
   if (!hit || i.fade > bayer4(i.clip.xy)) {
@@ -1317,7 +1426,7 @@ fn bayer4(p: vec2<f32>) -> f32 {
   let away = smoothstep(8.0, 32.0, distance(i.world, u.eye.xyz));
   rgb = mix(rgb, max(rgb, ground * 1.04), away * 0.75);
   // Lit as the ground is, dappled under the trees, bent grass catching the light, then fogged as the scenery is
-  rgb = rgb * u.light.rgb * dapple(i.world) * sun_shadow(i.world);
+  rgb = rgb * u.light.rgb * mix(1.0, dapple(i.world), 0.52) * sun_shadow(i.world);
   rgb = sky_on(rgb, i.world, i.uv.y);
   if (kind == 0u || (kind >= 4u && kind <= 6u)) {
     // The tips only catch it; the roots stay the ground's colour
@@ -1339,7 +1448,7 @@ fn bayer4(p: vec2<f32>) -> f32 {
 // ---- Near the camera: grass and flowers in 3D ----
 // Each tuft within u.near.x of the camera is drawn as real blades (curved strips of three quads and a pointed tip,
 // 21 vertices each, up to 12 to a tuft) standing in fixed directions round its root, instead of a card turned to the
-// camera; a flower as a stem, two leaves, six petals round a centre. They bend with the same wind, gusts and
+// camera; a flower as a stem, two leaves, curved petals around a raised centre. They bend with the same wind, gusts and
 // treading as the cards (bend_at) and keep their length as they lean.
 
 const BLADE_VERTS: u32 = 21u;
@@ -1375,20 +1484,23 @@ fn grass_blade(foot: vec3<f32>, size: f32, kind: u32, seed: f32, b: u32) -> Blad
   let h2 = hash1(seed * 17.0 + fb * 3.1);
   let h3 = hash1(seed * 5.0 + fb * 11.3);
   let h4 = hash1(seed * 23.0 + fb * 5.3);
-  let a = (fb + h2 * 0.8) / 12.0 * 6.2832 + seed * 6.2832;
+  // Golden-angle spacing keeps even the smaller tufts balanced. Stagger the
+  // roots and bow the outer blades more than the young upright centre.
+  let a = fb * 2.39996 + h2 * 0.64 + seed * 6.2832;
   o.out = vec2<f32>(cos(a), sin(a));
-  let spread = size * 0.2 * sqrt(h3);
+  let radius = sqrt(h3);
+  let spread = min(0.19, size * select(0.68, 1.05, kind == 5u)) * radius;
   o.root = foot + vec3<f32>(o.out.x * spread, 0.0, o.out.y * spread);
-  o.height = size * (0.45 + 0.55 * h1);
-  o.lean = 0.2 + 0.5 * h4 + select(0.0, 0.7, h4 > 0.86);
-  o.width = size * (0.07 + 0.03 * h2);
+  o.height = size * (0.78 + 0.44 * h1 - 0.31 * h3);
+  o.lean = 0.10 + 0.72 * h3 + 0.32 * h4;
+  o.width = size * (0.068 + 0.036 * h2);
   o.twist = (h3 - 0.5) * 1.1;
   o.part = 0u;
   if (kind == 5u) {
     // Turf: short, close and broad
-    o.height = size * (0.6 + 0.4 * h1);
-    o.width = size * 0.085;
-    o.lean = 0.15 + 0.35 * h4;
+    o.height = size * (0.68 + 0.47 * h1 - 0.19 * h3);
+    o.width = size * (0.084 + 0.038 * h2);
+    o.lean = 0.17 + 0.46 * h3 + 0.26 * h4;
   } else if (kind == 4u) {
     if (b < 3u) {
       // Wild grass's seed stalks: tall, thin, nearly upright, going to seed at the top
@@ -1436,7 +1548,7 @@ fn flower_stem(foot: vec3<f32>, size: f32, seed: f32) -> Blade {
   return o;
 }
 
-@vertex fn vs_blades(@builtin(vertex_index) vi: u32, @location(0) at: vec4<f32>, @location(1) look: vec4<f32>) -> Out {
+@vertex fn vs_blades(@builtin(vertex_index) vi: u32, @location(2) slope: vec2<f32>, @location(0) at: vec4<f32>, @location(1) look: vec4<f32>) -> Out {
   var o: Out;
   o.clip = vec4<f32>(2.0, 2.0, 2.0, 1.0);
   let kind = u32(floor(look.w));
@@ -1446,6 +1558,9 @@ fn flower_stem(foot: vec3<f32>, size: f32, seed: f32) -> Blade {
   let dist = distance(foot, u.eye.xyz);
   if (u.near.x <= 0.0 || dist > u.near.x || !solid_kind(kind) || (kind == 1u && u.wind.z < 0.5)) {
     return o;
+  }
+  if (kind == 3u) {
+    return fungus(vi, at, seed, look.xyz, dist);
   }
   let b = vi / BLADE_VERTS;
   let k = vi % BLADE_VERTS;
@@ -1478,9 +1593,9 @@ fn flower_stem(foot: vec3<f32>, size: f32, seed: f32) -> Blade {
     let idx = vi - 3u * BLADE_VERTS;
     let ft = flower_type(seed);
     let petals = petal_count(ft);
-    let q6 = idx / 6u;
+    let petal_index = idx / 12u;
     let k6 = idx % 6u;
-    if (q6 > petals) {
+    if (idx >= petals * 12u + 36u) {
       return o;
     }
     let stem = flower_stem(foot, size, seed);
@@ -1493,40 +1608,46 @@ fn flower_stem(foot: vec3<f32>, size: f32, seed: f32) -> Blade {
     var sx = array<f32, 6>(-1.0, 1.0, 1.0, -1.0, 1.0, -1.0);
     var ry = array<f32, 6>(0.0, 0.0, 1.0, 0.0, 1.0, 1.0);
     let cs = sx[k6];
-    let cr = ry[k6];
+    let cr = (f32((idx / 6u) % 2u) + ry[k6]) * 0.5;
     // A daisy wide and flat, a buttercup small and cupped, a campion between
-    var r = size * 0.1;
-    var half = 0.38;
+    var r = size * 0.148;
+    var half = 0.5;
     var cup = 0.15;
     var disc = 0.22;
     if (ft == 0u) {
-      r = size * 0.13;
-      half = 0.13;
+      r = size * 0.16;
+      half = 0.17;
       cup = -0.05;
       disc = 0.3;
     } else if (ft == 1u) {
-      r = size * 0.085;
-      half = 0.45;
+      r = size * 0.135;
+      half = 0.55;
       cup = 0.5;
       disc = 0.2;
     }
     r = r * (0.9 + 0.2 * hash1(seed * 4.3));
-    if (q6 < petals) {
-      let pa = (f32(q6) + 0.2 * hash1(seed + f32(q6))) / f32(petals) * 6.2832 + seed * 3.0;
+    if (petal_index < petals) {
+      let pa = (f32(petal_index) + 0.2 * hash1(seed + f32(petal_index))) / f32(petals) * 6.2832 + seed * 3.0;
       let dir = e1 * cos(pa) + e2 * sin(pa);
       let acr = e1 * -sin(pa) + e2 * cos(pa);
       let start = disc * r * 0.6;
-      p = top + dir * mix(start, r, cr) + acr * cs * half * r + axis * cr * cup * r;
-      n = normalize(axis - dir * cup);
+      let curl = cup + 0.19 * (hash1(pa * 7.1) - 0.5);
+      let reach = r * (0.91 + 0.16 * hash1(pa * 2.3));
+      let rise = cr * (curl * cr + 0.42 * (1.0 - cr) + cs * 0.053 * sin(pa * 7.0));
+      p = top + dir * mix(start, reach, cr) + acr * cs * half * r + axis * rise * r;
+      n = normalize(axis - dir * (2.0 * cr * curl + 0.42 * (1.0 - 2.0 * cr)) - acr * cs * 0.3);
       part = 5u;
       t = cr;
       hb = cs;
     } else {
-      // The disc: a little above the petals, rounded in fs_blades
-      var c2 = array<vec2<f32>, 6>(vec2(-1.0, -1.0), vec2(1.0, -1.0), vec2(1.0, 1.0), vec2(-1.0, -1.0), vec2(1.0, 1.0), vec2(-1.0, 1.0));
-      let q = c2[k6];
-      p = top + (e1 * q.x + e2 * q.y) * disc * r + axis * r * 0.08;
-      n = axis;
+      // Raised pollen centre. Twelve triangles share a common apex.
+      let j = idx - petals * 12u;
+      let a = f32(((j / 3u) + select(0u, 1u, j % 3u == 2u)) % 12u) * 0.52359878;
+      let edge = select(1.0, 0.0, j % 3u == 0u);
+      let q = vec2<f32>(cos(a), sin(a)) * edge;
+      let offset = e1 * q.x + e2 * q.y;
+      p = top + offset * disc * r + axis * r * (0.175 - 0.155 * edge);
+      n = normalize(axis + offset * 0.95);
       part = 6u;
       t = q.y;
       hb = q.x;
@@ -1550,13 +1671,20 @@ fn flower_stem(foot: vec3<f32>, size: f32, seed: f32) -> Blade {
       } else {
         // Two leaves low on the stem
         bl = grass_blade(foot, size, 0u, seed, b * 5u);
-        bl.height = size * 0.32;
-        bl.width = size * 0.11;
-        bl.lean = 0.75;
+        let stem = flower_stem(foot, size, seed);
+        let joint = f32(b) * 0.25;
+        bl.root = blade_at(stem.root, stem.out, stem.height, stem.lean, bent, joint);
+        let a = seed * 39.0 + f32(b) * 2.85;
+        bl.out = vec2<f32>(cos(a), sin(a));
+        bl.height = size * (0.34 - 0.06 * f32(b));
+        bl.width = size * 0.14;
+        bl.lean = 1.12;
+        bl.twist = 0.24;
         bl.part = 4u;
       }
     } else {
       bl = grass_blade(foot, size, kind, seed, b);
+      bl.root.y += dot(bl.root.xz - foot.xz, slope) + 0.006;
     }
     part = bl.part;
     let at_t = blade_at(bl.root, bl.out, bl.height, bl.lean, bent, t);
@@ -1564,10 +1692,17 @@ fn flower_stem(foot: vec3<f32>, size: f32, seed: f32) -> Blade {
     let behind = blade_at(bl.root, bl.out, bl.height, bl.lean, bent, max(t - 0.05, 0.0));
     let along = normalize(ahead - behind + vec3<f32>(0.0, -1e-4, 0.0));
     let square = vec3<f32>(-bl.out.y, 0.0, bl.out.x);
-    let across = normalize(square * cos(bl.twist) + vec3<f32>(bl.out.x, 0.0, bl.out.y) * sin(bl.twist));
+    let twist = bl.twist * select(1.0, 0.35 + 1.35 * t, part == 0u);
+    var across = square * cos(twist) + vec3<f32>(bl.out.x, 0.0, bl.out.y) * sin(twist);
+    if (part == 3u) {
+      across = normalize(cross(along, u.eye.xyz - at_t) + vec3<f32>(1e-5, 0.0, 0.0));
+    }
     // Tapering to its point; a leaf widest in the middle; a stalk's seed head a slim spike along its top third
     var w = bl.width * pow(1.0 - t, 0.7);
-    if (part == 4u) {
+    if (part == 0u) {
+      // A pinched sheath, broad shoulder and fine point.
+      w = bl.width * (0.62 + 2.0 * t) * (1.0 - t);
+    } else if (part == 4u) {
       w = bl.width * sin(min(t, 0.999) * 3.14159) * 0.9;
     } else if (part == 7u) {
       // An oval leaf on a short stalk
@@ -1576,7 +1711,9 @@ fn flower_stem(foot: vec3<f32>, size: f32, seed: f32) -> Blade {
       w = size * 0.05 * sin((t - 0.66) / 0.34 * 3.14159) + bl.width * 0.5;
     }
     p = at_t + across * side * w * 0.5;
-    n = normalize(cross(across, along));
+    // Roll the normal across the blade so the two sides catch different light.
+    let fold = select(0.0, side * 0.46, part == 0u);
+    n = normalize(cross(across, along) + across * fold);
     if (part == 4u || part == 7u) {
       // Leaves carry where across them a point lies, for the midrib
       hb = side;
@@ -1607,7 +1744,8 @@ fn blade_light(base: vec3<f32>, n_in: vec3<f32>, world: vec3<f32>, glow: f32) ->
 }
 
 @fragment fn fs_blades(i: Out) -> @location(0) vec4<f32> {
-  if (i.fade > bayer4(i.clip.xy)) {
+  // Use the pixels the card leaves open at this distance.
+  if (i.fade >= 1.0 - bayer4(i.clip.xy)) {
     discard;
   }
   let kind = u32(i.look.x) % 16u;
@@ -1615,18 +1753,30 @@ fn blade_light(base: vec3<f32>, n_in: vec3<f32>, world: vec3<f32>, glow: f32) ->
   let seed = i.look.y;
   let hb = i.uv.x;
   let t = i.uv.y;
-  let ground = i.colour;
+  let ground = grass_colour(i.colour, kind);
   var rgb = ground;
   var glow = 0.6;
-  if (part == 5u) {
+  if (part == 8u) {
+    rgb = cap_paint(seed, i.uv, true) * (1.06 - 0.18 * smoothstep(0.45, 1.0, length(i.uv)));
+    glow = 0.1;
+  } else if (part == 9u) {
+    let ribs = sin(atan2(t, hb + 0.00001) * 32.0);
+    rgb = vec3<f32>(0.76, 0.60, 0.43) * (0.49 + 0.38 * length(i.uv) + 0.09 * ribs);
+    glow = 0.08;
+  } else if (part == 10u) {
+    let grain = vnoise(vec2<f32>(hb * 15.0, t * 3.0) + seed * 21.0);
+    rgb = vec3<f32>(0.77, 0.66, 0.49) * (0.48 + 0.17 * grain + 0.34 * sin(clamp(t, 0.0, 0.6) * 5.2));
+    glow = 0.06;
+  } else if (part == 5u) {
     // A petal of its flower's shape and colour, a little of the meadow's green in it, darker toward the middle,
     // with faint veins along it
     let ft = flower_type(seed);
     if (!in_petal(ft, hb, t)) {
       discard;
     }
-    let vein = 1.0 - 0.06 * smoothstep(0.6, 1.0, abs(sin(hb * 7.0)));
-    rgb = mix(petal_colour(ft), ground * 1.5, 0.12) * mix(0.72, 1.0, smoothstep(0.0, 0.6, t)) * vein;
+    let vein = 0.98 + 0.05 * cos(hb * (10.0 - 3.0 * t)) + 0.05 * abs(hb);
+    let throat = mix(petal_colour(ft), disc_colour(ft), 0.38);
+    rgb = mix(throat * 0.83, petal_colour(ft), smoothstep(0.08, 0.63, t)) * vein;
     glow = 0.4;
   } else if (part == 6u) {
     // The disc: round, domed (lighter at its middle), finely seeded
@@ -1635,7 +1785,7 @@ fn blade_light(base: vec3<f32>, n_in: vec3<f32>, world: vec3<f32>, glow: f32) ->
       discard;
     }
     let ft = flower_type(seed);
-    let grain = 0.9 + 0.1 * vnoise(vec2<f32>(hb, t) * 9.0 + seed * 40.0);
+    let grain = 0.82 + 0.32 * vnoise(vec2<f32>(hb, t) * 9.0 + seed * 40.0);
     rgb = disc_colour(ft) * mix(1.05, 0.75, d * d) * grain;
     glow = 0.2;
   } else if (part == 3u) {
@@ -1656,7 +1806,7 @@ fn blade_light(base: vec3<f32>, n_in: vec3<f32>, world: vec3<f32>, glow: f32) ->
     // own shade, brushed with the zone's grass texture; a dry tuft straw
     let warm = hash1(seed * 3.7);
     var tint = mix(vec3<f32>(0.93, 1.0, 1.06), vec3<f32>(1.08, 1.03, 0.86), warm);
-    var tipc = mix(ground * 1.32, vec3<f32>(0.58, 0.62, 0.38) * (0.6 + ground.g), 0.25);
+    var tipc = mix(ground * 1.26, vec3<f32>(0.43, 0.51, 0.31) * (0.54 + ground.g), 0.18);
     if (kind == 6u) {
       tint = vec3<f32>(1.0);
       tipc = vec3<f32>(0.66, 0.6, 0.38) * (0.55 + ground.g);
@@ -1664,15 +1814,15 @@ fn blade_light(base: vec3<f32>, n_in: vec3<f32>, world: vec3<f32>, glow: f32) ->
     var brush = vec3<f32>(1.0);
     if (u.info.y > 0.5) {
       let pu = clamp(fract(hb * 7.3 + seed * 3.1) * 0.5, 0.004, 0.496);
-      let pv = fract(t * 0.45 + hb * 0.61 + seed);
+      let pv = fract(t * 0.084 + hb * 0.61 + seed);
       let paint = textureSampleLevel(atlas, samp, vec2<f32>(pu, pv), 0.0);
       if (paint.a > 0.5) {
         let ratio = paint.rgb / max(u.paint.rgb, vec3<f32>(0.02));
         let lum = dot(ratio, vec3<f32>(0.3, 0.55, 0.15));
-        brush = clamp(mix(vec3<f32>(lum), ratio, 0.35), vec3<f32>(0.8), vec3<f32>(1.22));
+        brush = clamp(mix(vec3<f32>(lum), ratio, 0.35), vec3<f32>(0.975), vec3<f32>(1.035));
       }
     }
-    var c = mix(ground * 0.95, tipc, t * t) * tint;
+    var c = mix(ground, tipc, t) * tint;
     if (part == 1u) {
       c = mix(ground * 0.9, vec3<f32>(0.62, 0.6, 0.4) * (0.6 + ground.g), t);
     }
@@ -1680,11 +1830,11 @@ fn blade_light(base: vec3<f32>, n_in: vec3<f32>, world: vec3<f32>, glow: f32) ->
   }
   if (part <= 1u || part == 4u) {
     // The clump's own shade at its root
-    rgb = rgb * mix(0.8, 1.0, smoothstep(0.0, 0.45, t));
+    rgb = rgb * mix(0.94, 1.0, smoothstep(0.0, 0.4, t));
   }
   rgb = blade_light(rgb, i.normal, i.world, glow);
-  rgb = rgb * u.light.rgb * dapple(i.world) * sun_shadow(i.world);
-  rgb = sky_on(rgb, i.world, t);
+  rgb = rgb * u.light.rgb * mix(1.0, dapple(i.world), 0.52) * sun_shadow(i.world);
+  rgb = sky_on(rgb, i.world, select(t, 0.65, kind == 3u));
   if (part <= 1u) {
     rgb = rgb * (1.0 + i.sheen * smoothstep(0.3, 1.0, t));
     rgb = dew_on(rgb, vec3<f32>(hb * 8.0, t * 14.0, seed * 997.0 + f32(part)), t, i.world);
@@ -1789,7 +1939,7 @@ impl CoverGpu {
             label: Some("cover"),
             source: wgpu::ShaderSource::Wgsl(source.into()),
         });
-        let attrs = wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4];
+        let attrs = wgpu::vertex_attr_array![2 => Float32x2, 0 => Float32x4, 1 => Float32x4];
         let make = |label: &str, vs: &str, fs: &str| d.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some(label),
             layout: Some(&pl),
@@ -2071,22 +2221,24 @@ mod tests {
     /// The tufts drawn 3D: only grasses and flowers, only near, the nearest kept when there are too many.
     #[test]
     fn near_tufts_are_near_grass_and_flowers() {
-        let t = |x: f32, kind: u32| Inst { at: [x, 0.0, 0.0, 0.2], look: [0.3, 0.4, 0.2, kind as f32 + 0.5] };
+        let t = |x: f32, kind: u32| Inst { slope: [0.0; 2], at: [x, 0.0, 0.0, 0.2], look: [0.3, 0.4, 0.2, kind as f32 + 0.5] };
         let all = vec![t(1.0, GRASS), t(2.0, MUSHROOM), t(3.0, FLOWER), t(4.0, WEED), t(20.0, GRASS), t(5.0, DRY)];
         let near = near_tufts(&all, Vec3::ZERO);
         let xs: Vec<f32> = near.iter().map(|t| t.at[0]).collect();
-        assert_eq!(xs, [1.0, 3.0, 4.0, 5.0]);
+        assert_eq!(xs, [1.0, 2.0, 3.0, 4.0, 5.0]);
         let many: Vec<Inst> = (0..NEAR_MAX + 500).map(|k| t(k as f32 / (NEAR_MAX + 500) as f32 * 9.0, GRASS)).collect();
         let near = near_tufts(&many, Vec3::ZERO);
         assert_eq!(near.len(), NEAR_MAX);
         assert!(near.iter().all(|t| t.at[0] < 9.0 * NEAR_MAX as f32 / (NEAR_MAX + 500) as f32 + 0.01));
-        assert!(solid_kind(WILD) && solid_kind(SHORT) && solid_kind(WEED) && !solid_kind(MUSHROOM));
+        assert!(solid_kind(WILD) && solid_kind(SHORT) && solid_kind(WEED) && solid_kind(MUSHROOM));
+        assert!(!solid_kind(FERN));
+        assert!(TUFT_VERTS >= 12 * 12 + 9 * 12);
     }
 
     #[test]
     fn uniforms_layout() {
         assert_eq!(std::mem::size_of::<Uniforms>(), 64 + 16 * 7 + 16 * CANOPIES + 16 * 3 + 16 * PUSH + 16 * SPRITES + 64 + 16 * 2);
-        assert_eq!(std::mem::size_of::<Inst>(), 32);
+        assert_eq!(std::mem::size_of::<Inst>(), 40);
     }
 
     /// An 8 x 1 texture: green on the left half (grass), brown on the right (a path painted into the same texture).
@@ -2229,7 +2381,7 @@ mod tests {
                     FLOWER => 0.24,
                     _ => 0.11,
                 };
-                cover.tufts.push(Inst { at: [x, 0.0, z, size], look: [ground[0], ground[1], ground[2], kind as f32 + hash(k ^ 3) * 0.98] });
+                cover.tufts.push(Inst { slope: [0.0; 2], at: [x, 0.0, z, size], look: [ground[0], ground[1], ground[2], kind as f32 + hash(k ^ 3) * 0.98] });
             }
         }
         cover.version = 1;
@@ -2396,13 +2548,13 @@ mod tests {
 
     #[test]
     fn lone_black_tufts_lifted() {
-        let mut t: Vec<Inst> = (0..20).map(|k| Inst { at: [k as f32, 0.0, 0.0, 0.1], look: [0.3, 0.45, 0.2, 0.5] }).collect();
+        let mut t: Vec<Inst> = (0..20).map(|k| Inst { slope: [0.0; 2], at: [k as f32, 0.0, 0.0, 0.1], look: [0.3, 0.45, 0.2, 0.5] }).collect();
         t[3].look = [0.02, 0.03, 0.01, 0.5];
         t[7].look = [0.27, 0.4, 0.18, 0.5];
         lift_dark(&mut t);
         assert!(t[3].look[1] > 0.3, "{:?}", t[3].look);
         assert_eq!(t[7].look, [0.27, 0.4, 0.18, 0.5], "a little darker is left alone");
-        let mut shade: Vec<Inst> = (0..20).map(|k| Inst { at: [k as f32, 0.0, 0.0, 0.1], look: [0.1, 0.15, 0.07, 0.5] }).collect();
+        let mut shade: Vec<Inst> = (0..20).map(|k| Inst { slope: [0.0; 2], at: [k as f32, 0.0, 0.0, 0.1], look: [0.1, 0.15, 0.07, 0.5] }).collect();
         lift_dark(&mut shade);
         assert_eq!(shade[0].look, [0.1, 0.15, 0.07, 0.5], "a shaded neighbourhood stays shaded");
     }

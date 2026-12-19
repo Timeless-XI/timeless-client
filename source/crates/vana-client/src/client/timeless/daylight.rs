@@ -344,7 +344,7 @@ pub fn drift(zone: u16, weather: u16, outdoor: bool, night: f32, water: Option<f
     let windy = matches!(weather, 10 | 11);
     let w = wind(zone, weather, seconds);
     let light = 1.0 - 0.75 * night;
-    let layer = |kind, density: f32, colours| Layer { kind, density: density.clamp(0.0, 1.0), wind: w, colours, light, water };
+    let layer = |kind, density: f32, colours| Layer { kind, density: density.clamp(0.0, 1.0), wind: w, colours, light, water, ronfaure: hd_test_zone(zone) };
     if let Some(c) = leaves(zone).filter(|_| !snow) {
         out.push(layer(Kind::Leaves, if windy { 1.0 } else if wet { 0.35 } else { 0.55 }, c));
     }
@@ -564,6 +564,20 @@ pub fn canopy(spots: &[[f32; 4]], centre: Vec3) -> [[f32; 4]; 16] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ronfaure_forest_scope() {
+        for zone in 0..=u16::MAX {
+            assert_eq!(hd_test_zone(zone), zone == 100 || zone == 101);
+        }
+        for zone in [100, 101, 104, 121, 2, 25, 119] {
+            let layers = drift(zone, 1, true, 0.0, None, 5.0);
+            let leaf = layers.iter().find(|l| l.kind == Kind::Leaves).unwrap();
+            assert_eq!(leaf.ronfaure, matches!(zone, 100 | 101));
+        }
+        assert_eq!(land(0, true, false, 1.0, 2.0)[1], 0.0);
+        assert_eq!(land(0, false, true, 1.0, 2.0)[1], 1.0);
+    }
 
     /// Mist at dawn and after rain, none by day or indoors; haze outdoors, warmer at a low sun.
     #[test]

@@ -20,6 +20,7 @@ pub mod occlusion;
 pub mod points;
 pub mod mirror;
 pub mod portrait;
+pub(crate) mod ronfaure_tree;
 pub mod postfx;
 pub mod waterfx;
 pub mod atmos;
