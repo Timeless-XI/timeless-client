@@ -142,6 +142,11 @@ fn own_cell(w: vec3<f32>) -> i32 {
 }
 
 fn seam_cut_at(w: vec3<f32>, anchor: vec4<f32>) -> bool {
+    // In a joined trench the overlap belongs to the rock and path.
+    // Assign the entire tree to the side containing its trunk, without the overlap.
+    if (u.seam_centre.w > 3.5 && anchor.w > 1.5) {
+        return dot(u.seam.xz, anchor.xz - u.seam_centre.xy) > 0.0;
+    }
     // The zone across on a union border: its props are drawn whole wherever they stand (Seam::whole_props).
     if (anchor.w > 0.5 && u.seam_centre.w > 1.5 && u.seam_centre.w < 2.5) {
         return false;
@@ -155,7 +160,7 @@ fn seam_cut_at(w: vec3<f32>, anchor: vec4<f32>) -> bool {
     // A prop (tree, banner, rock) stands or goes whole by its base, on every border: a tree across the face was
     // sliced flat by the cut (owner 12-16, Batallia / Jugner). Not on the gate borders (seam_centre.w 1: Seam::
     // props_by_base): their tunnel pieces went whole to the other side and left a hole.
-    if (anchor.w > 0.5 && u.seam_centre.w > 1.5) {
+    if (anchor.w > 0.5 && u.seam_centre.w > 1.5 && u.seam_centre.w < 3.5) {
         return seam_cut(anchor.xyz);
     }
     return seam_cut(w);
@@ -210,9 +215,15 @@ fn seam_cut(w: vec3<f32>) -> bool {
             let side = vec2<f32>(-u.portal.y, u.portal.x);
             let lat = dot(side, vec2<f32>(w.x, w.z) - u.door.xy);
             // Ours (Border::band_up): above the door's top, the band also reaches band_up wider (the arch ceiling's
-            // shoulders; the wall lamps, below the top, stay out of it).
+            // shoulders; the wall lamps, below the top, stay out of it), and no more than 1.5 above the top (else the
+            // other zone's mountain over the gate stood in this zone's sky as a dark column: South Gustaberg, r2c67).
+            // Only its overlap: within 2 of the face (across_margin 1.5 on gate borders; further out it stood in this
+            // zone's sky, far off over the field: South Gustaberg, r2c67).
+            if (sp > 2.0) {
+                return true;
+            }
             let in_door = abs(lat) <= u.door.w && w.y >= u.door_y.x - 0.5 && w.y <= u.door_y.y + 0.5;
-            let in_roof = u.door_y.z > 0.0 && w.y < u.door_y.x + 0.5 + u.door_y.w && abs(lat) <= u.door.w + u.door_y.z;
+            let in_roof = u.door_y.z > 0.0 && w.y < u.door_y.x + 0.5 + u.door_y.w && w.y > u.door_y.x - 1.5 && abs(lat) <= u.door.w + u.door_y.z;
             return !(in_door || in_roof);
         }
         if (sp < 0.0 && se > 0.0) {
@@ -774,6 +785,9 @@ fn vs_main(v: VertexIn) -> VertexOut {
     // Ours (seamless OwnCut): scenery's `snow` (actors only otherwise) carries the prop's anchor: small scenery (trees,
     // banners) is drawn or not whole, by the cell its origin stands in (w 1). (16 varyings at most: no room of its own.)
     out.snow = select(vec4<f32>(0.0), vec4<f32>((model * vec4<f32>(0.0, 0.0, 0.0, 1.0)).xyz, 1.0), (v.flags & 8u) != 0u);
+    if (kind == 1u && u.seam_centre.w > 3.5) {
+        out.snow = vec4<f32>((model * vec4<f32>(0.0, 0.0, 0.0, 1.0)).xyz, 2.0);
+    }
     // D3D8 lights with the normal through the inverse transpose of the world matrix (its cofactors / det), and with
     // NORMALIZENORMALS off (FUN_1017c9c0 sets it from placement +0xe) uses it as it comes: a placement scaled by s
     // sees N.L / s, and the vertex normal's length counts too.
@@ -828,6 +842,23 @@ fn vs_main(v: VertexIn) -> VertexOut {
     }
     out.depth = out.clip.w;
     out.flash = vec2<f32>(0.0, 1.0);
+    // The glass faces away from the bulb. Use the live local lamp level
+    // without the surface normal, on the panel itself (no floating sprite).
+    if ((v.flags & 32u) != 0u) {
+        // The field-side fixture uses a baked halo with no table bulb.
+        // Follow the sun across dusk/dawn, including the retail night mode.
+        out.flash.x = 0.92 * (1.0 - smoothstep(-0.12, 0.08, u.two[0].y));
+    } else if ((v.flags & 16u) != 0u) {
+        for (var j = 0u; j < 4u; j++) {
+            let slot = v.lights[j];
+            if (slot == 0u) { continue; }
+            let bulb = plights[2u * (slot - 1u)];
+            let power = plights[2u * (slot - 1u) + 1u];
+            if (distance(bulb.xyz, v.m3.xyz) < min(3.5, bulb.w)) {
+                out.flash.x = max(out.flash.x, smoothstep(0.0, 1.0, lw_base(slot, power)));
+            }
+        }
+    }
     out.tint = vec3<f32>(1.0);
     out.lights = v.lights;
     let ev10 = u32(u.area_info.x);
@@ -1115,6 +1146,13 @@ fn fs_opaque(in: VertexOut) -> OpaqueOut {
     } else {
         o.colour = shade(in, textureSample(tex, samp, in.uv) * in.color * 2.0);
     }
+    if (u.looks.y > 0.5) {
+        if (u.portal.w > 0.5 && u.portal.w < 1.5) {
+            o.colour = vec4<f32>(mix(o.colour.rgb, vec3<f32>(1.0, 0.0, 0.0), 0.5), o.colour.a);
+        } else if (o.depth > 0.99999) {
+            o.colour = vec4<f32>(mix(o.colour.rgb, vec3<f32>(0.0, 0.3, 1.0), 0.5), o.colour.a);
+        }
+    }
     return o;
 }
 
@@ -1287,7 +1325,7 @@ fn fs_alpha_fringe(in: VertexOut) -> @location(0) vec4<f32> {
     let t = textureSample(tex, samp, in.uv);
     let color = t * in.color * 2.0;
     let c = edge_cover(color.a);
-    if (c >= 0.75 || c <= 0.01) {
+    if (c >= 0.75 || c <= 0.01 || seam_cut_at(in.world, in.snow)) {
         discard;
     }
     var a = c / 0.75;
@@ -1427,6 +1465,7 @@ fn lit_zone(in: VertexOut, t: vec4<f32>) -> vec4<f32> {
     rgb = wet_ground(rgb, n, in.world, in.lights);
     rgb = caustics(rgb, n, in.world, dapple(in.world, sun));
     let f = clamp((fog.y - d) / (fog.y - fog.x), 0.0, 1.0);
+    rgb = max(rgb, vec3<f32>(1.0, 0.89, 0.62) * in.flash.x);
     let c = mix(fog_color + fog_glow(in.lights, in.world), rgb, f);
     return vec4<f32>(select(pow(c, vec3<f32>(2.2)), c, u.fog.z > 0.5), 1.0);
 }
@@ -1817,6 +1856,7 @@ fn fs_bump(in: VertexOut) -> @location(0) vec4<f32> {
     rgb = wet_ground(rgb, n, in.world, in.lights);
     rgb = caustics(rgb, n, in.world, 1.0);
     let f = clamp((fog.y - in.depth) / (fog.y - fog.x), 0.0, 1.0);
+    rgb = max(rgb, vec3<f32>(1.0, 0.89, 0.62) * in.flash.x);
     let c = mix(fog_color + fog_glow(in.lights, in.world), rgb, f);
     return vec4<f32>(select(pow(c, vec3<f32>(2.2)), c, u.fog.z > 0.5), 1.0);
 }

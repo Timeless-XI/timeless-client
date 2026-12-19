@@ -314,8 +314,22 @@ pub fn wind(zone: u16, weather: u16, seconds: f32) -> Vec3 {
         7 | 15 | 13 => 3.0,
         _ => 1.3,
     };
-    let a = zone as f32 * 1.7 + seconds * 0.004 + (seconds * 0.05).sin() * 0.3;
+    let a = wind_phase(zone) + seconds * 0.004 + (seconds * 0.05).sin() * 0.3;
     Vec3::new(a.cos(), 0.0, a.sin()) * speed
+}
+
+fn wind_phase(zone: u16) -> f32 {
+    zone as f32 * 1.7
+}
+
+/// Same settings, time and weather as the active renderer, with the
+/// destination's native wind angle, including after the hourly clock wrap.
+pub fn trees_across(mut trees: [f32; 4], from: u16, to: u16) -> [f32; 4] {
+    if trees[0] != 0.0 {
+        let a = trees[3] + (wind_phase(to) - wind_phase(from));
+        trees[3] = a.sin().atan2(a.cos());
+    }
+    trees
 }
 
 /// This frame's weather particles: what drifts in this zone and weather, how much, and lit how (night 0 day ..
@@ -616,6 +630,22 @@ mod tests {
 
     /// The tree parts as bits; off is all zero (retail's trees); a gale bends them harder than a breeze; indoors
     /// they barely move.
+    #[test]
+    fn windurst_canopy_handoff() {
+        let opts = Trees { sway: true, leaf_light: true, soft_edges: true, fade: true, ..Default::default() };
+        for (from, to) in [(238, 239), (238, 240), (239, 241), (240, 241), (238, 115), (240, 115), (241, 116)]
+            .into_iter().flat_map(|(a, b)| [(a, b), (b, a)]) {
+            assert_eq!(trees_across([0.0; 4], from, to), [0.0; 4]);
+            for time in [25.0, 3599.9, 3600.1, 8900.0] {
+                let before = trees_across(trees_uniform(opts, from, 1, true, time), from, to);
+                let after = trees_uniform(opts, to, 1, true, time);
+                assert_eq!(&before[..2], &after[..2]);
+                assert!((before[2] - after[2]).abs() < 1e-5);
+                assert!((before[3] - after[3]).cos() > 0.999999);
+            }
+        }
+    }
+
     #[test]
     fn trees_uniform_bits_and_wind() {
         assert_eq!(trees_uniform(Trees::default(), 100, 1, true, 5.0), [0.0; 4]);

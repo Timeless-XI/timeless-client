@@ -26,6 +26,42 @@ use std::time::Instant;
 pub const MINI: &str = "tl_minimap";
 /// Ours: the minimap's cross-fade after a seamless crossing, seconds (owner 2026-12-13: 3 s).
 const MINI_FADE: f32 = 3.0;
+
+// The bridge changes depth at the native landing. Anchor both parchments
+// at the line, then use the actual landing instead of the preview transform.
+pub(crate) struct BridgeFade {
+    start: Instant,
+    from: u16,
+    to: u16,
+    line: glam::Vec3,
+    landing: glam::Vec3,
+    old: (MapImage, f32),
+}
+
+impl State {
+    pub(crate) fn bridge_start(&mut self, from: u16, line: glam::Vec3, route: crate::client::zonefade::Swift) {
+        self.bridge_fade = None;
+        let Some(old) = self.mini_last.1.clone().filter(|_| self.mini_last.0 == from) else { return };
+        let (to, dx, z) = match (from, route.to) {
+            (235, 236) => (236, 40.0, -76.239),
+            (236, 235) => (235, -40.0, 86.783),
+            _ => (route.to, route.x - line.x, route.z),
+        };
+        self.mini_fade = None;
+        self.bridge_fade = Some(BridgeFade {
+            start: Instant::now(), from, to, line, old,
+            landing: glam::Vec3::new(line.x + dx, line.y, z),
+        });
+    }
+
+    pub(crate) fn bridge_arrive(&mut self, zone: u16, pos: glam::Vec3) {
+        if let Some(f) = self.bridge_fade.as_mut().filter(|f| f.to == zone) {
+            f.landing = pos;
+        } else {
+            self.bridge_fade = None;
+        }
+    }
+}
 pub const FULL: &str = "tl_fullmap";
 /// The feed's lines.
 pub const MARK: &str = "MF1|";
@@ -130,6 +166,9 @@ pub struct State {
     pub layers: u32,
     /// Ours (seamless zoning): the minimap's last zone and image (with its map scale), and a cross-fade from the old
     /// zone's map after a seamless crossing: its image, scale, the new-to-old transform and when it began.
+    pub(crate) bridge_page: Option<Overlay>,
+    pub(crate) bridge_fade: Option<BridgeFade>,
+    pub(crate) bridge_centre: (f32, f32),
     pub(crate) mini_last: (u16, Option<(MapImage, f32)>),
     pub(crate) mini_fade: Option<(MapImage, f32, glam::Mat4, f64)>,
 }
@@ -153,6 +192,9 @@ impl Default for State {
             full: None,
             span: 150.0,
             layers: L_NMS | L_ROE | L_GATHER | L_TRAIL | L_EXITS,
+            bridge_page: None,
+            bridge_fade: None,
+            bridge_centre: (0.0, 0.0),
             mini_last: (0, None),
             mini_fade: None,
         }
@@ -369,7 +411,19 @@ pub(super) fn update(p: &Panels, w: &mut World) {
                 o.follow(w, regions);
                 w.tlmap.overlay = Some(o);
             }
-            _ => w.tlmap.overlay = Some(Overlay::open_hud(w, regions)),
+            _ => {
+                let mut o = w.tlmap.bridge_page.take().filter(|o| o.zone == w.pos_zone)
+                    .unwrap_or_else(|| Overlay::open_hud(w, regions));
+                o.follow(w, regions);
+                w.tlmap.overlay = Some(o);
+            }
+        }
+        // Decode the destination parchment while the 3D zone streams.
+        if let Some(to) = w.preload.as_ref().map(|p| p.zone)
+            .filter(|&to| crate::client::zonefade::swift_pair(w.pos_zone, to))
+            && w.tlmap.bridge_page.as_ref().is_none_or(|o| o.zone != to)
+        {
+            w.tlmap.bridge_page = Overlay::bridge_hud(w, regions, to);
         }
     }
     // The trail (owner 2026-12-11): a dot a second while moving, the newest 8 only; standing still, the dots stay 5 s
@@ -500,6 +554,13 @@ fn dots(w: &World, scanned: bool) -> Vec<Dot> {
     let mut pinned = std::collections::HashSet::new();
     let mut v = Vec::new();
     for (&id, e) in &w.entities {
+        // Bridge previews occupy reserved slots until the destination
+        // takes ownership. Their icons belong only on the destination map.
+        if (0x8C0..0x900).contains(&e.index)
+            && crate::client::zonefade::bridge_offset(w.pos_zone, ((id >> 12) & 0xfff) as u16).is_some()
+        {
+            continue;
+        }
         if id == w.my_id || e.name.is_empty() || e.name.starts_with('_') || e.no_plate && !e.mob {
             continue;
         }
@@ -800,14 +861,22 @@ pub(super) fn draw_mini(p: &mut Panels, w: &mut World) {
         return;
     }
     let m = p.m;
-    let img = w.tlmap.overlay.as_mut().and_then(|o| o.modern_image()).filter(|i| i.marker);
+    let bridge = (w.warp.is_some() || w.tlmap.bridge_fade.is_some())
+        && crate::client::zonefade::swift_pair(w.tlmap.mini_last.0, w.pos_zone);
+    let current = w.tlmap.overlay.as_mut().filter(|o| !bridge || o.zone == w.pos_zone)
+        .and_then(|o| o.modern_image()).filter(|i| i.marker);
+    let holding = bridge && current.is_none() && w.tlmap.mini_last.1.is_some();
+    if bridge && std::env::var_os("FFXI_SEAM_TRACE").is_some() {
+        eprintln!("HUD zone={} decoded={} held={}", w.pos_zone, current.is_some(), holding);
+    }
+    let img = if holding { w.tlmap.mini_last.1.as_ref().map(|i| i.0.clone()) } else { current };
     let tex = img.as_ref().map(|i| super::extras::map_texture(m, p.ctx, i));
     let d = [170.0, 210.0, 250.0][w.tlmap_size.min(2) as usize];
     let turn = if w.tlmap_north { 0.0 } else { -camera_heading(w) };
     // A seamless crossing (client/seamless.rs): the old zone's map fades out over MINI_FADE as the new one fades in,
     // turned and placed so its ground lies where the new map's does.
     let now = p.ctx.input(|i| i.time);
-    if w.pos_zone != w.tlmap.mini_last.0 {
+    if !holding && w.pos_zone != w.tlmap.mini_last.0 {
         w.tlmap.mini_fade = match (crate::client::seamless::recent(w.pos_zone, 1.0), w.tlmap.mini_last.1.take()) {
             (Some(c), Some((old, os))) if c.from == w.tlmap.mini_last.0 => Some((old, os, c.xf.inverse(), now)),
             _ => None,
@@ -819,8 +888,9 @@ pub(super) fn draw_mini(p: &mut Panels, w: &mut World) {
     let img = img.filter(|i| w.tlmap.mini_fade.as_ref().is_none_or(|f| f.0.name != i.name));
     let tex = if img.is_some() { tex } else { None };
     let s = scale_of(img.as_ref());
-    let me = map_px(s, w.pos.x, w.pos.z);
+    let me = if holding { w.tlmap.bridge_centre } else { map_px(s, w.pos.x, w.pos.z) };
     if let Some(i) = img.as_ref() {
+        w.tlmap.bridge_centre = me;
         w.tlmap.mini_last.1 = Some((i.clone(), s));
     }
     let fade_k = w.tlmap.mini_fade.as_ref().map(|f| ((now - f.3) as f32 / MINI_FADE).clamp(0.0, 1.0));
@@ -838,6 +908,31 @@ pub(super) fn draw_mini(p: &mut Panels, w: &mut World) {
         (oi.clone(), *os, map_px(*os, p_old.x, p_old.z), oturn)
     });
     let old_tex = old_map.as_ref().map(|o| super::extras::map_texture(m, p.ctx, &o.0));
+    // The HUD animation is independent of the short scene push. Before
+    // acknowledgement the destination comes from the warmed page.
+    if w.tlmap.bridge_fade.as_ref().is_some_and(|f|
+        (w.pos_zone == f.from && w.warp.is_none()) || f.start.elapsed().as_secs_f32() >= MINI_FADE)
+    {
+        w.tlmap.bridge_fade = None;
+    }
+    let bridge_maps = w.tlmap.bridge_fade.as_ref().and_then(|f| {
+        let arrived = w.pos_zone == f.to;
+        let next = if arrived {
+            if holding { return None; }
+            img.clone()?
+        } else {
+            w.tlmap.bridge_page.as_mut().filter(|o| o.zone == f.to)?.modern_image().filter(|i| i.marker)?
+        };
+        let delta = w.pos - if arrived { f.landing } else { f.line };
+        let src = f.line + delta;
+        let dst = f.landing + delta;
+        let t = (f.start.elapsed().as_secs_f32() / MINI_FADE).min(1.0);
+        let k = t * t * (3.0 - 2.0 * t);
+        let a = super::extras::map_texture(m, p.ctx, &f.old.0);
+        let b = super::extras::map_texture(m, p.ctx, &next);
+        let dst_px = map_px(scale_of(Some(&next)), dst.x, dst.z);
+        Some((a, f.old.0.clone(), map_px(f.old.1, src.x, src.z), b, next, dst_px, k))
+    });
     let ds = dots(w, false);
     let trail: Vec<(f32, f32)> = w.tlmap.trail.iter().map(|t| (t.1, t.2)).collect();
     let wp = wp_target(w).map(|t| (t.0, t.1, t.2));
@@ -871,12 +966,20 @@ pub(super) fn draw_mini(p: &mut Panels, w: &mut World) {
         let v = View { centre: c, at: me, zoom, turn };
         let opacity = w.map_opacity.clamp(0.2, 1.0);
         let k = fade_k.filter(|_| old_map.is_some()).map_or(1.0, |k| k * k * (3.0 - 2.0 * k));
-        if let (Some(tex), Some((oi, _, at, oturn))) = (old_tex, old_map.as_ref()) {
-            let ov = View { centre: c, at: *at, zoom, turn: *oturn };
-            paint_image(painter, tex, oi, &ov, disc, true, opacity * (1.0 - k));
-        }
-        if let (Some(tex), Some(img)) = (tex, img.as_ref()) {
-            paint_image(painter, tex, img, &v, disc, true, opacity * k);
+        if let Some((a, old, src, b, new, dst, blend)) = bridge_maps.as_ref() {
+            // Source-over compositing: keep the combined opacity steady.
+            let top = opacity * blend;
+            let bottom = (opacity - top) / (1.0 - top).max(1e-6);
+            paint_image(painter, *a, old, &View { centre: c, at: *src, zoom, turn }, disc, true, bottom);
+            paint_image(painter, *b, new, &View { centre: c, at: *dst, zoom, turn }, disc, true, top);
+        } else {
+            if let (Some(tex), Some((oi, _, at, oturn))) = (old_tex, old_map.as_ref()) {
+                let ov = View { centre: c, at: *at, zoom, turn: *oturn };
+                paint_image(painter, tex, oi, &ov, disc, true, opacity * (1.0 - k));
+            }
+            if let (Some(tex), Some(img)) = (tex, img.as_ref()) {
+                paint_image(painter, tex, img, &v, disc, true, opacity * k);
+            }
         }
         let clip = painter.with_clip_rect(disc);
         let inside = |q: Pos2| (q - c).length() <= rad - 4.0;

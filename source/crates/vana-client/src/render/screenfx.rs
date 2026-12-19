@@ -25,6 +25,23 @@ struct VOut { @builtin(position) clip: vec4<f32>, @location(0) uv: vec2<f32> };
     return vec4<f32>(u.color.rgb, 1.0);
 }
 @fragment fn image(i: VOut) -> @location(0) vec4<f32> {
+    if u.extra.z > 0.5 {
+        // A short forward shutter streak. Keep the runner and horizon centre
+        // stable. Incoming rays shorten into the live view without zooming back.
+        let ray = i.uv - vec2<f32>(0.5, 0.49);
+        let edge = smoothstep(0.055, 0.48, length(ray * vec2<f32>(1.32, 1.0)));
+        // Broaden the motion peak within the Swift transition.
+        // Keep the centre stable and sample at the original ray density.
+        let k = smoothstep(0.0, 0.78, u.color.a);
+        let push = u.color.g * edge;
+        let trail = k * (0.012 + 0.279 * edge);
+        var sum = vec3<f32>(0.0);
+        for (var j = 0; j < 24; j++) {
+            let f = (f32(j) + 0.5) / 24.0;
+            sum += textureSampleLevel(tex, samp, i.uv - ray * (push + f * trail), 0.0).rgb;
+        }
+        return vec4<f32>(sum / 24.0, u.color.r);
+    }
     // extra.y (ours): how far the picture is dimmed toward black (0 as it was); 0 for everything but a soft zone hold.
     return vec4<f32>(textureSample(tex, samp, i.uv).rgb * (1.0 - u.extra.y), u.color.a);
 }
@@ -64,6 +81,7 @@ pub struct ScreenFx {
     capture: Option<(wgpu::Texture, wgpu::TextureView, [wgpu::BindGroup; 3])>,
     /// Op 0x0e: last frame's picture (the scene texture's format) and its group; the start it was captured for.
     prev: Option<(wgpu::Texture, wgpu::BindGroup)>,
+    arrival: Option<(wgpu::Texture, wgpu::BindGroup)>,
     blur_seen: Option<u32>,
 }
 
@@ -176,6 +194,7 @@ impl ScreenFx {
             format,
             capture: None,
             prev: None,
+            arrival: None,
             blur_seen: None,
         }
     }
@@ -321,8 +340,41 @@ impl ScreenFx {
 
     /// The held picture over `view` at alpha `a` (SRCALPHA / INVSRCALPHA).
     pub fn draw_held(&self, gpu: &Gpu, encoder: &mut wgpu::CommandEncoder, view: &wgpu::TextureView, a: f32, dim: f32) {
+        self.held_pass(gpu, encoder, view, [0.0, 0.0, 0.0, a, 0.0, dim, 0.0, 0.0]);
+    }
+
+    pub fn draw_warp(&mut self, gpu: &Gpu, encoder: &mut wgpu::CommandEncoder, view: &wgpu::TextureView,
+                     scene: &wgpu::Texture, cover: f32, opening: bool, elapsed: f32) {
+        // Draw the incoming motion first, then blend the departing bridge
+        // over it. Separate buffers keep the queued passes independent.
+        let mut alpha = 1.0;
+        if opening {
+            if !self.arrival.as_ref().is_some_and(|(p, _)| p.size() == scene.size() && p.format() == scene.format()) {
+                self.arrival = Some(self.picture_target(gpu, scene, 0));
+            }
+            let (p, group) = self.arrival.as_ref().unwrap();
+            encoder.copy_texture_to_texture(scene.as_image_copy(), p.as_image_copy(), scene.size());
+            self.picture_pass(gpu, encoder, view, group, 0, [1.0, 0.0, 0.0, cover, 0.0, 0.0, 1.0, 0.0]);
+            let x = ((cover - 0.48) / 0.52).clamp(0.0, 1.0);
+            alpha = x * x * (3.0 - 2.0 * x);
+        }
+        if alpha > 0.0 {
+            // Keep moving forward during a slow arrival without an unbounded zoom.
+            // Preserve the original zoom distance as the shutter slows from 120 to 170 ms.
+            let elapsed = elapsed * (120.0 / 170.0);
+            let push = 0.22 * elapsed / (0.26 + elapsed);
+            self.held_pass(gpu, encoder, view, [alpha, push, 0.0, if opening { 1.0 } else { cover }, 0.0, 0.0, 1.0, 0.0]);
+        }
+    }
+
+    fn held_pass(&self, gpu: &Gpu, encoder: &mut wgpu::CommandEncoder, view: &wgpu::TextureView, params: [f32; 8]) {
         let Some((_, g)) = &self.prev else { return };
-        gpu.queue.put(&self.uniforms[3], 0, bytemuck::cast_slice(&[0.0f32, 0.0, 0.0, a, 0.0, dim, 0.0, 0.0]));
+        self.picture_pass(gpu, encoder, view, g, 3, params);
+    }
+
+    fn picture_pass(&self, gpu: &Gpu, encoder: &mut wgpu::CommandEncoder, view: &wgpu::TextureView,
+                    g: &wgpu::BindGroup, slot: usize, params: [f32; 8]) {
+        gpu.queue.put(&self.uniforms[slot], 0, bytemuck::cast_slice(&params));
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("zone crossfade"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -369,6 +421,11 @@ impl ScreenFx {
         if self.prev.as_ref().is_some_and(|(p, _)| p.size() == t.size() && p.format() == t.format()) {
             return;
         }
+        self.prev = Some(self.picture_target(gpu, t, 3));
+        self.blur_seen = None;
+    }
+
+    fn picture_target(&self, gpu: &Gpu, t: &wgpu::Texture, slot: usize) -> (wgpu::Texture, wgpu::BindGroup) {
         let p = gpu.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("screen fx feedback"),
             size: t.size(),
@@ -387,13 +444,12 @@ impl ScreenFx {
             label: Some("screen fx feedback"),
             layout: &self.layout,
             entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: self.uniforms[3].as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 0, resource: self.uniforms[slot].as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&view) },
                 wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&self.sampler) },
             ],
         });
-        self.prev = Some((p, g));
-        self.blur_seen = None;
+        (p, g)
     }
 }
 

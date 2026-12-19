@@ -653,6 +653,11 @@ impl Cover {
 
     /// The cells within REACH of `centre`; scatters new ones, forgets far ones, and rebuilds the tufts on a change.
     pub fn update(&mut self, centre: Vec3) {
+        self.prepare(centre, false);
+    }
+
+    /// Scatter at most one missing cell per frame while approaching the gate.
+    pub fn prepare(&mut self, centre: Vec3, preload: bool) {
         let Some(field) = self.field.clone() else { return };
         let r = ((FAR / CELL).ceil() as i32) + 1;
         let (cx, cz) = cell_of(centre.x, centre.z);
@@ -672,6 +677,15 @@ impl Cover {
             return;
         }
         self.cache.retain(|k, _| (k.0 - cx).abs() <= r + 2 && (k.1 - cz).abs() <= r + 2);
+        if preload {
+            if let Some(key) = want.iter().filter(|k| !self.cache.contains_key(*k))
+                .min_by_key(|k| (k.0 - cx).pow(2) + (k.1 - cz).pow(2))
+            {
+                self.cache.insert(*key, Arc::new(field.scatter(*key)));
+                return;
+            }
+            return;
+        }
         let mut tufts = Vec::new();
         // All of them within a cell's width past REACH (the camera can come that far before the cells change), past
         // that only the grass the shader keeps out there (`far_keeps`)

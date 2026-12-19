@@ -61,6 +61,7 @@ struct DrawU {
     seam: [f32; 4],
     seam_c: [f32; 4],
     seam_up: [f32; 4],
+    guest_gate: [f32; 4],
 }
 
 /// The ground projections' images: 256x256 (FUN_10044270's DAT_1047bb88).
@@ -1774,6 +1775,7 @@ impl EffectsGpu {
             seam: [0.0; 4],
             seam_c: [0.0; 4],
             seam_up: [0.0; 4],
+            guest_gate: fx.guest_gate.map_or([0.0; 4], |[width, top, bottom]| [width, top, bottom, 0.0]),
         };
         let mut u = u;
         if let Some((n, c, r)) = fx.own_face {
@@ -1782,7 +1784,7 @@ impl EffectsGpu {
             let up = view.transform_vector3(glam::Vec3::Y).normalize_or_zero();
             u.seam = [nv.x, nv.y, nv.z, -nv.dot(cv)];
             u.seam_c = [cv.x, cv.y, cv.z, r];
-            u.seam_up = [up.x, up.y, up.z, 0.0];
+            u.seam_up = [up.x, up.y, up.z, fx.gate_height];
         }
         gpu.queue.put(&self.draw_u, 0, bytemuck::bytes_of(&u));
         let mut u_rt = u;

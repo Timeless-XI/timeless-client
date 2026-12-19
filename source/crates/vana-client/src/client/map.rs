@@ -2825,11 +2825,20 @@ impl Overlay {
 
     /// A HUD map's: whatever the map window shows for where we stand (`record`).
     pub fn open_hud(w: &World, regions: &[Region]) -> Self {
-        let rec = record(w, regions);
+        Self::hud_page(w, w.pos_zone, record(w, regions))
+    }
+
+    pub(super) fn bridge_hud(w: &World, regions: &[Region], zone: u16) -> Option<Self> {
+        let r = Region::find(regions, zone)?;
+        if r.need() == Need::Nothing || !owned(w, &r) { return None; }
+        Some(Self::hud_page(w, zone, Some((r, Show::Map))))
+    }
+
+    fn hud_page(w: &World, zone: u16, rec: Option<(Region, Show)>) -> Self {
         let file = rec.map(|(r, show)| if show == Show::NotOwned { NO_MAP } else { r.file_id() });
         let rx = file.zip(w.index.clone()).map(|(f, index)| load_shaded(index, f));
         Self {
-            zone: w.pos_zone,
+            zone,
             region: rec.map(|r| r.0),
             show: rec.map_or(Show::Map, |r| r.1),
             hud: true,
