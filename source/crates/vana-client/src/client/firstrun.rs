@@ -403,8 +403,8 @@ impl FirstRun {
                                     ).size(16.0));
                                     ui.label(egui::RichText::new(self.game_dir.display().to_string()).size(16.0).color(look::ACCENT));
                                     ui.label(egui::RichText::new(
-                                        "The download is deleted once the game files are installed and up to date. About 25 GB of free \
-                                         space is needed while it runs. Already have FINAL FANTASY XI? Use its game files instead.",
+                                        "Allow 32 GB free for setup. The installed game takes about 16 GB. \
+                                         Already have FINAL FANTASY XI? Use its game files instead.",
                                     ).size(14.0).color(look::MUTED));
                                     ui.add_space(4.0);
                                     let picking = self.picking.is_some();
