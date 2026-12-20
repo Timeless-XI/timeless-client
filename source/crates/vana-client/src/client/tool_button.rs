@@ -1,0 +1,110 @@
+//! Labeled controls for the same tools as the hourglass menu (timeless-menu/lib/menu.lua).
+use egui::{Color32, Response, Stroke, Ui, vec2};
+
+#[derive(Clone, Copy)]
+pub(super) enum Icon {
+    Hourglass,
+    Almanac,
+    Artisan,
+    Companions,
+    Journal,
+    Records,
+    Journey,
+    Map,
+}
+
+pub(super) fn button(
+    ui: &mut Ui,
+    skin: super::modern::pewter::Skin<'_>,
+    icon: Icon,
+    label: &str,
+    shortcut: &str,
+    focus: Option<Color32>,
+) -> Response {
+    let mut title = egui::text::LayoutJob::default();
+    title.append(
+        label,
+        26.,
+        egui::TextFormat {
+            font_id: skin.map_or_else(
+                || egui::TextStyle::Button.resolve(ui.style()),
+                |m| egui::FontId::new(m.theme.ui, super::modern::menu_family()),
+            ),
+            color: ui.visuals().text_color(),
+            ..Default::default()
+        },
+    );
+    let mut button = egui::Button::new(title).min_size(vec2(0., 25.));
+    if let Some(color) = focus {
+        button = button.stroke(Stroke::new(1.4, color));
+    }
+    let response = ui.add(button);
+    if let Some(m) = skin.filter(|_| !matches!(icon, Icon::Almanac)) {
+        let key = match icon {
+            Icon::Hourglass => "icons/timer",
+            Icon::Records | Icon::Almanac | Icon::Journal => "icons/quest_log",
+            Icon::Artisan => "icons/craft",
+            Icon::Companions => "icons/companion",
+            Icon::Journey => "icons/quest",
+            Icon::Map => "icons/map",
+        };
+        super::modern::pewter::symbol(ui, m, key, response.rect);
+    } else {
+        let center = egui::pos2(response.rect.left() + 15., response.rect.center().y);
+        let painter = ui.painter().with_clip_rect(response.rect);
+        let ink = Stroke::new(1.5, skin.map_or(Color32::from_rgb(237, 207, 154), |m| m.theme.color("gold")));
+        let pos = |x: f32, y: f32| center + vec2(x, y);
+        let path = |points: &[(f32, f32)]| {
+            painter.add(egui::Shape::line(points.iter().map(|&(x, y)| pos(x, y)).collect(), ink));
+        };
+        match icon {
+            Icon::Almanac => {
+                path(&[
+                    (-6., 0.),
+                    (-1., -5.),
+                    (5., -5.),
+                    (10., 0.),
+                    (5., 5.),
+                    (-1., 5.),
+                    (-6., 0.),
+                    (-10., -5.),
+                    (-10., 5.),
+                    (-6., 0.),
+                ]);
+                painter.circle_filled(pos(5., -1.), 1., ink.color);
+            }
+            Icon::Artisan => {
+                path(&[(-4., -9.), (4., -9.)]);
+                path(&[(-2., -9.), (-2., -3.), (-8., 7.), (-7., 8.), (7., 8.), (8., 7.), (2., -3.), (2., -9.)]);
+                path(&[(-5., 2.), (5., 2.)]);
+            }
+            Icon::Companions => {
+                for x in [-5., 5.] {
+                    painter.circle_stroke(pos(x, -4.), 3., ink);
+                    path(&[(x - 5., 7.), (x - 4., 3.), (x, 1.), (x + 4., 3.), (x + 5., 7.)]);
+                }
+            }
+            Icon::Journal => path(&[
+                (0., -5.),
+                (-4., -7.),
+                (-9., -7.),
+                (-9., 6.),
+                (-4., 6.),
+                (0., 8.),
+                (4., 6.),
+                (9., 6.),
+                (9., -7.),
+                (4., -7.),
+                (0., -5.),
+                (0., 8.),
+            ]),
+            Icon::Hourglass => path(&[(-7., -8.), (7., -8.), (-7., 8.), (7., 8.), (-7., -8.)]),
+            Icon::Records => {
+                painter.circle_stroke(center, 9., ink);
+                path(&[(-5., 0.), (-1., 4.), (5., -4.)]);
+            }
+            Icon::Journey | Icon::Map => path(&[(-6., 9.), (-6., -8.), (7., -5.), (-6., 0.)]),
+        }
+    }
+    if shortcut.is_empty() { response } else { response.on_hover_text(format!("Shortcut: {shortcut}")) }
+}

@@ -218,7 +218,9 @@ impl Round {
             bar: 0.28,
             fill: 0.20 - 0.0012 * df,
             drain: 0.06 + 0.0016 * df,
-            item: 0,
+            // Use the real Moat Carp inventory art and swimming profile in practice.
+            // No inventory or server action. Elder practice overrides this in fishing.rs.
+            item: if monster { 0 } else { 4401 },
             time_limit: 60,
             flags: if monster { 4 } else { 0 },
             count: 1,
@@ -563,6 +565,16 @@ mod tests {
         r.advance(10.0, 0.0);
         assert_eq!(r.done, Some(Done::Win));
         assert_eq!(r.end_para(), Some(END_PERFECT));
+    }
+
+    #[test]
+    fn ordinary_practice_uses_moat_carp() {
+        let fish = Round::practice(40, 0, false, 7);
+        assert!(fish.practice && !fish.bite.monster());
+        assert_eq!(fish.bite.item, 4401);
+        let monster = Round::practice(40, 0, true, 7);
+        assert!(monster.bite.monster());
+        assert_eq!(monster.bite.item, 0);
     }
 
     #[test]

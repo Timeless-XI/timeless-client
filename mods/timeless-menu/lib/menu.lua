@@ -60,6 +60,8 @@ M.SERVER = {
   { label = "Expedition", command = "/say !expedition", tip = "The guild's gathering expeditions." },
   { label = "Dig", command = "/say !dig", tip = "Chocobo digging: your skill and today's finds." },
   { label = "Chocobo", command = "/say !chocobo", tip = "Your chocobo: training, colour and whistle." },
+  { label = "Sands of Time", command = "/say !sand offer", tip = "Reopen a pending Eternal Sand choice. The original timer still applies.",
+    after = function() M.state.note = nil; M.toggle() end },
   { label = "Journal", command = "/say !journal", tip = "Your progress, in chat." },
 }
 
@@ -215,7 +217,7 @@ end
 local function card_items(card, entry)
   local items = {}
   if entry.state == "running" then
-    if card.open then items[#items + 1] = { label = "Open", command = card.open, primary = true, tip = "Show or hide " .. card.title .. "." } end
+    if card.open then items[#items + 1] = { label = "Open", command = card.open, primary = true, tip = "Show or hide " .. card.title .. "." .. (card.command and ("\nShortcut: " .. card.command) or "") } end
     for _, b in ipairs(card.buttons or {}) do items[#items + 1] = b end
   elseif entry.state == "off" then
     items[1] = { label = "Load", primary = true, command = "/lua load " .. entry.id,
@@ -247,7 +249,7 @@ local function draw_row(c, y, card, entry, n)
       M.render()
     end })
   local tw = c:text(x, ty, card.title, { bold = true, colour = entry.state == "running" and S.GOLD or S.MUTED, w = inner - 120 })
-  local right = card.command or ""
+  local right = ""
   if entry.state == "off" then right = "installed, not running"
   elseif entry.state == "missing" then right = "not installed yet" end
   c:text(RX + RW - PAD - 54, ty + 1, right, { size = 0.8, colour = S.FAINT, align = "right", w = inner - tw - 70 })
@@ -287,6 +289,64 @@ function M.current(groups)
   return cur
 end
 
+-- Keep the symbols and names in sync with the client's tool_button module.
+-- Only the built-in Almanac is independent of the installed mods.
+local tools = {
+  { "Almanac", "/almanac", "Angler's Almanac" },
+  { "Artisan", "//artisan", "Timeless Artisan", "timeless-artisan" },
+  { "Companions", "//cmgr", "Companion Manager", "timeless-companions" },
+  { "Journal", "//ql", "Journal", "timeless-journal" },
+}
+
+local function symbol(c, x, y, name, ink)
+  local function path(p)
+    for i = 3, #p, 2 do c:line(x+p[i-2], y+p[i-1], x+p[i], y+p[i+1], ink, 1.6) end
+  end
+  if name == "Almanac" then
+    path({-6,0, -1,-5, 5,-5, 10,0, 5,5, -1,5, -6,0, -10,-5, -10,5, -6,0})
+    c:circle(x+5,y-1,1,ink)
+  elseif name == "Artisan" then
+    path({-4,-9, 4,-9})
+    path({-2,-9, -2,-3, -8,7, -7,8, 7,8, 8,7, 2,-3, 2,-9})
+    path({-5,2, 5,2})
+  elseif name == "Companions" then
+    for _, dx in ipairs({-5,5}) do
+      c:circle(x+dx,y-4,3,ink,1.6)
+      path({dx-5,7, dx-4,3, dx,1, dx+4,3, dx+5,7})
+    end
+  else
+    path({0,-5, -4,-7, -9,-7, -9,6, -4,6, 0,8, 4,6, 9,6, 9,-7, 4,-7, 0,-5, 0,8})
+  end
+end
+
+local function launch(line)
+  return function()
+    -- Transfer focus once. A late click on the old canvas cannot reopen it.
+    if not ui.is_open(M.WIN) then return end
+    ui.close(M.WIN)
+    M.run(line)
+  end
+end
+
+local function draw_tools(c, groups)
+  local states = {}
+  for _, list in pairs(groups) do
+    for _, it in ipairs(list) do states[it.entry.id] = it.entry.state end
+  end
+  local w = (RW - 18) / 4
+  for i, tool in ipairs(tools) do
+    local label, cmd, title, id = table.unpack(tool)
+    local x = RX + (i - 1) * (w + 6)
+    local enabled = not id or states[id] == "running"
+    local tip = enabled and (title .. "\nShortcut: " .. cmd:gsub("^//", "/"))
+      or (states[id] == "off" and ("Choose Load on the " .. title .. " card.") or (title .. " isn't installed."))
+    c:button(x, 0, w, 49, "", { key = "tool" .. i, style = "primary", enabled = enabled,
+      tip = tip, on = enabled and launch(cmd) or nil })
+    symbol(c, x+w/2, 15, label, enabled and S.GOLD or S.FAINT)
+    c:text(x+w/2, 28, label, { align = "center", size = 0.86, bold = true, colour = enabled and S.TEXT or S.FAINT, w = w-4 })
+  end
+end
+
 function M.draw(c)
   local groups = M.grouped()
   local cur = M.current(groups)
@@ -312,11 +372,24 @@ function M.draw(c)
       tallest = math.max(tallest, k.key == "Server" and server_height() or list_height(list))
     end
   end
-  c:para(0, y + 6, SIDE, "Drag the hourglass anywhere; right-click it to hide it (/tm button).", { size = 0.72, colour = S.FAINT })
-  -- The chosen category
-  local ry = 0
+  for _, link in ipairs({
+    { "Getting Started", "/gettingstarted", "getting_started" },
+    { "After level 10", "/journey", "journey" },
+    { "Report a bug", "/bugreport", "report" },
+  }) do
+    c:button(0, y, SIDE, 30, link[1], { style = "plain", key = link[3],
+      tip = "Shortcut: " .. (link[3] == "report" and "!bug" or link[2]), on = launch(link[2]) })
+    y = y + 34
+  end
+  if prefs().hidden then
+    c:button(0, y, SIDE, 30, "Show hourglass", { style = "primary", key = "restore", on = M.show_button })
+  else
+    c:para(0, y + 6, SIDE, "Drag the hourglass to move it. Right-click to hide.", { size = 0.72, colour = S.FAINT })
+  end
+  draw_tools(c, groups)
+  local ry = 56
   if cur == "Server" then
-    ry = c:heading(RX, 0, RW, "Server", "answers come in chat")
+    ry = c:heading(RX, ry, RW, "Server", "answers come in chat")
     ry = button_row(c, RX, ry, RW, M.SERVER, true, "srv")
   else
     for n, it in ipairs(groups[cur] or {}) do
@@ -327,14 +400,14 @@ function M.draw(c)
     c:text(RX, ry + 8, M.state.note, { size = 0.8, colour = S.FAINT, w = RW })
   end
   -- One height for every category, so the window doesn't jump about
-  c:grow(math.max(tallest, y + 60))
+  c:grow(math.max(tallest + 56, y + 60))
 end
 
 function M.setup()
   ui.window(M.WIN, {
     title = "TimelessMenu",
     width = M.WIDTH,
-    help = "Every TimelessXI mod in one place: open them and jump to their tabs, and the server's commands.",
+    help = "Select a tool icon to open it. Browse categories for more tools or pin a favorite. Hover over Open for its chat shortcut.",
     elements = { { type = "canvas", id = "cards", w = CW, h = 200, draw = {} } },
   })
   Canvas.add(M.WIN, "cards", CW, M.draw)

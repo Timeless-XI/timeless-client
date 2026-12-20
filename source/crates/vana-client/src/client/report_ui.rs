@@ -103,7 +103,8 @@ pub(super) fn begin(w: &mut World) {
         w.report.events = events;
     }
 }
-pub(super) fn draw(w: &mut World, ctx: &egui::Context, live: bool) {
+pub(super) fn draw(w: &mut World, ctx: &egui::Context, live: bool, skin: super::modern::pewter::Skin<'_>) {
+    use super::modern::pewter;
     let r = &mut w.report;
     if !r.open || r.capture {
         return;
@@ -123,12 +124,16 @@ pub(super) fn draw(w: &mut World, ctx: &egui::Context, live: bool) {
     }
     let mut close = false;
     let mut request = None;
-    egui::Modal::new(egui::Id::unique("game bug report")).show(ctx,|ui|{
+    pewter::dialog(ctx,egui::Id::unique("game bug report")).show(ctx,|ui|{
+ pewter::panel(ui, skin, egui::Frame::popup(ui.style()), 15, |ui|{
  let size=ctx.content_rect().size();
  ui.set_width((size.x-42.).clamp(200.,if r.zoom{1000.}else{510.}));
- ui.set_max_height((size.y-55.).max(120.));
- egui::ScrollArea::vertical().max_height((size.y-55.).max(120.)).show(ui,|ui|{
- ui.heading("Timeless XI  /  Report a bug");
+ ui.set_max_height((size.y-if skin.is_some(){96.}else{55.}).max(120.));
+ pewter::grip(ui,15.,skin.is_some());
+ let can_close=r.result.is_none()&&(r.started.is_none()||r.id!=0||r.started.is_some_and(|t|t.elapsed()>Duration::from_secs(12)));
+ if let Some(m)=skin {close=pewter::header(ui,m,"game_report","Report a bug",can_close);}
+ egui::ScrollArea::vertical().max_height((size.y-if skin.is_some(){96.}else{55.}).max(120.)).show(ui,|ui|{
+ if skin.is_none(){ui.heading("Timeless XI  /  Report a bug");}
  ui.label(format!("Zone {}  ·  {}   ·   Visible in #bug-reports",w.pos_zone,env!("CARGO_PKG_VERSION")));
  if !live {ui.label("Local preview. Discord delivery disabled.");}
  ui.add_enabled_ui(r.started.is_none(),|ui|{
@@ -164,11 +169,12 @@ pub(super) fn draw(w: &mut World, ctx: &egui::Context, live: bool) {
  }
  });
  ui.label(&r.status);
- if r.result.is_none()&&(r.started.is_none()||r.id!=0||r.started.is_some_and(|t|t.elapsed()>Duration::from_secs(12))) {
- close=ui.button(if r.started.is_none(){"Cancel"}else{"Close"}).clicked()||ctx.input(|i|i.key_pressed(egui::Key::Escape));
+ if can_close {
+ close|=ui.button(if r.started.is_none(){"Cancel"}else{"Close"}).clicked()||ctx.input(|i|i.key_pressed(egui::Key::Escape));
  }
  });
  });
+    });
     if let Some(text) = request {
         let _ = w.net.commands.send(NetCommand::Chat { kind: 0, text });
     }

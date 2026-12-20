@@ -245,6 +245,14 @@ impl Modern {
             );
         }
         let hover = ctx.input(|i| i.pointer.hover_pos());
+        for (i, (r, label)) in v.links.iter().enumerate() {
+            let r = pt(*r);
+            let lit = v.focus == n + 8 + i && !v.busy;
+            let color = self.theme.color(if lit { "gold" } else { "text" });
+            let rect = p.text(r.center(), Align2::CENTER_CENTER, *label,
+                              FontId::proportional((size * 0.95).min(r.width() / 8.7)), color);
+            p.line_segment([rect.left_bottom(), rect.right_bottom()], egui::Stroke::new(1.0, color));
+        }
         for (k, (r, label, enabled)) in v.buttons.iter().enumerate() {
             // Timeless XI: the Timeless title's actions are tiles on the character menu's row.
             if self.theme.timeless() {

@@ -31,6 +31,7 @@ enum Kind {
     /// Timeless XI: Synthesis opens the Timeless Artisan mod's window (`//artisan`); without the mod, retail's
     /// Synthesis row as before (owner 2026-12-10).
     Artisan,
+    Tool(&'static str, &'static str),
     /// Timeless XI: a bag carried anywhere (Mog Satchel, Sack, Case, the wardrobes), opened as retail's /satchel etc.
     /// do (items::open_daf70); owner 2026-12-09: the bags belong under Items, not only Social > View House.
     Bag(u8),
@@ -63,6 +64,9 @@ const WORLD: &[Entry] = &[
 const SYSTEM: &[Entry] = &[
     row("Macros", "icons/macro", 1, 6),
     row("Config", "icons/config", 1, 7),
+    Entry { label: "Timeless Menu", icon: "icons/timer", kind: Kind::Tool("//tm", "Open your tools or restore a hidden hourglass.") },
+    Entry { label: "Getting Started", icon: "icons/help", kind: Kind::Tool("/gettingstarted", "Revisit the guided tour at any time.") },
+    Entry { label: "UI Modes", icon: "icons/config", kind: Kind::Tool("/uimodes", "Show hidden panels or choose which ones appear in each layout.") },
     row("Help Desk", "icons/help", 1, 8),
     row("Log Out", "icons/cancel", 1, 12),
     row("Shut Down", "icons/system", 1, 11),
@@ -73,6 +77,9 @@ const SYSTEM_DEV: &[Entry] = &[
     row("Macros", "icons/macro", 1, 6),
     row("Config", "icons/config", 1, 7),
     Entry { label: "Director Mode", icon: "icons/map", kind: Kind::Director },
+    Entry { label: "Timeless Menu", icon: "icons/timer", kind: Kind::Tool("//tm", "Open your tools or restore a hidden hourglass.") },
+    Entry { label: "Getting Started", icon: "icons/help", kind: Kind::Tool("/gettingstarted", "Revisit the guided tour at any time.") },
+    Entry { label: "UI Modes", icon: "icons/config", kind: Kind::Tool("/uimodes", "Show hidden panels or choose which ones appear in each layout.") },
     row("Help Desk", "icons/help", 1, 8),
     row("Log Out", "icons/cancel", 1, 12),
     row("Shut Down", "icons/system", 1, 11),
@@ -175,13 +182,14 @@ fn fresh(w: &mut World) {
 
 /// Whether the Timeless Artisan mod is on (its /artisan command is there).
 fn artisan_on(w: &World) -> bool {
-    w.lua.command_list().iter().any(|c| c.name == "artisan")
+    w.lua.takes("/artisan")
 }
 
 /// A row's label where the retail menu swaps it (FUN_10140070): Customization in Monstrosity.
 fn label(w: &World, e: &Entry) -> &'static str {
     match e.kind {
         Kind::Row(0, 2) if monstrosity::active(w) => "Customization",
+        Kind::Artisan if artisan_on(w) => "Artisan",
         _ => e.label,
     }
 }
@@ -191,6 +199,7 @@ fn disabled(w: &World, e: &Entry) -> bool {
         Kind::Row(page, id) => menu_disabled_on(w, page).contains(&id),
         // As Quests.
         Kind::Roe => menu_disabled_on(w, 1).contains(&2),
+        Kind::Tool(cmd, _) => !super::super::getting_started::loaded(w, cmd),
         Kind::Artisan => !artisan_on(w) && menu_disabled_on(w, 0).contains(&10),
         Kind::Bag(c) => !bag_usable(w, c),
         Kind::Sub(_) | Kind::Gm | Kind::Director | Kind::HdLab | Kind::Friends | Kind::Master => false,
@@ -217,7 +226,7 @@ pub fn key(w: &mut World, key: egui::Key) {
         Kind::Sub(s) => Some(s),
         Kind::Row(..)
         | Kind::Roe
-        | Kind::Artisan
+        | Kind::Artisan | Kind::Tool(..)
         | Kind::Master
         | Kind::Gm
         | Kind::Director
@@ -275,8 +284,9 @@ pub fn bar_focus(w: &World) -> BarFocus {
         Kind::Roe => {
             BarFocus::Text("Records of Eminence", "View your Records of Eminence objectives and progress.".into())
         }
+        Kind::Tool(_, help) => BarFocus::Text(e.label, help.into()),
         Kind::Artisan if artisan_on(w) => BarFocus::Text(
-            "Synthesis",
+            "Artisan",
             "Timeless Artisan: every recipe with your chances, Favorites, guild items, the craft queue and crafting storage."
                 .into(),
         ),
@@ -312,6 +322,11 @@ fn pick(w: &mut World, e: &Entry) {
         Kind::Roe => {
             w.menu_click = Some((1, 2));
             w.journal_roe = Some(0);
+        }
+        Kind::Tool(cmd, _) => {
+            w.menu = None;
+            w.sounds.push(Se::Select as u32);
+            super::super::textcmd::run(w, cmd, super::super::textcmd::Mode::Internal);
         }
         Kind::Artisan if artisan_on(w) => {
             w.menu = None;
@@ -414,7 +429,7 @@ pub fn draw(p: &mut Panels, w: &mut World) {
             }
             Kind::Row(..)
             | Kind::Roe
-            | Kind::Artisan
+            | Kind::Artisan | Kind::Tool(..)
             | Kind::Master
             | Kind::Gm
             | Kind::Director

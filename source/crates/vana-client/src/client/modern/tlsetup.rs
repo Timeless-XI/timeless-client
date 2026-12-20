@@ -672,7 +672,7 @@ impl SetupUi {
             Some(Source::Installer(_)) => {
                 "Square Enix's installer is already in your Downloads, so there's nothing big to download."
             }
-            _ => "The game download needs an internet connection and about 16 GB of free space.",
+            _ => "Downloading requires internet. Allow 32 GB for setup (about 16 GB installed).",
         };
         para(p, pos2(inner.min.x, y + 4.0), note, font(&ctx, body(14.5)), FOCUS.gamma_multiply(0.95), w);
         let enter = ui.ctx().input(|i| i.key_pressed(Key::Enter));

@@ -294,6 +294,9 @@ fn tabs(ui: &mut Ui, m: &Modern, alpha: f32, unread: &[u32; 11], hidden: &[Strin
     }
     let gx = if gear_left { row.min.x } else { row.max.x - row.height() };
     let g = Rect::from_min_size(pos2(gx, row.min.y), Vec2::splat(row.height()));
+    if alpha > 0.05 && ui.is_rect_visible(g) {
+        super::super::getting_started::target(ui.ctx(), 2, g);
+    }
     let resp = ui.interact(g, ui.scope_id().with("chat settings"), Sense::click());
     if let Some(s) = m.art.sprite("icons/settings") {
         let open = m.chat_settings.get();

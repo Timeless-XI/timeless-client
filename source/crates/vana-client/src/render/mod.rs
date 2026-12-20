@@ -364,6 +364,7 @@ pub struct Uniforms {
     trees: [f32; 4],
     /// Timeless XI (Dappled Sunlight): the nearest trees' canopies (x, foot y, z, height).
     canopy: [[f32; 4]; 16],
+    canopy_weight: [[f32; 4]; 4],
     /// Timeless XI (Ronfaure looks, client/timeless/daylight.rs `land`): x the clouds' shadows (0 none), y the meadow
     /// on green ground (0 off), z the wind's waves across it, w seconds.
     land: [f32; 4],
@@ -715,6 +716,7 @@ pub struct ZoneRenderer {
     pub trees: [f32; 4],
     /// Timeless XI (Dappled Sunlight): Uniforms::canopy, the nearest trees (client/timeless/daylight.rs canopy).
     pub canopy: [[f32; 4]; 16],
+    pub canopy_weight: [[f32; 4]; 4],
     /// Timeless XI (Ronfaure looks): Uniforms::land (client/timeless/daylight.rs `land`); zero leaves none.
     pub land: [f32; 4],
     /// The zone's trees for the falling leaves (ZoneGeometry::tree_spots), and their greens.
@@ -3310,6 +3312,7 @@ impl ZoneRenderer {
             trees: [0.0; 4],
             tree_spots: geo.tree_spots.clone(),
             canopy: [[0.0; 4]; 16],
+            canopy_weight: [[0.0; 4]; 4],
             land: [0.0; 4],
             leaf_palette: geo.leaf_palette,
             cover: geo.cover.clone(),
@@ -4670,6 +4673,7 @@ impl ZoneRenderer {
             water: self.water,
             trees: self.trees,
             canopy: self.canopy,
+            canopy_weight: self.canopy_weight,
             land: self.land,
         };
         if let Some(b) = self.light_blend.filter(|_| self.lighting.is_some()) {

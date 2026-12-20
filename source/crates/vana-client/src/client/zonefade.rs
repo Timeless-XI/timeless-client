@@ -90,6 +90,8 @@ pub fn bridge_offset(from: u16, to: u16) -> Option<glam::Vec3> {
 
 #[derive(Default)]
 pub struct Warp {
+    pub home_point: bool,
+    pub arrived: bool,
     pub route: Swift,
     pub departure: Option<u16>,
     pub time: f32,

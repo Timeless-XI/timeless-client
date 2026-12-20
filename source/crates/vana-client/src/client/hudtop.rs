@@ -737,6 +737,7 @@ pub fn topbar_shot(
             None,
             1.0,
             false,
+            false,
         );
         if let Some(t) = twofa.as_mut() {
             super::twofa::window(&mut gu, &input, [width, height], t, false, &mut Vec::new(), None);

@@ -491,6 +491,9 @@ pub fn draw(p: &mut Panels, w: &mut World) {
             }
         });
         if let Some(r) = shown {
+            if !hidden && alpha > 0.05 {
+                super::super::getting_started::target(p.ctx, 1, r);
+            }
             bars = bars.union(r);
         }
     }

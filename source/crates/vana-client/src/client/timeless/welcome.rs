@@ -320,6 +320,7 @@ impl Welcome {
 /// A SYSTEM_3 line for us: read it, print what Classic needs.
 pub fn line(w: &mut World, text: &str) {
     let classic = !w.modern;
+    if text.starts_with("WB1|B|first|") {w.tour.pending=true;}
     let out = w.welcome.line(text, classic, Instant::now());
     print(w, out);
 }

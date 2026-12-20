@@ -355,7 +355,7 @@ pub fn drift(zone: u16, weather: u16, outdoor: bool, night: f32, water: Option<f
     if meadow(zone) && !wet && !snow && !matches!(weather, 8 | 9) {
         out.push(layer(Kind::Pollen, 0.7 * (1.0 - 0.6 * night), POLLEN));
     }
-    if coast(zone) && water.is_some() && !snow {
+    if coast(zone) && water.is_some() && !snow && !matches!(weather, 8 | 9) {
         out.push(layer(Kind::Spray, if windy || wet { 0.9 } else { 0.4 }, SPRAY));
     }
     out.truncate(crate::render::drift::LAYERS);
@@ -548,17 +548,42 @@ pub fn atmosphere(minute: f32, weather: u16, wet: f32, outdoor: bool, sun_y: f32
     (mist, haze, colour, thin)
 }
 
-/// The trees whose canopies dapple the ground round `centre` (zone.wgsl and render/cover.rs `canopy`): the nearest
-/// sixteen within 40 yalms, as render tree_spot gives them; the rest of the slots empty.
-pub fn canopy(spots: &[[f32; 4]], centre: Vec3) -> [[f32; 4]; 16] {
-    let d2 = |s: &[f32; 4]| (s[0] - centre.x).powi(2) + (s[2] - centre.z).powi(2);
-    let mut near: Vec<&[f32; 4]> = spots.iter().filter(|s| d2(s) < 40.0 * 40.0).collect();
-    near.sort_by(|a, b| d2(a).total_cmp(&d2(b)));
-    let mut out = [[0.0; 4]; 16];
-    for (slot, s) in out.iter_mut().zip(near) {
-        *slot = *s;
+/// Keep nearby roots and the shade that actually lands near the player.
+/// The first excluded tree sets a continuous fade boundary, even as two
+/// trees exchange slots. The shader still samples at most sixteen trees.
+pub fn canopy(spots: &[[f32; 4]], centre: Vec3, sun: Vec3) -> ([[f32; 4]; 16], [[f32; 4]; 4]) {
+    let mut best = [(40.0_f32, [0.0; 4]); 17];
+    for &s in spots {
+        if s[3] <= 0.0 { continue; }
+        let dx = s[0] - centre.x;
+        let dz = s[2] - centre.z;
+        let trunk = dx * dx + dz * dz;
+        if trunk >= 80.0 * 80.0 { continue; }
+        // Inverse of dapple()'s ground-to-canopy projection, with Y down.
+        // Reserve a small advantage for nearby trunks and roots.
+        let up = centre.y - s[1] + s[3] * 0.65;
+        let mut score = trunk.sqrt();
+        if sun.y >= 0.1 && up > 0.0 {
+            let x = dx + sun.x * (up / sun.y);
+            let z = dz + sun.z * (up / sun.y);
+            let projected = (x * x + z * z).sqrt() + 2.0;
+            // Limit the reach at grazing sun angles without a hard cut.
+            score = score.min(projected.max(score - 40.0));
+        }
+        if score >= best[16].0 || !score.is_finite() { continue; }
+        let i = best.partition_point(|b| b.0 <= score);
+        if i < 16 { best.copy_within(i..16, i + 1); }
+        best[i] = (score, s);
     }
-    out
+    let mut spots = [[0.0; 4]; 16];
+    let mut weights = [[0.0; 4]; 4];
+    let edge = best[16].0;
+    for (i, &(score, spot)) in best[..16].iter().enumerate() {
+        let t = ((edge - score) / (edge * 0.3).clamp(0.5, 6.0)).clamp(0.0, 1.0);
+        spots[i] = spot;
+        weights[i / 4][i % 4] = t * t * (3.0 - 2.0 * t);
+    }
+    (spots, weights)
 }
 
 #[cfg(test)]
@@ -633,13 +658,37 @@ mod tests {
 
     /// The canopies: the nearest sixteen trees, nearest first, none from far off.
     #[test]
+    fn canopy_keeps_projected_shade_and_local_roots() {
+        let mut spots: Vec<_> = (0..20).map(|i| [8.0 + i as f32, 0.0, 0.0, 10.0]).collect();
+        spots.extend([[1., 0., 0., 10.], [-26., 0., 0., 20.]]);
+        let (c, w) = canopy(&spots, Vec3::ZERO, Vec3::new(2., 1., 0.).normalize());
+        assert_eq!((c[0][0], c[1][0]), (1., -26.));
+        assert_eq!(&w[0][..2], &[1., 1.]);
+        assert_eq!(canopy(&spots, Vec3::ZERO, Vec3::ZERO).0[1][0], 8.);
+    }
+
+    #[test]
+    fn canopy_exchange_has_no_full_strength_pop() {
+        let mut spots: Vec<_> = (0..15).map(|i| [i as f32, 0., 0., 10.]).collect();
+        spots.extend([[-20., 0., 0., 10.], [20., 0., 0., 10.]]);
+        for x in [-0.01, 0.01] {
+            let (c, w) = canopy(&spots, Vec3::new(x, 0., 0.), Vec3::Y);
+            assert!(c[15][0] * x > 0.);
+            assert!(w[3][3] < 0.001);
+            assert_eq!(w[0][0], 1.);
+        }
+        let (_, w) = canopy(&[[39.99, 0., 0., 10.]], Vec3::ZERO, Vec3::Y);
+        assert!(w[0][0] < 0.001);
+    }
+
+    #[test]
     fn canopy_takes_the_nearest_trees() {
         let spots: Vec<[f32; 4]> = (0..30).map(|i| [i as f32 * 2.0, 0.0, 0.0, 20.0]).collect();
-        let c = canopy(&spots, Vec3::new(10.0, 0.0, 0.0));
+        let (c, _) = canopy(&spots, Vec3::new(10.0, 0.0, 0.0), Vec3::Y);
         assert_eq!(c[0][0], 10.0);
         assert!(c.iter().all(|s| s[3] > 0.0));
         assert!(c.iter().all(|s| (s[0] - 10.0).abs() <= 20.0));
-        assert_eq!(canopy(&spots, Vec3::new(500.0, 0.0, 0.0)), [[0.0; 4]; 16]);
+        assert_eq!(canopy(&spots, Vec3::new(500.0, 0.0, 0.0), Vec3::Y).0, [[0.0; 4]; 16]);
     }
 
     /// The tree parts as bits; off is all zero (retail's trees); a gale bends them harder than a breeze; indoors
@@ -767,6 +816,16 @@ mod tests {
         assert!(fog(6, None, true) > 0.2 && fog(6, None, true) < fog(3, None, true));
         assert!(fog(1, Some(60.0), true) > 0.4, "a zone's own close fog");
         assert_eq!(fog(18, Some(30.0), false), 0.0, "not indoors");
+    }
+
+    #[test]
+    fn dune_storm_does_not_sweep_spray_across_the_beach() {
+        for weather in [8, 9] {
+            let layers = drift(103, weather, true, 0.0, Some(0.0), 45.0);
+            assert_eq!(layers.len(), 1);
+            assert_eq!(layers[0].kind, Kind::Sand);
+        }
+        assert!(drift(103, 1, true, 0.0, Some(0.0), 45.0).iter().any(|l| l.kind == Kind::Spray));
     }
 
     #[test]

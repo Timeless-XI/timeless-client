@@ -38,6 +38,7 @@ pub(in crate::client) enum Kind {
     Icon {
         icon: super::window::Icon,
         size: f32,
+        fallback: String,
     },
     /// A PNG from the mod's folder: its texture key, pixels (w, h, RGBA), drawn size and tint.
     Image {
@@ -558,7 +559,10 @@ fn apply(e: &mut Elem, t: &Table) -> mlua::Result<()> {
                 }
             }
         }
-        Kind::Icon { icon, size } => {
+        Kind::Icon { icon, size, fallback } => {
+            if let Some(label) = t.get::<Option<String>>("fallback")? {
+                *fallback = label.chars().filter(|c| c.is_ascii_alphanumeric()).take(2).collect();
+            }
             // As list and canvas icons: kind "item" (the default), "status", "spell" or "ability".
             let kind = t.get::<Option<String>>("kind")?;
             let id = t.get::<Option<u16>>("id")?.unwrap_or(icon.id());
@@ -702,7 +706,7 @@ pub(super) fn install(lua: &Lua, g: &Table, vm: &super::vm::Vm) -> mlua::Result<
     t.set(
         "icon",
         lua.create_function(|lua, (id, spec): (String, Table)| {
-            put(lua, id, Kind::Icon { icon: super::window::Icon::Item(0), size: 32.0 }, spec)
+            put(lua, id, Kind::Icon { icon: super::window::Icon::Item(0), size: 32.0, fallback: String::new() }, spec)
         })?,
     )?;
     t.set(
@@ -1054,9 +1058,22 @@ pub(super) fn draw(gu: &mut super::super::game_ui::GameUi, w: &World) {
                 gu.image_rect(key, x, y, iw, ih, tint.map(|c| c as f32 / 255.0));
                 [x, y, iw, ih]
             }
-            Kind::Icon { icon, size } => {
+            Kind::Icon { icon, size, fallback } => {
                 let s = size * k.0;
                 super::window::icon(gu, Some(w), *icon, x, y, s, [255; 4]);
+                if !fallback.is_empty() {
+                    let missing = match *icon {
+                        super::window::Icon::Status(id) => gu.status_icon(false, id).is_none(),
+                        super::window::Icon::Item(id) => !gu.has_image(&crate::render::invwin::icon_texture(id)),
+                        _ => false,
+                    };
+                    if missing {
+                        let scale = s / 26.0;
+                        let left = x + (s - gu.width_in(fallback, None) * scale) * 0.5;
+                        gu.rect(x, y, s, s, [0.08, 0.13, 0.22, 0.95]);
+                        gu.text_in(fallback, left, y + s * 0.18, [255, 224, 153, 255], scale, None);
+                    }
+                }
                 [x, y, s, s]
             }
             Kind::Bubble { w: bw, h: bh, round, colour, edge, edge_w, tail } => {

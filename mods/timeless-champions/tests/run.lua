@@ -108,6 +108,8 @@ ok(H.hud["c100_b1"].id == 34 and H.hud["c100_b1"].tip.title:find("Thorned") and 
 ok(H.hud["c101_b1"], "badges for a Champion near us too")
 ok(H.hud["c100_b1d"].visible == false, "an active badge isn't dimmed")
 
+ok(H.hud["c100_b1"].fallback == "TH", "Thorned has a readable fallback when its texture is unavailable")
+
 -- Whole names: the cut one gets its plate renamed, the others are left alone
 ok(H.looks[17000100] and H.looks[17000100].name == "Elite Crab of the Very Long Name", "a cut name shown whole")
 ok(H.looks[17000101] == nil, "an uncut name left alone")

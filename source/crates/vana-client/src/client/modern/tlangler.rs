@@ -556,9 +556,8 @@ impl super::Modern {
                             {
                                 asks.fish = true;
                             }
-                            if ui
-                                .small_button(if a.guide.open { "Close Almanac" } else { "Open Almanac" })
-                                .on_hover_text("The Angler's Almanac: fish, bait, the moon and schools of fish (/almanac).")
+                            if super::super::tool_button::button(ui, super::pewter::active(Some(self),true), super::super::tool_button::Icon::Almanac,
+                                if a.guide.open { "Close Almanac" } else { "Open Almanac" }, "/almanac", None)
                                 .clicked()
                             {
                                 asks.guide = true;
@@ -574,7 +573,7 @@ impl super::Modern {
                                 .small_button("Close")
                                 .on_hover_text(
                                     "Close every fishing window (this HUD, the School of Fish window, the Almanac). Fishing notices then \
-                                     show in the chat; /angler show brings the windows back.",
+                                     show in chat. Restore the HUD from the hourglass under Almanac → Settings.",
                                 )
                                 .clicked()
                             {
@@ -1684,7 +1683,7 @@ fn tab_settings(ui: &mut egui::Ui, prefs: &mut angler::Prefs) {
         .on_hover_text("The HUD also shows while you are fishing and while a School of Fish is running.");
     ui.checkbox(&mut prefs.banner, "School of Fish window");
     ui.checkbox(&mut prefs.ask, "Offer the Almanac on my first cast (again after 5 minutes without fishing)");
-    heading(ui, "Commands");
+    ui.collapsing("Chat shortcuts", |ui| {
     egui::Grid::new("tl angler commands").num_columns(2).striped(true).spacing(vec2(16.0, 3.0)).show(ui, |ui| {
         for (c, what) in [
             ("/angler  or  /almanac", "Open or close this window"),
@@ -1699,10 +1698,11 @@ fn tab_settings(ui: &mut egui::Ui, prefs: &mut angler::Prefs) {
             ("/angler spot reset", "Reset the HUD's count for this fishing spot"),
             ("/angler session reset", "Start a new session"),
         ] {
-            ui.label(RichText::new(c).color(K::gold()));
             ui.label(RichText::new(what).color(K::text()));
+            ui.label(RichText::new(c).color(K::muted()));
             ui.end_row();
         }
+    });
     });
     ui.add_space(4.0);
     ui.label(RichText::new("Drag the HUD by any empty part of it.").color(K::muted()));

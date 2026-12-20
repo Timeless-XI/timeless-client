@@ -1013,7 +1013,10 @@ impl Host for LiveHost<'_> {
                     actor: None,
                 });
             }
-            Effect::Choice { question, options, cursor, .. } => {
+            Effect::Choice { question, mut options, cursor, .. } => {
+                if self.st.start.event == 8700 && options.iter().any(|(_,s)|s.eq_ignore_ascii_case("Travel to another home point.")) {
+                    options.push((HP_TOGGLE, hp_label(hp_enabled())));
+                }
                 self.st.choice = Some(Choice { question, options, cursor, scroll: cursor.saturating_sub(2) });
             }
             Effect::Scheduler { file, tag, actor, target, param } => {
@@ -1233,7 +1236,11 @@ impl Host for LiveHost<'_> {
                     body.extend_from_slice(&text);
                     self.send(NetCommand::Packet { id: 0x060, body });
                 }
-                Packet::EventPos { head, x, y, z, dir, option } => self.send(NetCommand::EventPos {
+                Packet::EventPos { head, x, y, z, dir, option } => {
+                    if let Some(warp)=self.w.warp.as_mut().filter(|w|w.home_point && head.event==8700) {
+                        warp.arrived=true;
+                    }
+                    self.send(NetCommand::EventPos {
                     pos: [x, y, z],
                     dir: dir_of(dir),
                     target: head.target,
@@ -1241,7 +1248,7 @@ impl Host for LiveHost<'_> {
                     option,
                     zone: head.zone,
                     event: head.event,
-                }),
+                }); },
                 Packet::Raw { id, body } => self.send(NetCommand::Packet { id, body }),
             },
             Effect::Position { op: op @ (0x36 | 0x37), actor, pos, dir } => {
@@ -2856,7 +2863,7 @@ pub fn update(w: &mut World, dt: f32) {
         && live.rt.choice_open()
         && let Some(c) = live.st.choice.take()
     {
-        live.rt.choose(c.options.get(c.cursor).map(|o| o.0));
+        live.rt.choose(c.options.get(c.cursor).map(|o| o.0).filter(|v|*v!=HP_TOGGLE));
         choice_done(w, &mut live);
     }
     // The VM runs in 60 Hz ticks as at retail's frame rate (FUN_10014000 counts at least one tick a frame), so
@@ -2868,7 +2875,15 @@ pub fn update(w: &mut World, dt: f32) {
         live.st.vm_ticks -= 1.0;
         ran += 1;
         let mut host = LiveHost { w: &mut *w, st: &mut live.st, index: &index };
+        let swift_before = live.rt.hp_warp;
         live.rt.tick(&mut host, 1.0);
+        if !swift_before && live.rt.hp_warp && w.warp.is_none() {
+            super::zonefade::arm(&mut w.zone_hold, w.last_camera.is_some(), 0.0);
+            w.warp = Some(super::zonefade::Warp { home_point:true, departure:w.zone, ..Default::default() });
+            if live.rt.z[1] & 0xff == 3 {
+                w.warp.as_mut().unwrap().arrived=true;
+            }
+        }
         live.st.models.ticked();
     }
     // The bodies only move when the VM ticks: their motion ratios count VM ticks, not frames (at 300 fps a
@@ -3796,6 +3811,14 @@ pub fn message_page(w: &World) -> Option<(Vec<String>, u32)> {
     Some((page, actor))
 }
 
+const HP_TOGGLE:u32 = u32::MAX;
+fn hp_enabled()->bool {
+    std::fs::read(crate::config::data_dir().join("home-point-skip.txt")).is_ok_and(|b|b==b"1")
+}
+fn hp_label(skip:bool)->String {
+    format!("Warp animation: {}", if skip {"Swift"} else {"Retail"})
+}
+
 pub fn choice(w: &World) -> Option<&Choice> {
     w.event.as_ref()?.st.choice.as_ref()
 }
@@ -4001,6 +4024,16 @@ fn key_live(w: &mut World, l: &mut Live, key: egui::Key) {
             egui::Key::Enter if l.rt.choice_open() => {
                 w.sounds.push(crate::audio::Ui::Select as u32);
                 let pick = c.options.get(c.cursor).map(|o| o.0);
+                if pick==Some(HP_TOGGLE) {
+                    let next=!hp_enabled();
+                    if std::fs::write(crate::config::data_dir().join("home-point-skip.txt"),if next {b"1"} else {b"0"}).is_ok() {
+                        c.options[c.cursor].1=hp_label(next);
+                    } else {w.sounds.push(crate::audio::Ui::Error as u32);}
+                    return;
+                }
+                if l.st.start.event==8700 && c.options.last().is_some_and(|row|row.0==HP_TOGGLE) {
+                    l.rt.skip_hp_animation=hp_enabled();
+                }
                 l.rt.choose(pick);
                 l.st.choice = None;
                 choice_done(w, l);

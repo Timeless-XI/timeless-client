@@ -1220,6 +1220,7 @@ pub struct Effects {
     pub lift_moves: Vec<LiftMove>,
     /// W+0x1bc: the camera is under a covered object (FUN_101845c0).
     covered: bool,
+    drift_sand: Option<u32>,
     /// Ours (Settings' Weather Modern, client/storm.rs): a weather the zone has no folder for takes its milder kin's
     /// (a blizzard a snowfall's) before retail's `suny`.
     pub weather_kin: bool,
@@ -1422,6 +1423,7 @@ impl Effects {
             lift_moves: Vec::new(),
             sub_lib: None,
             covered: false,
+            drift_sand: None,
             weather_kin: false,
             ambience: 1.0,
             flash: [0; 3],
@@ -1903,21 +1905,32 @@ impl Effects {
     }
 
     pub fn set_covered(&mut self, covered: bool) {
-        if covered == self.covered {
-            return;
-        }
+        self.set_weather_cover(covered, false);
+    }
+
+    // Keep the sky, lighting and sound. When the new sand layer is ready,
+    // replace only the current storm's camera-attached particle emitters.
+    pub fn set_weather_cover(&mut self, covered: bool, sand: bool) {
+        let serial = self.weathers.last().and_then(|w| {
+            (sand && matches!(&w.tag, b"dust" | b"sand")).then_some(w.serial)
+        });
+        if covered == self.covered && serial == self.drift_sand { return; }
+        let was_covered = self.covered;
+        let previous = self.drift_sand;
         self.covered = covered;
+        self.drift_sand = serial;
         for i in 0..self.insts.len() {
             let Some(x) = self.insts[i].as_ref() else { continue };
-            if !matches!(x.owner, Owner::Weather(_)) {
-                continue;
-            }
+            let Owner::Weather(owner) = x.owner else { continue };
+            let block = covered || serial == Some(owner);
+            if block == (was_covered || previous == Some(owner)) { continue; }
+            if !block && self.weathers.last().is_none_or(|w| w.serial != owner) { continue; }
             let Some(g) = self.reg.libs[x.src.0].generator(x.src.1) else { continue };
             let transient = !(g.flags & 0x400 != 0 || g.template().is_some_and(|o| o.i16_at(0x22) == 0));
             if !transient || !roofed(g) {
                 continue;
             }
-            if covered {
+            if block {
                 let live = std::mem::take(&mut self.insts[i].as_mut().unwrap().live);
                 for e in live {
                     self.drop_elem(e);

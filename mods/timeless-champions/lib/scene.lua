@@ -260,7 +260,7 @@ function S.rally(key, c, e, o, t, find)
 end
 
 -- The badges over its head: the game's icons for its affixes, each with a tooltip.
-function S.badges(key, c, e, o)
+function S.badges(key, c, e, o, targeted)
   local list = A.badges(c)
   if #list == 0 then return end
   local p = draw.to_screen(at(e.pos, height(e) + 1.1))
@@ -270,15 +270,18 @@ function S.badges(key, c, e, o)
   local gap = math.max(2, math.floor(size / 6))
   local w = #list * size + (#list - 1) * gap
   local x0 = math.floor(p.x - w / 2)
-  local y = math.floor(p.y - size)
+  -- Keep the target cursor clear of the row, even at a distance.
+  local lift = targeted and math.ceil(size * 1.8) or 0
+  local y = math.max(2, math.floor(p.y - size - lift))
   local rank = A.RANK[c.rank] or A.RANK.champion
   for i, b in ipairs(list) do
     local x = x0 + (i - 1) * (size + gap)
     local id = key .. "b" .. i
     local tip = { title = ("%s  (%s)"):format(b.title, rank.name), text = b.text }
-    local frame = b.alert and { 255, 70, 50, 240 } or { 0, 0, 0, 190 }
+    local frame = b.alert and { 255, 70, 50, 240 } or { 184, 155, 98, 220 }
     put("rect", id .. "f", { x = x - 2, y = y - 2, w = size + 4, h = size + 4, colour = frame, line = 2, round = 3, layer = 1 })
-    put("icon", id, { x = x, y = y, kind = b.kind, id = b.icon, size = size, tip = tip, layer = 2 })
+    put("icon", id, { x = x, y = y, kind = b.kind, id = b.icon, size = size, tip = tip, layer = 2,
+      fallback = b.name:sub(1, 2):upper() })
     put("rect", id .. "d", { x = x, y = y, w = size, h = size, colour = { 10, 10, 14, 160 }, visible = b.dim, layer = 3 })
   end
 end

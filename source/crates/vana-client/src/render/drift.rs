@@ -363,12 +363,18 @@ fn vnoise(p: vec2<f32>) -> f32 {
     size = 0.12 + 0.18 * h3;
     alpha = 0.35;
   } else {
-    // Sand: streaming low and fast with the wind
-    vel = u.wind.xyz * (1.0 + 0.6 * h4) + vec3<f32>(0.0, 0.05, 0.0);
-    wobble = vec3<f32>(0.0, sin(t * 3.0 + h1 * 40.0) * 0.15, 0.0);
-    ext = vec3<f32>(halfw, halfw * 0.25, halfw);
-    size = 0.03 + 0.03 * h3;
-    alpha = 0.5;
+    // Wind-blown grit and diffuse, broken veils. Different heights
+    // rise and settle at different rates, with clear air close to the eye.
+    let gust = smoothstep(2.0, 6.5, length(u.wind.xyz));
+    let lift = sin(t * (1.1 + h3) + h1 * 40.0);
+    let curl = cos(t * 0.83 + h2 * 30.0);
+    vel = vec3<f32>(0.0);
+    wobble = vec3<f32>(u.right.w + curl, lift * (0.12 + 0.48 * gust), u.up.w + lift * 0.8);
+    ext = vec3<f32>(halfw, halfw * (0.11 + 0.14 * gust), halfw);
+    let veil = h4 < 0.22 && gust > 0.0;
+    size = select(0.009 + 0.009 * h3, 0.48 + 0.55 * h3, veil);
+    alpha = select(0.25, 0.17 * gust, veil) * (0.75 + 0.25 * curl);
+    o.leaf = vec2<f32>(select(0.0, 1.0, veil), h2);
   }
   if (fi >= u.params.z) {
     o.clip = vec4<f32>(2.0, 2.0, 2.0, 1.0);
@@ -393,11 +399,13 @@ fn vnoise(p: vec2<f32>) -> f32 {
     let w = u.wind.xyz;
     let sx = dot(w, right);
     let sy = dot(w, up);
-    let l = max(length(vec2<f32>(sx, sy)), 0.0001);
-    let along = (right * sx + up * sy) / l;
-    let across = normalize(cross(along, cross(right, up)));
-    right = along * 8.0;
+    let angle = atan2(sy, sx + 0.00001) + 0.14 * sin(h1 * 32.0 + t);
+    let along = right * cos(angle) + up * sin(angle);
+    let across = up * cos(angle) - right * sin(angle);
+    right = along * select(3.0 + h4 * 4.0, 3.7, o.leaf.x > 0.5);
     up = across;
+    let distance_eye = (u.view_proj * vec4<f32>(world, 1.0)).w;
+    alpha *= smoothstep(1.2, 4.0, distance_eye);
   }
   let p = world + (right * c.x + up * c.y) * size;
   o.clip = u.view_proj * vec4<f32>(p, 1.0);
@@ -440,7 +448,13 @@ fn vnoise(p: vec2<f32>) -> f32 {
     }
     rgb = mix(rgb, i.colour.rgb * 0.55 * i.leaf.x, stem * (1.0 - blade));
   } else if (i.kind == 3u) {
-    a = (1.0 - abs(i.uv.x)) * (1.0 - smoothstep(0.3, 1.0, abs(i.uv.y)));
+    let edge = (1.0 - smoothstep(0.0, 1.0, abs(i.uv.x))) * (1.0 - smoothstep(0.0, 1.0, abs(i.uv.y)));
+    a = edge;
+    if (i.leaf.x > 0.5) {
+      let q = i.uv * vec2<f32>(3.5, 2.3) + vec2<f32>(i.leaf.y * 88.0, u.params.x * 0.35);
+      let broken = vnoise(q) * 0.7 + vnoise(q * 2.7) * 0.3;
+      a = edge * smoothstep(0.25, 0.74, broken);
+    }
   } else {
     let d = length(i.uv);
     a = pow(max(1.0 - d, 0.0), 2.0);
@@ -454,7 +468,23 @@ fn vnoise(p: vec2<f32>) -> f32 {
 }
 "#;
 
+// Integrate changing wind. Multiplying the current wind by session age
+// turns even a small change in direction into a jump across the screen.
+#[derive(Default)]
+struct SandMotion {
+    offset: Vec3,
+    last: Option<f32>,
+}
+
+impl SandMotion {
+    fn advance(&mut self, seconds: f32, wind: Vec3) {
+        let dt = self.last.replace(seconds).map_or(0.0, |last| (seconds - last).clamp(0., 0.1));
+        self.offset = (self.offset + wind * dt).rem_euclid(Vec3::splat(44.0));
+    }
+}
+
 pub struct Drift {
+    sand: SandMotion,
     format: wgpu::TextureFormat,
     pipeline: wgpu::RenderPipeline,
     uniforms: Vec<(wgpu::Buffer, wgpu::BindGroup)>,
@@ -462,7 +492,10 @@ pub struct Drift {
 
 impl Drift {
     pub fn new(gpu: &Gpu, format: wgpu::TextureFormat) -> Self {
-        let device = &gpu.device;
+        Self::from_device(&gpu.device, format)
+    }
+
+    pub(crate) fn from_device(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("drift"),
             source: wgpu::ShaderSource::Wgsl(WGSL.into()),
@@ -542,7 +575,7 @@ impl Drift {
                 (b, g)
             })
             .collect();
-        Self { format, pipeline, uniforms }
+        Self { format, pipeline, uniforms, sand: SandMotion::default() }
     }
 
     pub fn format(&self) -> wgpu::TextureFormat {
@@ -571,12 +604,15 @@ impl Drift {
         let row = |k: usize| Vec3::new(view.x_axis[k], view.y_axis[k], view.z_axis[k]);
         let (right, up) = (row(0), row(1));
         for (l, (buf, _)) in layers.iter().zip(&self.uniforms) {
+            if l.kind == Kind::Sand {
+                self.sand.advance(seconds, l.wind);
+            }
             let count = l.kind.count();
             let c = |k: usize| [l.colours[k][0], l.colours[k][1], l.colours[k][2], 1.0];
             let u = Uniforms {
                 view_proj: view_proj.to_cols_array_2d(),
-                right: [right.x, right.y, right.z, 0.0],
-                up: [up.x, up.y, up.z, 0.0],
+                right: [right.x, right.y, right.z, self.sand.offset.x],
+                up: [up.x, up.y, up.z, self.sand.offset.z],
                 centre: [centre.x, centre.y, centre.z, 22.0],
                 wind: [l.wind.x, l.wind.y, l.wind.z, l.ronfaure as u32 as f32],
                 params: [
@@ -638,6 +674,14 @@ mod tests {
 
     /// A leaf's place: the shader's wrap, in Rust. It stays where it is in the world while the box (the camera)
     /// moves, until it leaves the box and comes round on the far side.
+    #[test]
+    fn sand_wind_change_does_not_scale_with_uptime() {
+        let mut motion = super::SandMotion::default();
+        motion.advance(28000.0, glam::Vec3::X);
+        motion.advance(28000.016, glam::Vec3::Z * 6.5);
+        assert!(motion.offset.length() > 0.08 && motion.offset.length() < 0.13);
+    }
+
     #[test]
     fn particles_stay_put_as_the_camera_moves() {
         // WGSL's fract is x - floor(x); the box is 44 yalms across.

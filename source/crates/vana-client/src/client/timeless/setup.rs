@@ -109,7 +109,9 @@ impl Source {
         match self {
             Source::Installed { writable: true, .. } => 0,
             Source::Installed { .. } => GAME_BYTES,
-            Source::Installer(_) => GAME_BYTES + 3_000_000_000,
+            // The packed installer stages another 7.66 GB beside the game.
+            Source::Installer(p) if p.is_file() => GAME_BYTES + 9_000_000_000,
+            Source::Installer(_) => GAME_BYTES + 1_000_000_000,
             Source::Download => GAME_BYTES + 1_000_000_000,
         }
     }

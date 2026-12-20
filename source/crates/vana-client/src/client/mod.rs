@@ -8,7 +8,10 @@ mod charlnk;
 mod chaticons;
 mod stuckkeys;
 mod report_ui;
+mod getting_started;
+mod tool_button;
 mod zone_entry;
+mod login_links;
 pub mod cloth;
 pub mod combat;
 mod costume;
@@ -476,7 +479,7 @@ fn macro_gate(w: &World) -> bool {
 /// The open windows but the action menu (playermo), which stays up while engaged: macros run while it is the only one
 /// (FUN_101a33e0 lets the focus be playermo, mp_pmode or a palette).
 fn window_over_actions(w: &World) -> bool {
-    w.report.open ||
+    w.report.open || w.tour.page.is_some() ||
     w.swkbd.is_some()
         || w.lua.focused()
         || w.voice.focused()
@@ -941,6 +944,7 @@ const SERVER_TYPES: [&str; 2] = [PLAYONLINE, "Private"];
 /// the combo fields' arrows, an open list (its field, rows, cursor), the box (rect, caption, on), the buttons (rect,
 /// caption, enabled), the focus, busy.
 pub struct LoginView {
+    pub links: Vec<([f32; 4], &'static str)>,
     pub frame: [f32; 4],
     pub fields: Vec<([f32; 4], &'static str, String, &'static str)>,
     pub arrows: Vec<[f32; 4]>,
@@ -996,6 +1000,7 @@ impl FormMap {
 
 #[derive(Clone, Copy, PartialEq)]
 enum LoginChoice {
+    Website(usize),
     LogIn,
     Create,
     Exit,
@@ -1148,6 +1153,7 @@ fn login_window(
     modern: Option<&mut Option<LoginView>>,
     monitor_scale: f32,
     tl: bool,
+    web: bool,
 ) -> Option<LoginChoice> {
     const CHOICES: [LoginChoice; 3] = [LoginChoice::LogIn, LoginChoice::Create, LoginChoice::Exit];
     // Timeless XI: the Timeless title (layout C): the fields in a glass card under the logo's line, the actions on the
@@ -1161,6 +1167,11 @@ fn login_window(
     let trust_at = n + 6;
     // Timeless XI: Stay logged in, right of Remember password.
     let stay_at = n + 7;
+    let web_first = n + 8;
+    let web_end = web_first + if web { login_links::LINKS.len() } else { 0 };
+    if *focus >= web_end {
+        *focus = check;
+    }
     let trusting = trust.is_some();
     if (*focus == upd && !update) || (*focus == trust_at && !trusting) {
         *focus = check;
@@ -1173,6 +1184,7 @@ fn login_window(
         .chain(first..first + 3)
         .chain((!playonline).then_some(twofa))
         .chain(update.then_some(upd))
+        .chain(web_first..web_end)
         .collect();
     let (sw, sh) = (size[0] as f32, size[1] as f32);
     // Rows 22 px apart, 20 with more than four fields so the form stays between the logo and the copyright line.
@@ -1194,7 +1206,7 @@ fn login_window(
     });
     // The card holds the fields and the box row only (its actions are on the row): its height without them, and
     // smaller if the room is.
-    let card_h = |f: f32| (52.0 + n as f32 * pitch - 8.0) * f;
+    let card_h = |f: f32| (44.0 + (n + usize::from(web)) as f32 * pitch) * f;
     let f = match tl_row {
         Some((_, top, bottom)) => f.min((bottom - top) / card_h(1.0)).max(1.0),
         None => f,
@@ -1278,7 +1290,14 @@ fn login_window(
     // Timeless XI: the code may be hidden, and then every field shown is needed.
     let needed = if fields[n - 1].label.starts_with("One-time") { n - 1 } else { n };
     let filled = fields[..needed].iter().all(|x| !x.text.trim().is_empty());
-    let enabled = [filled, filled && !playonline, true];
+    let enabled = [filled, (web || filled) && !playonline, true];
+    let links: Vec<_> = (web_first..web_end).enumerate().map(|(i, _)| {
+        let edges = [0.0, 0.36, 0.76, 1.0];
+        let width = ww - 16.0 * f;
+        ([wx + 8.0 * f + width * edges[i], row(n + 1), width * (edges[i + 1] - edges[i]), 18.0 * f],
+         login_links::LINKS[i].0)
+    }).collect();
+    let web_hit = input.pointer.and_then(|p| links.iter().position(|(r, _)| inside(r, p)));
     // Two-factor (also needing them) under the labels, on the box's row.
     const TF: &str = "Account";
     let tf_rect = (!playonline)
@@ -1328,6 +1347,12 @@ fn login_window(
         }
     }
     // Hovering an action (or the box) moves the selection there, as in the game's menus.
+    if let Some(k) = web_hit {
+        lu.hover.set(true);
+        if input.moved {
+            *focus = web_first + k;
+        }
+    }
     if let Some(k) = input.pointer.and_then(|p| (0..3).find(|&k| inside(&arects[k], p))) {
         lu.hover.set(true);
         if input.moved {
@@ -1387,7 +1412,11 @@ fn login_window(
             *focus = stay_at;
             stay_toggled = true;
         }
-        if let Some(k) = (0..3).find(|&k| inside(&arects[k], p)) {
+        if let Some(k) = web_hit {
+            *focus = web_first + k;
+            chosen = Some(LoginChoice::Website(k));
+            sounds.push(crate::audio::Ui::Select);
+        } else if let Some(k) = (0..3).find(|&k| inside(&arects[k], p)) {
             *focus = first + k;
             chosen = enabled[k].then_some(CHOICES[k]);
             sounds.push(if enabled[k] { crate::audio::Ui::Select } else { crate::audio::Ui::Error });
@@ -1512,6 +1541,10 @@ fn login_window(
                     chosen = filled.then_some(LoginChoice::TwoFa);
                     sounds.push(if filled { crate::audio::Ui::Select } else { crate::audio::Ui::Error });
                 }
+                egui::Key::Enter if (web_first..web_end).contains(focus) => {
+                    chosen = Some(LoginChoice::Website(*focus - web_first));
+                    sounds.push(crate::audio::Ui::Select);
+                }
                 egui::Key::Enter if *focus == upd => {
                     chosen = Some(LoginChoice::Update);
                     sounds.push(crate::audio::Ui::Select);
@@ -1559,6 +1592,8 @@ fn login_window(
         } else {
             "Enter: use it. Delete: forget it and its password. Escape: close."
         }
+    } else if web && (*focus >= web_first || *focus == first + 1) {
+        "Open the Timeless XI website in your browser. No password needed here."
     } else if playonline && *focus == first + 1 {
         "Square Enix accounts are made on Square Enix's website."
     } else if *focus == upd {
@@ -1600,6 +1635,7 @@ fn login_window(
     if let Some(out) = modern {
         lu.modern_help = Some((help.to_string(), help_colour));
         *out = Some(LoginView {
+            links,
             frame: [wx, wy, ww, wh],
             fields: fields.iter().enumerate().map(|(i, x)| (field_rect(i), x.label, shown(x), x.hint)).collect(),
             arrows: (0..n).filter(|&i| !fields[i].options.is_empty()).map(arrow_rect).collect(),
@@ -8111,6 +8147,7 @@ struct AreaSwitch {
 
 struct World {
     report: report_ui::Report,
+    tour: getting_started::Tour,
     net: NetHandle,
     /// The zone number (NPC names, events, dialogue) and the scene drawn: its map number (the Mog House's in one,
     /// LAB_100facf0), and the scene loading.
@@ -8799,6 +8836,7 @@ struct World {
     water_fx: Option<crate::render::waterfx::WaterFx>,
     /// Timeless XI (Settings' Weather Particles, render/drift.rs): this frame's layers and their renderer.
     drift: Vec<crate::render::drift::Layer>,
+    landscape_job: Option<std::thread::JoinHandle<LandscapePipes>>,
     drift_fx: Option<crate::render::drift::Drift>,
     /// Timeless XI: the falling leaves' trees, shakes and ground (client/timeless/leaves.rs), and this frame's.
     leaves: timeless::leaves::Leaves,
@@ -11584,6 +11622,7 @@ impl App {
                             mud_fx: None,
                             water_fx: None,
                             drift: Vec::new(),
+                            landscape_job: None,
                             drift_fx: None,
                             leaves: Default::default(),
                             leaf_frame: Default::default(),
@@ -11623,6 +11662,7 @@ impl App {
                             my_face: None,
                             ui_hidden: false,
                             report: Default::default(),
+                            tour: Default::default(),
                             shot_request: None,
                             shot_count: (0, -1),
                             mogdoor: None,
@@ -12920,6 +12960,10 @@ impl App {
                     }
                     // Ours: a seamless crossing (seamless.rs) is no game-state change for the player: what was open or
                     // hidden stays as it was.
+                    if let Some(hp) = world.warp.as_mut().filter(|w|w.home_point) {
+                        hp.arrived=true;
+                        hp.route.to=zone;
+                    }
                     if world.warp.as_ref().is_some_and(|w| w.route.to != zone) {
                         world.warp = None;
                         world.tlmap.bridge_fade = None;
@@ -13043,7 +13087,7 @@ impl App {
                     world.my_motion = motion;
                     looks.push((char_id, look_source(look)));
     // Ours: over a seamless border the NPCs' models stay (their entities are carried over below).
-                    let bridge = world.warp.as_ref().and_then(|w| w.departure)
+                    let bridge = world.warp.as_ref().filter(|w|!w.home_point).and_then(|w| w.departure)
                         .and_then(|from| zonefade::bridge_offset(from, zone));
                     let seam_npcs: HashSet<u32> = if bridge.is_some() {
                         world.entities.iter().filter(|(id, x)| x.kind == EntityKind::Npc
@@ -15385,7 +15429,10 @@ impl App {
             // A line request may take several hundred ms. Keep the live
             // approach running until the server actually moves the player.
             let moved = warp.departure != Some(world.pos_zone);
-            let done = if moved {
+            let done = if warp.home_point {
+                let reveal = warp.arrived && (captured || world.zone_hold.is_none()) && ready && !world.unsettled;
+                warp.advance(dt, reveal) || warp.time > 12.0
+            } else if moved {
                 warp.advance(dt, captured && ready && !world.unsettled)
             } else {
                 world.zoning_since.is_none() // refused or timed out
@@ -17140,7 +17187,10 @@ impl App {
             || w.tl_friends.prefs.open
             || w.angler.ask.is_some())
             && (ctx.is_pointer_over_egui() || ctx.egui_is_using_pointer()));
-        let reporting = matches!(&self.phase, Phase::World(w) if w.report.open);
+        if let Phase::World(w) = &mut self.phase {
+            getting_started::almanac_back(w, ctx);
+        }
+        let reporting = matches!(&self.phase, Phase::World(w) if w.report.open || (w.tour.page.is_some() && w.event.is_none() && !w.typing && w.menu.is_none() && !w.ko_open && w.settings.is_none() && w.config.is_none()));
         let mine = mine && !reporting;
         let mut input = ctx.input(|i| UiInput {
             wheel: if mine { notches as i32 } else { 0 },
@@ -17333,6 +17383,7 @@ impl App {
                     // Settings' Account page (here while no server is set, until the next sign-out), One-time code
                     // only for an account that signs in with one.
                     let tl_form = self.cfg.modern_ui && self.cfg.timeless_ui && !playonline;
+                    let web_login = login_links::enabled(tl_form, &self.cfg.server);
                     if self.cfg.server.trim().is_empty() {
                         self.tl_server_rows = true;
                     }
@@ -17455,6 +17506,7 @@ impl App {
                         modern_ui.then_some(&mut view),
                         ctx.native_pixels_per_point().unwrap_or(1.0),
                         self.cfg.modern_ui && self.cfg.timeless_ui,
+                        web_login,
                     );
                     drop(fields);
                     *focus = map.whole(form_focus);
@@ -17706,7 +17758,7 @@ impl App {
                         // anew and return through normal character selection, never replay a creation.
                         let ready = !busy && !fading && self.update_ui.is_none() && self.twofa.is_none()
                             && !password.is_empty() && !playonline;
-                        match zone_entry::prompt(ctx, e, ready) {
+                        match zone_entry::prompt(ctx, e, ready, modern::pewter::active(self.modern.as_ref(), self.cfg.modern_ui && self.cfg.timeless_ui)) {
                             zone_entry::Answer::Wait => {}
                             answer => {
                                 self.zone_retry = false;
@@ -17798,6 +17850,16 @@ impl App {
                         self.update_ui = Some(updater::UpdateUi::open_client_only(s, self.cfg.ffxi_dir()));
                     }
                     match chosen.filter(|_| self.login_error.is_none()) {
+                        Some(c @ (LoginChoice::Create | LoginChoice::Website(_))) if web_login => {
+                            let url = match c {
+                                LoginChoice::Website(k) => login_links::LINKS[k].1,
+                                _ => login_links::CREATE,
+                            };
+                            if login_links::open(url).is_err() {
+                                self.login_error = Some(format!("Open this address in your browser:\n{url}"));
+                            }
+                        }
+                        Some(LoginChoice::Website(_)) => {}
                         Some(LoginChoice::Exit) => self.exit_requested = true,
                         Some(LoginChoice::TwoFa) => self.twofa = Some(twofa::TwoFa::new()),
                         Some(LoginChoice::Update) => {
@@ -20426,7 +20488,13 @@ impl App {
     /// test drive's step (true when it wants a screenshot), key functions, movement and the lobby fades.
     fn frame_clock(&mut self) -> (bool, f32) {
         let shoot = self.step_drive();
-        let dt = self.last_frame.elapsed().as_secs_f32().min(0.1);
+        let elapsed = self.last_frame.elapsed();
+        if elapsed.as_millis() >= 100 && let Phase::World(w) = &self.phase
+            && (w.preload.is_some() || w.zoning_since.is_some() || matches!(w.zone, Some(100 | 101))) {
+            log::info!("travel frame {} ms zone {:?} preload {:?} crossing {} landscape job {}",
+                elapsed.as_millis(), w.zone, w.preload.as_ref().map(|p| p.zone), w.zoning_since.is_some(), w.landscape_job.is_some());
+        }
+        let dt = elapsed.as_secs_f32().min(0.1);
         self.last_frame = Instant::now();
         // A Lua mod's cutscene speed: the whole frame runs faster while an event plays.
         let dt = match &self.phase {
@@ -20789,12 +20857,18 @@ impl App {
         self.update_netwait(dt);
         let before = self.ui_snap();
         let mut output = perf::timed(|| "egui".into(), || ctx.run_ui(raw, |ui| {
+            getting_started::begin_frame(ui.ctx(), match &self.phase {
+                Phase::World(w) if !w.tour.topics => w.tour.page.or(w.tour.pending.then_some(0)),
+                _ => None,
+            });
             self.ui(ui.ctx(), size);
             if let Phase::World(w) = &mut self.phase {
+                let skin = modern::pewter::active(self.modern.as_ref(), self.cfg.modern_ui && self.cfg.timeless_ui);
                 if let Some(started) = self.zone_started {
-                    zone_entry::progress(ui.ctx(), started.elapsed());
+                    zone_entry::progress(ui.ctx(), started.elapsed(), skin);
                 }
-                report_ui::draw(w, ui.ctx(), self.cfg.server.eq_ignore_ascii_case("play.timelessxi.gg"));
+                getting_started::draw(w,ui.ctx(),skin,&mut self.cfg,size);
+                report_ui::draw(w, ui.ctx(), self.cfg.server.eq_ignore_ascii_case("play.timelessxi.gg"),skin);
             }
         }));
         // Presses no key event took (no world this frame, or a window's text field had the keys).
@@ -21692,6 +21766,44 @@ struct WorldDraw<'a> {
     fx_census: &'a mut Option<Instant>,
 }
 
+type LandscapePipes = (Option<crate::render::cover::CoverGpu>, Option<crate::render::drift::Drift>);
+
+fn prepare_landscape(w: &mut World, gfx: &Gfx, format: wgpu::TextureFormat, grass: bool, drift: bool) {
+    if let Some(job) = &w.landscape_job {
+        if job.is_finished() {
+            match w.landscape_job.take().unwrap().join() {
+                Ok((cover, particles)) => {
+                    if let Some(c) = cover.filter(|c| c.format() == format) {
+                        w.cover_fx = Some(c);
+                    }
+                    if let Some(d) = particles.filter(|d| d.format() == format) {
+                        w.drift_fx = Some(d);
+                    }
+                }
+                Err(_) => log::warn!("landscape preparation failed, using normal initialization"),
+            }
+        }
+        return;
+    }
+    let grass = grass && w.cover_fx.is_none();
+    let drift = drift && w.drift_fx.is_none();
+    if !(grass || drift) || !w.preload.as_ref().is_some_and(|p| matches!(p.zone, 100 | 101)) {
+        return;
+    }
+    let gpu = &gfx.gpu;
+    if !matches!(gpu.adapter.get_info().backend, wgpu::Backend::Dx12 | wgpu::Backend::Vulkan) {
+        return;
+    }
+    let (device, queue) = (gpu.device.clone(), gpu.queue.clone());
+    w.landscape_job = std::thread::Builder::new().name("landscape".into()).spawn(move || {
+        let start = Instant::now();
+        let cover = grass.then(|| crate::render::cover::CoverGpu::from_device(&device, &queue, format, false));
+        let particles = drift.then(|| crate::render::drift::Drift::from_device(&device, format));
+        log::info!("Ronfaure landscape pipelines prepared in {} ms", start.elapsed().as_millis());
+        (cover, particles)
+    }).ok();
+}
+
 /// The world's frame (App::draw_world): the actors posed and drawn, the scene, the effects, plates, shadows, lamps
 /// and the world's screen effects, into the scene targets.
 fn world_frame(cx: &mut WorldDraw, gfx: &mut Gfx, g: &mut FrameGpu, w: &mut World, dt: f32) {
@@ -21703,6 +21815,7 @@ fn world_frame(cx: &mut WorldDraw, gfx: &mut Gfx, g: &mut FrameGpu, w: &mut Worl
     }
     world_prepare(cx, gfx, g, w, &mut wf, dt);
     if let Some(mut r) = w.renderer.take() {
+        prepare_landscape(w, gfx, g.scene_fmt, cx.cfg.ground_cover > 0, cx.cfg.drift);
         world_uploads(gfx, g, w, &mut r, &wf, cx.cfg.ground_cover > 0);
         perf::timed(|| "world_lighting".into(), || world_lighting(cx, w, &mut r, &wf));
         custom_cues(w, &wf);
@@ -21726,7 +21839,7 @@ fn world_frame(cx: &mut WorldDraw, gfx: &mut Gfx, g: &mut FrameGpu, w: &mut Worl
     if let (Some(warp), Some(fx)) = (&w.warp, &mut cx.screen_fx_zone) {
         // Refresh the departure from the live render until the source map
         // actually goes away. Never feed the streaked output back into itself.
-        if !warp.opening && warp.departure == w.zone && w.renderer.is_some() && w.in_scene() {
+        if !warp.home_point && !warp.opening && warp.departure == w.zone && w.renderer.is_some() && w.in_scene() {
             fx.hold(&gfx.gpu, &mut g.encoder, &g.scene_tex);
         }
         if warp.cover > 0.0 {
@@ -22523,10 +22636,11 @@ fn world_lighting(cx: &WorldDraw, w: &mut World, r: &mut ZoneRenderer, wf: &Worl
         if forest {
             r.trees[0] = (r.trees[0] as u32 | 64) as f32;
         }
-        r.canopy = if (cx.cfg.dapple || forest) && hd && outdoor && !fixed {
-            timeless::daylight::canopy(&r.tree_spots, wf.camera.target)
+        (r.canopy, r.canopy_weight) = if (cx.cfg.dapple || forest) && hd && outdoor && !fixed {
+            let sun = r.lighting.map_or(Vec3::ZERO, |l| l.dir);
+            timeless::daylight::canopy(&r.tree_spots, wf.camera.target, if cx.cfg.dapple { sun } else { Vec3::ZERO })
         } else {
-            [[0.0; 4]; 16]
+            ([[0.0; 4]; 16], [[0.0; 4]; 4])
         };
         // Timeless XI (Ground Cover): the grass round the camera, scattered from the zone's green ground
         if cx.cfg.ground_cover > 0 && hd && outdoor && !fixed {
@@ -22574,6 +22688,7 @@ fn world_lighting(cx: &WorldDraw, w: &mut World, r: &mut ZoneRenderer, wf: &Worl
         r.trees = [0.0; 4];
         r.land = [0.0; 4];
         r.canopy = [[0.0; 4]; 16];
+        r.canopy_weight = [[0.0; 4]; 4];
         w.cover.set_field(None);
         w.air = None;
         w.night.sky = night::Sky::default();
@@ -24415,7 +24530,7 @@ fn draw_effects(
     // Timeless XI (Ground Cover, render/cover.rs): the grass and flowers, depth-tested into the finished scenery
     // before the effects and the see-through things over it.
     if !w.cover.tufts.is_empty() && r.ready(&gfx.gpu) {
-        if w.cover_fx.as_ref().is_none_or(|c| c.format() != scene_fmt) {
+        if w.landscape_job.is_none() && w.cover_fx.as_ref().is_none_or(|c| c.format() != scene_fmt) {
             w.cover_fx = Some(crate::render::cover::CoverGpu::new(&gfx.gpu, scene_fmt));
         }
         let l = r.lighting;
@@ -24453,6 +24568,7 @@ fn draw_effects(
             dapple: cx.cfg.dapple,
             solid: cx.cfg.solid_grass,
             canopy: r.canopy,
+            canopy_weight: r.canopy_weight,
             dew: w.cover.dew,
             clouds: r.land[0],
             waves: r.land[2],
@@ -24573,7 +24689,9 @@ fn draw_effects(
         if let Some(g) = &w.ground {
             // Seamless zoning: under the zone across's drawn roof too (seamless.rs).
             let across = seamless::covered_across(w.zone, camera.eye, &w.preload, &w.seam_ground);
-            w.effects.set_covered(g.covered(camera.eye) || across);
+            let sand = cx.cfg.modern_weather && w.drift_fx.is_some()
+                && w.drift.iter().any(|l| l.kind == crate::render::drift::Kind::Sand);
+            w.effects.set_weather_cover(g.covered(camera.eye) || across, sand);
         }
         if let Some(a) = &cx.audio {
             w.effects.set_alive(a.alive());
@@ -24863,8 +24981,11 @@ fn draw_effects(
     }
     // Timeless XI (Settings' Weather Particles, render/drift.rs): leaves, pollen, spray and sand round the camera.
     if !w.drift.is_empty() && r.ready(&gfx.gpu) {
-        if w.drift_fx.as_ref().is_none_or(|d| d.format() != scene_fmt) {
+        if w.landscape_job.is_none() && w.drift_fx.as_ref().is_none_or(|d| d.format() != scene_fmt) {
             w.drift_fx = Some(crate::render::drift::Drift::new(&gfx.gpu, scene_fmt));
+        }
+        if w.effects.covered() {
+            w.drift.retain(|l| l.kind != crate::render::drift::Kind::Sand);
         }
         if let Some(d) = w.drift_fx.as_mut() {
             d.draw(
@@ -24918,6 +25039,7 @@ fn world_overlays(
         let night = w.night.sky.amount;
         let frame = crate::render::waterfx::Frame {
             preserve_bank: timeless::daylight::hd_test_zone(w.zone.unwrap_or(0)),
+            surf: w.zone == Some(103),
             view_proj: camera.view_proj(tw as f32 / th as f32),
             eye: camera.eye,
             sun: r.lighting.map_or(glam::Vec3::Y, |l| l.dir),

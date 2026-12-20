@@ -46,7 +46,7 @@ local function place_button()
   x = math.max(0, math.min(s.width - size, x))
   y = math.max(0, math.min(s.height - size, y))
   hud.image(BUTTON, { x = x, y = y, w = size, h = size, path = "img/hourglass.png", layer = 5,
-    tip = { title = "TimelessMenu", text = "Click: every TimelessXI mod and the server's commands (/tm).\nDrag to move it; right-click to hide it." } })
+    tip = { title = "TimelessMenu", text = "Open the Almanac, Artisan, Companions and Journal.\nShortcut: /tm\nDrag to move it; right-click to hide it." } })
   hud.on(BUTTON, function(_, e)
     if e.kind == "click" and e.button == "left" then
       menu.toggle()
@@ -57,7 +57,7 @@ local function place_button()
           prefs().hidden = true
           storage.save()
           place_button()
-          print("TimelessMenu: button hidden. /tm button brings it back; /tm opens the menu.")
+          print("Hourglass hidden. In Timeless or Modern, choose System > Timeless Menu > Show hourglass. Shortcut: /tm button")
         end
       end)
     elseif e.kind == "drag_start" then
@@ -75,6 +75,13 @@ local function place_button()
   end)
 end
 place_button()
+
+menu.show_button = function()
+  prefs().hidden = false
+  storage.save()
+  place_button()
+  menu.render()
+end
 
 local function tm_command(sub)
   sub = (sub or ""):lower()
@@ -111,7 +118,7 @@ events.on("zone_change", place_button)
 if not prefs().hinted then
   prefs().hinted = true
   storage.save()
-  print("TimelessMenu: click the hourglass button or type /tm for every TimelessXI mod.")
+  print("TimelessMenu: select the hourglass to open your tools and Getting Started. Shortcut: /tm")
 end
 
 -- While the menu is open: redraw after a button (a window opened, a mod loaded) and every 2 s (mods coming and going).

@@ -1099,7 +1099,7 @@ pub fn close_all(w: &mut World) {
     a.save_prefs();
     chat_note(
         w,
-        "Fishing windows closed: fishing notices will show here in the chat. Type /angler show to bring them back.",
+        "Fishing windows closed: fishing notices will show here in the chat. Select the hourglass, then Almanac → Settings to restore them. Shortcut: /angler show",
     );
 }
 
