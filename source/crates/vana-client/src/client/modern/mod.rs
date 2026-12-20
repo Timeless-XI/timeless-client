@@ -439,12 +439,14 @@ impl Modern {
             self.styled = true;
         }
         // The game's keys are not egui's: Tab (targeting) must not walk egui's focus onto a widget for Enter or Space
-        // (talking, a door) to press it (a chat tab switched by itself). Nothing here keeps the keyboard focus.
-        ctx.memory_mut(|mem| {
-            if let Some(id) = mem.focused() {
-                mem.surrender_focus(id);
-            }
-        });
+        // (talking, a door) to press it (a chat tab switched by itself). The report modal owns its text fields until closed.
+        if !w.report.open {
+            ctx.memory_mut(|mem| {
+                if let Some(id) = mem.focused() {
+                    mem.surrender_focus(id);
+                }
+            });
+        }
         *self.retail.borrow_mut() =
             w.retail_frames.iter().map(|r| Rect::from_min_size(pos2(r[0], r[1]), vec2(r[2], r[3]))).collect();
         // Ours (FFXI_FILM=plates, marketing takes): with the interface hidden only the minimap draws.
