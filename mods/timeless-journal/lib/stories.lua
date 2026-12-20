@@ -146,12 +146,18 @@ end
 
 function B.draw(c, w, render)
   local list = B.model.list
+  if B.model.unavailable then
+    c:para(0, 4, w, "Companion stories didn’t load. Try again when you’re back in the world.", { colour = S.MUTED })
+    c:button(0, 58, 112, 28, "Try again", { style = "primary", key = "retry_stories",
+      on = function() require("lib.journal").ask_stories() end })
+    return
+  end
   if list == nil then
     c:text(0, 4, "Opening the book...", { colour = S.MUTED })
     return
   end
   if #list == 0 then
-    c:para(0, 4, w, "No stories yet. Keep a companion (!companion keep) and grow your bond: once it trusts you, it tells you about its past, and you'll find the book here.", { size = 0.9, colour = S.MUTED })
+    c:para(0, 4, w - 42, "No stories yet. Keep a Companion in the Companions menu. Grow your bond to unlock chapters you can reread here.", { size = 0.9, colour = S.MUTED })
     return
   end
   local comp = B.selected()

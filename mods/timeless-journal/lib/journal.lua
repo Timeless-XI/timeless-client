@@ -17,7 +17,7 @@ local CW = 556 -- canvas width
 local TW = 270 -- the tracker's canvas width
 
 J.TABS = { "missions", "quests", "retail", "stories" }
-J.TAB_LABELS = { "Missions", "Quests", "Retail", "Stories" }
+J.TAB_LABELS = { "Missions", "Quests", "Retail", "Companion Stories" }
 J.stories = stories
 
 J.model = protocol.new_model()

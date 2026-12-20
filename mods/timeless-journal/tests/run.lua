@@ -178,6 +178,11 @@ do
   for _, x in ipairs(sent) do if x == "st data" then asked = true end end
   ok(asked, "opening the tab asks for the book: " .. table.concat(sent, ","))
   ok(stexts():find("Opening the book", 1, true), "waiting line")
+  H.run(5.5)
+  ok(stexts():find("Try again", 1, true), "missing reply offers a retry")
+  J.ask_stories()
+  H.run(0.1)
+  ok(stexts():find("Opening the book", 1, true), "retry is waiting for a fresh book")
   local BOOK = {
     "ST1|B|n=2",
     "ST1|K|1|n=Brokk,k=hume,lg=0,ch=2,d=1,a=0,b=900,t=The Letter Home",

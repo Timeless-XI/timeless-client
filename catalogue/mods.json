@@ -3771,7 +3771,7 @@
       "id": "timeless-journal",
       "name": "Timeless Journal",
       "kind": "lua",
-      "version": "1.1.3",
+      "version": "1.1.4",
       "authors": [
         "Timeless XI"
       ],
@@ -3780,8 +3780,8 @@
         {
           "path": "init.lua",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-journal/init.lua",
-          "sha256": "c7615ff3c77656814a3142e9f90b63306e4cc883b74fc550023a430fea413bce",
-          "size": 5595
+          "sha256": "4c90f5049705efc7cf28defacd3f4ee877fa0b8b4a87f2bd77f9676375e06845",
+          "size": 6023
         },
         {
           "path": "lib/action.lua",
@@ -3798,8 +3798,8 @@
         {
           "path": "lib/journal.lua",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-journal/lib/journal.lua",
-          "sha256": "24141efe963e7219f8a9a55b297730cd29ed555f5f986195bcb5cab1cb64eb0c",
-          "size": 13768
+          "sha256": "a96ac628937c2c54c2f1463e8b8f1e25fb9ca31095d452d028dc0571e2c2c688",
+          "size": 13778
         },
         {
           "path": "lib/protocol.lua",
@@ -3810,8 +3810,8 @@
         {
           "path": "lib/stories.lua",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-journal/lib/stories.lua",
-          "sha256": "1237b45c29ac049830563261affa883ebe0a38099a2d6ae135062f06aed19402",
-          "size": 9522
+          "sha256": "89c1a54d99600105b17cec4596fc587fd902d6012b7ee91c1f9b94e386340c70",
+          "size": 9808
         },
         {
           "path": "lib/style.lua",
@@ -3822,7 +3822,7 @@
         {
           "path": "mod.toml",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-journal/mod.toml",
-          "sha256": "57b9d1dea196679eff040f2f5fc9444a5f79265af6161fa286ee4ecd63511270",
+          "sha256": "ac841ccf42d9889a2ec62e40b1b8f1e208424ff6593dc691b931b5ccbbaffade",
           "size": 1041
         }
       ],

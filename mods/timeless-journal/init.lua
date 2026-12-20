@@ -31,11 +31,15 @@ end
 journal.ask = ask
 
 -- The Stories tab asks the companions module ("st data"); at most every few seconds
-local stories_asked = -100
+local stories_asked, awaiting = -100, false
 journal.ask_stories = function()
   if now() - stories_asked < 3 then return end
   stories_asked = now()
-  pcall(action.send, "st data")
+  local book = journal.stories.model
+  book.pending, book.unavailable = nil, false
+  awaiting = pcall(action.send, "st data")
+  book.unavailable = not awaiting
+  journal.render_all()
 end
 
 -- Ask in a few seconds (several events in a row only ask once).
@@ -53,7 +57,10 @@ filters.chat(function(text)
   -- The Stories tab's book (companions_stories.lua)
   local sline = journal.stories.extract(text)
   if sline then
-    if journal.stories.feed(journal.stories.model, sline, os.time()) == "book" then journal.render_all() end
+    if journal.stories.feed(journal.stories.model, sline, os.time()) == "book" then
+      awaiting, journal.stories.model.unavailable = false, false
+      journal.render_all()
+    end
     return false
   end
   local line = protocol.extract(text)
@@ -126,6 +133,11 @@ end)
 -- questlog module).
 timer.every(0.1, function()
   local t = now()
+  if awaiting and t - stories_asked >= TIMEOUT then
+    awaiting, journal.stories.model.unavailable = false, true
+    journal.stories.model.pending = nil
+    journal.render_all()
+  end
   if ql.queued then
     ql.queued = false
     local ok = pcall(action.send, "ql data")
