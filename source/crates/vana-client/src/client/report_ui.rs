@@ -32,6 +32,30 @@ pub(super) struct Report {
     events: Vec<[u16; 3]>,
     start: Option<Instant>,
 }
+// The map chat field is 128 bytes including the terminator. Leave room
+// for packet alignment. The separate HTTPS upload carries the full title.
+fn receipt_command(key: &str, summary: &str) -> String {
+    let mut cmd = format!("!bug ui59 {key} ");
+    let room = 124usize.saturating_sub(cmd.len());
+    cmd.extend(summary.trim().chars().take(room).map(|c| if c.is_ascii_graphic() || c == ' ' { c } else { '?' }));
+    cmd
+}
+
+#[cfg(test)]
+#[test]
+fn receipt_fits_map_chat() {
+    let key = "a".repeat(64);
+    for n in 5..=90 {
+        for title in ["a".repeat(n), "魚".repeat(n)] {
+            let cmd = receipt_command(&key, &title);
+            assert!(cmd.is_ascii());
+            assert!((6 + cmd.len() + 1 + 3) / 4 * 4 <= 6 + 128);
+            let suffix = cmd.strip_prefix(&format!("!bug ui59 {key} ")).unwrap();
+            assert_eq!(suffix.len(), n.min(49));
+        }
+    }
+}
+
 impl Report {
     pub fn begin(&mut self) {
         if self.open {
@@ -162,8 +186,7 @@ pub(super) fn draw(w: &mut World, ctx: &egui::Context, live: bool, skin: super::
  let mut bytes=[0u8;32];
  if getrandom::fill(&mut bytes).is_ok(){
  r.key=hex::encode(bytes);
- let title:String=r.summary.chars().map(|c|if c.is_ascii_graphic()||c==' '{c}else{'?'}).collect();
- request=Some(format!("!bug ui59 {} {}",r.key,title.trim()));
+ request=Some(receipt_command(&r.key, &r.summary));
  r.started=Some(Instant::now());r.status="Waiting for game receipt…".into();
  }else{r.status="Unable to prepare upload. Please try again.".into();}
  }
