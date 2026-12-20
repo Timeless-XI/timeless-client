@@ -67,24 +67,28 @@ pub(super) fn grid(p: &Panels, s: &Step) -> Option<String> {
 }
 
 /// Between missions the server picks a guard by city, sending only floored coordinates
-/// outside that city. Match mission_guide_places.lua exactly. Unknown pins stay generic.
+/// outside that city when available. Only name guards from mission_guide_places.lua.
 pub(super) fn guard(s: &Step) -> Option<&'static str> {
     if s.mission != mguide::NONE || !s.text.contains("gate guard") {
         return None;
     }
-    let (x, z) = s.at?;
-    match (s.zone, x.floor() as i32, z.floor() as i32) {
-        (230, 93, -58) => Some("Ambrotien"),
-        (230, -113, -38) => Some("Endracion"),
-        (231, -242, 57) => Some("Grilau"),
-        (234, -9, -124) => Some("Rashid"),
-        (235, -362, -170) => Some("Cleades"),
-        (236, 132, -3) => Some("Argus"),
-        (237, 66, 4) => Some("Malduc"),
-        (238, -56, 230) => Some("Mokyokyo"),
-        (239, 0, 127) => Some("Zokima-Rokima"),
-        (240, -231, 184) => Some("Janshura-Rashura"),
-        (241, 110, -25) => Some("Rakoh Buuma"),
+    // The default gate objective can arrive without remote coordinates.
+    // A city with one mission guard is unambiguous. For two, require a position.
+    match s.zone {
+        230 => match s.at {
+            Some((x, _)) if x > 90.0 => Some("Ambrotien"),
+            Some((x, _)) if x < -110.0 => Some("Endracion"),
+            _ => None,
+        },
+        231 => Some("Grilau"),
+        234 => Some("Rashid"),
+        235 => Some("Cleades"),
+        236 => Some("Argus"),
+        237 => Some("Malduc"),
+        238 => Some("Mokyokyo"),
+        239 => Some("Zokima-Rokima"),
+        240 => Some("Janshura-Rashura"),
+        241 => Some("Rakoh Buuma"),
         _ => None,
     }
 }
@@ -137,8 +141,11 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(super::guard(&step), Some("Argus"));
-        step.zone = 234;
+        step.at = None;
+        assert_eq!(super::guard(&step), Some("Argus"));
+        step.zone = 230;
         assert_eq!(super::guard(&step), None);
+        step.zone = 234;
         step.at = Some((-9.0, -124.0));
         assert_eq!(super::guard(&step), Some("Rashid"));
         step.mission = 1;
