@@ -54,7 +54,7 @@ mod look {
 }
 
 /// A PNG as an egui image.
-fn png_image(bytes: &[u8]) -> Option<egui::ColorImage> {
+pub(super) fn png_image(bytes: &[u8]) -> Option<egui::ColorImage> {
     let mut d = png::Decoder::new(std::io::Cursor::new(bytes));
     d.set_transformations(png::Transformations::EXPAND | png::Transformations::ALPHA);
     let mut r = d.read_info().ok()?;

@@ -72,8 +72,8 @@ const PAGES: [(&str, &str, &str); 8] = [
     ),
     (
         "Hotbars",
-        "Unlock a bar and right-click a slot to choose an action. Drag between slots to swap actions, then lock the bar again.",
-        "Choose Timeless Hotbars in Settings to switch layouts. For a controller, try the cross hotbar.",
+        "Unlock your hotbar and open Actions. Drag a spell, ability or weapon skill onto a slot. Lock the bar again when you’re done.",
+        "Use the layout button beside Actions to adjust bar size, pages and opacity. Right-click a slot to change just that action.",
     ),
     (
         "Chat customization",
@@ -232,7 +232,7 @@ pub(super) fn draw(w: &mut World, ctx: &egui::Context, skin: super::modern::pewt
     }
     if w.tour.visit.is_some() {
         // Wait through the fishing result screen too, not just the playable part.
-        let busy = w.angler.guide.open
+        let busy = w.tl_bar.book.is_some() || w.angler.guide.open
             || w.tl_fish.play.is_some()
             || w.tlmap.full.is_some()
             || w.quests.is_some()
@@ -290,6 +290,8 @@ pub(super) fn draw(w: &mut World, ctx: &egui::Context, skin: super::modern::pewt
     } else {
         (egui::Align2::RIGHT_CENTER, -margin)
     };
+    let mut open_actions = false;
+    let bars = super::timeless::hotbar::active(w);
     let mut open_roe = false;
     let mut open_map = false;
     let name = match (w.tour.standalone, page) {
@@ -303,7 +305,7 @@ pub(super) fn draw(w: &mut World, ctx: &egui::Context, skin: super::modern::pewt
         .and_then(|layout| layout.get(name)).map(|p| egui::vec2(p.x, p.y));
     let panel=pewter::floating(ctx,id,align,shift,saved).show(ctx,|ui|{
  pewter::panel(ui,skin,egui::Frame::new().fill(Color32::from_rgba_unmultiplied(13,23,40,249)).stroke(egui::Stroke::new(1.,Color32::from_rgb(112,139,174))).corner_radius(5.).inner_margin(18),18,|ui|{
- ui.set_width((size.x*0.77-40.).clamp(190.,395.));
+ ui.set_width((size.x*0.77-40.).clamp(190.,420.));
  // Give the body room to grow after a short topic. Keep navigation outside its scroll viewport.
  let body_height = (size.y - if skin.is_some(){166.}else{122.}).clamp(90., 580.);
  ui.set_max_height(body_height + 100.);
@@ -313,10 +315,16 @@ pub(super) fn draw(w: &mut World, ctx: &egui::Context, skin: super::modern::pewt
  close|=pewter::header(ui,m,"getting_started",heading,true);
  }
  egui::ScrollArea::vertical().id_salt((page,w.tour.topics)).max_height(body_height).show(ui,|ui|{
+ if page < 8 && !w.tour.topics {
+     // Keep Next under the pointer across short pages. Small windows can still scroll.
+     ui.set_min_height(body_height.min(296.));
+ }
  if !w.tour.standalone {ui.horizontal(|ui|{
  if skin.is_none(){ui.label(RichText::new("✦  GETTING STARTED").color(gold).strong());}
- else if page<8 && !w.tour.topics {ui.weak(format!("{} of 8",page+1));}
+ else if page<8 && !w.tour.topics {ui.colored_label(blue,format!("{} of 8",page+1));}
+ ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
  if ui.button(if w.tour.topics{"Resume"}else{"All topics"}).on_hover_text("Up or down to browse. Confirm to choose.").clicked(){w.tour.topics=!w.tour.topics;w.tour.selected=page;}
+ });
  });
  ui.add_space(7.);}
  if w.tour.topics{
@@ -330,13 +338,25 @@ pub(super) fn draw(w: &mut World, ctx: &egui::Context, skin: super::modern::pewt
  if page<8{
  w.tour.resume=page;
  let (title,body,note)=PAGES[page];
- ui.add(egui::ProgressBar::new((page+1) as f32/8.).desired_height(4.).fill(blue));
+ let (track,_) = ui.allocate_exact_size(egui::vec2(ui.available_width(),4.),egui::Sense::hover());
+ let step = (track.width()+4.)/8.;
+ for i in 0..8 {
+     let segment = egui::Rect::from_min_size(track.min+egui::vec2(step*i as f32,0.),egui::vec2(step-4.,4.));
+     ui.painter().rect_filled(segment,1.,if i==page {sand} else if i<page {blue} else {blue.gamma_multiply(0.24)});
+ }
  ui.add_space(6.);
  if skin.is_some(){ui.label(RichText::new(title).family(super::modern::menu_family()).size(21.).color(gold));}
  else{ui.label(RichText::new(format!("{} / 8   ·   {}",page+1,title)).size(21.).color(Color32::WHITE));}
  ui.add_space(8.);ui.label(RichText::new(body).size(16.));ui.add_space(8.);ui.label(RichText::new(note).size(15.).color(blue));
  ui.add_space(10.);
- if page==6&&ui.button("How do I fight?    Optional").clicked(){next=Some(8);}
+
+ if page==1 {
+     if bars {
+         if button(ui,skin,Icon::Actions,"Actions","",None).clicked(){open_actions=true;}
+     } else {
+         ui.colored_label(blue,"Actions is available with Timeless Hotbars enabled in Timeless View.");
+     }
+ }
  let action=match page {
  0=>Some((Icon::Hourglass,"Timeless Menu","//tm")),
  3=>Some((Icon::Almanac,"Almanac","/almanac")),
@@ -353,14 +373,31 @@ pub(super) fn draw(w: &mut World, ctx: &egui::Context, skin: super::modern::pewt
  ui.painter().arrow(r.left_center(),egui::vec2(32.,0.),egui::Stroke::new(1.7,sand));
  }
  let shortcut=cmd.strip_prefix("//").map(|s|format!("/{s}")).unwrap_or_else(||cmd.to_owned());
+ ui.spacing_mut().item_spacing.y=8.;
  if ui.add_enabled_ui(available,|ui|button(ui,skin,icon,text,&shortcut,highlight.then_some(sand))).inner.clicked(){
  if page==4{open_roe=true;next=None;}else{command=Some(cmd);}
+ }
+ let secondary = match page {
+     3 => Some("Practice fishing"),
+     6 => Some("How do I fight?"),
+     7 => Some("After level 10"),
+     _ => None,
+ };
+ if let Some(label) = secondary {
+     let opt = ui.add(egui::Button::new(RichText::new(label).color(blue)).min_size(egui::vec2(0.,30.)));
+     if opt.clicked() {
+         match page {
+             3 => command=Some("/tfish practice"),
+             6 => next=Some(8),
+             7 => next=Some(9),
+             _ => {}
+         }
+     }
  }
  });
  if !available {ui.weak(if page==4 {"Unavailable right now."}else{"Enable this tool in Settings under Mods."});}
  }
- if page==3 && ui.button("Practice fishing").on_hover_text("Shortcut: /tfish practice").clicked(){command=Some("/tfish practice");}
- if page==7 && button(ui,skin,Icon::Journey,"After level 10","/journey",None).clicked(){next=Some(9);}
+ ui.add_space(5.);
  if let Some(hint)=match page {
  0=>Some("Open the menu  /tm     Restore the icon  /tm button\nReopen the guide  /gettingstarted"),
  1=>Some("Timeless bars  /hotbars on     Classic macros  /hotbars off"),
@@ -401,12 +438,19 @@ pub(super) fn draw(w: &mut World, ctx: &egui::Context, skin: super::modern::pewt
  }
  }
  });
- ui.add_space(14.);ui.separator();
- ui.horizontal_wrapped(|ui|{
- if ui.button("Close").clicked(){next=None;}
- if !w.tour.standalone && !w.tour.topics {
- if page>0 {back|=ui.button("Back").clicked();}
- forward|=ui.button(RichText::new(if page<7{"Next  →"}else if page==7{"Finish"}else{"Return to guide"}).strong().color(gold)).clicked();}
+ ui.add_space(10.);ui.separator();ui.add_space(6.);
+ ui.horizontal(|ui|{
+     let width = ((ui.available_width()-2.*ui.spacing().item_spacing.x)/3.).clamp(54.,90.);
+     if ui.add_sized([width,34.],egui::Button::new("Close")).clicked(){next=None;}
+     if !w.tour.standalone && !w.tour.topics {
+         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{
+             let label=if page<7{"Next  →"}else if page==7{"Finish"}else{"Return"};
+             let action=egui::Button::new(RichText::new(label).strong().color(gold))
+                 .fill(blue.gamma_multiply(0.22)).stroke(egui::Stroke::new(1.,blue));
+             forward|=ui.add_sized([width,34.],action).clicked();
+             if page>0 && page<8 {back|=ui.add_sized([width.min(68.),32.],egui::Button::new("Back")).clicked();}
+         });
+     }
  });
  if w.tour.standalone || w.tour.topics {back=false;forward=false;}
  if back {next=Some(if page>=8{w.tour.resume}else{page.saturating_sub(1)});}
@@ -433,15 +477,18 @@ pub(super) fn draw(w: &mut World, ctx: &egui::Context, skin: super::modern::pewt
         && !w.tour.topics
         && !close
         && next == Some(page)
-        && !open_map && !open_roe && command.is_none()
+        && !open_actions && !open_map && !open_roe && command.is_none()
     {
         point(ctx, panel.response.rect, rect, sand);
     }
     if close {
         w.tour.page = None;
-    } else if open_roe || open_map || command.is_some() {
+    } else if open_actions || open_roe || open_map || command.is_some() {
         w.tour.visit(page, Instant::now());
-        if open_roe {
+        if open_actions {
+            w.tl_bar.book = Some(super::timeless::book::BookState {job:w.tl_bar.job,..Default::default()});
+            w.tl_bar.book_at = Some(Instant::now());
+        } else if open_roe {
             super::quests::open(w);
             w.journal_roe = Some(0);
         } else if open_map {

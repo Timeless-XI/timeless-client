@@ -4,6 +4,7 @@ use egui::{Color32, Response, Stroke, Ui, vec2};
 #[derive(Clone, Copy)]
 pub(super) enum Icon {
     Hourglass,
+    Actions,
     Almanac,
     Artisan,
     Companions,
@@ -34,14 +35,27 @@ pub(super) fn button(
             ..Default::default()
         },
     );
-    let mut button = egui::Button::new(title).min_size(vec2(0., 25.));
+    let mut button = egui::Button::new(title).min_size(vec2(0., if matches!(icon, Icon::Hourglass | Icon::Actions) { 33. } else { 25. }));
     if let Some(color) = focus {
         button = button.stroke(Stroke::new(1.4, color));
     }
     let response = ui.add(button);
-    if let Some(m) = skin.filter(|_| !matches!(icon, Icon::Almanac)) {
+    if matches!(icon, Icon::Hourglass) {
+        let id = egui::Id::unique("timeless_menu_hourglass_art");
+        let texture = ui.ctx().data(|d| d.get_temp::<egui::TextureHandle>(id)).or_else(|| {
+            let image = super::firstrun::png_image(include_bytes!("../../assets/timeless/menu-hourglass.png"))?;
+            let handle = ui.ctx().load_texture("Timeless Menu", image, Default::default());
+            ui.ctx().data_mut(|d| d.insert_temp(id, handle.clone()));
+            Some(handle)
+        });
+        if let Some(handle) = texture {
+            let rect = egui::Rect::from_center_size(response.rect.left_center() + vec2(15.,0.), vec2(26.,26.));
+            ui.painter().image(handle.id(), rect, egui::Rect::from_min_max(egui::Pos2::ZERO,egui::pos2(1.,1.)),Color32::WHITE);
+        }
+    } else if let Some(m) = skin.filter(|_| !matches!(icon, Icon::Almanac)) {
         let key = match icon {
-            Icon::Hourglass => "icons/timer",
+            Icon::Actions => "icons/abilities",
+            Icon::Hourglass => unreachable!(),
             Icon::Records | Icon::Almanac | Icon::Journal => "icons/quest_log",
             Icon::Artisan => "icons/craft",
             Icon::Companions => "icons/companion",
@@ -103,7 +117,7 @@ pub(super) fn button(
                 painter.circle_stroke(center, 9., ink);
                 path(&[(-5., 0.), (-1., 4.), (5., -4.)]);
             }
-            Icon::Journey | Icon::Map => path(&[(-6., 9.), (-6., -8.), (7., -5.), (-6., 0.)]),
+            Icon::Actions | Icon::Journey | Icon::Map => path(&[(-6., 9.), (-6., -8.), (7., -5.), (-6., 0.)]),
         }
     }
     if shortcut.is_empty() { response } else { response.on_hover_text(format!("Shortcut: {shortcut}")) }

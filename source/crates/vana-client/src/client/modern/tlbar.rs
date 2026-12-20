@@ -396,6 +396,9 @@ pub fn draw(p: &mut Panels, w: &mut World) {
                 // The Actions button: opens the Actions window (the books to drag actions from).
                 let br = Rect::from_min_size(strip.min + vec2(NAME_W - 4.0, 0.0), vec2(96.0, STRIP - 4.0));
                 let bresp = ui.interact(br, Id::unique("tl hotbar actions"), Sense::click());
+                if !hidden && alpha > 0.05 {
+                    super::super::getting_started::target(p.ctx, 1, br);
+                }
                 mouse.book = bresp.clicked();
                 if bresp.hovered() {
                     mouse.book_tip = Some(br.center_top());
