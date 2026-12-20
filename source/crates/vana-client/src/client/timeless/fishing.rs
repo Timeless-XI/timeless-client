@@ -440,6 +440,8 @@ pub enum Play {
 /// The world's Timeless fishing state.
 #[derive(Default)]
 pub struct TlFish {
+    /// A held steering key must return to neutral before it can turn into a step.
+    practice_steering: bool,
     pub play: Option<Play>,
     /// The end report to send (para, para2), tried again each frame until the send gate lets it through.
     pub end_due: Option<(i32, u32)>,
@@ -451,6 +453,21 @@ pub struct TlFish {
 }
 
 impl TlFish {
+    /// Hold movement through the practice result banner. Afterward only suppress
+    /// leftover steering, so an intentional forward step still works.
+    pub fn filter_walk(&mut self, x: f32, y: f32, steering_key: bool) -> (f32, f32) {
+        let practice = matches!(&self.play, Some(Play::Bar(r)) if r.practice);
+        let steering = steering_key || x != 0.0;
+        self.practice_steering = steering && (practice || self.practice_steering);
+        if practice || self.active() {
+            (0.0, 0.0)
+        } else if self.practice_steering {
+            (0.0, y)
+        } else {
+            (x, y)
+        }
+    }
+
     /// A round or item box is waiting for the player (the native game's keys are ours).
     pub fn active(&self) -> bool {
         match &self.play {
@@ -565,6 +582,23 @@ mod tests {
         r.advance(10.0, 0.0);
         assert_eq!(r.done, Some(Done::Win));
         assert_eq!(r.end_para(), Some(END_PERFECT));
+    }
+
+    #[test]
+    fn practice_steering_requires_neutral_after_result() {
+        let mut fish = TlFish::default();
+        for dir in [-1.0, 1.0] {
+            let mut r = Round::practice(40, 0, false, 7);
+            r.finish(Done::Win);
+            fish.play = Some(Play::Bar(r));
+            assert_eq!(fish.filter_walk(dir, 1., true), (0., 0.));
+            fish.play = None;
+            assert_eq!(fish.filter_walk(0., 0., true), (0., 0.));
+            assert_eq!(fish.filter_walk(dir, 1., true), (0., 1.));
+            assert_eq!(fish.filter_walk(dir, 0., false), (0., 0.));
+            assert_eq!(fish.filter_walk(0., 0., false), (0., 0.));
+            assert_eq!(fish.filter_walk(dir, 0., true), (dir, 0.));
+        }
     }
 
     #[test]

@@ -15558,9 +15558,8 @@ impl App {
             (ax, ay) = (0.0, 0.0);
         }
         // Timeless XI: the movement keys steer the Timeless Fishing bar game; none of it reaches the character.
-        if world.tl_fish.active() {
-            (ax, ay) = (0.0, 0.0);
-        }
+        let steering_key = self.keys.contains(&KeyCode::Numpad4) || self.keys.contains(&KeyCode::Numpad6);
+        (ax, ay) = world.tl_fish.filter_walk(ax, ay, steering_key);
         // Timeless XI: Director Mode's free camera flies on WASD, E / Page Up and Q / Page Down (Shift fast, Ctrl slow,
         // the arrows turn it); the character stays put meanwhile unless the window lets it walk too.
         // Timeless XI: a take list dropped by a script (timeless/director.rs) films itself.
