@@ -2205,7 +2205,7 @@ struct Facts {
     /// FUN_101cc550: the target is our adventuring fellow (our +0x2a0), and it is not engaged (+0x170).
     fellow: bool,
     /// +0x124 bits 20 / 21 (0x00D flags1 bit 11 seeking party, flags2 bit 31 auto-party).
-    invitable: bool,
+
     /// +0x140 bit 3 (0x00D flags3 bit 1): recruiting party members.
     recruiting: bool,
     /// FUN_1012aed0: one of our trusts.
@@ -2218,8 +2218,8 @@ struct Facts {
     water: bool,
     /// We are mounted (FUN_100956a0: status 0x55).
     mounted: bool,
-    /// FUN_10201f00: our party is us and trusts only.
-    trusts_only: bool,
+
+
 }
 
 /// FUN_101cc350(conflict, ballista): we are on a team (+0x1d0 bit 10: 2..99), Belligerency's 8 / 9 only with
@@ -2254,7 +2254,7 @@ fn shown(f: &Facts, c: u8) -> Option<u8> {
         // Case 7: Dig, not mounted (its zone and ground tests are not done).
         0xe => (!f.mounted).then_some(c),
         // Case 8: Invite a player other than us who seeks a party, unless ours is us and trusts.
-        0x10 => (!f.trusts_only && f.target.is_some() && !f.me && f.invitable).then_some(c),
+        0x10 => (f.target.is_some() && !f.me && !npc && !f.ally).then_some(c),
         // Case 9: player Trade, not on a team.
         cmd::TRADE => (f.target.is_some() && !npc && !on_team(f.team, false, false)).then_some(c),
         // Cases 10 / 11: Quarry / Scout / Sprint on a Conflict team (Sprint becomes Scout with Petra: not parsed).
@@ -2290,7 +2290,7 @@ fn facts(w: &World, l: usize) -> Facts {
         ally: target.zip(e).is_some_and(|(t, e)| ally(t, e)),
         owned: target.zip(e).is_some_and(|(t, e)| t >> 24 != 0 && e.marks.charm),
         fellow: ours && e.is_some_and(|e| e.motion.status != 1),
-        invitable: marks.is_some_and(|m| m.lfg || m.auto),
+
         recruiting: marks.is_some_and(|m| m.lfg_master),
         our_trust: e.is_some_and(|e| e.marks.trust && e.master != 0 && e.master == w.my_index),
         treasure: super::treasure::count(w) > 0,
@@ -2298,7 +2298,7 @@ fn facts(w: &World, l: usize) -> Facts {
         water: w.zone != Some(0xd3)
             && w.ground.as_ref().is_some_and(|g| g.water_ahead(w.pos, super::fishing::forward(w))),
         mounted: w.my_motion.status == 0x55,
-        trusts_only: w.party.slots().trusts_only(),
+
     }
 }
 
@@ -2910,7 +2910,9 @@ mod tests {
         assert_eq!(menu_rows(7, &trust), [8, 7, 0x19, 9, cmd::RELEASE]);
         let fellow = Facts { target: Some(0x0100_0702), owned: true, fellow: true, ..Facts::default() };
         assert_eq!(menu_rows(7, &fellow), [cmd::TALK, 8, 7, 0x19, 9, cmd::TRADE_NPC, 0x11]);
-        let pc = Facts { target: Some(0x42), invitable: true, recruiting: true, ..Facts::default() };
+        let pc = Facts { target: Some(0x42), recruiting: true, ..Facts::default() };
+        assert!(menu_rows(2,&Facts {target:Some(0x42),..Facts::default()}).contains(&0x10));
+        assert!(!menu_rows(2,&Facts {target:Some(0x42),ally:true,..Facts::default()}).contains(&0x10));
         // Timeless XI: Request (0x1b) hidden.
         assert_eq!(menu_rows(2, &pc), [cmd::TELL, 8, 7, 0x19, 9, cmd::TRADE, 0x10, 0xa]);
         // On a team: no Trade or Treasure; Check not on an owned NPC.

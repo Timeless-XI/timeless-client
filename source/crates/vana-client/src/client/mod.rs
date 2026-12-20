@@ -7,6 +7,8 @@ mod chair;
 mod charlnk;
 mod chaticons;
 mod stuckkeys;
+mod report_ui;
+mod zone_entry;
 pub mod cloth;
 pub mod combat;
 mod costume;
@@ -99,6 +101,8 @@ mod suggest;
 mod swkbd;
 mod target;
 mod updater;
+#[cfg(windows)]
+mod startup;
 mod widescan;
 pub use lamps::Lamps;
 mod aepoints;
@@ -472,6 +476,7 @@ fn macro_gate(w: &World) -> bool {
 /// The open windows but the action menu (playermo), which stays up while engaged: macros run while it is the only one
 /// (FUN_101a33e0 lets the focus be playermo, mp_pmode or a palette).
 fn window_over_actions(w: &World) -> bool {
+    w.report.open ||
     w.swkbd.is_some()
         || w.lua.focused()
         || w.voice.focused()
@@ -8105,6 +8110,7 @@ struct AreaSwitch {
 }
 
 struct World {
+    report: report_ui::Report,
     net: NetHandle,
     /// The zone number (NPC names, events, dialogue) and the scene drawn: its map number (the Mog House's in one,
     /// LAB_100facf0), and the scene loading.
@@ -9746,6 +9752,8 @@ pub struct App {
     mouse: mousecur::MouseCursor,
     /// A lobby or login error (or the new account's notice) waiting in the OK window on the login screen.
     login_error: Option<String>,
+    zone_started: Option<Instant>,
+    zone_retry: bool,
     /// The backdrop behind a lobby run (lobbywin 85): ptcbgwin at the lobby entry, hnbackwi at the log-in.
     backdrop: Option<Backdrop>,
     /// A failed log-in run's popup over its backdrop; OK goes back to the title menu (FUN_10241200's -1).
@@ -9914,11 +9922,21 @@ impl App {
         let _ = updater::exe();
         // A test drive checks for updates only with FFXI_UPDATE_CHECK set.
         let drive_checks = !setup_mode && (drive.login.is_none() || std::env::var_os("FFXI_UPDATE_CHECK").is_some());
-        let updates = (drive_checks && cfg.ffxi_dir().join("VTABLE.DAT").is_file()).then(|| {
+        #[cfg(windows)]
+        let early = startup::take_checks();
+        #[cfg(not(windows))]
+        let early: Option<(updater::Shared, timeless::manifest::Shared)> = None;
+        let (updates, verdict) = if let Some((status, verdict)) = early {
             updater::tidy();
-            updater::start(cfg.ffxi_dir(), uses_playonline(&cfg))
-        });
-        let tl_gate = if setup_mode || drive.driven() { modern::Gate::off() } else { modern::Gate::new(cfg.game_dir.clone()) };
+            (Some(status), Some(verdict))
+        } else {
+            let updates = (drive_checks && cfg.ffxi_dir().join("VTABLE.DAT").is_file()).then(|| {
+                updater::tidy();
+                updater::start(cfg.ffxi_dir(), uses_playonline(&cfg))
+            });
+            (updates, None)
+        };
+        let tl_gate = if setup_mode || drive.driven() { modern::Gate::off() } else { modern::Gate::new(cfg.game_dir.clone(), verdict) };
         let whats_new = notes::pending();
         // A test drive asks for the notes only with FFXI_NOTES_CHECK set (or FFXI_UPDATE_CHECK).
         let notes_check = drive_checks || std::env::var_os("FFXI_NOTES_CHECK").is_some();
@@ -10049,6 +10067,8 @@ impl App {
             scene_scale: None,
             cursor_in: false,
             login_error: None,
+            zone_started: None,
+            zone_retry: false,
             backdrop: None,
             lobby_popup: None,
             leave_lobby: false,
@@ -10406,6 +10426,8 @@ impl App {
     /// Back to the login screen. The world entry (or the world) left the lobby faded out, so the fade starts over;
     /// an error waits in the OK window.
     fn back_to_login(&mut self, error: bool) {
+        self.zone_started = None;
+        self.zone_retry = false;
         if let Phase::World(w) = &mut self.phase {
             // The world's effect voices go with it; dropped unsent, the loops played on in the lobby.
             w.effects.stop_sounds();
@@ -11117,6 +11139,7 @@ impl App {
                 }
             }
             Task::LoggedIn(Ok((lobby, chars)), _) | Task::Lobby(Ok((lobby, chars))) => {
+                timeless::looks::CreationDraft::recover(&self.cfg, &chars);
                 self.status.clear();
                 // A login that worked: the password is remembered (sealed) or forgotten as the box says.
                 if let Phase::Login { password, pol_password, otp, .. } = &self.phase
@@ -11193,7 +11216,8 @@ impl App {
                 ) {
                     Ok(codec) => {
                         let net = net::spawn(login.clone(), self.cfg.username.clone(), codec, self.cfg.gm_window);
-                        self.status = format!("Connecting to {}:{}...", login.map.0, login.map.1);
+                        self.status = "Connecting to the zone server…".into();
+                        self.zone_started = login.lsb.is_some().then(Instant::now);
                         let features = if let Phase::Characters { features, .. } = &self.phase { *features } else { 0 };
                         let pol = login.lsb.map(|(account, hash)| crate::net::profile::Cred {
                             host: self.cfg.server.clone(),
@@ -11598,6 +11622,7 @@ impl App {
                             list_arrow_hover: false,
                             my_face: None,
                             ui_hidden: false,
+                            report: Default::default(),
                             shot_request: None,
                             shot_count: (0, -1),
                             mogdoor: None,
@@ -12237,10 +12262,6 @@ impl App {
                     self.creator_ok = Some(match refused {
                         None => {
                             let made = list.iter().find(|c| c.name.eq_ignore_ascii_case(new_name)).cloned();
-                            // Timeless XI: the colours chosen are the new character's look (timeless/looks.rs).
-                            if let (Some(c), Some((_, look))) = (&made, &self.tl_look) {
-                                timeless::looks::save_for(&c.name, look);
-                            }
                             *chars = list;
                             let next = match made {
                                 Some(c) => CreatorNext::Login(c),
@@ -12796,6 +12817,7 @@ impl App {
                     pol_return,
                     plate,
                 } => {
+                    self.zone_started = None;
                     world.gm.zoned();
                     // FUN_10094190: the new entity takes its flags from the 0x00A (net::zone_in_plate). The model
                     // radius, the Monstrosity fields and the zone's pool flag are 0x037's alone and stay until it
@@ -13708,6 +13730,10 @@ impl App {
                     }
                     // Timeless XI: the Welcome Back card and the Alpha Tester window (timeless/welcome.rs), kept out of
                     // the log.
+                    if kind == timeless::welcome::KIND && text.starts_with("BR1|") {
+                        world.report.ack(&text);
+                        continue;
+                    }
                     if kind == timeless::welcome::KIND && timeless::welcome::ours(&text) {
                         timeless::welcome::line(world, &text);
                         continue;
@@ -14327,8 +14353,14 @@ impl App {
                         .collect();
                 }
                 NetEvent::Error(e) => {
-                    self.status = format!("Disconnected: {e}");
+                    let timeout = self.zone_started.filter(|_| e.contains(zone_entry::TIMEOUT));
+                    self.status = if let Some(t) = timeout {
+                        zone_entry::timeout_message(t.elapsed(), std::time::SystemTime::now())
+                    } else {
+                        format!("Disconnected: {e}")
+                    };
                     self.back_to_login(true);
+                    self.zone_retry = timeout.is_some();
                     return;
                 }
             }
@@ -17108,6 +17140,8 @@ impl App {
             || w.tl_friends.prefs.open
             || w.angler.ask.is_some())
             && (ctx.is_pointer_over_egui() || ctx.egui_is_using_pointer()));
+        let reporting = matches!(&self.phase, Phase::World(w) if w.report.open);
+        let mine = mine && !reporting;
         let mut input = ctx.input(|i| UiInput {
             wheel: if mine { notches as i32 } else { 0 },
             pointer: i.pointer.hover_pos().map(|p| (p.x * ppp * k.0, p.y * ppp * k.1 + ptr_dy)),
@@ -17118,7 +17152,7 @@ impl App {
             released: i.pointer.primary_released() && !swallow && mine,
             right_clicked: i.pointer.secondary_clicked() && mine,
             page: i.modifiers.ctrl || i.modifiers.alt,
-            events: i.events.clone(),
+            events: if reporting {Vec::new()} else {i.events.clone()},
         });
         // Timeless XI: an Escape the Timeless hotbars send the game (a Misc Book window closing, timeless/hotbar.rs),
         // handled as a pressed one.
@@ -17436,7 +17470,7 @@ impl App {
                     }
                     // Timeless XI: Stay logged in logs in by itself once a run, with the remembered password, when the
                     // form is free (no error, two-factor or Update window) and nothing else was chosen.
-                    let chosen = if chosen.is_none()
+                    let mut chosen = if chosen.is_none()
                         && !self.auto_login_done
                         && self.cfg.stay_logged_in
                         && self.cfg.remember_password
@@ -17667,7 +17701,21 @@ impl App {
                     }
                     // Lobby and login errors in retail's OK window (menu ok, FUN_102319a0): "Error code: FFXI-%04d" and
                     // the table's message for a known code (FUN_10017310), else the text as it came.
-                    if let Some(e) = self.login_error.clone() {
+                    if self.zone_retry && let Some(e) = self.login_error.as_deref() {
+                        // Only after back_to_login dropped the old map connection. Always authenticate
+                        // anew and return through normal character selection, never replay a creation.
+                        let ready = !busy && !fading && self.update_ui.is_none() && self.twofa.is_none()
+                            && !password.is_empty() && !playonline;
+                        match zone_entry::prompt(ctx, e, ready) {
+                            zone_entry::Answer::Wait => {}
+                            answer => {
+                                self.zone_retry = false;
+                                self.login_error = None;
+                                self.auto_login_done = true;
+                                chosen = matches!(answer, zone_entry::Answer::Retry).then_some(LoginChoice::LogIn);
+                            }
+                        }
+                    } else if let Some(e) = self.login_error.clone() {
                         let code =
                             e.rsplit_once("(FFXI-").and_then(|(_, c)| c.trim_end_matches(')').parse::<u32>().ok());
                         let text = match code {
@@ -18987,12 +19035,28 @@ impl App {
                                         (*race as u8 + 1, *face, *size, *job as u8 + 1, *nation as u8);
                                     let replies = l.replies.clone();
                                     let made = NewCharacter { race: r, face: f, size: sz, job: j, nation: na };
+                                    let appearance = self.tl_look.as_ref().map(|(_, look)| (new_name.clone(), look.clone()));
+                                    let draft = timeless::looks::CreationDraft::file(&self.cfg);
                                     action = Some(Box::new(move |app: &mut App| {
                                         app.netwait = Some(netwait::NetWait::new(netwait::Op::Create, replies));
                                         app.spawn(move || {
                                             lobby_job(
                                                 l,
-                                                move |l| refused_then_refresh(l, |l| l.create_character(&made)),
+                                                move |l| refused_then_refresh(l, |l| {
+                                                    // Registration and the list refresh are separate requests.
+                                                    // Save only on a positive registration reply, before refresh can time out.
+                                                    if let Err(e) = l.create_character(&made) {
+                                                        if !e.is::<crate::net::lobby::Refused>()
+                                                            && let Some((name, look)) = appearance {
+                                                            timeless::looks::CreationDraft::keep(&draft, name, &made, look);
+                                                        }
+                                                        return Err(e);
+                                                    }
+                                                    if let Some((name, look)) = appearance {
+                                                        timeless::looks::save_for(&name, &look);
+                                                    }
+                                                    Ok(())
+                                                }),
                                                 |l, r| Task::Created(r.map(|(refused, chars)| (l, refused, chars))),
                                             )
                                         })
@@ -20724,7 +20788,15 @@ impl App {
         let ctx = gfx.egui_ctx.clone();
         self.update_netwait(dt);
         let before = self.ui_snap();
-        let mut output = perf::timed(|| "egui".into(), || ctx.run_ui(raw, |ui| self.ui(ui.ctx(), size)));
+        let mut output = perf::timed(|| "egui".into(), || ctx.run_ui(raw, |ui| {
+            self.ui(ui.ctx(), size);
+            if let Phase::World(w) = &mut self.phase {
+                if let Some(started) = self.zone_started {
+                    zone_entry::progress(ui.ctx(), started.elapsed());
+                }
+                report_ui::draw(w, ui.ctx(), self.cfg.server.eq_ignore_ascii_case("play.timelessxi.gg"));
+            }
+        }));
         // Presses no key event took (no world this frame, or a window's text field had the keys).
         self.numpad_presses.clear();
         self.egui_deltas.append(std::mem::take(&mut output.textures_delta));
@@ -21273,7 +21345,7 @@ impl App {
         size: [u32; 2],
         jobs: &[egui::ClippedPrimitive],
         pixels_per_point: f32,
-    ) -> Vec<wgpu::CommandBuffer> {
+    ) -> (Vec<wgpu::CommandBuffer>, Vec<egui::TextureId>) {
         let view = g.view.clone();
         let encoder = &mut g.encoder;
         macro_rules! mark {
@@ -21329,11 +21401,10 @@ impl App {
         {
             lu.render_top(encoder, &view, self.cfg.ui_size(size), size);
         }
-        for id in &textures.free {
-            gfx.egui_renderer.free_texture(id);
-        }
+        // A window can drop its last texture handle in the same pass that paints it.
+        let free_after_submit = textures.free.drain().collect();
         textures.clear();
-        extra
+        (extra, free_after_submit)
     }
 
     /// A mod's recording: started, stopped or ended as asked, and this frame copied for it.
@@ -21392,10 +21463,10 @@ impl App {
     /// the measures and the next frame's time; gfx goes back.
     fn finish_frame(
         &mut self,
-        gfx: Gfx,
+        mut gfx: Gfx,
         g: FrameGpu,
         size: [u32; 2],
-        extra: Vec<wgpu::CommandBuffer>,
+        (extra, free_after_submit): (Vec<wgpu::CommandBuffer>, Vec<egui::TextureId>),
         shots: (bool, Option<std::path::PathBuf>, bool),
         times: [Instant; 3],
     ) {
@@ -21428,6 +21499,10 @@ impl App {
             t.finish(&mut encoder);
         }
         perf::timed(|| "submit".into(), || gfx.gpu.queue.submit(extra.into_iter().chain([encoder.finish()])));
+        // Disposing before submit invalidates the draw referencing the closing preview.
+        for id in &free_after_submit {
+            gfx.egui_renderer.free_texture(id);
+        }
         if let Some(t) = gpu_time.as_mut() {
             t.after_submit();
         }
@@ -21457,6 +21532,27 @@ impl App {
         {
             r.points.after_submit(&gfx.gpu);
             r.occl.after_submit(&gfx.gpu);
+        }
+        if let Phase::World(w) = &mut self.phase && w.report.capture && shoot && script_shot.is_none() && self.drive.screenshot.is_none() {
+            w.report.capture = false;
+            if let Some(buf) = capture.as_ref() {
+                buf.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+                let _ = gfx.gpu.device.poll(wgpu::PollType::Wait { submission_index: None, timeout: None });
+                if let Ok(data) = buf.slice(..).get_mapped_range() {
+                    let scale = (1100.0 / size[0] as f32).min(780.0 / size[1] as f32).min(1.);
+                    let (a,b) = ((size[0] as f32*scale) as usize,(size[1] as f32*scale) as usize);
+                    let bgra = matches!(gfx.config.format, wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb);
+                    let mut rgb = Vec::with_capacity(a*b*3);
+                    for y in 0..b {
+                        for x in 0..a {
+                            let pos = y*size[1] as usize/b*row as usize + x*size[0] as usize/a*4;
+                            let p = &data[pos..pos+3];
+                            if bgra {rgb.extend([p[2],p[1],p[0]])} else {rgb.extend_from_slice(p)}
+                        }
+                    }
+                    w.report.image = Some(egui::ColorImage::from_rgb([a,b],&rgb));
+                }
+            }
         }
         if let (Some(buf), Some(path)) = (capture, script_shot.or_else(|| self.drive.screenshot.clone())) {
             // FUN_101d0ea0: a Print Screen shot is always 512 x 382; with 0043 the next state adds one at the screen size
@@ -21527,7 +21623,10 @@ impl App {
         let size = [gfx.config.width, gfx.config.height];
         let mut script_shot = self.drive_frame(&gfx, &mut raw);
         let game_shot = self.shot_requests(&mut script_shot);
-        let shoot = shoot || script_shot.is_some();
+        if let Phase::World(w) = &mut self.phase {
+            w.report.tick(w.pos_zone, dt);
+        }
+        let shoot = shoot || script_shot.is_some() || matches!(&self.phase, Phase::World(w) if w.report.capture);
         let (jobs, pixels_per_point) = self.frame_ui(&mut gfx, raw, size, dt);
         let m_ui = Instant::now();
 
@@ -25722,6 +25821,10 @@ pub fn timeless_release_sign(key: &std::path::Path, tag: &str, asset: &std::path
 }
 
 pub fn run(mut cfg: Config, drive: Drive) -> Result<()> {
+    #[cfg(windows)]
+    if !drive.driven() && !timeless::setup::wanted() && startup::before_graphics(&cfg) {
+        return Ok(());
+    }
     if desktop::supported()
         && let Err(e) = desktop::settle()
     {

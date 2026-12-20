@@ -53,9 +53,9 @@ pub struct Gate {
 
 impl Gate {
     /// Starts reading the manifest.
-    pub fn new(game_dir: PathBuf) -> Self {
+    pub fn new(game_dir: PathBuf, early: Option<manifest::Shared>) -> Self {
         Self {
-            verdict: manifest::start(),
+            verdict: early.unwrap_or_else(manifest::start),
             started: Instant::now(),
             job: None,
             server_given: false,

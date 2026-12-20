@@ -663,6 +663,10 @@ pub fn run(w: &mut World, line: &str, mode: Mode) {
 
 /// A line past the mods' dispatch and typed filters: a mod's action lines start here.
 pub(super) fn run_unfiltered(w: &mut World, line: &str, mode: Mode) {
+    if ["!bug","/say !bug","/s !bug","/bugreport"].iter().any(|s|line.trim().eq_ignore_ascii_case(s)) {
+        super::report_ui::begin(w);
+        return;
+    }
     let line = line.trim();
     if line.is_empty() {
         return;

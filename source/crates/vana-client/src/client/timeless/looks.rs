@@ -1924,9 +1924,13 @@ pub struct ActorLook {
 }
 
 impl ActorLook {
+    pub(super) fn in_progress(&self) -> bool {
+        self.job.is_some() || self.pending.is_some()
+    }
+
     /// The look is on the model (made and uploaded).
     pub fn shown(&self) -> bool {
-        self.current.is_some() && self.job.is_none() && self.pending.is_none()
+        self.current.is_some() && !self.in_progress()
     }
 
     /// Drops the face's Prep once the look is drawn (another character's: it rarely changes, and a Prep is
@@ -2093,6 +2097,57 @@ pub fn start_for(race: u8, face: u16) -> Option<Settings> {
     Some(s)
 }
 
+// A lost registration reply leaves the result unknown. A later character list
+// can confirm the creation without sending the creation request again.
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(crate) struct CreationDraft {
+    name: String,
+    race: u8,
+    face: u8,
+    job: u8,
+    nation: u8,
+    look: Settings,
+}
+
+impl CreationDraft {
+    pub(crate) fn file(cfg: &crate::config::Config) -> std::path::PathBuf {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        (&cfg.server, cfg.username.to_ascii_lowercase()).hash(&mut h);
+        crate::config::config_path().with_file_name(format!("creation-{:016x}.json", h.finish()))
+    }
+
+    pub(crate) fn keep(file: &std::path::Path, name: String, c: &crate::net::lobby::NewCharacter, look: Settings) {
+        let draft = Self { name, race: c.race, face: c.face, job: c.job, nation: c.nation, look };
+        if let Ok(bytes) = serde_json::to_vec(&draft)
+            && std::fs::write(file, bytes).is_err() {
+            log::warn!("could not preserve the character creation draft");
+        }
+    }
+
+    fn matches(&self, c: &crate::net::lobby::Character) -> bool {
+        c.name.eq_ignore_ascii_case(&self.name) && !c.is_empty_slot() && c.main_level == 1
+            && c.race == u16::from(self.race) && c.face == u16::from(self.face)
+            && c.main_job == self.job && c.nation == self.nation
+    }
+
+    pub(crate) fn recover(cfg: &crate::config::Config, chars: &[crate::net::lobby::Character]) {
+        let file = Self::file(cfg);
+        let Ok(age) = file.metadata().and_then(|m| m.modified()).and_then(|t| t.elapsed().map_err(std::io::Error::other)) else { return };
+        if age.as_secs() > 86400 { return; }
+        let Some(draft) = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice::<Self>(&b).ok()) else { return };
+        if let Some(c) = chars.iter().find(|c| draft.matches(c)) {
+            // A newer mirror edit or a completed registration always wins.
+            if !path(&c.name).exists() {
+                save_for(&c.name, &draft.look);
+            }
+            if path(&c.name).is_file() {
+                let _ = std::fs::write(file, b"null");
+            }
+        }
+    }
+}
+
 /// Saves `s` as the look of the character `name` (the Create Character screen, once it is made).
 pub fn save_for(name: &str, s: &Settings) {
     if let Ok(t) = serde_json::to_string_pretty(s) {
@@ -2141,6 +2196,30 @@ pub fn face_for(name: &str, face: u16) -> u16 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn creation_draft_requires_a_matching_new_character() {
+        let d = CreationDraft {
+            name: "Review".into(), race: 4, face: 10, job: 1, nation: 0,
+            look: Settings { hair: [36, 24, 12], ..Settings::default() },
+        };
+        let d: CreationDraft = serde_json::from_slice(&serde_json::to_vec(&d).unwrap()).unwrap();
+        assert_eq!(d.look.hair, [36, 24, 12]);
+        let mut c = crate::net::lobby::Character {
+            name: "Review".into(), content_id: 1, world: String::new(), status: 1,
+            rename_required: false, race: 4, main_job: 1, main_level: 1, sub_job: 0, face: 10,
+            nation: 0, size: 1, zone: 231, looks: [0; 8],
+        };
+        assert!(d.matches(&c));
+        c.name = "Another".into();
+        assert!(!d.matches(&c));
+        c.name = "Review".into();
+        c.face = 12;
+        assert!(!d.matches(&c));
+        c.face = 10;
+        c.main_level = 2;
+        assert!(!d.matches(&c));
+    }
 
     #[test]
     fn layers_decode_at_full_size() {
