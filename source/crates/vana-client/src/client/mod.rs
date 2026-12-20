@@ -19770,7 +19770,10 @@ impl App {
                 }
                 let ready = *self.drive.zone_ready_at.get_or_insert_with(Instant::now);
                 let t = ready.elapsed().as_secs_f32();
-                if *self.drive.goto_zone.get_or_insert(world.pos_zone) != world.pos_zone && !self.drive.goto.is_empty()
+                // Drop waypoints from the previous zone once. New scripted walks
+                // must be possible after both seamless and ordinary transitions.
+                if self.drive.goto_zone.replace(world.pos_zone).is_some_and(|old| old != world.pos_zone)
+                    && !self.drive.goto.is_empty()
                 {
                     self.drive.goto.clear();
                     self.keys.remove(&KeyCode::KeyW);
