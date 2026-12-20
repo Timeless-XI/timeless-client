@@ -22,24 +22,39 @@ pub(super) fn button(
     shortcut: &str,
     focus: Option<Color32>,
 ) -> Response {
-    let mut title = egui::text::LayoutJob::default();
-    title.append(
-        label,
-        26.,
-        egui::TextFormat {
-            font_id: skin.map_or_else(
-                || egui::TextStyle::Button.resolve(ui.style()),
-                |m| egui::FontId::new(m.theme.ui, super::modern::menu_family()),
-            ),
-            color: ui.visuals().text_color(),
-            ..Default::default()
-        },
-    );
-    let mut button = egui::Button::new(title).min_size(vec2(0., if matches!(icon, Icon::Hourglass | Icon::Actions) { 33. } else { 25. }));
-    if let Some(color) = focus {
-        button = button.stroke(Stroke::new(1.4, color));
-    }
-    let response = ui.add(button);
+    // Match timeless-menu/lib/menu.lua draw_tools, including its icon geometry below.
+    let tile = skin.is_some() && matches!(icon, Icon::Almanac | Icon::Artisan | Icon::Companions | Icon::Journal);
+    let response = if tile {
+        let (rect, response) = ui.allocate_exact_size(vec2(126., 49.), egui::Sense::click());
+        let fill = if response.hovered() || response.has_focus() {
+            Color32::from_rgba_unmultiplied(200,152,86,170)
+        } else {
+            Color32::from_rgba_unmultiplied(170,128,72,120)
+        };
+        ui.painter().rect(rect, 5., fill, Stroke::new(1.,Color32::from_rgba_unmultiplied(228,192,119,210)), egui::StrokeKind::Inside);
+        ui.painter().text(rect.center_top()+vec2(0.,36.),egui::Align2::CENTER_CENTER,label,
+            egui::FontId::proportional(14.),Color32::from_rgb(232,226,212));
+        response
+    } else {
+        let mut title = egui::text::LayoutJob::default();
+        title.append(
+            label,
+            26.,
+            egui::TextFormat {
+                font_id: skin.map_or_else(
+                    || egui::TextStyle::Button.resolve(ui.style()),
+                    |m| egui::FontId::new(m.theme.ui, super::modern::menu_family()),
+                ),
+                color: ui.visuals().text_color(),
+                ..Default::default()
+            },
+        );
+        let mut button = egui::Button::new(title).min_size(vec2(0., if matches!(icon, Icon::Hourglass | Icon::Actions) { 33. } else { 25. }));
+        if let Some(color) = focus {
+            button = button.stroke(Stroke::new(1.4, color));
+        }
+        ui.add(button)
+    };
     if matches!(icon, Icon::Hourglass) {
         let id = egui::Id::unique("timeless_menu_hourglass_art");
         let texture = ui.ctx().data(|d| d.get_temp::<egui::TextureHandle>(id)).or_else(|| {
@@ -52,7 +67,7 @@ pub(super) fn button(
             let rect = egui::Rect::from_center_size(response.rect.left_center() + vec2(15.,0.), vec2(26.,26.));
             ui.painter().image(handle.id(), rect, egui::Rect::from_min_max(egui::Pos2::ZERO,egui::pos2(1.,1.)),Color32::WHITE);
         }
-    } else if let Some(m) = skin.filter(|_| !matches!(icon, Icon::Almanac)) {
+    } else if let Some(m) = skin.filter(|_| !tile) {
         let key = match icon {
             Icon::Actions => "icons/abilities",
             Icon::Hourglass => unreachable!(),
@@ -64,9 +79,9 @@ pub(super) fn button(
         };
         super::modern::pewter::symbol(ui, m, key, response.rect);
     } else {
-        let center = egui::pos2(response.rect.left() + 15., response.rect.center().y);
+        let center = if tile { response.rect.center_top()+vec2(0.,15.) } else { egui::pos2(response.rect.left() + 15., response.rect.center().y) };
         let painter = ui.painter().with_clip_rect(response.rect);
-        let ink = Stroke::new(1.5, skin.map_or(Color32::from_rgb(237, 207, 154), |m| m.theme.color("gold")));
+        let ink = Stroke::new(1.6, if tile {Color32::from_rgb(228,192,119)} else {Color32::from_rgb(237,207,154)});
         let pos = |x: f32, y: f32| center + vec2(x, y);
         let path = |points: &[(f32, f32)]| {
             painter.add(egui::Shape::line(points.iter().map(|&(x, y)| pos(x, y)).collect(), ink));

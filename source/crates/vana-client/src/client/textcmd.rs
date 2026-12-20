@@ -2870,7 +2870,7 @@ fn party(w: &mut World, kind: u8, args: &[String], mode: Mode) -> Done {
             let Some(t) = resolve(w, args.get(2).map(String::as_str), true, false, mode) else {
                 // Nobody here by that name: the search server's name lookup (FUN_1007c740, LAB_1007d5b0).
                 let Some(name) = args.get(2) else { return Err(()) };
-                super::search::lookup(w, name, super::search::Then::PartyAdd);
+                super::search::lookup(w, name, |n| super::search::Then::PartyAdd(n, kind));
                 return Ok(());
             };
             if t.0 >> 24 == 1 {

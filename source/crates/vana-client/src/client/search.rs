@@ -12,7 +12,7 @@ use crate::net::search::{self, Cond, Record, Reply};
 /// What a finished query is for.
 pub enum Then {
     /// LAB_1007d5b0: /pcmd or /acmd add for someone not in the zone.
-    PartyAdd(String),
+    PartyAdd(String, u8),
     /// LAB_1020ac30: the results window's rows.
     Results,
     /// FUN_1020a9d0 with p6 = 1: the summary line only (arealist's Monstrosity picks).
@@ -492,15 +492,15 @@ pub fn poll(w: &mut World) {
 
 fn finish(w: &mut World, reply: Option<Reply>, then: Then) {
     match then {
-        Then::PartyAdd(name) => {
+        Then::PartyAdd(name, kind) => {
             let Some(reply) = reply else { return };
-            // An exact match: c2s 0x06E with its id, ActIndex 0, kind 5 to a party leader (rec+0x30 bit 3), else 0.
+            // A Companion leader also has the party leader flag. Preserve the requested invite kind.
             let Some(r) = reply.records.iter().find(|r| r.name == name) else {
                 log::info!("search: {name} not found ({} of {})", reply.records.len(), reply.total);
                 return;
             };
             log::info!("search: {name} is {:#x} in zone {}", r.id, r.zone);
-            invite(w, r.id, r.flags);
+            let _ = w.net.commands.send(NetCommand::Packet { id: 0x06E, body: super::party::invite_body(r.id, 0, kind) });
         }
         // 3.5: an exact name; a request checks the blacklist first (no self check here, LSB refuses it).
         Then::Request(name, kind) => {

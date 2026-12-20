@@ -317,7 +317,7 @@ pub(super) fn draw(w: &mut World, ctx: &egui::Context, skin: super::modern::pewt
  egui::ScrollArea::vertical().id_salt((page,w.tour.topics)).max_height(body_height).show(ui,|ui|{
  if page < 8 && !w.tour.topics {
      // Keep Next under the pointer across short pages. Small windows can still scroll.
-     ui.set_min_height(body_height.min(296.));
+     ui.set_min_height(body_height.min(319.));
  }
  if !w.tour.standalone {ui.horizontal(|ui|{
  if skin.is_none(){ui.label(RichText::new("✦  GETTING STARTED").color(gold).strong());}
@@ -363,7 +363,7 @@ pub(super) fn draw(w: &mut World, ctx: &egui::Context, skin: super::modern::pewt
  4=>Some((Icon::Records,"Records of Eminence","")),
  5=>Some((Icon::Artisan,"Artisan · Recipes","//artisan recipes")),
  6=>Some((Icon::Companions,"Companions","//cmgr")),
- 7=>Some((Icon::Journal,"Journal · Missions","//ql missions")),_=>None};
+ 7=>Some((Icon::Journal,"Journal","//ql missions")),_=>None};
   if let Some((icon,text,cmd))=action {
  let available=if page==4{!super::menu_disabled_on(w,1).contains(&2)}else{loaded(w,cmd)};
  let highlight=available && hud.is_none() && !w.tour.topics;
