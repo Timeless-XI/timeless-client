@@ -1016,40 +1016,53 @@ pub fn try_on_other(m: &Mirror, id: u32, look: crate::dat::character::Look) -> c
     }
 }
 
-/// After the poses: each other character's look on their model (made on worker threads, a couple at a time; the
-/// nearest first).
+fn prioritize_faces(ids: &mut [(bool, f32, u32)]) {
+    // A close-up can be far from the player. Prefer actors bound to the scene.
+    ids.sort_unstable_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.total_cmp(&b.1)).then(a.2.cmp(&b.2)));
+}
+
+/// After the poses: apply custom looks, preferring the current scene and then nearby characters.
 pub fn apply_others(gpu: &crate::render::Gpu, w: &mut World, r: &crate::render::ZoneRenderer) {
     if looks::classic_faces() || w.tl_mirror.others.is_empty() {
         return;
     }
     let me = w.entities.get(&w.my_id).map(|e| e.pos).unwrap_or_default();
-    let mut ids: Vec<(f32, u32)> = w
+    let mut ids: Vec<_> = w
         .tl_mirror
         .others
         .iter()
         .filter(|(_, o)| o.shown().is_some_and(|s| s.on && !s.retail))
-        .filter_map(|(id, _)| w.entities.get(id).map(|e| (e.pos.distance_squared(me), *id)))
+        .filter_map(|(id, _)| {
+            let actor = w.actors.get(id)?;
+            if actor.character.is_none() || actor.gpu.is_none() || !w.look_base.contains_key(id) {
+                return None;
+            }
+            let bound = w.event.as_ref().is_some_and(|event| event.st.bound.contains(id));
+            Some((bound, w.entities.get(id)?.pos.distance_squared(me), *id))
+        })
         .collect();
-    ids.sort_by(|a, b| a.0.total_cmp(&b.0));
+    prioritize_faces(&mut ids);
     ids.truncate(DRAWN_MAX);
     let mut making = 0;
     let World { tl_mirror, actors, look_base, .. } = w;
-    for (_, id) in ids {
+    for (_, _, id) in ids {
         let (Some(o), Some(a), Some(base)) = (tl_mirror.others.get_mut(&id), actors.get_mut(&id), look_base.get(&id))
         else {
             continue;
         };
         let Some(s) = o.shown().cloned() else { continue };
-        if !o.look.shown() {
-            if making >= MAKING {
-                continue;
-            }
-            making += 1;
+        if !o.look.shown() && making >= MAKING {
+            continue;
         }
         let (Some(ch), Some(g)) = (a.character.clone(), a.gpu.as_mut()) else { continue };
         let face = looks::model_face(base.race, base.face);
         let before = o.look.shown();
         o.look.update(gpu, r, g, &ch, base.race, face, &s);
+        // A missing texture can return without starting a job. Never charge that
+        // against the budget each frame or the next character may never get a turn.
+        if o.look.in_progress() {
+            making += 1;
+        }
         if !before && o.look.shown() {
             log::info!("look drawn on {id:#x} (race {} face {face}, texture {:?})", base.race, ch.face_texture);
         }
@@ -1060,6 +1073,18 @@ pub fn apply_others(gpu: &crate::render::Gpu, w: &mut World, r: &crate::render::
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cutscene_closeup_survives_the_nearby_limit() {
+        let mut ids: Vec<_> = (0..DRAWN_MAX as u32).map(|i| (false, i as f32, i)).collect();
+        ids.push((true, 900.0, 999));
+        prioritize_faces(&mut ids);
+        ids.truncate(DRAWN_MAX);
+        assert_eq!(ids[0].2, 999);
+        assert_eq!(ids[1].2, 0);
+        let idle = looks::ActorLook::default();
+        assert!(!idle.shown() && !idle.in_progress());
+    }
 
     #[test]
     fn bundle_has_every_group() {

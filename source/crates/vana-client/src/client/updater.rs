@@ -296,8 +296,8 @@ fn base64_decode(s: &str) -> Option<Vec<u8>> {
 /// A downloaded binary checked against its release's signature before it is installed; one that fails is removed.
 fn verify(r: &Release, file: &Path) -> Result<()> {
     let url = r.sig_url.as_ref().with_context(|| format!("release {} is not signed", r.tag))?;
-    let sig =
-        agent().get(url).call().with_context(|| url.clone())?.body_mut().with_config().limit(1024).read_to_vec()?;
+    let sig = agent().get(url).config().timeout_global(Some(std::time::Duration::from_secs(20)))
+        .build().call().with_context(|| url.clone())?.body_mut().with_config().limit(1024).read_to_vec()?;
     let text = signed_text(&r.tag, asset_name(), &std::fs::read(file)?);
     if !SIGNING_KEYS.iter().any(|k| signed_by(k, &text, &sig)) {
         let _ = std::fs::remove_file(file);
@@ -419,8 +419,13 @@ fn replace_self(new: &Path) -> Result<()> {
     let _ = std::fs::remove_file(&old);
     if cfg!(windows) {
         std::fs::rename(&exe, &old)?;
+        if let Err(err) = std::fs::rename(new, &exe) {
+            std::fs::rename(&old, &exe).context("restoring the previous client")?;
+            return Err(err.into());
+        }
+    } else {
+        std::fs::rename(new, &exe).or_else(|_| std::fs::copy(new, &exe).map(|_| ()))?;
     }
-    std::fs::rename(new, &exe).or_else(|_| std::fs::copy(new, &exe).map(|_| ()))?;
     Ok(())
 }
 
@@ -436,7 +441,12 @@ pub fn release_for(tag: &str) -> Release {
 /// restarts). `progress`: (bytes, total).
 pub fn install_release(r: &Release, progress: &dyn Fn(u64, u64)) -> Result<()> {
     let dest = exe().context("no executable path")?.with_extension("new");
-    download(&r.url, &dest, progress)?;
+    let transfer: ureq::Agent = ureq::Agent::config_builder()
+        .user_agent(concat!("vana-client/", env!("CARGO_PKG_VERSION")))
+        .timeout_global(Some(std::time::Duration::from_secs(600)))
+        .timeout_recv_body(Some(std::time::Duration::from_secs(45)))
+        .build().into();
+    download_with(&transfer, &r.url, &dest, progress)?;
     verify(r, &dest)?;
     replace_self(&dest)
 }

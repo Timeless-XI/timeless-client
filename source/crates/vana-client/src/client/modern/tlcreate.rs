@@ -1316,6 +1316,7 @@ fn prompts(p: &mut Panels, gu: Option<&GameUi>, c: &Page, out: &mut Pointer) {
         };
         let (y, n) = (caption(1, "Yes"), caption(2, "No"));
         p.panel_at("tl create confirm", None, width, at, |ui| {
+            ui.label("Your alpha characters and progress will carry over to launch.");
             ui.add_space(10.0);
             if let Some(a) = super::tlselect::prompt(ui, m, text, [&y, &n], *yes, m.theme.title * 1.15) {
                 out.yes.1 = Some(a);

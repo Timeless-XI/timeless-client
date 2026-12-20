@@ -109,7 +109,9 @@ impl Source {
         match self {
             Source::Installed { writable: true, .. } => 0,
             Source::Installed { .. } => GAME_BYTES,
-            Source::Installer(_) => GAME_BYTES + 3_000_000_000,
+            // The packed installer stages another 7.66 GB beside the game.
+            Source::Installer(p) if p.is_file() => GAME_BYTES + 9_000_000_000,
+            Source::Installer(_) => GAME_BYTES + 1_000_000_000,
             Source::Download => GAME_BYTES + 1_000_000_000,
         }
     }
@@ -267,6 +269,52 @@ fn set(p: &Progress, phase: impl Into<String>, done: u64, total: u64) {
     p.total.store(total, Ordering::Relaxed);
 }
 
+/// A retail copy by itself is not an existing Timeless XI installation.
+pub fn existing_client(sources: &[Source]) -> Option<(PathBuf, usize)> {
+    let cfg = crate::config::Config::load();
+    if !cfg.installed || crate::config::is_copy() {
+        return None;
+    }
+    #[cfg(windows)]
+    let registered = win::reg_query(&format!(r"HKCU\{UNINSTALL_KEY}"), "InstallLocation").map(PathBuf::from);
+    #[cfg(not(windows))]
+    let registered: Option<PathBuf> = None;
+    let dir = registered.filter(|dir| dir.is_absolute() && dir.join(EXE).is_file())
+        .or_else(|| cfg.game_dir.parent().filter(|d| game_dir_in(d) == cfg.game_dir && d.join(EXE).is_file()).map(Path::to_owned))
+        .unwrap_or_else(default_dir);
+    let chosen = matching_source(&dir, &cfg.game_dir, sources)?;
+    Some((dir, chosen))
+}
+
+fn matching_source(dir: &Path, game: &Path, sources: &[Source]) -> Option<usize> {
+    if !dir.join(EXE).is_file() || !complete(game) {
+        return None;
+    }
+    sources.iter().position(|s| matches!(s, Source::Installed { game_dir, writable: true } if game_dir == game))
+}
+
+/// The existing installation already owns its settings, shortcuts, and game data.
+pub fn update_client(plan: Plan) -> Arc<Work> {
+    let work = Arc::new(Work::default());
+    let w = work.clone();
+    std::thread::spawn(move || {
+        set(&w.progress, "Updating Timeless XI", 0, 0);
+        let result = (|| -> Result<()> {
+            if matching_source(&plan.dir, &plan.game_dir(), std::slice::from_ref(&plan.source)).is_none() {
+                bail!("The installation changed. Reopen setup to find your game files.");
+            }
+            put_client(&plan.exe())?;
+            #[cfg(windows)]
+            if let Err(e) = win::register(&plan) {
+                log::warn!("update: Installed apps entry: {e:#}");
+            }
+            Ok(())
+        })();
+        *w.end.lock().unwrap() = Some(result.map(|_| None).map_err(|e| format!("{e:#}")));
+    });
+    work
+}
+
 /// Runs the install on a worker thread.
 pub fn start(plan: Plan) -> Arc<Work> {
     let work = Arc::new(Work::default());
@@ -342,13 +390,9 @@ fn put_client(dest: &Path) -> Result<()> {
     }
     let part = dest.with_extension("part");
     std::fs::copy(&me, &part).with_context(|| format!("copying the client to {}", part.display()))?;
-    // A client running from there (an update over a running game) can't be replaced; it is renamed aside first.
-    if dest.is_file() {
-        let old = dest.with_extension("old");
-        let _ = std::fs::remove_file(&old);
-        std::fs::rename(dest, &old).context("Timeless XI is open: close it, then choose Try Again")?;
-    }
-    std::fs::rename(&part, dest).with_context(|| dest.display().to_string())?;
+    // The staging file is beside its destination. If Windows refuses replacement,
+    // the original executable remains at the shortcut's target.
+    std::fs::rename(&part, dest).context("Close Timeless XI, check the folder is writable, then choose Try Again.")?;
     Ok(())
 }
 
@@ -639,6 +683,24 @@ mod win {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_complete_matching_client_gets_the_update_button() {
+        let root = std::env::temp_dir().join(format!("timeless-update-{}", std::process::id()));
+        let game = game_dir_in(&root);
+        let data = game.join("FINAL FANTASY XI");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::write(data.join("VTABLE.DAT"), b"test").unwrap();
+        let sources = [Source::Download, Source::Installed { game_dir: game.clone(), writable: true }];
+        assert_eq!(matching_source(&root, &game, &sources), None);
+        std::fs::write(root.join(EXE), b"test").unwrap();
+        assert_eq!(matching_source(&root, &game, &sources), Some(1));
+        assert_eq!(matching_source(&root, &game, &[Source::Installed { game_dir: game.clone(), writable: false }]), None);
+        std::fs::write(game.join(MARKER), b"").unwrap();
+        assert_eq!(matching_source(&root, &game, &sources), None);
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn a_picked_install_or_installer_is_recognised() {

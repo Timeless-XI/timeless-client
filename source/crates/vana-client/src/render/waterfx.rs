@@ -32,7 +32,7 @@ struct Uniforms {
     sun: [f32; 4],
     /// x seconds, y how many spots, z strength, w the night (0 day .. 1 night).
     params: [f32; 4],
-    /// x the target's width, y height, z 1 when the target is sRGB (the scene is linear), w 0.
+    /// x the target's width, y height, z 1 when the target is sRGB (the scene is linear), w 1 over Valkurm surf.
     size: [f32; 4],
     /// Each spot: x, z, the surface height, its reach (yalms).
     water: [[f32; 4]; SPOTS],
@@ -117,6 +117,10 @@ fn waves(p: vec2<f32>, t: f32) -> vec2<f32> {
   if (count == 0u) { return c; }
   let px = vec2<i32>(in.pos.xy);
   let d0 = textureLoad(depth, px, 0);
+  // At the Dunes the ocean mesh already supplies the surf colour. The
+  // collision scan covers only a few yards of it, and never defines sky.
+  let surf = u.size.w > 0.5;
+  if (surf && d0 >= 1.0) { return textureLoad(scene, px, 0); }
   let eye = u.eye.xyz;
   let far = world_at(in.uv, select(d0, 0.999999, d0 >= 1.0));
   let ray = normalize(far - eye);
@@ -152,9 +156,11 @@ fn waves(p: vec2<f32>, t: f32) -> vec2<f32> {
     }
   }
   // Dry pixels already exist in the loaded target. Avoid filtering them a second time.
-  if (!hit && u.eye.w > 0.5) { return textureLoad(scene, px, 0); }
+  if (!hit && (surf || u.eye.w > 0.5)) { return textureLoad(scene, px, 0); }
   if (!hit) { return c; }
 
+  // Preserve the beach up to the depth tolerance of the sloping bank.
+  if (surf && (far.y <= level + 0.09 || t_hit >= 24.0)) { return textureLoad(scene, px, 0); }
   if (u.eye.w > 0.5 && d0 < 1.0 && far.y <= level - 0.02) { return textureLoad(scene, px, 0); }
   let tsec = u.params.x;
   let q = eye + ray * t_hit;
@@ -248,7 +254,7 @@ fn waves(p: vec2<f32>, t: f32) -> vec2<f32> {
   let deep = select((far.y - level), 0.0, d0 >= 1.0);
   let night = u.params.w;
   let tint = mix(vec3<f32>(0.09, 0.12, 0.10), vec3<f32>(0.02, 0.04, 0.05), night);
-  if (deep > 0.02) {
+  if (!surf && deep > 0.02) {
     let k = 0.5 + 0.42 * (1.0 - exp(-deep * 1.5));
     // Give submerged beds a little more depth while retaining the surface reflections.
     let absorption = select(0.0, 0.067 * smoothstep(0.10, 0.42, deep), u.eye.w > 0.5);
@@ -259,8 +265,11 @@ fn waves(p: vec2<f32>, t: f32) -> vec2<f32> {
   // Leave a short transition at the bank for depth reconstruction error on slopes.
   // An actual surface mesh at zero depth still receives full reflections.
   let start = select(0.02, 0.09, u.eye.w > 0.5);
-  let shore = select(smoothstep(start, 0.3, deep), 1.0, abs(deep) < 0.02 || d0 >= 1.0);
-  if (u.eye.w > 0.5 && shore == 0.0) { return textureLoad(scene, px, 0); }
+  let bank = select(smoothstep(start, 0.3, deep), 1.0, abs(deep) < 0.02 || d0 >= 1.0);
+  // One continuous ramp through the mesh and shallow bed. Keep sky,
+  // above-water objects and the distant painted sea intact.
+  let shore = select(bank, smoothstep(0.09, 0.32, deep) * (1.0 - smoothstep(5.0, 24.0, t_hit)), surf);
+  if ((surf || u.eye.w > 0.5) && shore == 0.0) { return textureLoad(scene, px, 0); }
   // Still, dark water mirrors well: about a third looking straight down, nearly all at a low angle (owner,
   // 2026-12-14: at the old fresnel's 18% the reflections were hardly seen); what it mirrors a shade darker and
   // greener, as through the water's own colour
@@ -268,7 +277,7 @@ fn waves(p: vec2<f32>, t: f32) -> vec2<f32> {
   let seen = mix(refl, refl * vec3<f32>(0.82, 0.9, 0.86), 0.6);
   var rgb = mix(under, seen, mirror * found);
   // Where nothing was found on screen, a little of the water's colour so it still reads as water
-  rgb = mix(rgb, mix(rgb, tint, 0.25), (1.0 - found) * 0.4);
+  if (!surf) { rgb = mix(rgb, mix(rgb, tint, 0.25), (1.0 - found) * 0.4); }
 
   // Sun glints on the ripples
   let sun = normalize(u.sun.xyz);
@@ -286,7 +295,7 @@ fn waves(p: vec2<f32>, t: f32) -> vec2<f32> {
     rgb = mix(rgb, lit, line * 0.22);
   }
 
-  let strength = clamp(u.params.z, 0.0, 1.0) * reach * shore;
+  let strength = clamp(u.params.z, 0.0, 1.0) * reach * shore * select(1.0, 0.24, surf);
   return vec4<f32>(mix(c.rgb, rgb, strength), c.a);
 }
 "#;
@@ -304,6 +313,7 @@ pub struct WaterFx {
 /// One frame's water, as the pass takes it.
 pub struct Frame {
     pub preserve_bank: bool,
+    pub surf: bool,
     pub view_proj: Mat4,
     pub eye: Vec3,
     /// The way the sunlight travels, and its strength (0 at night).
@@ -445,7 +455,7 @@ impl WaterFx {
             eye: [f.eye.x, f.eye.y, f.eye.z, f.preserve_bank as u32 as f32],
             sun: [f.sun.x, f.sun.y, f.sun.z, f.sun_strength],
             params: [f.seconds.rem_euclid(1000.0), f.water.len().min(SPOTS) as f32, f.strength, f.night],
-            size: [w as f32, h as f32, self.format.is_srgb() as u32 as f32, 0.0],
+            size: [w as f32, h as f32, self.format.is_srgb() as u32 as f32, f.surf as u32 as f32],
             water,
         };
         super::Put::put(&gpu.queue, &self.uniform, 0, bytemuck::bytes_of(&u));
@@ -500,12 +510,23 @@ mod tests {
     /// (no water drawn over the bank) and the bed must be mostly hidden in the middle of the stream.
     #[test]
     fn water_over_a_stream() {
+        draw_water(false);
+    }
+
+    #[test]
+    fn surf_preserves_bed_and_bank() {
+        draw_water(true);
+    }
+
+    fn draw_water(surf: bool) {
         use super::super::Gpu;
-        let Ok(gpu) = Gpu::headless() else { return };
+        let Ok(gpu) = Gpu::headless() else { eprintln!("water test skipped: no GPU"); return };
         // GL (the container's software adapter) can't load from a depth texture: the game's Vulkan / DX12 can
         if gpu.adapter.get_info().backend == wgpu::Backend::Gl {
+            eprintln!("water test skipped: GL");
             return;
         }
+        eprintln!("water test backend {:?}", gpu.adapter.get_info().backend);
         let (w, h) = (480u32, 270u32);
         let format = wgpu::TextureFormat::Rgba8Unorm;
         let eye = glam::Vec3::new(0.6, -2.4, -9.0);
@@ -653,7 +674,8 @@ fn h(p: vec2<f32>) -> f32 {{ return fract(sin(dot(floor(p), vec2<f32>(127.1, 311
         let before = read(&gpu);
         let mut fx = super::WaterFx::new(&gpu, format);
         let frame = super::Frame {
-            preserve_bank: true,
+            preserve_bank: !surf,
+            surf,
             view_proj: vp,
             eye,
             sun: glam::Vec3::new(0.3, 0.9, 0.3).normalize(),
@@ -680,7 +702,12 @@ fn h(p: vec2<f32>) -> f32 {{ return fract(sin(dot(floor(p), vec2<f32>(127.1, 311
         let luma = |c: [f32; 3]| 0.3 * c[0] + 0.55 * c[1] + 0.15 * c[2];
         // The middle of the stream near the camera: the pale bed mostly hidden by murk
         let (mx, my) = (w / 2, h - 30);
-        assert!(luma(px(&after, mx, my)) < luma(px(&before, mx, my)) * 0.7, "{:?} -> {:?}", px(&before, mx, my), px(&after, mx, my));
+        if surf {
+            assert!(luma(px(&after, mx, my)) >= luma(px(&before, mx, my)) * 0.75);
+            assert_eq!(px(&before, mx, 1), px(&after, mx, 1));
+        } else {
+            assert!(luma(px(&after, mx, my)) < luma(px(&before, mx, my)) * 0.7, "{:?} -> {:?}", px(&before, mx, my), px(&after, mx, my));
+        }
         // The bank beside it: untouched (no water drawn over what stands above the surface)
         let bank = (0..w).find(|&x| px(&before, x, my)[1] > px(&before, x, my)[0] * 1.2).unwrap();
         assert_eq!(px(&before, bank, my), px(&after, bank, my));

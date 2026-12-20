@@ -347,6 +347,7 @@ pub enum SetupAction {
 }
 
 pub struct SetupUi {
+    quick: bool,
     page: Page,
     sources: Vec<Source>,
     chosen: usize,
@@ -371,11 +372,15 @@ impl SetupUi {
     pub fn new() -> Self {
         // Finding installs reads a few folders and the registry: quick, done once.
         let sources = setup::sources();
+        let existing = setup::existing_client(&sources);
+        let quick = existing.is_some();
+        let (dir, chosen) = existing.unwrap_or_else(|| (setup::default_dir(), 0));
         Self {
+            quick,
             page: Page::Welcome,
             sources,
-            chosen: 0,
-            dir: setup::default_dir(),
+            chosen,
+            dir,
             desktop: true,
             start_menu: true,
             play_now: true,
@@ -430,7 +435,7 @@ impl SetupUi {
             return;
         }
         self.note.clear();
-        self.work = Some(setup::start(plan.clone()));
+        self.work = Some(if self.quick { setup::update_client(plan.clone()) } else { setup::start(plan.clone()) });
         self.plan = Some(plan);
         self.page = Page::Working;
         self.rate = 0.0;
@@ -482,7 +487,7 @@ impl SetupUi {
             match end {
                 Ok(manifest) => {
                     self.page = Page::Done;
-                    if !self.configured {
+                    if !self.configured && !self.quick {
                         self.configured = true;
                         let game_dir = self.plan.as_ref().map(Plan::game_dir).unwrap_or_default();
                         action = SetupAction::Configure { game_dir, manifest };
@@ -558,7 +563,8 @@ impl SetupUi {
             Page::Working | Page::Failed => 2,
             Page::Done => 3,
         };
-        let names = ["Welcome", "Game Files", "Install", "Play"];
+        let names: &[&str] = if self.quick { &["Welcome back", "Update", "Play"] } else { &["Welcome", "Game Files", "Install", "Play"] };
+        let stage = if self.quick && stage > 0 { stage - 1 } else { stage };
         for (i, name) in names.iter().enumerate() {
             let y = at.y + i as f32 * 40.0;
             let (fill, colour) = match i.cmp(&stage) {
@@ -605,6 +611,34 @@ impl SetupUi {
     }
 
     fn welcome(&mut self, ui: &mut Ui, inner: Rect) -> SetupAction {
+        if self.quick {
+            let mut y = Self::title(ui, inner, "WELCOME BACK", "Update Timeless XI");
+            let ctx = ui.ctx().clone();
+            let p = ui.painter();
+            y += para(p, pos2(inner.left(), y), "We found your installation. Only the Timeless XI client will be replaced. Your game files, settings and shortcuts stay in place.", font(&ctx, body(16.5)), TEXT, inner.width()) + 26.0;
+            for (name, path) in [("CLIENT", self.dir.clone()), ("GAME FILES", self.plan().game_dir())] {
+                spaced(p, pos2(inner.left(), y), name, font(&ctx, body(11.0)), SAND, 1.5, false);
+                y += 21.0;
+                y += para(p, pos2(inner.left(), y), &path.display().to_string(), font(&ctx, body(14.0)), MUTED, inner.width()) + 18.0;
+            }
+            let width = inner.width().min(278.0);
+            let update_rect = Rect::from_min_size(pos2(inner.right() - width, inner.bottom() - 42.0), vec2(width, 42.0));
+            let options_width = inner.width().min(230.0);
+            let options_at = if inner.width() >= width + options_width + 14.0 {
+                pos2(update_rect.left() - options_width - 14.0, update_rect.top())
+            } else {
+                pos2(inner.right() - options_width, update_rect.top() - 54.0)
+            };
+            let options = button(ui, Rect::from_min_size(options_at, vec2(options_width, 42.0)), "back", "Other options", Look::Secondary, true);
+            let update = button(ui, update_rect, "next", "Update Timeless XI", Look::Primary, true);
+            if options {
+                self.quick = false;
+                self.page = Page::Choose;
+            } else if update || ui.ctx().input(|i| i.key_pressed(Key::Enter)) {
+                self.begin();
+            }
+            return SetupAction::None;
+        }
         let y = Self::title(ui, inner, "STEP I  ·  WELCOME", "Your journey through Vana'diel begins here");
         let ctx = ui.ctx().clone();
         let p = ui.painter();
@@ -638,7 +672,7 @@ impl SetupUi {
             Some(Source::Installer(_)) => {
                 "Square Enix's installer is already in your Downloads, so there's nothing big to download."
             }
-            _ => "The game download needs an internet connection and about 16 GB of free space.",
+            _ => "Downloading requires internet. Allow 32 GB for setup (about 16 GB installed).",
         };
         para(p, pos2(inner.min.x, y + 4.0), note, font(&ctx, body(14.5)), FOCUS.gamma_multiply(0.95), w);
         let enter = ui.ctx().input(|i| i.key_pressed(Key::Enter));
@@ -760,6 +794,12 @@ impl SetupUi {
     }
 
     fn working(&mut self, ui: &mut Ui, inner: Rect, t: f64) -> SetupAction {
+        if self.quick {
+            let y = Self::title(ui, inner, "CLIENT UPDATE", "Updating Timeless XI");
+            para(ui.painter(), pos2(inner.left(), y), "Replacing the client. Your game files stay where they are.", font(ui.ctx(), body(16.0)), TEXT, inner.width());
+            ui.ctx().request_repaint();
+            return SetupAction::None;
+        }
         let mut y = Self::title(ui, inner, "STEP III  ·  INSTALL", "Preparing your adventure");
         let ctx = ui.ctx().clone();
         let Some(work) = self.work.clone() else { return SetupAction::None };
@@ -838,14 +878,14 @@ impl SetupUi {
     }
 
     fn done(&mut self, ui: &mut Ui, inner: Rect) -> SetupAction {
-        let mut y = Self::title(ui, inner, "STEP IV  ·  PLAY", "Timeless XI is ready");
+        let mut y = Self::title(ui, inner, if self.quick { "UPDATE COMPLETE" } else { "STEP IV  ·  PLAY" }, "Timeless XI is ready");
         let ctx = ui.ctx().clone();
         let p = ui.painter();
         y += para(
             p,
             pos2(inner.min.x, y),
-            "Everything is in place. On the title screen, log in with your Timeless XI account, or choose Create \
-             Account to make one. Your adventure starts the moment you step in.",
+            if self.quick { "Your client is up to date. You can play now using your existing settings." }
+            else { "Sign in with your Timeless XI game account. Accepted testers can create one at timelessxi.gg/account.html#tester." },
             font(&ctx, body(16.0)),
             TEXT,
             inner.width(),
@@ -900,7 +940,7 @@ impl SetupUi {
         if again {
             self.begin();
         } else if back {
-            self.page = Page::Choose;
+            self.page = if self.quick { Page::Welcome } else { Page::Choose };
         }
         SetupAction::None
     }
@@ -909,11 +949,12 @@ impl SetupUi {
 /// `modern-shot --setup <page>`: a page with sample values (no folders read, nothing installed).
 pub fn mock(page: &str) -> SetupUi {
     let sources = vec![
-        Source::Installed { game_dir: PathBuf::from(r"C:\Program Files (x86)\PlayOnline\SquareEnix"), writable: false },
+        Source::Installed { game_dir: if page == "update" { PathBuf::from(r"C:\Users\you\AppData\Local\Programs\TimelessXI\Game") } else { PathBuf::from(r"C:\Program Files (x86)\PlayOnline\SquareEnix") }, writable: page == "update" },
         Source::Installer(PathBuf::from(r"C:\Users\you\Downloads\FFXIFullSetup_US.part1.exe")),
         Source::Download,
     ];
     let mut s = SetupUi {
+        quick: page == "update",
         page: match page {
             "choose" => Page::Choose,
             "working" => Page::Working,
@@ -922,7 +963,7 @@ pub fn mock(page: &str) -> SetupUi {
             _ => Page::Welcome,
         },
         sources,
-        chosen: 2,
+        chosen: if page == "update" { 0 } else { 2 },
         dir: PathBuf::from(r"C:\Users\you\AppData\Local\Programs\TimelessXI"),
         desktop: true,
         start_menu: true,

@@ -1,8 +1,8 @@
 //! Timeless XI: the Welcome Back card and the Alpha Tester window (owner 2026-12-12; design canvas "Login HUD").
 //! The card: what happened while the player was away, one row per system, the Auction House's sales in a gold block
 //! of their own, the server message as a banner when it is new. Got it, its X, Escape or the controller's cancel
-//! button closes it; !welcome brings it back. The tester window: the alpha commands, a click runs one (!bug fills the
-//! chat line), !bug list's open count and !unstuck's cooldown beside them; full brightness for 15 s after login, then
+//! button closes it; !welcome brings it back. The tester window: the alpha commands, a click runs one (!bug opens the
+//! report form), !bug list's open count and !unstuck's cooldown beside them; full brightness for 15 s after login, then
 //! dimmed like the chat window until the pointer is over it; folds to a pill; Hide takes it away until this
 //! character logs in again (!tester brings it back). Both in the Modern and Timeless interfaces (Classic prints the
 //! card's lines to chat). The data: client/timeless/welcome.rs.
@@ -16,12 +16,13 @@ use super::{Panels, Show, Title};
 use egui::{Align, Color32, FontId, Layout, RichText, Sense, vec2};
 
 /// The tester window's commands: the command, what it does.
+use super::super::tool_button::{Icon, button};
 const COMMANDS: [(&str, &str); 6] = [
     ("!bug", "Report a bug"),
     ("!bug list", "Your reports"),
     ("!where", "Your position"),
     ("!build", "Server build"),
-    ("!unstuck", "Home point"),
+    ("!unstuck", "Unstuck · Home point"),
     ("!debuginfo", "Debug details"),
 ];
 
@@ -39,7 +40,21 @@ pub(super) fn draw(p: &mut Panels, w: &mut World) {
 
 fn card(p: &mut Panels, w: &mut World) {
     let Some(c) = w.welcome.card.clone() else { return };
-    let close = card_panel(p, &c);
+    let mut action = None;
+    let active = super::tlguide::tracked(w).filter(|s|!s.text.is_empty());
+    let line = active.map(|s|super::tlguide::step_line(p,w,s).0);
+    let timeless = p.m.theme.timeless();
+    let close = card_panel(p, &c, &mut action, line.as_deref(), |cmd| {
+        if cmd=="mission_map" {return timeless && active.is_some() && super::tlguide::pin(w).is_some();}
+        super::super::getting_started::loaded(w, cmd)
+    });
+    if let Some(cmd) = action {
+        w.welcome.dismiss();
+        if cmd=="mission_map" {
+            if super::tlguide::pin(w).is_some() {super::tlmap::open_mission(w);}
+        } else {textcmd::run(w,cmd,Mode::Internal);}
+        return;
+    }
     // Escape closes it when nothing else has the keys.
     let escape = p.ctx.input(|i| i.key_pressed(egui::Key::Escape))
         && !w.typing
@@ -52,7 +67,7 @@ fn card(p: &mut Panels, w: &mut World) {
 }
 
 /// The card; true when Got it or its X was clicked.
-fn card_panel(p: &mut Panels, c: &welcome::Card) -> bool {
+fn card_panel(p: &mut Panels, c: &welcome::Card, action: &mut Option<&'static str>, goal: Option<&str>, available: impl Fn(&str) -> bool) -> bool {
     let m = p.m;
     let (text, muted, focus, gold) = (m.theme.color("text"), m.theme.color("muted"), m.theme.color("focus"), m.theme.color("tp"));
     let small = m.theme.small;
@@ -71,6 +86,27 @@ fn card_panel(p: &mut Panels, c: &welcome::Card) -> bool {
             ui.label(RichText::new(s).size(small).color(muted));
             ui.add_space(6.0);
         }
+        if c.kind == "first" {
+            ui.label("The Getting Started guide opens when you close this window. Revisit it from the hourglass.");
+        } else if matches!(c.kind.as_str(),"back"|"again"|"quick") {
+            let current = goal.or_else(||c.rows.iter().find(|r|r.label=="Mission goal").map(|r|r.text.as_str()));
+            ui.label(RichText::new(if current.is_some(){"Continue your last goal"}else{"Choose your next adventure"}).strong().color(m.theme.color("gold")));
+            if let Some(goal)=current {ui.label(goal);}
+            if available("mission_map") && (button(ui, Some(m), Icon::Map,"Show on map","",None).clicked()
+                || (ui.input(|i|i.key_pressed(egui::Key::Enter)) && ui.ctx().memory(|mem|mem.focused().is_none()) && !ui.ctx().egui_wants_keyboard_input())) {
+                *action=Some("mission_map");
+            }
+            ui.horizontal_wrapped(|ui|{
+                for (icon, label, cmd, hint) in [
+                    (Icon::Journal, "Journal · Missions", "//ql missions", "/ql missions"),
+                    (Icon::Journey, "After level 10", "/journey", "/journey"),
+                    (Icon::Hourglass, "Getting Started", "/gettingstarted", "/gettingstarted"),
+                ] {
+                    if available(cmd) && button(ui, super::pewter::active(Some(m),true), icon, label, hint, None).clicked() { *action = Some(cmd); }
+                }
+            });
+            ui.add_space(8.);
+        }
         // The server message, new to this character.
         if !c.banner.is_empty() {
             boxed(ui, focus, |ui| {
@@ -80,6 +116,8 @@ fn card_panel(p: &mut Panels, c: &welcome::Card) -> bool {
             });
             ui.add_space(8.0);
         }
+        if c.sales.is_some() || c.rows.iter().any(|r|r.label!="Mission goal") {
+        ui.collapsing("Updates and auction sales", |ui| {
         // The Auction House's sales.
         if let Some(s) = &c.sales {
             boxed(ui, gold, |ui| {
@@ -109,9 +147,16 @@ fn card_panel(p: &mut Panels, c: &welcome::Card) -> bool {
         if c.rows.is_empty() && c.sales.is_none() && c.banner.is_empty() {
             ui.label(RichText::new("All quiet. Nothing is waiting for you.").size(m.theme.ui).color(muted));
         }
-        for r in &c.rows {
+        for r in c.rows.iter().filter(|r|r.label!="Mission goal") {
             ui.horizontal_top(|ui| {
                 column(ui, 96.0, RichText::new(r.label.to_uppercase()).size(small).strong().color(focus));
+                // Only locally defined actions may run. Other server text is informational.
+                let link = match r.cmd.as_str() {
+                    "!craft" => Some((Icon::Artisan, "Artisan", "//artisan", "/artisan")),
+                    "!journal" => Some((Icon::Journal, "Journal", "//ql", "/ql")),
+                    "!companion status" => Some((Icon::Companions, "Party", "//cmgr party", "/cmgr party")),
+                    _ => None,
+                }.filter(|(_, _, cmd, _)| available(cmd));
                 let cmd_w = if r.cmd.is_empty() { 0.0 } else { 104.0 };
                 let text_w = (ui.available_width() - cmd_w - 8.0).max(120.0);
                 ui.allocate_ui_with_layout(vec2(text_w, 0.0), Layout::top_down(Align::Min), |ui| {
@@ -120,7 +165,13 @@ fn card_panel(p: &mut Panels, c: &welcome::Card) -> bool {
                 });
                 if !r.cmd.is_empty() {
                     ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
-                        ui.add(egui::Label::new(RichText::new(&r.cmd).size(small).color(muted)).truncate());
+                        if let Some((icon, label, cmd, hint)) = link {
+                            if button(ui, super::pewter::active(Some(m),true), icon, label, hint, None).clicked() { *action = Some(cmd); }
+                        } else if r.cmd.starts_with(['!', '/']) {
+                            ui.weak("Shortcut").on_hover_text(&r.cmd);
+                        } else {
+                            ui.add(egui::Label::new(RichText::new(&r.cmd).size(small).color(muted)).truncate());
+                        }
                     });
                 }
             });
@@ -129,10 +180,12 @@ fn card_panel(p: &mut Panels, c: &welcome::Card) -> bool {
             ui.painter().hline(x, y, egui::Stroke::new(1.0, m.theme.color("bronze").gamma_multiply(0.3)));
             ui.add_space(5.0);
         }
+        });
+        }
         ui.add_space(4.0);
         ui.horizontal(|ui| {
-            ui.label(RichText::new("See it again any time with").size(small).color(muted));
-            ui.label(RichText::new("!welcome").size(small).color(gold));
+            ui.label(RichText::new("Reopen from the hourglass → Server → Welcome").size(small).color(muted))
+                .on_hover_text("Shortcut: !welcome");
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if ui.add(egui::Button::new(RichText::new("Got it").size(m.theme.ui))).clicked() {
                     close = true;
@@ -156,7 +209,7 @@ fn boxed(ui: &mut egui::Ui, colour: Color32, add: impl FnOnce(&mut egui::Ui)) {
     egui::Frame::new()
         .fill(colour.gamma_multiply(0.08))
         .stroke(egui::Stroke::new(1.0, colour.gamma_multiply(0.45)))
-        .corner_radius(3.0)
+        .corner_radius(if super::timeless_now(){2.0}else{3.0})
         .inner_margin(egui::Margin::symmetric(10, 8))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -196,11 +249,7 @@ fn tester(p: &mut Panels, w: &mut World) {
         );
     }
     match out.run {
-        // !bug needs the player's words: the chat line, opened with it.
-        Some("!bug") => {
-            (w.chat_input, w.chat_caret, w.chat_anchor) = ("!bug ".into(), None, None);
-            w.typing = true;
-        }
+        Some("!bug") => super::super::report_ui::begin(w),
         Some(cmd) => textcmd::run(w, &format!("/say {cmd}"), Mode::Internal),
         None => {}
     }
@@ -221,7 +270,7 @@ fn tester_panel(p: &mut Panels, t: &welcome::Tester, now: Instant) -> TesterOut 
     let notes: Vec<Option<String>> = COMMANDS
         .iter()
         .map(|(c, _)| match *c {
-            "!bug" => Some("Type it…".into()),
+            "!bug" => Some("Open form".into()),
             "!bug list" if t.bugs > 0 => Some(format!("{} open", t.bugs)),
             "!unstuck" => Some(t.unstuck_note(now).unwrap_or_else(|| "Ready".into())),
             _ => None,
@@ -242,7 +291,7 @@ fn tester_panel(p: &mut Panels, t: &welcome::Tester, now: Instant) -> TesterOut 
         if folded {
             let r = ui.horizontal(|ui| {
                 ui.label(RichText::new("ALPHA TESTER").font(title_font.clone()).color(title_c));
-                ui.label(RichText::new(format!("{} commands", COMMANDS.len())).size(small).color(gold));
+                ui.label(RichText::new(format!("{} actions", COMMANDS.len())).size(small).color(gold));
             });
             if ui.interact(r.response.rect, ui.auto_id_with("tester pill"), Sense::click()).clicked() {
                 fold = true;
@@ -273,8 +322,7 @@ fn tester_panel(p: &mut Panels, t: &welcome::Tester, now: Instant) -> TesterOut 
         }
         for (i, (cmd, what)) in COMMANDS.iter().enumerate() {
             let row = ui.horizontal(|ui| {
-                column(ui, 78.0, RichText::new(*cmd).size(m.theme.ui).strong().color(gold));
-                ui.label(RichText::new(*what).size(m.theme.ui).color(text));
+                ui.label(RichText::new(*what).size(m.theme.ui).strong().color(text));
                 if let Some(n) = &notes[i] {
                     let c = if *cmd == "!unstuck" && ready { gold } else { muted };
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -282,7 +330,8 @@ fn tester_panel(p: &mut Panels, t: &welcome::Tester, now: Instant) -> TesterOut 
                     });
                 }
             });
-            let resp = ui.interact(row.response.rect, ui.auto_id_with(("tester row", i)), Sense::click());
+            let resp = ui.interact(row.response.rect, ui.auto_id_with(("tester row", i)), Sense::click())
+                .on_hover_text(format!("Shortcut: {cmd}"));
             if resp.hovered() {
                 ui.painter().rect_filled(row.response.rect.expand(2.0), 2.0, m.theme.color("focus").gamma_multiply(0.12));
             }
@@ -291,14 +340,14 @@ fn tester_panel(p: &mut Panels, t: &welcome::Tester, now: Instant) -> TesterOut 
             }
         }
         ui.add_space(4.0);
-        ui.label(RichText::new("Click a command to use it. Found a bug? Post it in #report-a-bug.").size(small).color(muted));
+        ui.label(RichText::new("Choose an action. Hover for its chat shortcut.").size(small).color(muted));
         // Hide: a small boxed button at the bottom right (owner 2026-12-13; it was "Hide For Now" in the title row).
         ui.add_space(4.0);
         ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
             let hide_btn = egui::Button::new(RichText::new("Hide").size(small).color(text))
                 .fill(Color32::from_white_alpha(10))
                 .stroke(egui::Stroke::new(1.0, muted.gamma_multiply(0.7)))
-                .corner_radius(3.0)
+                .corner_radius(if super::timeless_now(){2.0}else{3.0})
                 .min_size(vec2(40.0, 18.0));
             if ui.add(hide_btn).on_hover_text("Hidden until you log in again (!tester shows it)").clicked() {
                 hide = true;
@@ -339,7 +388,7 @@ pub(super) fn sample(p: &mut Panels, dim: bool) {
         }),
         banner: vec![],
     };
-    card_panel(p, &c);
+    card_panel(p, &c, &mut None, None, |cmd| cmd!="mission_map");
     let now = Instant::now();
     let t = welcome::Tester {
         on: true,

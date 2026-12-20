@@ -26,14 +26,35 @@ pub struct Prompt {
     pub options: Vec<String>,
     pub cursor: usize,
     pub scroll: usize,
+    // Do not take the killing blow's held confirm as consent to travel.
+    confirm_after: Option<std::time::Instant>,
 }
 
 pub fn open(w: &World) -> bool {
     w.gmtell.open.is_some()
 }
 
+fn sand_offer(from: &str, title: &str) -> bool {
+    from == "_CUSTOM_MENU"
+        && matches!(title, "Grain of Eternal Sand" | "Vial of Eternal Sand" | "Hourglass of Eternal Sand")
+}
+
+fn already_open(g: &GmTell, from: &str, text: &str) -> bool {
+    if from != "_CUSTOM_MENU" {
+        return false;
+    }
+    let fields = words(text);
+    let Some(title) = fields.first() else { return false };
+    sand_offer(from, title)
+        && (g.open.as_ref().is_some_and(|p| p.from == from && &p.question == title && p.options == fields[1..])
+            || g.queue.iter().any(|(sender, queued)| sender == from && queued == text))
+}
+
 /// FUN_100a40a0: refused in an event (0x82) or with every slot taken (0x83), else queued.
 pub fn receive(w: &mut World, from: &str, text: &str) {
+    if already_open(&w.gmtell, from, text) {
+        return;
+    }
     if super::event::active(w) {
         reply(w, from, 0x82, &[]);
     } else if w.gmtell.queue.len() + open(w) as usize >= SLOTS {
@@ -67,7 +88,9 @@ pub fn step(w: &mut World) {
     if question.is_empty() || options.is_empty() {
         return;
     }
-    w.gmtell.open = Some(Prompt { from, question, options, cursor: 0, scroll: 0 });
+    let confirm_after =
+        sand_offer(&from, &question).then(|| std::time::Instant::now() + std::time::Duration::from_millis(350));
+    w.gmtell.open = Some(Prompt { from, question, options, cursor: 0, scroll: 0, confirm_after });
 }
 
 /// FUN_100a3fe0's words: a quoted run up to its closing quote, else up to a space or tab; the spaces and tabs after
@@ -118,6 +141,7 @@ pub fn key(w: &mut World, key: egui::Key) {
     match key {
         egui::Key::ArrowDown => move_to(p, was + 1),
         egui::Key::ArrowUp => move_to(p, was.saturating_sub(1)),
+        egui::Key::Enter if p.confirm_after.is_some_and(|t| std::time::Instant::now() < t) => return,
         egui::Key::Enter => {
             w.sounds.push(crate::audio::Ui::Select as u32);
             answer(w, Some(was));
@@ -154,7 +178,30 @@ pub fn pointer(w: &mut World, k: usize, click: bool) {
 
 #[cfg(test)]
 mod tests {
-    use super::words;
+    use super::*;
+
+    #[test]
+    fn sand_reopen_only_deduplicates_the_same_offer() {
+        let from = "_CUSTOM_MENU";
+        let text = r#""Vial of Eternal Sand""Step into the past (30 min)""Let it scatter""#;
+        let mut g = GmTell::default();
+        assert!(!already_open(&g, from, text));
+        g.queue.push_back((from.into(), text.into()));
+        assert!(already_open(&g, from, text));
+        assert!(!already_open(&g, from, "Other"));
+        g.queue.clear();
+        g.open = Some(Prompt {
+            from: from.into(),
+            question: "Vial of Eternal Sand".into(),
+            options: words(text)[1..].to_vec(),
+            cursor: 0,
+            scroll: 0,
+            confirm_after: None,
+        });
+        assert!(already_open(&g, from, text));
+        assert!(!already_open(&g, "GM", text));
+        assert!(!already_open(&g, from, &text.replace("Vial", "Grain")));
+    }
 
     #[test]
     fn lsb_menu_words() {

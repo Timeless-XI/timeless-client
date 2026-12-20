@@ -9,6 +9,16 @@ use super::super::lua::hud::{Elem, Kind};
 use super::{Modern, paint};
 use egui::{Align2, Color32, CornerRadius, FontFamily, FontId, Pos2, Rect, Stroke, StrokeKind, pos2, vec2};
 
+fn badge_visible(rgba: &[u8]) -> bool {
+    rgba.chunks_exact(4).any(|p| p[3] > 12 && p[..3].iter().any(|&c| c > 24))
+}
+
+#[test]
+fn badge_requires_visible_content() {
+    assert!(!badge_visible(&[0,0,0,255, 255,255,255,0]));
+    assert!(badge_visible(&[0,0,0,255, 15,90,240,255]));
+}
+
 fn rgba(c: [u8; 4]) -> Color32 {
     Color32::from_rgba_unmultiplied(c[0], c[1], c[2], c[3])
 }
@@ -58,6 +68,9 @@ pub(super) fn draw(
         let mut painter = painter.clone();
         painter.multiply_opacity(host.window_opacity(&w.window_opacity, &key) * fade);
         let Some(r) = element(m, ctx, gu, w, &painter, &e, at, ppp) else { continue };
+        if mod_id.eq_ignore_ascii_case("timeless-menu") && e.id == "button" {
+            super::super::getting_started::target(ctx, 0, r);
+        }
         rects.push((mod_id, e.id.clone(), [r.min.x * ppp, r.min.y * ppp, r.width() * ppp, r.height() * ppp]));
     }
     host.add_hud_rects(rects);
@@ -159,10 +172,28 @@ fn element(
             }
             r
         }
-        Kind::Icon { icon, size } => {
+        Kind::Icon { icon, size, fallback } => {
             let r = Rect::from_min_size(at, vec2(pt(*size), pt(*size)));
-            if let Some((t, uv)) = super::modwin::icon_tex(m, ctx, Some(gu), Some(w), *icon) {
+            // Tiny world badges can use the native 32 px image directly. Try the
+            // small set too, then the mod's short label if neither has visible art.
+            let texture = match *icon {
+                super::super::lua::window::Icon::Status(id) if !fallback.is_empty() => {
+                    m.texture(ctx, &format!("hud badge {id}"), || {
+                        [false, true].into_iter().find_map(|small| {
+                            let (width, height, rgba) = gu.status_rgba(small, id)?;
+                            if !badge_visible(&rgba) { return None; }
+                            Some(egui::ColorImage::from_rgba_unmultiplied([width as usize, height as usize], &rgba))
+                        })
+                    }).map(|tex| (tex, super::FULL_UV))
+                }
+                _ => super::modwin::icon_tex(m, ctx, Some(gu), Some(w), *icon),
+            };
+            if let Some((t, uv)) = texture {
                 painter.image(t, r, uv, Color32::WHITE);
+            } else if !fallback.is_empty() {
+                painter.rect_filled(r, 2., Color32::from_rgb(19, 33, 54));
+                painter.text(r.center(), Align2::CENTER_CENTER, fallback, FontId::proportional(r.height() * 0.55),
+                    Color32::from_rgb(255, 224, 153));
             }
             r
         }

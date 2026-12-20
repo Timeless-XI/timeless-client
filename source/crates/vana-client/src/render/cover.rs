@@ -691,12 +691,25 @@ impl Cover {
             }
             return;
         }
+        // A cold arrival can need dozens of cells. Budget the misses nearest
+        // first, preserving the original draw order and the warm cache. Keep
+        // only completed cells in shown so unfinished work resumes next frame.
+        let mut missing: Vec<_> = want.iter().copied().filter(|k| !self.cache.contains_key(k)).collect();
+        missing.sort_by_key(|&(x, z)| (x - cx).pow(2) + (z - cz).pow(2));
+        let started = std::time::Instant::now();
+        for (i, key) in missing.into_iter().take(6).enumerate() {
+            if i >= 2 && started.elapsed() >= std::time::Duration::from_millis(2) {
+                break;
+            }
+            self.cache.insert(key, Arc::new(field.scatter(key)));
+        }
+        want.retain(|k| self.cache.contains_key(k));
         let mut tufts = Vec::new();
         // All of them within a cell's width past REACH (the camera can come that far before the cells change), past
         // that only the grass the shader keeps out there (`far_keeps`)
         let full = (REACH + CELL) * (REACH + CELL);
         for key in &want {
-            let cell = self.cache.entry(*key).or_insert_with(|| Arc::new(field.scatter(*key)));
+            let cell = &self.cache[key];
             tufts.extend(cell.iter().filter(|i| {
                 (i.at[0] - centre.x).powi(2) + (i.at[2] - centre.z).powi(2) <= full || far_keeps(i.look[3])
             }));
@@ -741,6 +754,7 @@ pub struct Frame {
     pub solid: bool,
     /// The nearest trees' canopies (x, foot y, z, height; height 0 none).
     pub canopy: [[f32; 4]; CANOPIES],
+    pub canopy_weight: [[f32; 4]; 4],
     /// The morning's dew (0..1): the blades darker and glinting at their tips where the sun catches them.
     pub dew: f32,
     /// The clouds' shadows (0 none) and the wind's waves (0 none), as the ground's (zone.wgsl `land`).
@@ -766,6 +780,7 @@ struct Uniforms {
     /// The player, w the fade's width.
     player: [f32; 4],
     canopy: [[f32; 4]; CANOPIES],
+    canopy_weight: [[f32; 4]; 4],
     /// The gusts (chance, strength, seed) and w the leaves' clock (render/drift.rs `params.x`).
     gust: [f32; 4],
     /// x the sprites, y the paint on, z / w the atlas's size.
@@ -801,6 +816,7 @@ struct U {
   wind: vec4<f32>,
   player: vec4<f32>,
   canopy: array<vec4<f32>, 16>,
+  canopy_weight: array<vec4<f32>, 4>,
   gust: vec4<f32>,
   info: vec4<f32>,
   paint: vec4<f32>,
@@ -1012,7 +1028,7 @@ fn dapple(p: vec3<f32>) -> f32 {
     let n = vnoise((q + sway) * 1.3) * 0.6 + vnoise(q * 3.1 + sway * 2.0) * 0.4;
     let holes = smoothstep(0.56, 0.68, n);
     let inside = 1.0 - smoothstep(0.75, 1.0, r);
-    shade = min(shade, mix(1.0, mix(0.3, 1.0, holes), inside * 0.9));
+    shade = min(shade, mix(1.0, mix(0.3, 1.0, holes), inside * 0.9 * u.canopy_weight[i / 4u][i % 4u]));
   }
   return shade;
 }
@@ -1875,7 +1891,10 @@ pub struct CoverGpu {
 
 impl CoverGpu {
     pub fn new(gpu: &Gpu, format: wgpu::TextureFormat) -> Self {
-        let d = &gpu.device;
+        Self::from_device(&gpu.device, &gpu.queue, format, gpu.adapter.get_info().backend == wgpu::Backend::Gl)
+    }
+
+    pub(crate) fn from_device(d: &wgpu::Device, queue: &wgpu::Queue, format: wgpu::TextureFormat, gl: bool) -> Self {
         let layout = d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("cover"),
             entries: &[
@@ -1933,7 +1952,6 @@ impl CoverGpu {
             immediate_size: 0,
         });
         // GL can't load from a depth texture: there the grass goes without the real shadows
-        let gl = gpu.adapter.get_info().backend == wgpu::Backend::Gl;
         let source = if gl { without_shadows() } else { WGSL.to_string() };
         let module = d.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("cover"),
@@ -2003,7 +2021,7 @@ impl CoverGpu {
             address_mode_v: wgpu::AddressMode::ClampToEdge,
             ..Default::default()
         });
-        let group = Self::bind(gpu, &layout, &uniform, &sampler, None, (&blank.0, &blank.1));
+        let group = Self::bind(d, queue, &layout, &uniform, &sampler, None, (&blank.0, &blank.1));
         Self {
             format,
             pipeline,
@@ -2024,7 +2042,8 @@ impl CoverGpu {
 
     /// The bind group with `atlas` on the GPU (a blank 1 x 1 without one).
     fn bind(
-        gpu: &Gpu,
+        d: &wgpu::Device,
+        queue: &wgpu::Queue,
         layout: &wgpu::BindGroupLayout,
         uniform: &wgpu::Buffer,
         sampler: &wgpu::Sampler,
@@ -2036,7 +2055,7 @@ impl CoverGpu {
             None => (1, 1, vec![255u8; 4]),
         };
         let data = atlas.map_or(&blank[..], |a| &a.rgba[..]);
-        let tex = gpu.device.create_texture(&wgpu::TextureDescriptor {
+        let tex = d.create_texture(&wgpu::TextureDescriptor {
             label: Some("cover atlas"),
             size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
             mip_level_count: 1,
@@ -2046,7 +2065,7 @@ impl CoverGpu {
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
         });
-        gpu.queue.write_texture(
+        queue.write_texture(
             wgpu::TexelCopyTextureInfo {
                 texture: &tex,
                 mip_level: 0,
@@ -2058,7 +2077,7 @@ impl CoverGpu {
             wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
         );
         let view = tex.create_view(&Default::default());
-        gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+        d.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("cover"),
             layout,
             entries: &[
@@ -2132,7 +2151,7 @@ impl CoverGpu {
         let shadow_views = shadow.map(|s| (s.0.clone(), s.1.clone()));
         if key != self.atlas_key || shadow_views != self.shadow_key {
             let views = shadow.map_or((&self.blank.0, &self.blank.1), |s| (s.0, s.1));
-            self.group = Self::bind(gpu, &self.layout, &self.uniform, &self.sampler, cover.atlas.as_deref(), views);
+            self.group = Self::bind(&gpu.device, &gpu.queue, &self.layout, &self.uniform, &self.sampler, cover.atlas.as_deref(), views);
             self.atlas_key = key;
             self.shadow_key = shadow_views;
         }
@@ -2154,6 +2173,7 @@ impl CoverGpu {
             wind: [f.wind[0], f.wind[1], f.flowers as u32 as f32, f.dapple as u32 as f32],
             player: [f.player.x, f.player.y, f.player.z, FADE],
             canopy: f.canopy,
+            canopy_weight: f.canopy_weight,
             gust: [f.gust[0], f.gust[1], f.gust[2], f.seconds.rem_euclid(36000.0)],
             // z / w: the wind's waves and the clouds' shadows (the atlas's size is fixed and not read)
             info: [count as f32, cover.atlas.is_some() as u32 as f32, f.waves, f.clouds],
@@ -2237,7 +2257,7 @@ mod tests {
 
     #[test]
     fn uniforms_layout() {
-        assert_eq!(std::mem::size_of::<Uniforms>(), 64 + 16 * 7 + 16 * CANOPIES + 16 * 3 + 16 * PUSH + 16 * SPRITES + 64 + 16 * 2);
+        assert_eq!(std::mem::size_of::<Uniforms>(), 64 + 16 * 7 + 16 * CANOPIES + 64 + 16 * 3 + 16 * PUSH + 16 * SPRITES + 64 + 16 * 2);
         assert_eq!(std::mem::size_of::<Inst>(), 40);
     }
 
@@ -2307,6 +2327,35 @@ mod tests {
         assert!(c.tufts.is_empty());
         c.set_field(None);
         assert!(c.tufts.is_empty() && c.version > v);
+    }
+
+    #[test]
+    fn cold_arrival_prioritizes_nearby_cells_then_converges() {
+        let mut f = field(Vec::new());
+        for x in -2..=2 {
+            for z in -2..=2 {
+                f.cells.entry((x, z)).or_default();
+            }
+        }
+        let f = Arc::new(f);
+        let mut cold = Cover::default();
+        let mut warm = Cover::default();
+        cold.set_field(Some(f.clone()));
+        warm.set_field(Some(f));
+        let at = Vec3::new(5.0, 0.0, 5.0);
+        cold.update(at);
+        assert!(cold.cache.contains_key(&(0, 0)) && cold.cache.len() <= 6);
+        for _ in 0..26 {
+            cold.update(at);
+            warm.prepare(at, true);
+        }
+        warm.update(at);
+        assert_eq!(cold.shown.len(), 25);
+        assert_eq!(cold.shown, warm.shown);
+        assert_eq!(cold.tufts, warm.tufts);
+        let v = cold.version;
+        cold.update(at);
+        assert_eq!(v, cold.version);
     }
 
     fn read(gpu: &Gpu, tex: &wgpu::Texture, w: u32, h: u32) -> Vec<u8> {
@@ -2439,6 +2488,7 @@ mod tests {
             dapple: false,
             solid: std::env::var("COVER_FLAT").is_err(),
             canopy: [[0.0; 4]; CANOPIES],
+            canopy_weight: [[0.0; 4]; 4],
             dew: 0.0,
             clouds: 0.0,
             waves: 0.0,

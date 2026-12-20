@@ -8,6 +8,7 @@
 mod auction;
 mod bluset;
 mod borders;
+pub(crate) mod pewter;
 mod charlnk;
 mod chat;
 mod chatlook;
@@ -438,12 +439,14 @@ impl Modern {
             self.styled = true;
         }
         // The game's keys are not egui's: Tab (targeting) must not walk egui's focus onto a widget for Enter or Space
-        // (talking, a door) to press it (a chat tab switched by itself). Nothing here keeps the keyboard focus.
-        ctx.memory_mut(|mem| {
-            if let Some(id) = mem.focused() {
-                mem.surrender_focus(id);
-            }
-        });
+        // (talking, a door) to press it (a chat tab switched by itself). The report modal owns its text fields until closed.
+        if !w.report.open {
+            ctx.memory_mut(|mem| {
+                if let Some(id) = mem.focused() {
+                    mem.surrender_focus(id);
+                }
+            });
+        }
         *self.retail.borrow_mut() =
             w.retail_frames.iter().map(|r| Rect::from_min_size(pos2(r[0], r[1]), vec2(r[2], r[3]))).collect();
         // Ours (FFXI_FILM=plates, marketing takes): with the interface hidden only the minimap draws.
@@ -590,7 +593,7 @@ impl Modern {
         for id in closing {
             if let Some(name) = modes::close(&mut cfg.modern_modes, &id, &mod_windows) {
                 *p.changed = true;
-                w.chat.push(format!("{name} closed. Type /uimodes to bring it back."));
+                w.chat.push(format!("{name} closed. Reopen from System → UI Modes."));
             } else if id == "uimodes" {
                 w.uimodes_open = false;
             } else {
@@ -1529,6 +1532,12 @@ impl<'a> Panels<'a> {
         let rects = self.m.rects.borrow();
         let w = rects.get(id).map_or(0.0, |r| r.width());
         let mut right = s.width() * (1.0 + place.x);
+        // The Timeless Menu's 44 point button sits under the minimap, behind native panels.
+        // Reserve its lane, even while the current step wraps or the minimap is hidden.
+        // An explicit drag or dock always takes precedence over our default.
+        if id == "tl_mission" && !self.layout.contains_key(id) {
+            right = (s.width() - (s.width() * 0.012).max(24.0 / ppp) - 44.0 - 8.0).max(w);
+        }
         if !COLUMN.contains(&id) {
             for r in COLUMN.iter().filter_map(|c| self.this.get(*c).or(rects.get(*c))) {
                 if r.max.x > right - w && r.min.y < y + h.max(1.0) && r.max.y > y {
@@ -2411,7 +2420,7 @@ pub(super) fn close_x(ui: &Ui, m: &Modern, at: Pos2, id: &str, badge: bool) -> b
     let stroke = egui::Stroke::new(1.4, c);
     p.line_segment([at + vec2(-d, -d), at + vec2(d, d)], stroke);
     p.line_segment([at + vec2(-d, d), at + vec2(d, -d)], stroke);
-    let body = if modes::PANELS.iter().any(|p| p.0 == id) { "Type /uimodes to bring it back." } else { "" };
+    let body = if modes::PANELS.iter().any(|p| p.0 == id) { "Reopen from System → UI Modes." } else { "" };
     m.tip(ui, r, "Close", body);
     resp.clicked()
 }

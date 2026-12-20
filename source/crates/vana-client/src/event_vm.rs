@@ -449,6 +449,8 @@ struct ChoiceState {
 }
 
 pub struct Runtime {
+    pub skip_hp_animation: bool,
+    pub hp_warp: bool,
     blocks: Vec<Block>,
     dialog: Option<Dialog>,
     vms: Vec<Vm>,
@@ -526,6 +528,8 @@ impl Runtime {
         let mut z = [0u32; 0x60];
         z[2..10].copy_from_slice(&start.params);
         let mut rt = Runtime {
+            skip_hp_animation: false,
+            hp_warp: false,
             blocks,
             dialog,
             vms: Vec::new(),
@@ -1364,6 +1368,11 @@ impl Runtime {
             0x1c | 0x6f => {
                 if self.thread(v).timer < 0.0 {
                     let n = if opc == 0x1c { self.val(v, 1) as f32 } else { 16.0 };
+                    // Only remove the waits belonging to the confirmed Home Point warp.
+                    if self.hp_warp && opc == 0x1c && (n == 200.0 || n == 60.0 || n == 180.0) {
+                        self.adv(v, len);
+                        return;
+                    }
                     self.thread(v).timer = n;
                     host.effect(Effect::Wait { actor, ticks: n });
                 }
@@ -1710,7 +1719,13 @@ impl Runtime {
                     && host.modelled(t)
                 {
                     let param = self.val(v, 0xf);
-                    host.effect(Effect::Scheduler { file, tag, actor: a, target: t, param });
+                    if self.skip_hp_animation && self.start.event == 8700 && matches!(self.z[1] & 255, 2 | 3)
+                        && file == 70611 && tag == "main"
+                    {
+                        self.hp_warp = true;
+                    } else if !(self.hp_warp && ((file == 30904 && (tag == "fdo1" || tag == "fdi1")) || (file == 70614 && tag == "main"))) {
+                        host.effect(Effect::Scheduler { file, tag, actor: a, target: t, param });
+                    }
                 }
                 self.adv(v, 17);
             }
@@ -3377,6 +3392,85 @@ mod tests {
     /// Southern San d'Oria Home Point #1 (event 0x21fc, LSB's params with every Home Point registered): the zone
     /// list's op 0xd4 sub 1 entries name the Home Point options, the sub 0 menu then opens the map preview; while the
     /// map is not ready the VM stays on the op.
+    #[test]
+    fn home_point_quick_warp() {
+        let Ok(index) = crate::dat::DatIndex::open(&std::env::var_os("TIMELESS_TEST_FFXI").map(std::path::PathBuf::from).unwrap_or_else(||crate::config::Config::load().ffxi_dir())) else { return };
+        if event::load(&index, 230).is_err() {
+            return;
+        }
+        let run = |skip: bool| {
+            let mut host = Scripted::new(&[Some(0), Some(2), Some(2), Some(1), Some(1)]);
+
+            let start = Start { zone: 230, event: 0x21fc, target: 0x010e_6087, ..Default::default() };
+            let mut rt = Runtime::start(
+                event::load(&index, 230).unwrap(),
+                Dialog::load(&index, 230).ok(),
+                start,
+                Memory::default(),
+                &mut host,
+            );
+            rt.skip_hp_animation = skip;
+            rt.params([1, u32::MAX, u32::MAX, u32::MAX, u32::MAX, 100_000, 4095, 0]);
+            if let Ok(n) = crate::dat::names::Names::load(&index, crate::dat::items::Lang::En) {
+                rt.set_names(std::sync::Arc::new(n));
+            }
+            run_scripted(&mut rt, &mut host, 60 * 60); assert_eq!(rt.hp_warp, skip);
+            host.log
+        };
+        let normal = run(false);
+        let quick = run(true);
+        let packets = |log: &[Effect]| log.iter().filter_map(|e| match e {
+            Effect::Send(Packet::EventUpdate { option, .. }) => Some((1,*option)),
+            Effect::Send(Packet::EventEnd { option, .. }) => Some((0,*option)),
+            _ => None,
+        }).collect::<Vec<_>>();
+        assert_eq!(packets(&normal), vec![(1,8),(1,196610),(0,196610)]);
+        assert_eq!(packets(&normal), packets(&quick));
+        let waits = |log: &[Effect]| log.iter().filter_map(|e| match e {Effect::Wait{ticks,..}=>Some(*ticks as i32),_=>None}).sum::<i32>();
+        assert_eq!(waits(&normal)-waits(&quick),260);
+        assert!(!quick.iter().any(|e| matches!(e,Effect::Scheduler{file:70611|30904,..})));
+    }
+
+    #[test]
+    fn home_point_same_zone_swift() {
+        let Ok(index) = crate::dat::DatIndex::open(&std::env::var_os("TIMELESS_TEST_FFXI").map(std::path::PathBuf::from).unwrap_or_else(||crate::config::Config::load().ffxi_dir())) else { return };
+        if event::load(&index, 230).is_err() {
+            return;
+        }
+        let run = |skip: bool| {
+            let mut host = Scripted::new(&[Some(0), Some(2), Some(1), Some(2), Some(1)]);
+
+            let start = Start { zone: 230, event: 0x21fc, target: 0x010e_6087, ..Default::default() };
+            let mut rt = Runtime::start(
+                event::load(&index, 230).unwrap(),
+                Dialog::load(&index, 230).ok(),
+                start,
+                Memory::default(),
+                &mut host,
+            );
+            rt.skip_hp_animation = skip;
+            rt.params([1, u32::MAX, u32::MAX, u32::MAX, u32::MAX, 100_000, 4095, 0]);
+            if let Ok(n) = crate::dat::names::Names::load(&index, crate::dat::items::Lang::En) {
+                rt.set_names(std::sync::Arc::new(n));
+            }
+            run_scripted(&mut rt, &mut host, 60 * 60); assert_eq!(rt.hp_warp, skip);
+            host.log
+        };
+        let normal = run(false);
+        let quick = run(true);
+        let packets = |log: &[Effect]| log.iter().filter_map(|e| match e {
+            Effect::Send(Packet::EventUpdate { option, .. }) => Some((1,*option)),
+            Effect::Send(Packet::EventPos { option, .. }) => Some((2,*option)),
+            Effect::Send(Packet::EventEnd { option, .. }) => Some((0,*option)),
+            _ => None,
+        }).collect::<Vec<_>>();
+        assert_eq!(packets(&normal), vec![(1,8),(1,65538),(2,65539),(0,3)]);
+        assert_eq!(packets(&normal), packets(&quick));
+        let waits = |log: &[Effect]| log.iter().filter_map(|e| match e {Effect::Wait{ticks,..}=>Some(*ticks as i32),_=>None}).sum::<i32>();
+        assert_eq!(waits(&normal)-waits(&quick),440);
+        assert!(!quick.iter().any(|e| matches!(e,Effect::Scheduler{file:70611|30904|70614,..})));
+    }
+
     #[test]
     fn home_point_preview() {
         let Ok(index) = crate::dat::DatIndex::open(&crate::config::Config::load().ffxi_dir()) else { return };

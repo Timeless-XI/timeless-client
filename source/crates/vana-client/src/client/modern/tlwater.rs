@@ -1417,6 +1417,7 @@ impl super::Modern {
         let name = match elder {
             Some(n) if landed => ELDER_NAMES[n].to_string(),
             Some(_) => "???".to_string(),
+            None if g.practice && g.bite.item == 4401 => "Moat Carp · Practice".to_string(),
             None => inp.name.clone(),
         };
         let nx = slot.max.x + 14.0;

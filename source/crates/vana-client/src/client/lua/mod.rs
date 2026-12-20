@@ -4154,6 +4154,16 @@ impl Host {
         own.chain(parked)
     }
 
+    // A tool can lose keyboard focus while it remains visible. Pinned HUD
+    // trackers (e.g. the Journal tracker) should never strand a hidden tour.
+    pub(super) fn guide_tool_open(&self) -> bool {
+        !self.all_hidden.get() && self.running().any(|s| s.windows.iter().any(|w| {
+            w.open && (w.focus || matches!(w.id.as_str(),
+                "timeless_menu" | "journal" | "artisan" | "artisan_recipe" | "artisan_amount"
+                | "companion_manager" | "companion_view"))
+        }))
+    }
+
     /// Whether a mod window has the keys.
     pub(super) fn focused(&self) -> bool {
         !self.all_hidden.get() && self.running().any(|s| s.windows.iter().any(|w| w.open && w.focus))

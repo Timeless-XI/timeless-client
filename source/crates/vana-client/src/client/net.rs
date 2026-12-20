@@ -1373,6 +1373,8 @@ const RETRIED: &[u16] = &[0x00C, 0x011, 0x05B, 0x05C, 0x061];
 /// NULL). Per the callers, a refused packet is dropped (nothing queued, no message) or held and retried.
 #[derive(Default)]
 struct SendGate {
+    // Session-local: an index is meaningful only on this map.
+    actors: std::collections::VecDeque<u16>,
     /// char data +0x41b4: the last gated send per id.
     last: std::collections::HashMap<u16, Instant>,
     /// Refused packets of the retried ids, oldest first.
@@ -1453,6 +1455,23 @@ pub fn call_gate(last: &mut std::collections::HashMap<u16, Instant>, id: u16, st
 }
 
 impl SendGate {
+    fn request_actor(&mut self, index: u16) {
+        if !self.actors.contains(&index) {
+            self.actors.push_back(index);
+        }
+    }
+
+    // Fill unused slots only at dispatch, leaving room for position and actions.
+    fn fill_actors(&mut self, queue: &mut Vec<Vec<u8>>, pending: usize) {
+        for _ in 0..10 {
+            if !queue_room(0x016, pending + queue.len() + 3) {
+                break;
+            }
+            let Some(index) = self.actors.pop_front() else { break };
+            queue.push(build(0x016, &charreq_body(index)));
+        }
+    }
+
     /// FUN_100fc3c0 for a packet of ours; one behind a held packet of its id is shut until that one goes.
     fn ask(&mut self, id: u16, waiting: usize, now: Instant) -> Ask {
         let gated = GATED.binary_search(&id).is_ok();
@@ -2127,6 +2146,10 @@ impl Session<'_> {
                 let locked = event_num != 0;
                 *self.me.lock().unwrap() = SelfState { pos, dir: p.u8(11), locked, ..Default::default() };
                 self.zoned = true;
+                // The longer interval is a login retry timer, not the gameplay cadence.
+                if self.login.lsb.is_some() {
+                    self.interval = self.base;
+                }
                 self.my_index = p.u16(8);
                 self.queue.push(build(0x00C, &[0u8; 8]));
                 self.queue.push(build(0x011, &[2, 0, 0, 0]));
@@ -2844,7 +2867,7 @@ impl Session<'_> {
         if !self.zoned && self.last_send.elapsed() >= Duration::from_millis(self.interval as u64) {
             self.tries += 1;
             if self.tries as u64 * self.interval.max(1) as u64 > 60_000 {
-                anyhow::bail!("the zone server did not answer the login");
+                anyhow::bail!(super::zone_entry::TIMEOUT);
             }
             self.map.send_login(
                 self.login.char_id,
@@ -2952,6 +2975,7 @@ impl Session<'_> {
                     self.queue.push(build(0x050, &[index, slot, container, 0]))
                 }
                 NetCommand::StatusRequest(kind) => self.queue.push(build(0x061, &[kind, 0, 0, 0])),
+                NetCommand::CharReq(index) if self.login.lsb.is_some() => self.gate.request_actor(index),
                 NetCommand::CharReq(index) => self.queue.push(build(0x016, &charreq_body(index))),
                 NetCommand::MyRoomExit { bit, mode } => {
                     let mut body = super::myroom::ZMRQ.to_le_bytes().to_vec();
@@ -2988,7 +3012,14 @@ impl Session<'_> {
             let interval = if self.zoned { wanted } else { connect_interval(wanted) };
             (self.wanted, self.base, self.interval) = (wanted, wanted, interval);
         }
-        if self.zoned && self.last_send.elapsed() >= Duration::from_millis(self.interval as u64) {
+        let crossing = self.login.lsb.is_some() && self.queue.iter().any(|p| packet_id(p) == 0x05E);
+        let due = if crossing { self.interval.min(50) } else { self.interval };
+        if self.zoned && self.last_send.elapsed() >= Duration::from_millis(due as u64) {
+            if crossing {
+                log::info!("zone request dispatched (normal interval {} ms, {} outstanding)", self.interval, self.map.pending());
+            } else if !self.gate.actors.is_empty() {
+                self.gate.fill_actors(&mut self.queue, self.map.pending());
+            }
             let stepped = step_interval(self.interval, self.base, self.map.lag());
             if stepped != self.interval {
                 log::debug!(
@@ -3102,8 +3133,30 @@ mod tests {
         assert_eq!(chat_text(&packet(0, b"GM")), ("GM".into(), "Restarting".into()));
     }
 
-    /// A gated id goes once a second (a dropped id's repeat is lost, a retried one's waits); others go through; GATED
-    /// stays sorted for the search.
+    /// Repeated scene requests should occupy one slot per actor and survive congestion.
+    #[test]
+    fn send_gate_cutscene_burst() {
+        let mut g = SendGate::default();
+        for _ in 0..2 {
+            for i in 1..=33 { g.request_actor(i); }
+        }
+        let mut q = Vec::new();
+        g.fill_actors(&mut q, 21);
+        assert!(q.is_empty());
+        let mut seen = Vec::new();
+        for pending in [16, 0, 0, 0, 0] {
+            g.fill_actors(&mut q, pending);
+            assert!(q.len() <= 10 && q.len() + pending <= 18);
+            for p in q.drain(..) {
+                assert_eq!(packet_id(&p), 0x016);
+                seen.push(u16::from_le_bytes([p[4], p[5]]));
+            }
+        }
+        assert_eq!(seen, (1..=33).collect::<Vec<_>>());
+        assert!(g.actors.is_empty());
+    }
+
+    /// Gated IDs go once a second. GATED stays sorted for the search.
     #[test]
     fn send_gate() {
         assert!(GATED.windows(2).all(|p| p[0] < p[1]));

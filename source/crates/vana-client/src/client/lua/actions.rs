@@ -279,7 +279,7 @@ pub(in crate::client) fn apply(w: &mut World, gu: Option<&GameUi>, a: Action) {
             if here {
                 textcmd::run_unfiltered(w, &format!("/pcmd add {name}"), textcmd::Mode::Internal);
             } else {
-                super::super::search::lookup(w, &name, super::super::search::Then::PartyAdd);
+                super::super::search::lookup(w, &name, |n| super::super::search::Then::PartyAdd(n, 0));
             }
         }
         Action::Moogle => super::super::moogle::open(w, true),

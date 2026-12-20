@@ -130,6 +130,8 @@ const LAYERS: [(u32, &str); 10] = [
 
 /// The full map while it is open.
 pub struct Full {
+    /// Only “Show on map” follows the mission. The regular map keeps its own view.
+    pub guided: bool,
     pub search: String,
     /// The search box takes the keys (clicked, or Ctrl+F). Otherwise the keys stay the game's: movement, chat, the map
     /// key (Lohart 2026-12-16: WASD and chat went into the search while the map was open).
@@ -313,6 +315,11 @@ fn zone_lines() -> &'static [(u16, String, u16)] {
 /// The first zone on the shortest walk from `from` to `to` through zone lines (breadth first); `to` itself when it
 /// is next door. None when `to` can't be walked to, or is `from`.
 pub(super) fn next_zone(from: u16, to: u16) -> Option<u16> {
+    walking_route(from, to)?.first().copied()
+}
+
+/// Immediate exit first, destination last. Use the same route as the mission and waypoint pins.
+fn walking_route(from: u16, to: u16) -> Option<Vec<u16>> {
     use std::collections::{HashMap, VecDeque};
     static G: std::sync::OnceLock<HashMap<u16, Vec<u16>>> = std::sync::OnceLock::new();
     let g = G.get_or_init(|| {
@@ -328,22 +335,22 @@ pub(super) fn next_zone(from: u16, to: u16) -> Option<u16> {
     if from == to {
         return None;
     }
-    // Each zone reached, with the first zone of the walk that reached it.
-    let mut first: HashMap<u16, u16> = HashMap::new();
-    let mut q = VecDeque::new();
-    for &n in g.get(&from)? {
-        if first.insert(n, n).is_none() {
-            q.push_back(n);
-        }
-    }
+    let mut previous = HashMap::from([(from, from)]);
+    let mut q = VecDeque::from([from]);
     while let Some(z) = q.pop_front() {
-        let f = first[&z];
-        if z == to {
-            return Some(f);
-        }
-        for &n in g.get(&z).map(|v| v.as_slice()).unwrap_or(&[]) {
-            if n != from && !first.contains_key(&n) {
-                first.insert(n, f);
+        for &n in g.get(&z).into_iter().flatten() {
+            if let std::collections::hash_map::Entry::Vacant(e) = previous.entry(n) {
+                e.insert(z);
+                if n == to {
+                    let mut route = vec![to];
+                    let mut at = z;
+                    while at != from {
+                        route.push(at);
+                        at = previous[&at];
+                    }
+                    route.reverse();
+                    return Some(route);
+                }
                 q.push_back(n);
             }
         }
@@ -938,7 +945,7 @@ pub(super) fn draw_mini(p: &mut Panels, w: &mut World) {
     let wp = wp_target(w).map(|t| (t.0, t.1, t.2));
     // Timeless XI: the mission tracker's pin (modern/tlguide.rs), on the exit toward its zone from elsewhere.
     let mission = super::tlguide::pin(w);
-    let mission_far = mission.as_ref().and_then(|m| m.toward).map(|z| zone_name(p, w, z));
+    let mission_far = mission.as_ref().and_then(|m| m.exit_to).map(|z| zone_name(p, w, z));
     let party_away: Vec<(String, f32, f32)> = w
         .party
         .party()
@@ -1129,10 +1136,38 @@ pub(super) fn draw_mini(p: &mut Panels, w: &mut World) {
 
 pub fn open_full(w: &mut World) {
     if w.tlmap.full.is_none() {
-        w.tlmap.full = Some(Full { search: String::new(), typing: false, peek: None, zoom: 1.2, centre: None });
+        w.tlmap.full = Some(Full { guided: false, search: String::new(), typing: false, peek: None, zoom: 1.2, centre: None });
         w.tlmap.asked = None;
         w.sounds.push(Se::Select as u32);
     }
+}
+
+pub(crate) fn open_mission(w: &mut World) {
+    open_full(w);
+    if let Some(f) = w.tlmap.full.as_mut() {
+        f.guided = true;
+        f.peek = None;
+        f.search.clear();
+        f.typing = false;
+        f.centre = None;
+    }
+}
+
+// The visible span is 256 / zoom in map pixels. Keep both endpoints clear of
+// the search field at the top and the controls along the bottom.
+fn mission_view(me: (f32, f32), pin: (f32, f32)) -> (f32, (f32, f32)) {
+    let span = (me.0 - pin.0).abs().max((me.1 - pin.1).abs()).max(1.0);
+    ((160.0 / span).min(1.2), ((me.0 + pin.0) * 0.5, (me.1 + pin.1) * 0.5))
+}
+
+fn bearing(dx: f32, dz: f32) -> String {
+    let distance = dx.hypot(dz);
+    if distance < 3.0 {
+        return "You’re here".into();
+    }
+    let i = (dx.atan2(dz) / (TAU / 8.0)).round() as i32;
+    let direction = ["North", "Northeast", "East", "Southeast", "South", "Southwest", "West", "Northwest"][i.rem_euclid(8) as usize];
+    format!("{direction} · {distance:.0} yalms away")
 }
 
 pub fn close_full(w: &mut World) {
@@ -1404,7 +1439,12 @@ pub(super) fn draw_full(p: &mut Panels, w: &mut World) {
     let wp = wp_target(w).map(|t| (t.0, t.1, t.2));
     let wp_far = w.tlmap.waypoint.filter(|t| t.0 != w.pos_zone).map(|t| zone_name(p, w, t.0));
     let mission = super::tlguide::pin(w);
-    let mission_far = mission.as_ref().and_then(|m| m.toward).map(|z| zone_name(p, w, z));
+    let mission_far = mission.as_ref().and_then(|m| m.exit_to).map(|z| zone_name(p, w, z));
+    let guided = full.guided && mission.is_some();
+    let (zoom, centre) = match mission.filter(|_| guided && full.centre.is_none()) {
+        Some(pin) => mission_view(me, map_px(s, pin.x, pin.z)),
+        None => (zoom, centre),
+    };
     let wp_set_grid = w.tlmap.wp_grid.clone();
     let my_facing = facing(w);
     // The zone's exits: its zone lines (the zone's RID boxes named z...).
@@ -1430,6 +1470,22 @@ pub(super) fn draw_full(p: &mut Panels, w: &mut World) {
             i.region.grid(px, py)
         })
     };
+    let directions = mission.filter(|_| guided).and_then(|pin| {
+        let step = super::tlguide::tracked(w)?;
+        let name = super::tlguide::guard(step).unwrap_or("Mission objective");
+        let target = zone_name(p, w, step.zone);
+        let grid = grid_of(pin.x, pin.z);
+        let distance = bearing(pin.x - w.pos.x, pin.z - w.pos.z);
+        if let Some(next) = &mission_far {
+            let then = walking_route(w.pos_zone, step.zone).unwrap_or_default().into_iter()
+                .skip(1).map(|z| zone_name(p, w, z)).collect::<Vec<_>>().join(" → ");
+            let sq = super::tlguide::grid(p, step).unwrap_or_default();
+            let end = format!("{name} · {target} {sq}");
+            Some((format!("Exit to {next} {grid}"), distance, then, end))
+        } else {
+            Some((format!("{name} {grid}"), distance, String::new(), step.text.clone()))
+        }
+    });
     let wp_grid = if wp_far.is_some() { wp_set_grid.clone() } else { wp.map(|(_, x, z)| grid_of(x, z)).unwrap_or_default() };
     let wp_dist = wp.map(|(_, x, z)| ((x - w.pos.x).powi(2) + (z - w.pos.z).powi(2)).sqrt()).unwrap_or(0.0);
     let q = search.trim().to_lowercase();
@@ -1608,17 +1664,6 @@ pub(super) fn draw_full(p: &mut Panels, w: &mut World) {
             {
                 found_label(&painter, at(dt.x, dt.z), &dt.name, None);
             }
-            // Timeless XI: the mission tracker's pin.
-            if let Some(pin) = &mission {
-                let q = at(pin.x, pin.z);
-                super::tlguide::mark(&painter, q, 8.0);
-                // In another zone: the pin stands on the exit toward it.
-                let label = match &mission_far {
-                    Some(zn) => format!("Mission ▸ {zn}"),
-                    None => "Mission".to_string(),
-                };
-                painter.text(q + vec2(10.0, 0.0), Align2::LEFT_CENTER, label, FontId::proportional(11.0), super::tlguide::PIN);
-            }
             if let Some((_, x, z)) = wp {
                 let q = at(x, z);
                 flag(&painter, q, 20.0, GOLD);
@@ -1628,6 +1673,33 @@ pub(super) fn draw_full(p: &mut Panels, w: &mut World) {
                     _ => "Waypoint".to_string(),
                 };
                 painter.text(q + vec2(9.0, -14.0), Align2::LEFT_CENTER, label, FontId::proportional(11.0), GOLD);
+            }
+            // Paint above exit names, NPCs and personal waypoints. The bearing
+            // describes the objective, never a suggested path through terrain.
+            if let Some(pin) = &mission {
+                let q = at(pin.x, pin.z);
+                let ink = super::tlguide::PIN;
+                if let Some((label, ..)) = &directions {
+                    if area.contains(q) {
+                        let bg = Color32::from_black_alpha(225);
+                        painter.circle_filled(q, 12.0, bg);
+                        super::tlguide::mark(&painter, q, 10.0);
+                        let text = painter.layout_no_wrap(label.clone(), strong(14.0), ink);
+                        let size = text.size() + vec2(14.0, 8.0);
+                        let margin = (size.x * 0.5 + 4.0).min(area.width() * 0.5);
+                        let x = q.x.clamp(area.left() + margin, area.right() - margin);
+                        let below = q.y < area.top() + 84.0 ||
+                            (q.y > at(w.pos.x, w.pos.z).y && q.y < area.bottom() - 80.0);
+                        let y = q.y + if below { 29.0 } else { -29.0 };
+                        let box_rect = Rect::from_center_size(pos2(x, y), size);
+                        painter.rect_filled(box_rect, 2.0, bg);
+                        painter.galley(box_rect.min + vec2(7.0, 4.0), text, ink);
+                    }
+                } else {
+                    super::tlguide::mark(&painter, q, 8.0);
+                    let label = mission_far.as_ref().map_or("Mission".into(), |zn| format!("Mission ▸ {zn}"));
+                    painter.text(q + vec2(10.0, 0.0), Align2::LEFT_CENTER, label, FontId::proportional(11.0), ink);
+                }
             }
             arrow(&painter, at(w.pos.x, w.pos.z), my_facing, 9.0, ME);
             painter.rect_stroke(
@@ -1682,7 +1754,7 @@ pub(super) fn draw_full(p: &mut Panels, w: &mut World) {
             if resp.hovered() {
                 let wheel = ui.input(|i| i.smooth_scroll_delta.y);
                 if wheel != 0.0 {
-                    acts.zoom = Some((zoom * (1.0 + wheel / 300.0)).clamp(0.5, 6.0));
+                    acts.zoom = Some((zoom * (1.0 + wheel / 300.0)).clamp(if guided { 0.06 } else { 0.5 }, 6.0));
                 }
             }
             if resp.dragged() && resp.drag_delta().length() > 0.0 {
@@ -1718,102 +1790,119 @@ pub(super) fn draw_full(p: &mut Panels, w: &mut World) {
                         egui::RichText::new(t.to_uppercase()).size(11.0).color(Color32::from_rgb(0xa9, 0x95, 0x72)),
                     );
                 };
-                head(ui, "Show");
-                ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
-                    for (bit, label) in LAYERS {
-                        let on = if bit & SHOWN_BY_DEFAULT != 0 { layers & bit == 0 } else { layers & bit != 0 };
-                        if chip(ui, label, on).clicked() {
-                            acts.layer = Some(bit);
-                        }
+                if let Some((next, direction, then, end)) = &directions {
+                    ui.label(egui::RichText::new("Mission route").strong().color(m.theme.color("gold")));
+                    ui.label(egui::RichText::new(next).strong().color(super::tlguide::PIN));
+                    ui.label(egui::RichText::new(direction).size(m.theme.small).color(m.theme.color("text")));
+                    if !then.is_empty() {
+                        ui.label(egui::RichText::new(format!("Then {then}")).size(m.theme.small).color(m.theme.color("muted")));
                     }
-                });
-                head(ui, "Party");
-                if party.is_empty() {
-                    ui.label(
-                        egui::RichText::new("Not in a party.").size(12.0).color(Color32::from_rgb(0x8d, 0x95, 0xa6)),
-                    );
+                    ui.label(egui::RichText::new(end).size(m.theme.small).color(m.theme.color("gold")));
+                    if full.centre.is_some() && small_button(ui, "Show both markers").clicked() {
+                        acts.recentre = true;
+                    }
+                    ui.separator();
                 }
-                for ((name, hpp, _, here), z) in party.iter().zip(&zone_names) {
-                    ui.horizontal(|ui| {
-                        let (r, _) = ui.allocate_exact_size(vec2(8.0, 8.0), Sense::hover());
-                        ui.painter().circle_filled(r.center(), 4.0, PARTY);
-                        ui.label(egui::RichText::new(name).size(13.0).color(if *here {
-                            Color32::WHITE
-                        } else {
-                            Color32::from_rgb(0xb9, 0xc0, 0xcf)
-                        }));
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.label(egui::RichText::new(z).size(11.0).color(Color32::from_rgb(0x9a, 0xa3, 0xb5)));
-                            if *here {
-                                let (r, _) = ui.allocate_exact_size(vec2(60.0, 6.0), Sense::hover());
-                                ui.painter().rect_filled(r, 3.0, Color32::from_rgb(0x2a, 0x2f, 0x3a));
-                                let col = if *hpp >= 75 {
-                                    Color32::from_rgb(0x6f, 0xcf, 0x97)
-                                } else if *hpp >= 30 {
-                                    Color32::from_rgb(0xf2, 0xa6, 0x5a)
-                                } else {
-                                    Color32::from_rgb(0xe0, 0x5a, 0x5a)
-                                };
-                                ui.painter().rect_filled(
-                                    Rect::from_min_size(r.min, vec2(r.width() * *hpp as f32 / 100.0, 6.0)),
-                                    3.0,
-                                    col,
-                                );
+                egui::ScrollArea::vertical().id_salt("tl_map_layers")
+                    .max_height((side - (ui.next_widget_position().y - area.top())).max(128.0))
+                    .auto_shrink([false, true]).show(ui, |ui| {
+                    head(ui, "Show");
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+                        for (bit, label) in LAYERS {
+                            let on = if bit & SHOWN_BY_DEFAULT != 0 { layers & bit == 0 } else { layers & bit != 0 };
+                            if chip(ui, label, on).clicked() {
+                                acts.layer = Some(bit);
+                            }
+                        }
+                    });
+                    head(ui, "Party");
+                    if party.is_empty() {
+                        ui.label(
+                            egui::RichText::new("Not in a party.").size(12.0).color(Color32::from_rgb(0x8d, 0x95, 0xa6)),
+                        );
+                    }
+                    for ((name, hpp, _, here), z) in party.iter().zip(&zone_names) {
+                        ui.horizontal(|ui| {
+                            let (r, _) = ui.allocate_exact_size(vec2(8.0, 8.0), Sense::hover());
+                            ui.painter().circle_filled(r.center(), 4.0, PARTY);
+                            ui.label(egui::RichText::new(name).size(13.0).color(if *here {
+                                Color32::WHITE
+                            } else {
+                                Color32::from_rgb(0xb9, 0xc0, 0xcf)
+                            }));
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                ui.label(egui::RichText::new(z).size(11.0).color(Color32::from_rgb(0x9a, 0xa3, 0xb5)));
+                                if *here {
+                                    let (r, _) = ui.allocate_exact_size(vec2(60.0, 6.0), Sense::hover());
+                                    ui.painter().rect_filled(r, 3.0, Color32::from_rgb(0x2a, 0x2f, 0x3a));
+                                    let col = if *hpp >= 75 {
+                                        Color32::from_rgb(0x6f, 0xcf, 0x97)
+                                    } else if *hpp >= 30 {
+                                        Color32::from_rgb(0xf2, 0xa6, 0x5a)
+                                    } else {
+                                        Color32::from_rgb(0xe0, 0x5a, 0x5a)
+                                    };
+                                    ui.painter().rect_filled(
+                                        Rect::from_min_size(r.min, vec2(r.width() * *hpp as f32 / 100.0, 6.0)),
+                                        3.0,
+                                        col,
+                                    );
+                                }
+                            });
+                        });
+                    }
+                    head(ui, "Notorious monsters here");
+                    if nms.is_empty() {
+                        ui.label(
+                            egui::RichText::new("None known here.").size(12.0).color(Color32::from_rgb(0x8d, 0x95, 0xa6)),
+                        );
+                    }
+                    for n in nms.iter().take(10) {
+                        let left = n.minutes.saturating_sub(n.at.elapsed().as_secs() as u32 / 60);
+                        let (text, col) = match n.state {
+                            1 => ("up".to_string(), Color32::from_rgb(0x6f, 0xcf, 0x97)),
+                            2 if left > 0 => {
+                                (format!("opens in {}:{:02}", left / 60, left % 60), Color32::from_rgb(0x9a, 0xa3, 0xb5))
+                            }
+                            2 | 3 | 4 => ("can spawn".to_string(), GOLD),
+                            _ => ("unknown".to_string(), Color32::from_rgb(0x8d, 0x95, 0xa6)),
+                        };
+                        ui.horizontal(|ui| {
+                            ui.label(egui::RichText::new(&n.name).size(13.0).color(Color32::from_rgb(0xff, 0xc8, 0xc8)));
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                ui.label(egui::RichText::new(text).size(11.0).color(col));
+                            });
+                        });
+                    }
+                    head(ui, "Waypoint");
+                    if wp.is_some() || wp_far.is_some() {
+                        let text = match (&wp_far, wp.is_some()) {
+                            (Some(zn), true) => format!("{zn} ({wp_grid}) · exit {} yalms", wp_dist.round() as i32),
+                            (Some(zn), false) => format!("{zn} ({wp_grid})"),
+                            _ => format!("{wp_grid} · {} yalms", wp_dist.round() as i32),
+                        };
+                        ui.label(
+                            egui::RichText::new(text)
+                                .size(13.0)
+                                .color(Color32::from_rgb(0xc7, 0xcd, 0xdb)),
+                        );
+                        ui.horizontal(|ui| {
+                            if small_button(ui, "Share").clicked() {
+                                acts.share = true;
+                            }
+                            if small_button(ui, "Clear").clicked() {
+                                acts.clear_wp = true;
                             }
                         });
-                    });
-                }
-                head(ui, "Notorious monsters here");
-                if nms.is_empty() {
-                    ui.label(
-                        egui::RichText::new("None known here.").size(12.0).color(Color32::from_rgb(0x8d, 0x95, 0xa6)),
-                    );
-                }
-                for n in nms.iter().take(10) {
-                    let left = n.minutes.saturating_sub(n.at.elapsed().as_secs() as u32 / 60);
-                    let (text, col) = match n.state {
-                        1 => ("up".to_string(), Color32::from_rgb(0x6f, 0xcf, 0x97)),
-                        2 if left > 0 => {
-                            (format!("opens in {}:{:02}", left / 60, left % 60), Color32::from_rgb(0x9a, 0xa3, 0xb5))
-                        }
-                        2 | 3 | 4 => ("can spawn".to_string(), GOLD),
-                        _ => ("unknown".to_string(), Color32::from_rgb(0x8d, 0x95, 0xa6)),
-                    };
-                    ui.horizontal(|ui| {
-                        ui.label(egui::RichText::new(&n.name).size(13.0).color(Color32::from_rgb(0xff, 0xc8, 0xc8)));
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.label(egui::RichText::new(text).size(11.0).color(col));
-                        });
-                    });
-                }
-                head(ui, "Waypoint");
-                if wp.is_some() || wp_far.is_some() {
-                    let text = match (&wp_far, wp.is_some()) {
-                        (Some(zn), true) => format!("{zn} ({wp_grid}) · exit {} yalms", wp_dist.round() as i32),
-                        (Some(zn), false) => format!("{zn} ({wp_grid})"),
-                        _ => format!("{wp_grid} · {} yalms", wp_dist.round() as i32),
-                    };
-                    ui.label(
-                        egui::RichText::new(text)
-                            .size(13.0)
-                            .color(Color32::from_rgb(0xc7, 0xcd, 0xdb)),
-                    );
-                    ui.horizontal(|ui| {
-                        if small_button(ui, "Share").clicked() {
-                            acts.share = true;
-                        }
-                        if small_button(ui, "Clear").clicked() {
-                            acts.clear_wp = true;
-                        }
-                    });
-                } else {
-                    ui.label(
-                        egui::RichText::new("Click the map to set one.")
-                            .size(12.0)
-                            .color(Color32::from_rgb(0x8d, 0x95, 0xa6)),
-                    );
-                }
+                    } else {
+                        ui.label(
+                            egui::RichText::new("Click the map to set one.")
+                                .size(12.0)
+                                .color(Color32::from_rgb(0x8d, 0x95, 0xa6)),
+                        );
+                    }
+                });
             });
         });
     });
@@ -1823,6 +1912,10 @@ pub(super) fn draw_full(p: &mut Panels, w: &mut World) {
     }
     // Apply.
     if let Some(f) = w.tlmap.full.as_mut() {
+        if guided && f.centre.is_none() && (acts.pan.is_some() || acts.zoom.is_some()) {
+            f.centre = Some(centre);
+            f.zoom = zoom;
+        }
         if let Some(z) = acts.zoom {
             f.zoom = z;
         }
@@ -1929,7 +2022,7 @@ mod tests {
         use egui::{Event, Key, Modifiers};
         let key = |k, m| Event::Key { key: k, physical_key: Some(k), pressed: true, repeat: false, modifiers: m };
         let typed = |t: &str| Event::Text(t.into());
-        let mut f = Full { search: String::new(), typing: false, peek: None, zoom: 1.2, centre: None };
+        let mut f = Full { guided: false, search: String::new(), typing: false, peek: None, zoom: 1.2, centre: None };
         // Lohart 2026-12-16: WASD and chat with the map open stay the game's.
         assert_eq!(full_keys(&mut f, &[key(Key::W, Modifiers::NONE), typed("w")]), Keys::Game);
         assert_eq!(full_keys(&mut f, &[key(Key::Enter, Modifiers::NONE)]), Keys::Game);
@@ -1950,6 +2043,26 @@ mod tests {
         assert_eq!(full_keys(&mut f, &[key(Key::Escape, Modifiers::NONE)]), Keys::Taken);
         assert!(!f.typing);
         assert_eq!(full_keys(&mut f, &[key(Key::Escape, Modifiers::NONE)]), Keys::Close);
+    }
+
+    #[test]
+    fn mission_map_shows_the_next_exit_and_keeps_both_markers_visible() {
+        assert_eq!(walking_route(103, 236), Some(vec![108, 106, 236]));
+        assert_eq!(walking_route(108, 236), Some(vec![106, 236]));
+        assert_eq!(walking_route(106, 236), Some(vec![236]));
+        assert_eq!(walking_route(236, 236), None);
+        assert_eq!(walking_route(103, 9999), None);
+        for pin in [(0.0, 0.0), (18.0, 8.0), (-480.0, 431.0), (1000.0, -700.0)] {
+            let (zoom, c) = mission_view((0.0, 0.0), pin);
+            assert!(zoom > 0.0 && zoom <= 1.2);
+            for p in [(0.0, 0.0), pin] {
+                assert!((p.0 - c.0).abs().max((p.1 - c.1).abs()) * zoom <= 80.01);
+            }
+        }
+        assert_eq!(bearing(0.0, 50.0), "North · 50 yalms away");
+        assert_eq!(bearing(60.0, -80.0), "Southeast · 100 yalms away");
+        assert_eq!(bearing(-50.0, 0.0), "West · 50 yalms away");
+        assert_eq!(bearing(0.0, 0.0), "You’re here");
     }
 
     #[test]

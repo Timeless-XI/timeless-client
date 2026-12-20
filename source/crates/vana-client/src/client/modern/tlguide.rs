@@ -36,12 +36,12 @@ pub(super) fn mission_name(w: &World, s: &Step) -> String {
 }
 
 /// The tracked step's pin on our maps: where it stands in our zone (the NPC's live place when we see it), or from
-/// another zone the exit toward the step's zone (`toward`: that zone), any number of zones away on foot.
+/// another zone the exit toward the step's zone (`exit_to`: the immediate neighbor), any number of zones away on foot.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Pin {
     pub x: f32,
     pub z: f32,
-    pub toward: Option<u16>,
+    pub exit_to: Option<u16>,
 }
 
 pub(super) fn pin(w: &World) -> Option<Pin> {
@@ -50,13 +50,13 @@ pub(super) fn pin(w: &World) -> Option<Pin> {
         return None;
     }
     if s.zone != w.pos_zone {
-        let (x, z, _) = super::tlmap::exit_toward(w, s.zone)?;
-        return Some(Pin { x, z, toward: Some(s.zone) });
+        let (x, z, hop) = super::tlmap::exit_toward(w, s.zone)?;
+        return Some(Pin { x, z, exit_to: Some(hop) });
     }
     if let Some(e) = w.entities.get(&s.npc).filter(|_| s.npc != 0) {
-        return Some(Pin { x: e.pos.x, z: e.pos.z, toward: None });
+        return Some(Pin { x: e.pos.x, z: e.pos.z, exit_to: None });
     }
-    s.at.map(|(x, z)| Pin { x, z, toward: None })
+    s.at.map(|(x, z)| Pin { x, z, exit_to: None })
 }
 
 /// The map square ("(F-7)") of a step's place, from the zone's map data (any zone).
@@ -66,10 +66,47 @@ pub(super) fn grid(p: &Panels, s: &Step) -> Option<String> {
     super::super::map::Region::grid_at(gu.map_regions(), s.zone, x, z)
 }
 
+/// Between missions the server picks a guard by city, sending only floored coordinates
+/// outside that city when available. Only name guards from mission_guide_places.lua.
+pub(super) fn guard(s: &Step) -> Option<&'static str> {
+    if s.mission != mguide::NONE || !s.text.contains("gate guard") {
+        return None;
+    }
+    // The default gate objective can arrive without remote coordinates.
+    // A city with one mission guard is unambiguous. For two, require a position.
+    match s.zone {
+        230 => match s.at {
+            Some((x, _)) if x > 90.0 => Some("Ambrotien"),
+            Some((x, _)) if x < -110.0 => Some("Endracion"),
+            _ => None,
+        },
+        231 => Some("Grilau"),
+        234 => Some("Rashid"),
+        235 => Some("Cleades"),
+        236 => Some("Argus"),
+        237 => Some("Malduc"),
+        238 => Some("Mokyokyo"),
+        239 => Some("Zokima-Rokima"),
+        240 => Some("Janshura-Rashura"),
+        241 => Some("Rakoh Buuma"),
+        _ => None,
+    }
+}
+
+pub(super) fn objective(w: &World, s: &Step) -> String {
+    if let Some(name) = guard(s)
+        && let Some(zone) = w.names.as_ref().and_then(|n| crate::dat::names::NameSource::place(&**n, s.zone as u32))
+        && !zone.is_empty()
+    {
+        return format!("Ask {name} in {zone} for your next mission. If none is offered, earn more rank first.");
+    }
+    s.text.clone()
+}
+
 /// The step's line with its map square after the zone's name where the line names it ("in Kazham (F-7)"), else at
 /// the end; and the square alone (the tracker's place row shows it too).
 pub(super) fn step_line(p: &Panels, w: &World, s: &Step) -> (String, Option<String>) {
-    let text = if s.text.is_empty() { "See the mission's description in the Missions log.".to_string() } else { s.text.clone() };
+    let text = if s.text.is_empty() { "See the mission's description in the Missions log.".to_string() } else { objective(w, s) };
     let Some(g) = grid(p, s) else { return (text, None) };
     let zone = super::tlmap::zone_name(p, w, s.zone);
     let line = with_square(&text, &zone, &g);
@@ -95,6 +132,27 @@ mod tests {
     use super::with_square;
 
     #[test]
+    fn guard_follows_the_server_pin() {
+        let mut step = super::Step {
+            mission: super::mguide::NONE,
+            zone: 236,
+            at: Some((132.0, -3.0)),
+            text: "Ask a gate guard in Bastok for your next mission.".into(),
+            ..Default::default()
+        };
+        assert_eq!(super::guard(&step), Some("Argus"));
+        step.at = None;
+        assert_eq!(super::guard(&step), Some("Argus"));
+        step.zone = 230;
+        assert_eq!(super::guard(&step), None);
+        step.zone = 234;
+        step.at = Some((-9.0, -124.0));
+        assert_eq!(super::guard(&step), Some("Rashid"));
+        step.mission = 1;
+        assert_eq!(super::guard(&step), None);
+    }
+
+    #[test]
     fn square_follows_the_zone() {
         assert_eq!(with_square("Talk to Jakoh Wahcondalo in Kazham.", "Kazham", "(F-7)"), "Talk to Jakoh Wahcondalo in Kazham (F-7).");
         assert_eq!(with_square("Open the door marked on your map.", "Norg", "(G-8)"), "Open the door marked on your map (G-8).");
@@ -117,7 +175,10 @@ pub(super) fn draw(p: &mut Panels, w: &mut World) {
     let logs: Vec<u8> = w.mguide.steps.iter().map(|s| s.log).collect();
     let name = mission_name(w, &step);
     let here = step.zone != 0 && step.zone == w.pos_zone;
-    let pinned = pin(w).is_some();
+    let marker = pin(w);
+    let pinned = marker.is_some();
+    let exit = marker.and_then(|pin| pin.exit_to).map(|z| super::tlmap::zone_name(p, w, z));
+    let mut show_route = false;
     let go = (step.zone != 0 && !here).then(|| super::tlmap::zone_name(p, w, step.zone));
     let (line, square) = step_line(p, w, &step);
     let number = if step.number.is_empty() { mguide::storyline(step.log).to_string() } else { step.number.clone() };
@@ -170,11 +231,21 @@ pub(super) fn draw(p: &mut Panels, w: &mut World) {
                 let (r, _) = ui.allocate_exact_size(vec2(12.0, 14.0), Sense::hover());
                 mark(ui.painter(), r.center(), 5.5);
                 let sq = square.as_ref().map_or(String::new(), |g| format!(" {g}"));
-                let where_to = if pinned { format!("Marked on your map{sq}") } else { format!("Go to {}{sq}", go.clone().unwrap_or_default()) };
-                ui.label(egui::RichText::new(where_to).size(m.theme.small).color(PIN));
+                if pinned {
+                    let label = match &exit {
+                        Some(zone) => format!("Map · Exit to {zone}"),
+                        None => format!("Show on map{sq}"),
+                    };
+                    show_route = ui.link(egui::RichText::new(label).size(m.theme.small).color(PIN)).clicked();
+                } else {
+                    ui.label(egui::RichText::new(format!("Go to {}{sq}", go.clone().unwrap_or_default())).size(m.theme.small).color(PIN));
+                }
             });
         }
     });
+    if show_route {
+        super::tlmap::open_mission(w);
+    }
     if let Some(d) = switch
         && !logs.is_empty()
     {

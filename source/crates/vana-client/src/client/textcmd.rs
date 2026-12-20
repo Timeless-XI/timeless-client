@@ -663,6 +663,14 @@ pub fn run(w: &mut World, line: &str, mode: Mode) {
 
 /// A line past the mods' dispatch and typed filters: a mod's action lines start here.
 pub(super) fn run_unfiltered(w: &mut World, line: &str, mode: Mode) {
+    if line.trim().eq_ignore_ascii_case("/gettingstarted") || line.trim().eq_ignore_ascii_case("/journey") {
+        super::getting_started::open(w, if line.trim().eq_ignore_ascii_case("/journey") {9} else {0});
+        return;
+    }
+    if ["!bug","/say !bug","/s !bug","/bugreport"].iter().any(|s|line.trim().eq_ignore_ascii_case(s)) {
+        super::report_ui::begin(w);
+        return;
+    }
     let line = line.trim();
     if line.is_empty() {
         return;
@@ -804,7 +812,7 @@ pub(super) fn run_unfiltered(w: &mut World, line: &str, mode: Mode) {
     {
         return;
     }
-    if w.party.slots().trusts_only() && [0x56, 0x57, 0x58, 0x59, 0x5d, 0x5e].contains(&cid) {
+    if w.party.slots().trusts_only() && blocked_with_companions(cid, args.get(1).map(String::as_str)) {
         refuse(w, 0x9e);
         return;
     }
@@ -2816,13 +2824,35 @@ pub(super) fn system_line(w: &mut World, id: u16) {
     }
 }
 
+// Send normal party adds through the same server-side seat checks as the
+// player menu. The retail restriction still applies to alliance and roster commands.
+fn blocked_with_companions(cid: u16, verb: Option<&str>) -> bool {
+    [id::PCMD, 0x57, 0x58, 0x59, 0x5d, 0x5e].contains(&cid)
+        && !(cid == id::PCMD && companion_party_add(0, verb))
+}
+
+fn companion_party_add(kind: u8, verb: Option<&str>) -> bool {
+    kind == 0 && verb == Some("add")
+}
+
+#[test]
+fn companion_party_only_allows_invite() {
+    assert!(!blocked_with_companions(id::PCMD, Some("add")));
+    assert!(blocked_with_companions(id::ACMD, Some("add")));
+    assert!(blocked_with_companions(id::PCMD, Some("kick")));
+    assert!(companion_party_add(0, Some("add")));
+    assert!(!companion_party_add(5, Some("add")));
+    assert!(!companion_party_add(0, Some("kick")));
+    assert!(!companion_party_add(0, None));
+}
+
 /// FUN_1007d3e0: /pcmd (kind 0) and /acmd (kind 5): add [target] (0x06E; an NPC gets group 7 0x9f), leave (0x06F),
 /// breakup (0x070, leaders only), kick / leader / looter Name (0x071 / 0x077 ChangeKind 0 or 1 / 4). A party of only
-/// us and trusts refuses them (group 7 0x9e). An unknown or missing subcommand does nothing. An add whose name isn't
+/// us and Companions permits party invites only. An unknown or missing subcommand does nothing. An add whose name isn't
 /// here goes through the search server (client/search.rs).
 fn party(w: &mut World, kind: u8, args: &[String], mode: Mode) -> Done {
     let others: Vec<u16> = w.party.members().filter(|m| m.id != w.my_id && m.id != 0).map(|m| m.index).collect();
-    if !others.is_empty() && others.iter().all(|&i| i >= 0x700) {
+    if !companion_party_add(kind, args.get(1).map(String::as_str)) && !others.is_empty() && others.iter().all(|&i| i >= 0x700) {
         refuse(w, 0x9e);
         return Ok(());
     }
@@ -2840,7 +2870,7 @@ fn party(w: &mut World, kind: u8, args: &[String], mode: Mode) -> Done {
             let Some(t) = resolve(w, args.get(2).map(String::as_str), true, false, mode) else {
                 // Nobody here by that name: the search server's name lookup (FUN_1007c740, LAB_1007d5b0).
                 let Some(name) = args.get(2) else { return Err(()) };
-                super::search::lookup(w, name, super::search::Then::PartyAdd);
+                super::search::lookup(w, name, |n| super::search::Then::PartyAdd(n, kind));
                 return Ok(());
             };
             if t.0 >> 24 == 1 {
