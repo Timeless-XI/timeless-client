@@ -3798,8 +3798,8 @@
         {
           "path": "lib/journal.lua",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-journal/lib/journal.lua",
-          "sha256": "a96ac628937c2c54c2f1463e8b8f1e25fb9ca31095d452d028dc0571e2c2c688",
-          "size": 13778
+          "sha256": "79d691a6351bd0b057406cf6b8e4c39c956edd762cb1bcc53d080c28ab3c35f5",
+          "size": 13888
         },
         {
           "path": "lib/protocol.lua",

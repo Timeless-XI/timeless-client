@@ -296,6 +296,8 @@ function J.define_tracker()
     title = "Journal",
     heading = "Story overview",
     edge = true,
+    -- The dock uses the declared outer width, including both 16-point floating margins.
+    width = TW + 32,
     elements = { { type = "canvas", id = "list", w = TW, h = 40, draw = {} } },
   })
 end

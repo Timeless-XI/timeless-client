@@ -19,6 +19,8 @@ local protocol = require("lib.protocol")
 ok(H.commands.ql and H.commands.journal and H.commands.questlog, "commands registered")
 ok(H.windows.journal and H.windows.journal_tracker, "both windows defined")
 ok(H.windows.journal_tracker.spec.edge == true, "the tracker is an edge window")
+ok(H.windows.journal_tracker.spec.width == H.windows.journal_tracker.el.list.w + 32,
+  "Overview reserves its full canvas plus both frame margins when docking")
 ok(not ui.is_open("journal_tracker"), "tracker off by default")
 
 -- Opening asks the server once, with the packet (not chat)
