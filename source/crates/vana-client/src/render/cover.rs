@@ -691,12 +691,25 @@ impl Cover {
             }
             return;
         }
+        // A cold arrival can need dozens of cells. Budget the misses nearest
+        // first, preserving the original draw order and the warm cache. Keep
+        // only completed cells in shown so unfinished work resumes next frame.
+        let mut missing: Vec<_> = want.iter().copied().filter(|k| !self.cache.contains_key(k)).collect();
+        missing.sort_by_key(|&(x, z)| (x - cx).pow(2) + (z - cz).pow(2));
+        let started = std::time::Instant::now();
+        for (i, key) in missing.into_iter().take(6).enumerate() {
+            if i >= 2 && started.elapsed() >= std::time::Duration::from_millis(2) {
+                break;
+            }
+            self.cache.insert(key, Arc::new(field.scatter(key)));
+        }
+        want.retain(|k| self.cache.contains_key(k));
         let mut tufts = Vec::new();
         // All of them within a cell's width past REACH (the camera can come that far before the cells change), past
         // that only the grass the shader keeps out there (`far_keeps`)
         let full = (REACH + CELL) * (REACH + CELL);
         for key in &want {
-            let cell = self.cache.entry(*key).or_insert_with(|| Arc::new(field.scatter(*key)));
+            let cell = &self.cache[key];
             tufts.extend(cell.iter().filter(|i| {
                 (i.at[0] - centre.x).powi(2) + (i.at[2] - centre.z).powi(2) <= full || far_keeps(i.look[3])
             }));
@@ -2314,6 +2327,35 @@ mod tests {
         assert!(c.tufts.is_empty());
         c.set_field(None);
         assert!(c.tufts.is_empty() && c.version > v);
+    }
+
+    #[test]
+    fn cold_arrival_prioritizes_nearby_cells_then_converges() {
+        let mut f = field(Vec::new());
+        for x in -2..=2 {
+            for z in -2..=2 {
+                f.cells.entry((x, z)).or_default();
+            }
+        }
+        let f = Arc::new(f);
+        let mut cold = Cover::default();
+        let mut warm = Cover::default();
+        cold.set_field(Some(f.clone()));
+        warm.set_field(Some(f));
+        let at = Vec3::new(5.0, 0.0, 5.0);
+        cold.update(at);
+        assert!(cold.cache.contains_key(&(0, 0)) && cold.cache.len() <= 6);
+        for _ in 0..26 {
+            cold.update(at);
+            warm.prepare(at, true);
+        }
+        warm.update(at);
+        assert_eq!(cold.shown.len(), 25);
+        assert_eq!(cold.shown, warm.shown);
+        assert_eq!(cold.tufts, warm.tufts);
+        let v = cold.version;
+        cold.update(at);
+        assert_eq!(v, cold.version);
     }
 
     fn read(gpu: &Gpu, tex: &wgpu::Texture, w: u32, h: u32) -> Vec<u8> {
