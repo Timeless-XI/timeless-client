@@ -3123,7 +3123,7 @@
       "id": "timeless-artisan",
       "name": "Timeless Artisan",
       "kind": "lua",
-      "version": "2.0.3",
+      "version": "2.0.4",
       "authors": [
         "Timeless XI"
       ],
@@ -3174,8 +3174,8 @@
         {
           "path": "lib/hud.lua",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-artisan/lib/hud.lua",
-          "sha256": "de80f6850638d90a4bf16ff94ad691b74bde0042b1295ebf76fbccf212ce6357",
-          "size": 4397
+          "sha256": "f5e30a8a23db454122321de577b3d4e1c8fab2824e5c7236cdc8bcd8247d8358",
+          "size": 4472
         },
         {
           "path": "lib/logic.lua",
@@ -3198,7 +3198,7 @@
         {
           "path": "mod.toml",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-artisan/mod.toml",
-          "sha256": "ba09465f76b83e2aedb963c2521a050f39224a7684f285446c7c6135d376f821",
+          "sha256": "97bb6c3dbb7393dab4f93dbd79c1eecbc09fd4da22749362c3a9d2fb6a9e67f0",
           "size": 2846
         }
       ],
@@ -3450,7 +3450,7 @@
       "id": "timeless-champions",
       "name": "Timeless Champions",
       "kind": "lua",
-      "version": "1.2.2",
+      "version": "1.2.3",
       "authors": [
         "Timeless XI"
       ],
@@ -3459,8 +3459,8 @@
         {
           "path": "init.lua",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-champions/init.lua",
-          "sha256": "77ee2b60e83772b439556840e64c9fac95ad535e30f440dd2f5b1637c17a576d",
-          "size": 9797
+          "sha256": "5c0d3585b9af9646ac01fc942e6ae0c91fdbd765d7a413adec6530d206fe51c1",
+          "size": 9807
         },
         {
           "path": "lib/action.lua",
@@ -3483,8 +3483,8 @@
         {
           "path": "lib/scene.lua",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-champions/lib/scene.lua",
-          "sha256": "d8a11134622861c7040204bbb04f1bf11ef95db807179f8f15b99bf4514a87d6",
-          "size": 12497
+          "sha256": "7fa6511fc1fc3dfb9ae442ae7cd5851c26c94d05a145987fee1e5a1921ae103a",
+          "size": 12696
         },
         {
           "path": "lib/state.lua",
@@ -3495,7 +3495,7 @@
         {
           "path": "mod.toml",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-champions/mod.toml",
-          "sha256": "c5a948336e431dfd0a30fbbf7678ad7397dc544f443d4b24bff5618670ed420c",
+          "sha256": "989bd0f6e18c44034e01c249403b8c6121b5e750315bba0d057d6f477fad9f4e",
           "size": 1648
         }
       ],
@@ -3771,7 +3771,7 @@
       "id": "timeless-journal",
       "name": "Timeless Journal",
       "kind": "lua",
-      "version": "1.1.2",
+      "version": "1.1.3",
       "authors": [
         "Timeless XI"
       ],
@@ -3780,8 +3780,8 @@
         {
           "path": "init.lua",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-journal/init.lua",
-          "sha256": "53e98e3c52540f1203c68d9a65a51767756bb182726b58e89d584cbda1b95e7a",
-          "size": 5580
+          "sha256": "c7615ff3c77656814a3142e9f90b63306e4cc883b74fc550023a430fea413bce",
+          "size": 5595
         },
         {
           "path": "lib/action.lua",
@@ -3798,8 +3798,8 @@
         {
           "path": "lib/journal.lua",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-journal/lib/journal.lua",
-          "sha256": "bae29f26155e53d43f3743ac5b0bb8eb56629fc5faea902acb4eaa4c8b485ebf",
-          "size": 13736
+          "sha256": "24141efe963e7219f8a9a55b297730cd29ed555f5f986195bcb5cab1cb64eb0c",
+          "size": 13768
         },
         {
           "path": "lib/protocol.lua",
@@ -3822,7 +3822,7 @@
         {
           "path": "mod.toml",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-journal/mod.toml",
-          "sha256": "fef0371539edb33ad6ac5d34efc0a21b14636e9b603fafeedce7459aa99bec5f",
+          "sha256": "57b9d1dea196679eff040f2f5fc9444a5f79265af6161fa286ee4ecd63511270",
           "size": 1041
         }
       ],
@@ -4044,7 +4044,7 @@
       "id": "timeless-menu",
       "name": "Timeless Menu",
       "kind": "lua",
-      "version": "1.1.5",
+      "version": "1.1.6",
       "authors": [
         "Timeless XI"
       ],
@@ -4059,8 +4059,8 @@
         {
           "path": "init.lua",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-menu/init.lua",
-          "sha256": "2a19abbb9142d2de03bd7b31e4cee49159eefd492faebd15cce3c9957a11ecd9",
-          "size": 5604
+          "sha256": "3bc187130720b3b5398f942d272ff331065c9c264f45a5ad8beab40c65f02bc5",
+          "size": 5760
         },
         {
           "path": "lib/canvas.lua",
@@ -4071,8 +4071,8 @@
         {
           "path": "lib/menu.lua",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-menu/lib/menu.lua",
-          "sha256": "289e8451d42c0037a032aaba1d41093aca6c6b73b840761ac5d499b06e049708",
-          "size": 14486
+          "sha256": "eb784deb9706ac6d594b88c30c364890134ae58fecc360aa150c2f8545ea829d",
+          "size": 17505
         },
         {
           "path": "lib/style.lua",
@@ -4083,7 +4083,7 @@
         {
           "path": "mod.toml",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-menu/mod.toml",
-          "sha256": "fdd1f440f7d99e3ba21343e272e87ecb20fc8d067885750908e2c31c1d403881",
+          "sha256": "171a0adeab99e768ae392b17566fd72799bcfa49fd2960126b8d4cc94405412b",
           "size": 831
         }
       ],

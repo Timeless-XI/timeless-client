@@ -82,7 +82,7 @@ local function ql_command(sub)
     journal.open(tab)
   elseif sub == "tracker" then
     journal.set_tracker(not journal.tracker_on())
-    print(journal.tracker_on() and "Journal tracker on." or "Journal tracker off.")
+    print(journal.tracker_on() and "Story overview on." or "Story overview off.")
   elseif sub == "spoilers" then
     journal.set_spoilers(not journal.spoilers())
     print(journal.spoilers() and "Journal: full mission steps shown." or "Journal: missions only say where to go next.")
@@ -117,7 +117,7 @@ mods.provide("timeless_menu", function()
       { label = "Missions", command = "//ql missions" },
       { label = "Quests", command = "//ql quests" },
       { label = "Retail", command = "//ql retail" },
-      { label = "Tracker", command = "//ql tracker", tip = "Show or hide your current missions on the screen's edge." },
+      { label = "Overview", command = "//ql tracker", tip = "Show or hide the story overview. Mission Tracker handles map directions." },
     },
   }
 end)

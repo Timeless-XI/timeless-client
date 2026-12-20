@@ -1,4 +1,4 @@
--- Timeless Menu's tests: lua tests/run.lua (from the mod folder).
+-- TimelessMenu's tests: lua tests/run.lua (from the mod folder).
 
 local H = dofile("tests/harness.lua")
 local n = 0
@@ -10,7 +10,7 @@ end
 -- The other mods: Journal running and giving its own card, Gauges installed but off, Companions running (an older
 -- version that gives no card), and someone else's mod giving a card.
 H.installed = {
-  { id = "timeless-menu", name = "Timeless Menu", version = "1.0.0", loaded = true, enabled = true },
+  { id = "timeless-menu", name = "TimelessMenu", version = "1.0.0", loaded = true, enabled = true },
   { id = "timeless-companions", name = "Timeless Companions", version = "1.4.0", loaded = true, enabled = true },
   { id = "timeless-journal", name = "Timeless Journal", version = "1.0.0", loaded = true, enabled = true },
   { id = "timeless-gauges", name = "Timeless Gauges", version = "1.0.0", loaded = false, enabled = false },
@@ -42,15 +42,56 @@ local function texts()
   for _, d in ipairs(H.windows.timeless_menu.el.cards.draw) do if d.type == "text" then out[#out + 1] = d.text end end
   return table.concat(out, " | ")
 end
+local function region(key)
+  for _, r in ipairs(require("lib.canvas")._entry("timeless_menu", "cards").regions) do
+    if r.key == key then return r end
+  end
+  error("Missing " .. key)
+end
+local function press(key)
+  local r = region(key)
+  H.event("timeless_menu", { kind="click", id="cards", x=r.x+r.w/2, y=r.y+r.h/2, button="left" })
+end
+local function category(name)
+  for i,k in ipairs(M.CATEGORIES) do
+    if k.key == name then press("cat"..i); H.check_draws("timeless_menu"); return texts() end
+  end
+  error("Missing category "..name)
+end
 local t = texts()
-local cm, cv, jo, ga, fi = t:find("Companion Manager", 1, true), t:find("Companion View", 1, true),
-  t:find("Journal", 1, true), t:find("Job Gauges", 1, true), t:find("Fish Tracker", 1, true)
-ok(cm and cv and jo and ga and fi, "all cards: " .. t)
-ok(cm < cv and cv < jo and jo < ga and ga < fi, "in order")
-ok(t:find("installed, not running", 1, true), "gauges: off")
-ok(t:find("Server", 1, true) and t:find("Welcome", 1, true), "server row")
-H.check_draws("timeless_menu")
-
+ok(t:find("Companion Manager",1,true) < t:find("Companion View",1,true), "companion cards in order")
+ok(not t:find("/cmgr",1,true), "commands aren't primary labels")
+ok(category("World"):find("Missions",1,true), "journal card in World")
+ok(category("Combat"):find("installed, not running",1,true), "gauges: off")
+ok(category("Other"):find("Fish Tracker",1,true), "third party card")
+ok(category("Server"):find("Welcome",1,true), "server row")
+ok(not region("tool2").enabled, "uninstalled Artisan disabled")
+H.ran = {}
+press("tool2")
+ok(#H.ran==0 and M.is_open(), "missing mod does not dispatch")
+H.installed[6] = {id="timeless-artisan", name="Artisan", version="1", loaded=false, enabled=false}
+M.render()
+ok(not region("tool2").enabled, "disabled Artisan disabled")
+H.installed[6].loaded=true
+H.installed[6].enabled=true
+M.render()
+for key,cmd in pairs({tool1="/almanac", tool2="//artisan", tool3="//cmgr", tool4="//ql",
+  getting_started="/gettingstarted", journey="/journey", report="/bugreport"}) do
+  H.ran={}
+  local dispatch = M.run
+  M.run = function(line)
+    ok(not M.is_open(), "launcher closed before dispatch of "..cmd)
+    dispatch(line)
+  end
+  press(key)
+  ok(H.ran[1]==cmd and #H.ran==1 and not M.is_open(), "launch "..cmd)
+  -- A second queued click on a disappearing row must not reopen the menu or toggle the tool off.
+  press(key)
+  ok(#H.ran==1 and not M.is_open(), "discard queued click after launching "..cmd)
+  M.run = dispatch
+  M.open()
+end
+category("World")
 -- Buttons run their commands
 local Canvas = require("lib.canvas")
 local function click_label(label)
@@ -70,18 +111,28 @@ end
 H.ran = {}
 ok(click_label("Missions"), "Missions button there")
 ok(H.ran[1] == "//ql missions", "runs //ql missions: " .. tostring(H.ran[1]))
+category("Companions")
 ok(click_label("Settings") and H.ran[2] == "//cmgr settings", "companions' known tabs work without its card")
+category("Combat")
 ok(click_label("Load") and H.ran[3] == "/lua load timeless-gauges", "Load starts the mod")
+category("Server")
 ok(click_label("Welcome") and H.ran[4] == "/say !welcome", "server command said")
 H.run(0.5)
 ok(texts():find("Sent !welcome: the answer is in chat.", 1, true), "note after a server command")
 
+ok(click_label("Sands of Time") and H.ran[5] == "/say !sand offer" and not M.is_open(), "reopen the pending offer")
+M.open()
+
 -- Every Open button runs its mod's command
 local opens = 0
+for _, cat in ipairs({"Companions","World","Other"}) do
+category(cat)
 for _, d in ipairs(H.windows.timeless_menu.el.cards.draw) do if d.type == "text" and d.text == "Open" then opens = opens + 1 end end
+end
 ok(opens == 4, "Open on the running cards (Manager, View, Journal, Fish): " .. opens)
 
 -- Gauges loads and gives its card: the menu picks it up within 2 s
+category("Combat")
 H.installed[4].loaded = true
 H.provided["timeless-gauges"] = { timeless_menu = function()
   return { title = "Job Gauges", desc = "Meters.", order = 30, open = "//gauges", buttons = { { label = "Demo", command = "//gauges demo" } } }
@@ -90,6 +141,7 @@ H.run(2.5)
 ok(not texts():find("installed, not running", 1, true) and texts():find("Demo", 1, true), "loaded mod shows its card")
 
 -- A mod not installed says so, without buttons
+category("World")
 table.remove(H.installed, 3) -- journal gone
 H.provided["timeless-journal"] = nil
 H.run(2.5)
@@ -97,9 +149,10 @@ ok(texts():find("not installed yet", 1, true), "missing mod noted")
 H.check_draws("timeless_menu")
 
 -- A card that errors doesn't break the menu
+category("Companions")
 H.provided["fishtracker"].timeless_menu = function() error("boom") end
 H.run(2.5)
-ok(texts():find("Companion Manager", 1, true) and not texts():find("Fish Tracker", 1, true), "a broken card is left out")
+ok(texts():find("Companion Manager", 1, true) and #M.grouped().Other == 0, "a broken card is left out")
 
 -- Drag the button: it moves and remembers where
 local x0 = H.hud.button.x
@@ -118,6 +171,10 @@ local m = H.menus[#H.menus]
 ok(m and m.items[2] == "Hide this button", "right-click menu")
 m.handler(2)
 ok(H.hud.button == nil and storage.account.menu.hidden, "hidden")
+M.render()
+press("restore")
+ok(H.hud.button and not storage.account.menu.hidden, "hidden hourglass can be recovered from the menu")
+H.command("/tm button")
 H.command("/tm button")
 ok(H.hud.button ~= nil and not storage.account.menu.hidden, "/tm button shows it")
 H.command("/tm")

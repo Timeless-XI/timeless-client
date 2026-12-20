@@ -69,7 +69,7 @@ function H.draw(c)
     tip = "Click to change: Off, All materials, or Chosen items (ticked on the Storage tab).",
     on = function() C.set_auto_mode(m + 1) end })
   y = y + 26
-  c:button(0, y, H.CW, 22, "Open Timeless Artisan", { size = 0.75, key = "open", on = function() H.open_window() end })
+  c:button(0, y, H.CW, 22, "Open Timeless Artisan", { size = 0.75, key = "open", tip = "Shortcut: /artisan", on = function() H.open_window() end })
   c:grow(y + 22)
 end
 
@@ -82,7 +82,7 @@ function H.setup()
     title = "Artisan",
     hud = true,
     width = H.CW + 20,
-    help = "Timeless Artisan at a glance: the queue, Repeat, your favorites, storage and auto-deposit. /artisan opens the full window; Settings > Mods > Timeless Artisan hides this.",
+    help = "Timeless Artisan at a glance: the queue, Repeat, your favorites, storage and auto-deposit. Select Open Timeless Artisan below or the flask in the hourglass menu. Hide this panel in Settings > Mods > Timeless Artisan.",
     elements = { { type = "canvas", id = "hud", w = H.CW, h = 200, draw = {} } },
   })
   Canvas.add(H.WIN, "hud", H.CW, H.draw)
