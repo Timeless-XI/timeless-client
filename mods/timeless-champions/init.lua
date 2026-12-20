@@ -140,7 +140,7 @@ local function frame()
       if p.aura then scene.variants(key, item.c, e, o, t) end
       local targeted = target ~= nil and target.index == e.index
       if p.badges and (targeted or (not p.badges_target_only and (e.distance or 0) <= BADGE_RANGE)) then
-        scene.badges(key, item.c, e, o)
+        scene.badges(key, item.c, e, o, targeted)
       end
     end
   end

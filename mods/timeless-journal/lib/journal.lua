@@ -17,7 +17,7 @@ local CW = 556 -- canvas width
 local TW = 270 -- the tracker's canvas width
 
 J.TABS = { "missions", "quests", "retail", "stories" }
-J.TAB_LABELS = { "Missions", "Quests", "Retail", "Stories" }
+J.TAB_LABELS = { "Missions", "Quests", "Retail", "Companion Stories" }
 J.stories = stories
 
 J.model = protocol.new_model()
@@ -79,8 +79,8 @@ function J.draw_head(c)
   c:button(100, 0, 132, 28, "Show full steps", { style = J.spoilers() and "on" or "off", key = "spoilers",
     tip = "Off: missions only say where to go next, so the story isn't spoiled. \"Show step\" reveals one.",
     on = function() J.set_spoilers(not J.spoilers()) end })
-  c:button(240, 0, 92, 28, "Tracker", { style = J.tracker_on() and "on" or "off", key = "tracker",
-    tip = "A small panel on the screen's edge with your current missions.",
+  c:button(240, 0, 92, 28, "Overview", { style = J.tracker_on() and "on" or "off", key = "tracker",
+    tip = "Show all storylines together. Use Mission Tracker for one objective and map directions.",
     on = function() J.set_tracker(not J.tracker_on()) end })
   c:text(CW, 7, status_text(), { size = 0.85, colour = S.FAINT, align = "right", w = CW - 344 })
 end
@@ -249,7 +249,7 @@ function J.draw_tracker(c)
   end
   if active > 0 then
     any = true
-    c:text(0, y, ("%d custom quest%s in progress (/ql quests)"):format(active, active == 1 and "" or "s"),
+    c:text(0, y, ("%d custom quest%s in progress. See the Quests tab."):format(active, active == 1 and "" or "s"),
       { size = 0.85, colour = S.FAINT, w = TW })
     y = y + 18
   end
@@ -294,8 +294,10 @@ end
 function J.define_tracker()
   ui.window(J.TRACKER, {
     title = "Journal",
-    heading = "Current missions",
+    heading = "Story overview",
     edge = true,
+    -- The dock uses the declared outer width, including both 16-point floating margins.
+    width = TW + 32,
     elements = { { type = "canvas", id = "list", w = TW, h = 40, draw = {} } },
   })
 end

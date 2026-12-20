@@ -19,6 +19,8 @@ local protocol = require("lib.protocol")
 ok(H.commands.ql and H.commands.journal and H.commands.questlog, "commands registered")
 ok(H.windows.journal and H.windows.journal_tracker, "both windows defined")
 ok(H.windows.journal_tracker.spec.edge == true, "the tracker is an edge window")
+ok(H.windows.journal_tracker.spec.width == H.windows.journal_tracker.el.list.w + 32,
+  "Overview reserves its full canvas plus both frame margins when docking")
 ok(not ui.is_open("journal_tracker"), "tracker off by default")
 
 -- Opening asks the server once, with the packet (not chat)
@@ -178,6 +180,11 @@ do
   for _, x in ipairs(sent) do if x == "st data" then asked = true end end
   ok(asked, "opening the tab asks for the book: " .. table.concat(sent, ","))
   ok(stexts():find("Opening the book", 1, true), "waiting line")
+  H.run(5.5)
+  ok(stexts():find("Try again", 1, true), "missing reply offers a retry")
+  J.ask_stories()
+  H.run(0.1)
+  ok(stexts():find("Opening the book", 1, true), "retry is waiting for a fresh book")
   local BOOK = {
     "ST1|B|n=2",
     "ST1|K|1|n=Brokk,k=hume,lg=0,ch=2,d=1,a=0,b=900,t=The Letter Home",
