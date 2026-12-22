@@ -123,6 +123,18 @@ local asked = H.take_sent()
 local joined = table.concat(asked, ";")
 ok(joined:find("gd", 1, true) and joined:find("st", 1, true) and joined:find("qs", 1, true), "tabs ask the server: " .. joined)
 
+-- Journal opens the exact variant without submitting a craft.
+H.command("/journeyrecipe 10002")
+ok(ui.is_open("artisan_recipe"), "Journey opens the selected recipe")
+ok(not ui.is_open("artisan"), "Journey does not cover the recipe with the list")
+ok(not canvas_texts("artisan_recipe", "card"):find("waiting for the server", 1, true), "ready card clears loading text")
+ok(require("lib.card").recipe.id == 10002, "the copper and tin variant")
+ui.close("artisan_recipe")
+H.command("/journeyrecipe 9999999")
+ok(not ui.is_open("artisan_recipe"), "unknown recipe leaves the browser open")
+
+H.run(1.5)
+for _, line in ipairs(H.take_sent()) do ok(not line:match("^cq "), "Preview never queues a craft") end
 -- Recipes: Smithing, the 1-10 band; Bronze Ingot from tin ore (640 x3 + 641 x1? no: 640 copper ore x3 + 641 tin ore)
 W.state.craft, W.state.band = 2, 2
 W.go(1)

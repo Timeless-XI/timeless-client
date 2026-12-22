@@ -119,6 +119,16 @@ end
 commands.register("artisan", artisan)
 commands.register("timelessartisan", artisan)
 
+-- A Journey selection is a preview only. Never enqueue or change quantity.
+commands.register("journeyrecipe", function(id)
+  local r = C.IDX.by_id[tonumber(id)]
+  if not r then W.open(1) return end
+  if ui.is_open(W.WIN) then ui.close(W.WIN) end
+  C.request("md")
+  C.request("st")
+  K.open(r)
+end)
+
 -- The Timeless menu's card
 mods.provide("timeless_menu", function()
   local v = C.queue_view()

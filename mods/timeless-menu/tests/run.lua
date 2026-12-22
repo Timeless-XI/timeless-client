@@ -91,6 +91,11 @@ for key,cmd in pairs({tool1="/almanac", tool2="//artisan", tool3="//cmgr", tool4
   M.run = dispatch
   M.open()
 end
+local original = M.run
+M.run = function() return false, "needs the actions permission" end
+press("journey")
+ok(M.is_open() and M.state.note:find("Settings > Mods", 1, true), "permission failure stays visible")
+M.run = original
 category("World")
 -- Buttons run their commands
 local Canvas = require("lib.canvas")
