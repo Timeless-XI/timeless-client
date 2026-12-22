@@ -138,6 +138,7 @@ pub struct Full {
     pub typing: bool,
     /// Looking at a neighbouring zone through an exit: its zone and map.
     pub peek: Option<(u16, Overlay)>,
+    page_move: isize,
     /// Map pixels per point (zoom) and the map pixel at the view's centre.
     pub zoom: f32,
     pub centre: Option<(f32, f32)>,
@@ -145,6 +146,7 @@ pub struct Full {
 
 /// The map's state in the world.
 pub struct State {
+    pub(crate) book: super::field_journal::Book,
     pub overlay: Option<Overlay>,
     pub trail: VecDeque<(Instant, f32, f32)>,
     pub trail_zone: u16,
@@ -178,6 +180,7 @@ pub struct State {
 impl Default for State {
     fn default() -> Self {
         Self {
+            book: Default::default(),
             overlay: None,
             trail: VecDeque::new(),
             trail_zone: 0,
@@ -296,7 +299,7 @@ pub(super) fn exit_toward(w: &World, to: u16) -> Option<(f32, f32, u16)> {
 }
 
 /// The zone lines as (zone, tag, destination) (assets/timeless/zonelines.tsv).
-fn zone_lines() -> &'static [(u16, String, u16)] {
+pub(super) fn zone_lines() -> &'static [(u16, String, u16)] {
     static T: std::sync::OnceLock<Vec<(u16, String, u16)>> = std::sync::OnceLock::new();
     T.get_or_init(|| {
         include_str!("../../../assets/timeless/zonelines.tsv")
@@ -319,7 +322,7 @@ pub(super) fn next_zone(from: u16, to: u16) -> Option<u16> {
 }
 
 /// Immediate exit first, destination last. Use the same route as the mission and waypoint pins.
-fn walking_route(from: u16, to: u16) -> Option<Vec<u16>> {
+pub(super) fn walking_route(from: u16, to: u16) -> Option<Vec<u16>> {
     use std::collections::{HashMap, VecDeque};
     static G: std::sync::OnceLock<HashMap<u16, Vec<u16>>> = std::sync::OnceLock::new();
     let g = G.get_or_init(|| {
@@ -1136,7 +1139,7 @@ pub(super) fn draw_mini(p: &mut Panels, w: &mut World) {
 
 pub fn open_full(w: &mut World) {
     if w.tlmap.full.is_none() {
-        w.tlmap.full = Some(Full { guided: false, search: String::new(), typing: false, peek: None, zoom: 1.2, centre: None });
+        w.tlmap.full = Some(Full { guided: false, search: String::new(), typing: false, peek: None, page_move:0, zoom: 1.2, centre: None });
         w.tlmap.asked = None;
         w.sounds.push(Se::Select as u32);
     }
@@ -1172,6 +1175,7 @@ fn bearing(dx: f32, dz: f32) -> String {
 
 pub fn close_full(w: &mut World) {
     if w.tlmap.full.take().is_some() {
+        w.tlmap.book.back();
         w.sounds.push(Se::Cancel as u32);
     }
 }
@@ -1183,12 +1187,12 @@ pub fn toggle_full(w: &mut World) {
 /// The full map takes no keys of its own but Escape (closes it) and Ctrl+F (starts the search); the search box takes
 /// the keys only while it is typing (clicked, or Ctrl+F), so movement and chat keep working with the map open.
 pub fn takes_keys(w: &World) -> bool {
-    w.tlmap.full.is_some() && !w.typing && w.prompt.is_none() && w.confirm.is_none() && !event::active(w)
+    (w.tlmap.full.is_some() || w.tlmap.book.open) && !w.typing && w.prompt.is_none() && w.confirm.is_none() && !event::active(w)
 }
 
 /// The search box is typing.
 pub fn search_typing(w: &World) -> bool {
-    takes_keys(w) && w.tlmap.full.as_ref().is_some_and(|f| f.typing)
+    takes_keys(w) && ((w.tlmap.book.open && w.tlmap.book.typing) || w.tlmap.full.as_ref().is_some_and(|f| f.typing))
 }
 
 /// The full map's keys this frame; true: they were its own (the game's keys are cleared for the frame).
@@ -1196,7 +1200,23 @@ pub fn events(w: &mut World, events: &[egui::Event]) -> bool {
     if !takes_keys(w) {
         return false;
     }
+    if w.tlmap.book.open {
+        return w.tlmap.book.events(events);
+    }
     let Some(f) = w.tlmap.full.as_mut() else { return false };
+    if f.peek.is_some() && w.tlmap.book.return_to_book {
+        for event in events {
+            if let egui::Event::Key {key,pressed:true,repeat:false,modifiers,..}=event {
+                f.page_move=match key {
+                    egui::Key::Tab if modifiers.shift => -1,
+                    egui::Key::ArrowLeft => -1,
+                    egui::Key::Tab | egui::Key::ArrowRight => 1,
+                    _=>continue,
+                };
+                return true;
+            }
+        }
+    }
     match full_keys(f, events) {
         Keys::Game => false,
         Keys::Taken => true,
@@ -1276,6 +1296,7 @@ struct FullActs {
 
 /// The full map looking at a neighbouring zone through an exit: its map, moved and zoomed, and the way back.
 fn draw_peek(p: &mut Panels, w: &mut World) {
+    let delta=w.tlmap.full.as_mut().map_or(0,|f|std::mem::take(&mut f.page_move));
     let m = p.m;
     let Some((zone, img)) = w.tlmap.full.as_mut().and_then(|f| f.peek.as_mut()).map(|(z, o)| (*z, o.modern_image())) else {
         return;
@@ -1288,6 +1309,11 @@ fn draw_peek(p: &mut Panels, w: &mut World) {
     let zoom = full.zoom;
     let name = zone_name(p, w, zone);
     let here = zone_name(p, w, w.pos_zone);
+    let pages=p.gu.map(|gu|super::field_journal::pages(gu.map_regions(),zone)).unwrap_or_default();
+    let mut page_request=None;
+    if delta!=0 && pages.len()>1 && let Some(i)=pages.iter().position(|r|img.as_ref().is_some_and(|im|im.region.file_id()==r.file_id())) {
+        page_request=Some(pages[(i as isize+delta).rem_euclid(pages.len() as isize) as usize]);
+    }
     let wp = w.tlmap.waypoint.filter(|t| t.0 == zone);
     let wp_grid = w.tlmap.wp_grid.clone();
     let grid_of = |x: f32, z: f32| -> String {
@@ -1296,10 +1322,13 @@ fn draw_peek(p: &mut Panels, w: &mut World) {
             i.region.grid(px, py)
         })
     };
+    let mut book_tab = None;
     let mut acts = FullActs::default();
     let title = Title { icon: Some("icons/map"), text: &name, note: None, name: false };
-    p.panel_closable(FULL, Some(title), 940.0, |ui| {
-        let side = (ui.ctx().content_rect().height() * 0.66).clamp(420.0, 680.0);
+    let rect=p.ctx.content_rect();
+    let side=(rect.height()*0.66).min(rect.width()-320.).clamp(240.,680.);
+    p.panel_closable(FULL, Some(title), side+270., |ui| {
+
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = 14.0;
             let (area, resp) = ui.allocate_exact_size(vec2(side, side), Sense::click_and_drag());
@@ -1335,6 +1364,27 @@ fn draw_peek(p: &mut Panels, w: &mut World) {
             if resp.secondary_clicked() {
                 acts.clear_wp = true;
             }
+            let mut journal_labels: Vec<Rect> = Vec::new();
+            for (x, z, title) in super::field_journal::pins(w, zone) {
+                if let Some(k)=super::field_journal::objective_key(zone,x,z)
+                    && !img.as_ref().is_some_and(|im|im.region.key==k) {continue;}
+                if !img.as_ref().is_some_and(|im|super::super::map::Region::grid_at(std::slice::from_ref(&im.region),zone,x,z).is_some()){continue;}
+                let (mx, my) = map_px(s, x, z);
+                let q = v.to_screen(mx, my);
+                flag(&painter, q, 18.0, super::tlguide::PIN);
+                if area.contains(q) {
+                    let label=painter.layout_no_wrap(title,FontId::proportional(16.),Color32::WHITE);
+                    let pos=pos2((q.x+9.).min(area.right()-label.size().x-6.).max(area.left()+6.),(q.y-32.).max(area.top()+4.));
+                    let Some(pos)=[0.,1.,-1.,2.,-2.].into_iter().map(|dy|pos+vec2(0.,dy*(label.size().y+8.))).find(|candidate|{
+                        let r=Rect::from_min_size(*candidate,label.size()).expand(3.);
+                        area.contains_rect(r) && !journal_labels.iter().any(|a|a.intersects(r))
+                    }) else { continue };
+                    let r=Rect::from_min_size(pos,label.size()).expand(3.);
+                    journal_labels.push(r);
+                    painter.rect_filled(r,2.,Color32::from_black_alpha(210));
+                    painter.galley(pos,label,Color32::WHITE);
+                }
+            }
             if let Some((_, x, z)) = wp {
                 let (mx, my) = map_px(s, x, z);
                 let q = v.to_screen(mx, my);
@@ -1344,10 +1394,27 @@ fn draw_peek(p: &mut Panels, w: &mut World) {
             help_strip(&painter, area, "Click: waypoint · Shift-click: share to party · Right-click: clear");
             ui.vertical(|ui| {
                 ui.set_width(250.0);
+                ui.horizontal_wrapped(|ui| {
+                    if small_button(ui, if w.tlmap.book.return_to_book { "◀ Back to Journal" } else { "Journal" }).clicked() {
+                            book_tab = Some(if w.tlmap.book.return_to_book {w.tlmap.book.saved_tab()} else {0});
+                        }
+                    if small_button(ui, "World atlas").clicked() { book_tab = Some(2); }
+                });
                 ui.label(egui::RichText::new("LOOKING AT").size(11.0).color(Color32::from_rgb(0xa9, 0x95, 0x72)));
                 ui.label(egui::RichText::new(&name).size(14.0).color(Color32::WHITE));
                 ui.add_space(10.0);
-                if small_button(ui, &format!("◀ Back to {here}")).clicked() {
+                if pages.len()>1 {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label("Map page");
+                        for (i,r) in pages.iter().enumerate(){
+                            let selected=img.as_ref().is_some_and(|im|im.region.file_id()==r.file_id());
+                            if ui.selectable_label(selected,(i+1).to_string()).clicked() && !selected { page_request=Some(*r); }
+                        }
+                    });
+                    if w.tlmap.book.return_to_book {ui.weak("← → or LB/RB to change pages.");}
+                    ui.weak("Floors can overlap. Check the page before placing a waypoint.");
+                }
+                if small_button(ui, &format!("◀ My location · {here}")).clicked() {
                     acts.unpeek = true;
                 }
                 ui.add_space(12.0);
@@ -1368,6 +1435,11 @@ fn draw_peek(p: &mut Panels, w: &mut World) {
             });
         });
     });
+    if let Some(tab) = book_tab {
+        close_full(w);
+        if !w.tlmap.book.open || w.tlmap.book.saved_tab() != tab { w.tlmap.book.show(tab); }
+        return;
+    }
     if m.take_closed(FULL) {
         close_full(w);
         return;
@@ -1379,8 +1451,14 @@ fn draw_peek(p: &mut Panels, w: &mut World) {
         if let Some(d) = acts.pan {
             f.centre = Some((centre.0 + d.x, centre.1 + d.y));
         }
+        if let Some(page) = page_request {
+            f.peek=Some((zone,Overlay::new(zone,Some(page),w.index.clone())));
+            f.centre=None;
+            f.zoom=0.5;
+        }
         if acts.unpeek {
             (f.peek, f.centre) = (None, None);
+            f.zoom=1.2;
             w.sounds.push(Se::Cancel as u32);
         }
     }
@@ -1405,13 +1483,21 @@ pub(super) fn draw_full(p: &mut Panels, w: &mut World) {
     }
     if w.tlmap.full.is_some() && !map_here(w) {
         let m = p.m;
+        let mut book_tab = None;
         let zone = zone_name(p, w, w.pos_zone);
         let title = Title { icon: Some("icons/map"), text: &zone, note: None, name: false };
         p.panel_closable(FULL, Some(title), 320.0, |ui| {
+            if w.tlmap.book.return_to_book && ui.button("◀ Back to Journal").clicked() {book_tab=Some(w.tlmap.book.saved_tab());}
+            if ui.button("World atlas").clicked() { book_tab = Some(2); }
             ui.add_space(6.0);
             ui.label(egui::RichText::new("No map is available here.").size(m.theme.ui).color(Color32::from_rgb(0xc7, 0xcd, 0xdb)));
             ui.add_space(6.0);
         });
+        if let Some(tab) = book_tab {
+            close_full(w);
+            if !w.tlmap.book.open || w.tlmap.book.saved_tab()!=tab {w.tlmap.book.show(tab);}
+            return;
+        }
         if m.take_closed(FULL) {
             close_full(w);
         }
@@ -1440,6 +1526,7 @@ pub(super) fn draw_full(p: &mut Panels, w: &mut World) {
     let wp_far = w.tlmap.waypoint.filter(|t| t.0 != w.pos_zone).map(|t| zone_name(p, w, t.0));
     let mission = super::tlguide::pin(w);
     let mission_far = mission.as_ref().and_then(|m| m.exit_to).map(|z| zone_name(p, w, z));
+    let mut layer_values = w.tlmap.book.values();
     let guided = full.guided && mission.is_some();
     let (zoom, centre) = match mission.filter(|_| guided && full.centre.is_none()) {
         Some(pin) => mission_view(me, map_px(s, pin.x, pin.z)),
@@ -1471,8 +1558,8 @@ pub(super) fn draw_full(p: &mut Panels, w: &mut World) {
         })
     };
     let directions = mission.filter(|_| guided).and_then(|pin| {
-        let step = super::tlguide::tracked(w)?;
-        let name = super::tlguide::guard(step).unwrap_or("Mission objective");
+        let step = super::tlguide::mapped(w)?;
+        let name = if step.log >= 250 { step.number.as_str() } else { super::tlguide::guard(step).unwrap_or("Mission objective") };
         let target = zone_name(p, w, step.zone);
         let grid = grid_of(pin.x, pin.z);
         let distance = bearing(pin.x - w.pos.x, pin.z - w.pos.z);
@@ -1500,12 +1587,15 @@ pub(super) fn draw_full(p: &mut Panels, w: &mut World) {
     };
     let ds: Vec<Dot> = ds.into_iter().filter(|d| !hidden(d) || hit(&d.name)).collect();
     let t = p.ctx.input(|i| i.time) as f32;
+    let mut book_tab = None;
     let mut acts = FullActs::default();
     let title = Title { icon: Some("icons/map"), text: &zone, note: None, name: false };
-    p.panel_closable(FULL, Some(title), 940.0, |ui| {
+    let rect=p.ctx.content_rect();
+    let side=(rect.height()*0.66).min(rect.width()-320.).clamp(240.,680.);
+    p.panel_closable(FULL, Some(title), side+270., |ui| {
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = 14.0;
-            let side = (ui.ctx().content_rect().height() * 0.66).clamp(420.0, 680.0);
+
             let (area, resp) = ui.allocate_exact_size(vec2(side, side), Sense::click_and_drag());
             let painter = ui.painter().with_clip_rect(area);
             painter.rect_filled(area, 6.0, Color32::from_rgb(0x1c, 0x21, 0x1a));
@@ -1674,6 +1764,27 @@ pub(super) fn draw_full(p: &mut Panels, w: &mut World) {
                 };
                 painter.text(q + vec2(9.0, -14.0), Align2::LEFT_CENTER, label, FontId::proportional(11.0), GOLD);
             }
+            let mut journal_labels: Vec<Rect> = Vec::new();
+            for (x, z, title) in super::field_journal::pins(w, w.pos_zone) {
+                if let Some(k)=super::field_journal::objective_key(w.pos_zone,x,z)
+                    && w.ground.as_ref().is_some_and(|g|g.map_key(w.pos) as i8!=k) {continue;}
+                let q = at(x, z);
+                flag(&painter, q, 18.0, super::tlguide::PIN);
+                if resp.hover_pos().is_some_and(|h| h.distance(q) < 22.0) {
+                    if area.contains(q) {
+                    let label=painter.layout_no_wrap(title,FontId::proportional(16.),Color32::WHITE);
+                    let pos=pos2((q.x+9.).min(area.right()-label.size().x-6.).max(area.left()+6.),(q.y-32.).max(area.top()+4.));
+                    let Some(pos)=[0.,1.,-1.,2.,-2.].into_iter().map(|dy|pos+vec2(0.,dy*(label.size().y+8.))).find(|candidate|{
+                        let r=Rect::from_min_size(*candidate,label.size()).expand(3.);
+                        area.contains_rect(r) && !journal_labels.iter().any(|a|a.intersects(r))
+                    }) else { continue };
+                    let r=Rect::from_min_size(pos,label.size()).expand(3.);
+                    journal_labels.push(r);
+                    painter.rect_filled(r,2.,Color32::from_black_alpha(210));
+                    painter.galley(pos,label,Color32::WHITE);
+                }
+                }
+            }
             // Paint above exit names, NPCs and personal waypoints. The bearing
             // describes the objective, never a suggested path through terrain.
             if let Some(pin) = &mission {
@@ -1791,7 +1902,7 @@ pub(super) fn draw_full(p: &mut Panels, w: &mut World) {
                     );
                 };
                 if let Some((next, direction, then, end)) = &directions {
-                    ui.label(egui::RichText::new("Mission route").strong().color(m.theme.color("gold")));
+                    ui.label(egui::RichText::new(format!("{} route", w.tlmap.book.kind())).strong().color(m.theme.color("gold")));
                     ui.label(egui::RichText::new(next).strong().color(super::tlguide::PIN));
                     ui.label(egui::RichText::new(direction).size(m.theme.small).color(m.theme.color("text")));
                     if !then.is_empty() {
@@ -1806,16 +1917,28 @@ pub(super) fn draw_full(p: &mut Panels, w: &mut World) {
                 egui::ScrollArea::vertical().id_salt("tl_map_layers")
                     .max_height((side - (ui.next_widget_position().y - area.top())).max(128.0))
                     .auto_shrink([false, true]).show(ui, |ui| {
-                    head(ui, "Show");
                     ui.horizontal_wrapped(|ui| {
-                        ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
-                        for (bit, label) in LAYERS {
-                            let on = if bit & SHOWN_BY_DEFAULT != 0 { layers & bit == 0 } else { layers & bit != 0 };
-                            if chip(ui, label, on).clicked() {
-                                acts.layer = Some(bit);
-                            }
+                        if small_button(ui, if w.tlmap.book.return_to_book { "◀ Back to Journal" } else { "Journal" }).clicked() {
+                            book_tab = Some(if w.tlmap.book.return_to_book {w.tlmap.book.saved_tab()} else {0});
                         }
+                        if small_button(ui, "World atlas").clicked() { book_tab = Some(2); }
                     });
+                    head(ui, "Map layers");
+                    if ui.small_button("Reset layers").clicked() {
+                        acts.layer = Some(layers ^ (L_NMS | L_ROE | L_GATHER | L_TRAIL | L_EXITS));
+                        layer_values = (false, false);
+                    }
+                    for (name, group) in [("People and monsters", &LAYERS[..3]), ("Hunting and gathering", &LAYERS[3..6]), ("Travel", &LAYERS[6..])] {
+                        ui.collapsing(name, |ui| {
+                            ui.horizontal_wrapped(|ui| {
+                                for &(bit, label) in group {
+                                    let on = if bit & SHOWN_BY_DEFAULT != 0 { layers & bit == 0 } else { layers & bit != 0 };
+                                    if chip(ui, label, on).clicked() { acts.layer = Some(bit); }
+                                }
+                            });
+                        });
+                    }
+                    ui.collapsing("Journal pins", |ui| { ui.checkbox(&mut layer_values.0, "Saved missions"); ui.checkbox(&mut layer_values.1, "Saved quests"); });
                     head(ui, "Party");
                     if party.is_empty() {
                         ui.label(
@@ -1906,6 +2029,12 @@ pub(super) fn draw_full(p: &mut Panels, w: &mut World) {
             });
         });
     });
+    w.tlmap.book.layers(layer_values);
+    if let Some(tab) = book_tab {
+        close_full(w);
+        if !w.tlmap.book.open || w.tlmap.book.saved_tab() != tab { w.tlmap.book.show(tab); }
+        return;
+    }
     if m.take_closed(FULL) {
         close_full(w);
         return;
@@ -2022,7 +2151,7 @@ mod tests {
         use egui::{Event, Key, Modifiers};
         let key = |k, m| Event::Key { key: k, physical_key: Some(k), pressed: true, repeat: false, modifiers: m };
         let typed = |t: &str| Event::Text(t.into());
-        let mut f = Full { guided: false, search: String::new(), typing: false, peek: None, zoom: 1.2, centre: None };
+        let mut f = Full { guided: false, search: String::new(), typing: false, peek: None, page_move:0, zoom: 1.2, centre: None };
         // Lohart 2026-12-16: WASD and chat with the map open stay the game's.
         assert_eq!(full_keys(&mut f, &[key(Key::W, Modifiers::NONE), typed("w")]), Keys::Game);
         assert_eq!(full_keys(&mut f, &[key(Key::Enter, Modifiers::NONE)]), Keys::Game);

@@ -1,0 +1,3442 @@
+{
+  "0:16": {
+    "symbol": "FLYERS_FOR_REGINE",
+    "steps": [
+      "Ask Regine for work and make room for 15 flyers.",
+      "Port San d’Oria — give one each to Answald, Portaure, Miene, Prietta and Auvare.",
+      "Northern San d’Oria — find Guilberdrier, Villion, Capiria, Boncort and Coullene.",
+      "Southern San d’Oria — visit Leuveret, Blendare, Maugie, Adaunel and Rosel.",
+      "Return to Regine after all 15 trades."
+    ]
+  },
+  "0:20": {
+    "symbol": "TO_CURE_A_COUGH",
+    "steps": [
+      "Speak to Nenne, then read through page three of the upstairs diary in Watchdog Alley.",
+      "Ask Amaura about the cough.",
+      "Check the ??? in Davoi at F-9 for Thyme Moss. Approach from the waterway.",
+      "Bring the moss to Amaura, then give Nenne the medicine."
+    ],
+    "start": [
+      230,
+      "Nenne"
+    ]
+  },
+  "0:66": {
+    "symbol": "GRIMY_SIGNPOSTS",
+    "steps": [
+      "Accept Maugie’s cleaning job.",
+      "Follow the Jugner Forest road and clean the signs at E-11, G-8, H-7 and J-5.",
+      "Report back to Maugie."
+    ]
+  },
+  "0:82": {
+    "symbol": "HEALING_THE_LAND",
+    "steps": [
+      "Get the Seal of Banishing upstairs in the cathedral.",
+      "In Gusgen Mines take the middle door, then the left door on the next level. Check behind the shack at G-8 for the ???.",
+      "Return to Eperdur."
+    ]
+  },
+  "0:83": {
+    "symbol": "SORCERY_OF_THE_NORTH",
+    "steps": [
+      "Leave the zone after Healing the Land, then speak to Eperdur again.",
+      "Open a Treasure Chest in Fei’Yin for the magic tome. Shadows and Ore Golems can drop the key.",
+      "Deliver the tome to Eperdur."
+    ]
+  },
+  "0:89": {
+    "symbol": "PIEUJES_DECISION",
+    "steps": [
+      "Start at the Prince Regent’s door as White Mage.",
+      "Hunt Dark Stalkers in The Eldieme Necropolis for a Tavnazia Bell.",
+      "Enter Fei’Yin and trade the bell to the ??? near the G-8 fountain. Defeat Altedour I Tavnazia.",
+      "Trade the Tavnazian Mask to Narcheral upstairs in the cathedral."
+    ],
+    "title": "Pieuje's Decision"
+  },
+  "0:90": {
+    "symbol": "SHARPENING_THE_SWORD",
+    "steps": [
+      "Finish Father and Son, including returning the rod. Speak to Ailbeche as Paladin, then Sobane in Southern San d’Oria.",
+      "Examine the Stalagmite at H-10 in Ordelle’s Caves. Defeat Polevik and check it again for the whetstone.",
+      "Return to Ailbeche."
+    ]
+  },
+  "0:91": {
+    "symbol": "A_BOYS_DREAM",
+    "steps": [
+      "Speak to Ailbeche, Exoroche and Ailbeche again. Show Ailbeche a Giant Shell Bug.",
+      "Use the bug as bait in Castle Oztroja. Catch and defeat Odontotyrannus.",
+      "Show the fish to Ailbeche, then trade it to Zaldon in Selbina for the boots.",
+      "Visit Ailbeche and Exoroche, then examine Trion’s door."
+    ],
+    "title": "A Boy's Dream"
+  },
+  "0:92": {
+    "symbol": "UNDER_OATH",
+    "steps": [
+      "Check Trion’s door as Paladin. Visit Vemalpeau, Najjar and Ullasa in Southern San d’Oria.",
+      "Open a coffer in Castle Zvahl Baileys for Mique’s paintbrush. Return to Vemalpeau and read the letter behind the upstairs painting.",
+      "Ask Exoroche about the letter. Check the Davoi Village Well, defeat the orcs and trade the Well Weight to the well.",
+      "Visit Ailbeche, approach Maiden’s Spring in Jugner Forest and return to Trion."
+    ]
+  },
+  "0:93": {
+    "symbol": "THE_HOLY_CREST",
+    "steps": [
+      "Visit Arminibit and Ceraulian in Port San d’Oria, then Novalmauge in Bostaunieux Oubliette and Morjean at the cathedral.",
+      "Trade a regular Pickaxe to an Excavation Point in the Maze of Shakhrami for a Wyvern Egg.",
+      "Show Morjean the egg. Trade it to the ??? at K-8 in Meriphataud Mountains, then speak to Rahal.",
+      "Enter the battle at the Ghelsba Outpost Hut Door and defeat the wyvern."
+    ],
+    "start": [
+      232,
+      "Arminibit"
+    ]
+  },
+  "0:94": {
+    "symbol": "A_CRAFTSMANS_WORK",
+    "steps": [
+      "Speak to Miaux as Dragoon.",
+      "Check the ??? at H-8 in Eastern Altepa Desert. Defeat Decurio I-III and examine the target again for the polishing stone.",
+      "Bring it back to Miaux."
+    ]
+  },
+  "0:96": {
+    "symbol": "KNIGHT_STALKER",
+    "steps": [
+      "Start with Rahal as Dragoon. Visit Ceraulian twice in Port San d’Oria.",
+      "Open a Kuftal Tunnel coffer for the challenge. Visit Rahal, Balasiel and Rahal again.",
+      "Examine the quest target in the Temple of Uggalepih. Defeat the attackers and examine it again."
+    ]
+  },
+  "0:110": {
+    "symbol": "SPICE_GALS",
+    "steps": [
+      "Ask Rouva for the assignment. Bring Giant Scales for the displacements.",
+      "Gather Rivernewort near Monarch Linn in Riverne Site A01 at E-8 or B01 at E-7.",
+      "Take the sprig back to Rouva."
+    ]
+  },
+  "0:112": {
+    "symbol": "OVER_THE_HILLS_AND_FAR_AWAY",
+    "steps": [
+      "Read the upstairs diary through page four in Southern San d’Oria at G-7. Speak to Antreneau.",
+      "Hunt Moblin Ashmen or Gurneymen in Oldton Movalpolos for a Moblin Hotrok.",
+      "Climb Uleguerand Range and slide down the southern slope toward the eastern ledge at F-9. Examine the ??? in the cave and trade the Hotrok."
+    ]
+  },
+  "0:113": {
+    "symbol": "LURE_OF_THE_WILDCAT",
+    "steps": [
+      "Speak to Amutiyaal.",
+      "Speak to Daggao.",
+      "Speak to Authere.",
+      "Speak to Rouva.",
+      "Speak to Femitte.",
+      "Speak to Deraquien.",
+      "Speak to Giaunne.",
+      "Speak to Anilla.",
+      "Speak to Maloquedil.",
+      "Speak to Phairupegiont.",
+      "Speak to Bertenont.",
+      "Speak to Perdiouvilet.",
+      "Speak to Pomilla.",
+      "Speak to Cherlodeau.",
+      "Speak to Parcarin.",
+      "Speak to Rugiette.",
+      "Speak to Curilla.",
+      "Speak to Halver.",
+      "Speak to Rahal.",
+      "Speak to Perfaumand.",
+      "Speak to Chalvatot.",
+      "Return to Amutiyaal."
+    ]
+  },
+  "1:16": {
+    "symbol": "STAMP_HUNT",
+    "steps": [
+      "Get Arawn’s stamp sheet.",
+      "Collect stamps from Pavel, Deadly Spider, Tall Mountain, Elayne, Romualdo, Ehrhard and Latifah around Bastok.",
+      "Return the sheet to Arawn."
+    ]
+  },
+  "1:23": {
+    "symbol": "PAST_PERFECT",
+    "steps": [
+      "Speak to Evi, Rafaela and Evi again.",
+      "Examine the ??? at the G-8 windmill in Konschtat Highlands for the mission orders.",
+      "Show Evi what you found."
+    ]
+  },
+  "1:33": {
+    "symbol": "BEADEAUX_SMOG",
+    "steps": [
+      "Speak to High Bear. Bring a way to remove Curse.",
+      "During rain in Beadeaux, examine the ??? at the smokestacks near G-9/H-9.",
+      "Return the corrupted dirt to High Bear."
+    ]
+  },
+  "1:34": {
+    "symbol": "THE_CURSE_COLLECTOR",
+    "steps": [
+      "Collect Cursepaper from Zon-Fobun.",
+      "In Beadeaux approach an Afflictor without Silence. Once cursed, touch the Mute.",
+      "Bring the marked paper to Zon-Fobun."
+    ]
+  },
+  "1:42": {
+    "symbol": "THE_STARS_OF_IFRIT",
+    "steps": [
+      "With an Airship Pass, ask Agapito about the letter.",
+      "Ride between San d’Oria and Jeuno at night during a full moon. Check the ??? aboard for the pigeon letter.",
+      "Return to Agapito."
+    ]
+  },
+  "1:44": {
+    "symbol": "BRYGID_THE_STYLIST",
+    "steps": [
+      "Ask Brygid for her verdict.",
+      "Equip a Robe and Bronze Subligar together on a compatible job and talk to Brygid again."
+    ]
+  },
+  "1:62": {
+    "symbol": "A_TEST_OF_TRUE_LOVE",
+    "steps": [
+      "After Love and Ice, change areas and talk to Carmelo.",
+      "Collect Un Moment from a chest in Castle Zvahl, L’Ancienne from the Labyrinth of Onzozo and L’Ephemere from Sea Serpent Grotto.",
+      "Show Carmelo all three. Leave the area and visit him again."
+    ]
+  },
+  "1:84": {
+    "symbol": "LURE_OF_THE_WILDCAT",
+    "steps": [
+      "Speak to Alib-Mufalib.",
+      "Speak to Kaede.",
+      "Speak to Patient Wheel.",
+      "Speak to Paujean.",
+      "Speak to Hilda.",
+      "Speak to Tilian.",
+      "Speak to Raibaht.",
+      "Speak to Invincible Shield.",
+      "Speak to Manilam.",
+      "Speak to Kaela.",
+      "Speak to Ayame.",
+      "Speak to Harmodios.",
+      "Speak to Arawn.",
+      "Speak to Horatius.",
+      "Speak to Ken.",
+      "Speak to Pavel.",
+      "Speak to Griselda.",
+      "Speak to Goraow.",
+      "Speak to Echo Hawk.",
+      "Speak to Deidogg.",
+      "Speak to Vaghron.",
+      "Return to Alib-Mufalib."
+    ]
+  },
+  "1:86": {
+    "symbol": "TOO_MANY_CHEFS",
+    "exclude": "Requires Raginmund in Bastok Markets [S]."
+  },
+  "2:0": {
+    "symbol": "HAT_IN_HAND",
+    "steps": [
+      "Take Baren-Moren’s hat. Stay in Windurst Waters until you finish.",
+      "Show Bondada, Honoi-Gomoi, Kenapa-Keppa and Clais the hat.",
+      "Visit Kyume-Romeh, Tosuka-Porika, Pechiru-Mashiru and Machitata. Show more residents for a better reward.",
+      "Return to Baren-Moren."
+    ]
+  },
+  "2:1": {
+    "symbol": "A_FEATHER_IN_ONES_CAP",
+    "steps": [
+      "Change areas after Hat in Hand. Speak to Baren-Moren.",
+      "Trade three Giant Bird Feathers together."
+    ],
+    "title": "A Feather in One's Cap"
+  },
+  "2:2": {
+    "symbol": "A_CRISIS_IN_THE_MAKING",
+    "steps": [
+      "Accept the errand at the cooking guild.",
+      "Enter the Giddeus caves and check the Altar of Offerings in the lower storeroom at G-6.",
+      "Bring the Off Offering to Ranpi-Monpi."
+    ]
+  },
+  "2:7": {
+    "symbol": "A_POSE_BY_ANY_OTHER_NAME",
+    "steps": [
+      "Have the body gear Angelica requests ready for your current job.",
+      "Agree to model and stand still for ten seconds. Speak again, equip the requested piece and speak once more."
+    ]
+  },
+  "2:8": {
+    "symbol": "MAKING_AMENS",
+    "steps": [
+      "Ask Kuroido-Moido about the wand after Making Amends.",
+      "Hunt Fallen Evacuees in Garlaige Citadel for a Garlaige Key. Open the Incinerator room at I-7 on map 3.",
+      "Speak to Mashira for the Broken Wand and bring it to Kuroido-Moido."
+    ],
+    "title": "Making Amens!"
+  },
+  "2:9": {
+    "symbol": "THE_MOONLIT_PATH",
+    "steps": [
+      "Collect all six elemental whispers from the full-size avatar battles. Keep them instead of claiming rewards.",
+      "Speak to Leepe-Hoppe to exchange the whispers for the Moon Bauble.",
+      "Enter Full Moon Fountain and defeat Fenrir Prime. Return to Leepe-Hoppe for your reward."
+    ]
+  },
+  "2:18": {
+    "symbol": "THE_ALL_NEW_C_3000",
+    "steps": [
+      "Change areas after the previous quest and speak to Kopuro-Popuro.",
+      "Trade a Beetle Shell and a Hecteyes Eye together."
+    ]
+  },
+  "2:19": {
+    "symbol": "THE_POSTMAN_ALWAYS_KOS_TWICE",
+    "steps": [
+      "Accept the mail recovery job from Ambrosius.",
+      "Bring him a Muddy Bar Tab, Torn Epistle, Damp Envelope or Odd Postcard from the wildlife around Windurst."
+    ],
+    "title": "The Postman Always K.O.s Twice"
+  },
+  "2:21": {
+    "symbol": "CATCH_IT_IF_YOU_CAN",
+    "steps": [
+      "Speak to Ohruru repeatedly until she adds the quest.",
+      "Return to Ohruru while afflicted with Mute, Bane or Plague. Avoid curing the effect before she sees it."
+    ],
+    "title": "Catch It If You Can!"
+  },
+  "2:24": {
+    "symbol": "THE_ALL_NEW_C_2000",
+    "steps": [
+      "Ask Kopuro-Popuro about his model.",
+      "Trade a Two-Leaf Mandragora Bud, Insect Wing and Rabbit Hide together."
+    ]
+  },
+  "2:27": {
+    "symbol": "CHOCOBILIOUS",
+    "steps": [
+      "Meet Kuoh Rhel at the stables and visit Tapoh Lihzeh at the medicine shop.",
+      "Trade one Papaka Grass to Tapoh Lihzeh and report to Kuoh Rhel."
+    ]
+  },
+  "2:29": {
+    "symbol": "REAP_WHAT_YOU_SOW",
+    "steps": [
+      "Accept the Herb Seeds from Mashuu-Ajuu. Finish Let Sleeping Dogs Lie first if offered instead.",
+      "Grow or obtain a Deathball or Sobbing Fungus and trade one to Mashuu-Ajuu."
+    ]
+  },
+  "2:34": {
+    "symbol": "MANDRAGORA_MAD",
+    "steps": [
+      "Ask Yoran-Oran about mandragoras.",
+      "Trade a Cornette, Yuhtunga Sulfur, a Three-Leaf or Four-Leaf Mandragora Bud, or a Snobby Letter. Choose one item per trade."
+    ],
+    "title": "Mandragora-Mad"
+  },
+  "2:35": {
+    "symbol": "TO_BEE_OR_NOT_TO_BEE",
+    "steps": [
+      "Ask Raamimi for honey.",
+      "Trade one Honey to Zayhi-Bauhi and speak to Kalupa-Tawalupa and Rutango-Botango.",
+      "Trade four more Honey to Zayhi-Bauhi one at a time.",
+      "Report to Raamimi."
+    ],
+    "title": "To Bee or Not to Bee?"
+  },
+  "2:37": {
+    "symbol": "MAKING_HEADLINES",
+    "steps": [
+      "Accept Naiko-Paneiko’s assignment.",
+      "Interview Kyume-Romeh in Waters, Hiwon-Biwon in Walls, Umumu in Woods and Yujuju in Port. Take the scoops back to the editor.",
+      "Enter Inner Horutoto Ruins from East Sarutabaruta at J-7. Inspect the Mahogany Door at G-8.",
+      "Return to Naiko-Paneiko."
+    ]
+  },
+  "2:44": {
+    "symbol": "LEGENDARY_PLAN_B",
+    "steps": [
+      "Change areas after the previous model and talk to Kopuro-Popuro.",
+      "Trade Luminicloth, Revival Tree Root and Wolf Hide together."
+    ]
+  },
+  "2:47": {
+    "symbol": "CAN_CARDIANS_CRY",
+    "steps": [
+      "Ask Apururu about the Cardian.",
+      "Hunt Cursed Weapons in Xarcabard for a Bruised Starfruit.",
+      "Trade the fruit to Apururu."
+    ],
+    "title": "Can Cardians Cry?"
+  },
+  "2:48": {
+    "symbol": "WONDER_WANDS",
+    "steps": [
+      "Change areas and speak to Hakkuru-Rinkuru.",
+      "Consult Ohruru, Goltata and Yaman-Hachuman in the Orastery.",
+      "Trade a Rose Wand, Oak Staff and Mythril Rod together to Hakkuru-Rinkuru."
+    ]
+  },
+  "2:51": {
+    "symbol": "HOIST_THE_JELLY_ROGER",
+    "steps": [
+      "Visit Maysoon during Cook’s Pride.",
+      "Trade a serving of Royal Jelly to Maysoon."
+    ],
+    "title": "Hoist the Jelly, Roger"
+  },
+  "2:52": {
+    "symbol": "SOMETHING_FISHY",
+    "steps": [
+      "Talk to Tokaka in Port Windurst.",
+      "Trade one Bastore Sardine to Tokaka."
+    ]
+  },
+  "2:53": {
+    "symbol": "TO_CATCH_A_FALLING_STAR",
+    "steps": [
+      "Speak to Sigismund above the Orastery and ask Tohopka about the tear.",
+      "Trade Pugil Scales to the Twinkle Tree in West Sarutabaruta at I-6 between midnight and 03:00.",
+      "Give the Starfall Tear to Sigismund."
+    ]
+  },
+  "2:60": {
+    "symbol": "PAYING_LIP_SERVICE",
+    "steps": [
+      "Finish Chocobilious if active and speak to Tapoh Lihzeh.",
+      "Trade Tapoh Lihzeh three Beehive Chips or two Remi Shells."
+    ]
+  },
+  "2:61": {
+    "symbol": "THE_AMAZIN_SCORPIO",
+    "steps": [
+      "Speak to Soni-Muni.",
+      "Hunt a Labyrinth Scorpion in the Maze of Shakhrami and trade its Scorpion Stinger to Soni-Muni."
+    ],
+    "title": "The Amazin' Scorpio"
+  },
+  "2:62": {
+    "symbol": "TWINSTONE_BONDING",
+    "steps": [
+      "Speak to Gioh Ajihri.",
+      "Hunt Hill Lizards in Meriphataud Mountains for a Twinstone Earring.",
+      "Trade the earring to Gioh Ajihri."
+    ]
+  },
+  "2:66": {
+    "symbol": "THE_THREE_MAGI",
+    "steps": [
+      "Start as Black Mage with Chumimi in Heavens Tower.",
+      "Trade a crystal to a Telepoint to get a Faded Crystal.",
+      "Trade the Faded Crystal to the ??? at E-8 in Xarcabard and defeat the Chaos Elemental.",
+      "Bring the Glowstone to Chumimi."
+    ]
+  },
+  "2:67": {
+    "symbol": "RECOLLECTIONS",
+    "steps": [
+      "Reenter Heavens Tower and speak to Chumimi.",
+      "Obtain a Bag of Seeds from elementals in Crawlers’ Nest and trade it to Chumimi.",
+      "Hunt higher-ranking demons in Castle Zvahl Baileys for a Whine Cellar Key.",
+      "Trade the key to the Ore Door at H-7 in Castle Zvahl Keep. Return to Chumimi."
+    ],
+    "pin_start": true
+  },
+  "2:68": {
+    "symbol": "THE_ROOT_OF_THE_PROBLEM",
+    "steps": [
+      "Reenter Heavens Tower as Black Mage and speak to Chumimi.",
+      "Trade Silk Cloth to Koru-Moru in Windurst Walls. Return to Chumimi for the surveyor.",
+      "In Toraimarai Canal inspect the ??? at H-7, then I-9. Use Manafont at the second site and inspect again.",
+      "Check the unlit ??? at J-8, defeat Magic Sludge and inspect again.",
+      "Report to Chumimi."
+    ]
+  },
+  "2:73": {
+    "symbol": "FIRE_AND_BRIMSTONE",
+    "steps": [
+      "Speak to Perih Vashai, then Koh Lenbalalako at F-9 in Mhaura.",
+      "Enter Eldieme Necropolis from Batallia Downs at I-10. Inspect the Gravestone at G-9.",
+      "In Castle Oztroja use Scavenge by the pool on the upper floor for an Old Earring.",
+      "Bring the earring to Perih Vashai."
+    ]
+  },
+  "2:74": {
+    "symbol": "UNBRIDLED_PASSION",
+    "steps": [
+      "Speak to Perih Vashai and visit Koh Lenbalalako in Mhaura.",
+      "Trade a Gold Earring to Koh Lenbalalako for her letter.",
+      "Enter Xarcabard from Castle Zvahl Baileys. Check the ??? at E-7 and defeat Koenigstiger.",
+      "Inspect the cave ??? at E-8 twice for Ice Arrows.",
+      "Return to Perih Vashai."
+    ]
+  },
+  "2:82": {
+    "symbol": "CLASS_REUNION",
+    "steps": [
+      "Check the House of the Hero in Windurst Walls as Summoner.",
+      "Speak to Koru-Moru and trade him four Astragaloi.",
+      "Visit Fuepepe and Furakku-Norakku in Windurst Waters, then Shantotto in Windurst Walls.",
+      "Get the Ice Pendulum from Gulmama in Northern San d’Oria. Trade it to the protocrystal in the Cloister of Frost.",
+      "Defeat the six Dryads and report to Koru-Moru."
+    ]
+  },
+  "2:83": {
+    "symbol": "CARBUNCLE_DEBACLE",
+    "steps": [
+      "Visit the House of the Hero as Summoner, then Koru-Moru.",
+      "Get the Lightning Pendulum from Ripapa in Mhaura. Trade it at the Cloister of Storms and defeat both Gremlins.",
+      "Return to Koru-Moru for the charm. Get the Wind Pendulum from Agado-Pugado in Rabao.",
+      "Trade it at the Cloister of Gales and defeat Ogmios.",
+      "Return to Koru-Moru."
+    ],
+    "pin_start": true
+  },
+  "2:90": {
+    "symbol": "TUNING_IN",
+    "steps": [
+      "Speak to Leepe-Hoppe after reaching Distant Beliefs.",
+      "Trade a Magicked Steel Ingot, Spruce Lumber and an Extra-fine File together to Leepe-Hoppe."
+    ]
+  },
+  "2:91": {
+    "symbol": "TUNING_OUT",
+    "steps": [
+      "Start with Leepe-Hoppe after Tuning In.",
+      "Visit Jakoh Wahcondalo and Romaa Mihgo in Kazham.",
+      "Inspect the ??? at Gemini Falls in Yuhtunga Jungle at K-7. Defeat the Nasus and check again.",
+      "Report back in Kazham. Trade Habaneros, Black Curry and a Mutton Tortilla together to Comitiolus in Norg.",
+      "Visit Torino-Samarino at I-7 in Beaucedine Glacier and report to Leepe-Hoppe."
+    ]
+  },
+  "2:93": {
+    "symbol": "WAKING_DREAMS",
+    "steps": [
+      "Speak to Kerutoto for the vial.",
+      "Enter Pso’Xja at H-8 in Beaucedine Glacier and descend to the Shrouded Maw.",
+      "Select Waking Dreams at the Memento Circle and defeat Diabolos Prime.",
+      "Return to Kerutoto to choose a reward."
+    ]
+  },
+  "2:94": {
+    "symbol": "LURE_OF_THE_WILDCAT",
+    "steps": [
+      "Speak to Ibwam.",
+      "Speak to Soni-Muni.",
+      "Speak to Etsa Rhuyuli.",
+      "Speak to Cayu Pensharhumi.",
+      "Speak to Umumu.",
+      "Speak to Nanaa Mihgo.",
+      "Speak to Yoriri.",
+      "Speak to Shantotto.",
+      "Speak to Moan-Maon.",
+      "Speak to Chomomo.",
+      "Speak to Naih Arihmepp.",
+      "Speak to Npopo.",
+      "Speak to Lago-Charago.",
+      "Speak to Amagusa-Chigurusa.",
+      "Speak to Funpo-Shipo.",
+      "Speak to Kyume-Romeh.",
+      "Speak to Kunchichi.",
+      "Speak to Yaman-Hachuman.",
+      "Speak to Choyi Totlihpa.",
+      "Speak to Three of Clubs.",
+      "Speak to Yujuju.",
+      "Return to Ibwam."
+    ]
+  },
+  "3:6": {
+    "symbol": "A_CANDLELIGHT_VIGIL",
+    "steps": [
+      "Speak to Ilumida in Upper Jeuno.",
+      "Take a Lanolin Cube from a Battering Ram in La Theine Plateau to Rouliette for Candle-making.",
+      "Return to Ilumida with the Holy Candle."
+    ]
+  },
+  "3:7": {
+    "symbol": "THE_WONDER_MAGIC_SET",
+    "steps": [
+      "Speak to Naruru, Teigero-Bangero and Panta-Putta in Lower Jeuno.",
+      "Complete Child’s Play for a Wonder Magic Set and give it to Panta-Putta."
+    ]
+  },
+  "3:8": {
+    "symbol": "THE_KIND_CARDIAN",
+    "steps": [
+      "Speak to Monberaux, then visit Apururu in Windurst Woods.",
+      "Enter Outer Horutoto Ruins from West Sarutabaruta at F-11. Obtain the Ten of Cups card from its namesake.",
+      "Trade the card to Apururu. Return to Panta-Putta in Lower Jeuno."
+    ]
+  },
+  "3:16": {
+    "symbol": "COOKS_PRIDE",
+    "steps": [
+      "Speak to Naruru.",
+      "Help Maysoon in Windurst Waters with Hoist the Jelly, Roger. Bring her Royal Jelly.",
+      "Take the Super Soup Pot to Naruru."
+    ],
+    "title": "Cook's Pride"
+  },
+  "3:21": {
+    "symbol": "THE_CLOCKMASTER",
+    "steps": [
+      "After the previous clock repair, examine the House door at G-7 in Upper Jeuno.",
+      "Finish the conversation with Galmut there. Collet has optional follow-up dialogue."
+    ],
+    "pin_start": true
+  },
+  "3:41": {
+    "symbol": "FISTFUL_OF_FURY",
+    "steps": [
+      "Speak to Vola about the Brown Belt.",
+      "Hunt Nue in Beaucedine Glacier, Deadly Dodo in Sauromugue Champaign and Morbolger in Ordelle’s Caves.",
+      "Trade Nue Fang, Dodo Skin and Morbolger Vine together to Vola."
+    ]
+  },
+  "3:42": {
+    "symbol": "THE_GOBLIN_TAILOR",
+    "steps": [
+      "Ask Guttrix for the current race and treasure schedule.",
+      "During your window open a Treasure Chest in the indicated dungeon with its chest key. Check Gusgen Mines, Ordelle’s Caves or the Maze of Shakhrami as directed.",
+      "Return the Magical Pattern to Guttrix and choose a piece."
+    ]
+  },
+  "3:60": {
+    "symbol": "WINGS_OF_GOLD",
+    "steps": [
+      "Start with Brutus as Beastmaster.",
+      "Get a Delkfutt Chest Key and open a Treasure Chest in Upper Delkfutt’s Tower.",
+      "Return the Guiding Bell to Brutus."
+    ]
+  },
+  "3:61": {
+    "symbol": "SCATTERED_INTO_SHADOW",
+    "steps": [
+      "Get three sprigs of Aquaflora from Brutus.",
+      "Use the three Underground Pools in Fei’Yin. Defeat Dabotz’s Ghost and check the pool again.",
+      "Report to Brutus and speak with Osker before entering Castle Oztroja.",
+      "Open a Treasure Chest there for a Beast Collar and trade it to Tebhi.",
+      "Report to Brutus at the stables."
+    ],
+    "title": "Scattered into Shadow"
+  },
+  "3:62": {
+    "symbol": "A_NEW_DAWN",
+    "steps": [
+      "Inspect the Merchant’s House door in Lower Jeuno at G-11.",
+      "Trade Mahogany Lumber to Osker in Upper Jeuno.",
+      "Enter Eldieme Necropolis from Batallia Downs at F-5. Inspect the northeast Sarcophagus at D-4.",
+      "Defeat Sturm and check the Sarcophagus again."
+    ]
+  },
+  "3:67": {
+    "symbol": "BEAT_AROUND_THE_BUSHIN",
+    "steps": [
+      "Talk to Vola as Monk. Leave the Tenshodo and check the Neptune’s Spire door.",
+      "Bring a Wyrm Beard to the door, then visit Degenhard in Bastok Markets.",
+      "Return with a Behemoth Tongue, then visit Maat in Ru’Lude Gardens.",
+      "Bring the Adamantoise Egg to the door, then turn in the Brown Belt."
+    ]
+  },
+  "3:76": {
+    "symbol": "BEYOND_THE_SUN",
+    "steps": [
+      "Speak to Maat in Ru’Lude Gardens.",
+      "Win his testimony challenge on each of the original fifteen jobs through Rise of the Zilart. Track each victory separately.",
+      "Return to Maat after the final win."
+    ]
+  },
+  "3:77": {
+    "symbol": "UNLISTED_QUALITIES",
+    "exclude": "The final Luto Mewrilah completion handler is commented out."
+  },
+  "3:88": {
+    "symbol": "SHADOWS_OF_THE_DEPARTED",
+    "steps": [
+      "Approach the palace in Ru’Lude Gardens for Esha’ntarl’s note.",
+      "Reach the fourth floor Memory Flux in each Promyvion. Collect the slivers at Holla J-8, Dem K-4 and Mea K-6.",
+      "Return to the palace entrance with all three."
+    ]
+  },
+  "3:90": {
+    "symbol": "LURE_OF_THE_WILDCAT",
+    "steps": [
+      "Speak to Ajithaam.",
+      "Speak to Albiona.",
+      "Speak to Crooked Arrow.",
+      "Speak to Muhoho.",
+      "Speak to Adolie.",
+      "Speak to Yavoraile.",
+      "Speak to Sibila-Mobla.",
+      "Speak to Shiroro.",
+      "Speak to Luto Mewrilah.",
+      "Speak to Renik.",
+      "Speak to Hinda.",
+      "Speak to Sutarara.",
+      "Speak to Saprut.",
+      "Speak to Bluffnix.",
+      "Speak to Naruru.",
+      "Speak to Gurdern.",
+      "Speak to Red Ghost.",
+      "Speak to Karl.",
+      "Speak to Shami.",
+      "Speak to Rinzei.",
+      "Speak to Sagheera.",
+      "Return to Ajithaam."
+    ]
+  },
+  "4:7": {
+    "symbol": "ORLANDOS_ANTIQUES",
+    "steps": [
+      "Speak to Orlando with a Chocobo License.",
+      "Trade eight identical antiques to Orlando. Goblin Cups, Goblin Dice or Fish Bones work."
+    ],
+    "title": "Orlando's Antiques"
+  },
+  "4:9": {
+    "symbol": "A_POTTERS_PREFERENCE",
+    "steps": [
+      "Start with Nereus.",
+      "In Gusgen Mines head downstairs to the clay deposit on map 3 at I-7 and collect Gusgen Clay.",
+      "Return the clay to Nereus."
+    ],
+    "title": "A Potter's Preference"
+  },
+  "4:16": {
+    "symbol": "DONATE_TO_RECYCLING",
+    "steps": [
+      "Ask Romeo about recycling.",
+      "Give Romeo five identical Onion weapons. Choose Dagger, Knife, Sword, Rod or Staff."
+    ]
+  },
+  "4:18": {
+    "symbol": "ONLY_THE_BEST",
+    "steps": [
+      "Speak to Melyon.",
+      "Trade Melyon five La Theine Cabbages, three ears of Millioncorn or one Boyahda Moss."
+    ]
+  },
+  "4:20": {
+    "symbol": "CARGO",
+    "steps": [
+      "Speak to Vuntar and bring Rolanberries to Crawlers’ Nest.",
+      "Offer berries to the baskets for Guardian Crawler. Use the 881 C.E. drop to lure Drone Crawler and the 874 C.E. drop for Matron Crawler.",
+      "Give Vuntar a dated Rolanberry from 881, 874 or 864 C.E."
+    ]
+  },
+  "4:26": {
+    "symbol": "INSIDE_THE_BELLY",
+    "steps": [
+      "Complete The Real Gift and reach fishing skill 30. Speak to Zaldon.",
+      "Trade an eligible fish such as a Bhefhel Marlin to Zaldon. Finding an item inside is random."
+    ]
+  },
+  "4:32": {
+    "symbol": "WAKING_THE_BEAST",
+    "steps": [
+      "With all six elemental avatars, inspect the ??? at G-6 in La Theine Plateau for the Rainbow Resonator.",
+      "Win Waking the Beast at the six elemental protocrystals and collect all six eyes.",
+      "Challenge Carbuncle at Full Moon Fountain. Win and return to the ??? in La Theine Plateau."
+    ],
+    "label": "Carbuncle’s circle (???)",
+    "pin_start": true
+  },
+  "4:68": {
+    "symbol": "PARADISE_SALVATION_AND_MAPS",
+    "steps": [
+      "Speak to Nivorajean.",
+      "Open a Treasure Chest in the Sacrarium with a Sacrarium Chest Key.",
+      "Return the ripped floorplans to Nivorajean."
+    ],
+    "title": "Paradise, Salvation, and Maps"
+  },
+  "4:69": {
+    "symbol": "GO_GO_GOBMUFFIN",
+    "steps": [
+      "Speak to Epinolle and enter Riverne Site B01.",
+      "At J-6 defeat Book Browser Bokabraq, Chemical Cook Chemachiq and Spell Spitter Spilospok.",
+      "Report to Epinolle."
+    ]
+  },
+  "4:71": {
+    "symbol": "FLY_HIGH",
+    "steps": [
+      "Visit Ferchinne.",
+      "Hunt Hippogryphs in Riverne and trade two Hippogryph Tailfeathers to Ferchinne."
+    ]
+  },
+  "4:76": {
+    "symbol": "IN_THE_NAME_OF_SCIENCE",
+    "steps": [
+      "Speak to Yurim and choose the accessory you want.",
+      "Bring an Apple Pie to start. Check the recipe for that accessory before farming Lumoria.",
+      "Trade the matching base accessory, chip, organs and tissue requested by Yurim together."
+    ]
+  },
+  "4:81": {
+    "symbol": "UNINVITED_GUESTS",
+    "steps": [
+      "Get a Monarch Linn Patrol Permit from Justinius.",
+      "Travel through Riverne to Monarch Linn and win Uninvited Guests against the Mammet force.",
+      "Return to Justinius for your reward."
+    ]
+  },
+  "4:82": {
+    "symbol": "TANGO_WITH_A_TRACKER",
+    "steps": [
+      "Collect Shikaree X’s letter from Despachiaire.",
+      "Cross Attohwa Chasm to Boneyard Gully. Select Tango with a Tracker at the Dark Miasma.",
+      "Defeat Shikaree X, Shikaree Y and the rabbit."
+    ]
+  },
+  "4:83": {
+    "symbol": "REQUIEM_OF_SIN",
+    "steps": [
+      "Speak to Despachiaire after Tango with a Tracker for the next letter.",
+      "Enter Requiem of Sin at the Dark Miasma in Boneyard Gully. Defeat all three trackers and their pets."
+    ]
+  },
+  "5:2": {
+    "symbol": "GREETINGS_TO_THE_GUARDIAN",
+    "steps": [
+      "Speak to Hari Pakhroib and obtain Wild Pamamas from Young Opo-opos in Yuhtunga Jungle.",
+      "Trade the fruit to the Altar of Ashes in Ifrit’s Cauldron at I-9.",
+      "Return to Hari Pakhroib."
+    ]
+  },
+  "5:4": {
+    "symbol": "EVERYONES_GRUDGING",
+    "steps": [
+      "Accept the task from Jakoh Wahcondalo.",
+      "In the Den of Rancor convert Unlit Lanterns into Rancor Flames at the Altar of Rancor.",
+      "Light all four torches at I/J-13 with the flames and defeat Rancor Torch.",
+      "Report to Jakoh Wahcondalo."
+    ]
+  },
+  "5:7": {
+    "symbol": "MISSIONARY_MAN",
+    "steps": [
+      "Speak to Rauteinot. Trade him Elshimo Marble from Ivory Lizards in Yuhtunga Jungle.",
+      "Deliver the parcel to Mulaujeant in Northern San d’Oria. Come back when the statue is ready.",
+      "Take the statue to Rauteinot."
+    ]
+  },
+  "5:8": {
+    "symbol": "GULLIBLES_TRAVELS",
+    "steps": [
+      "Speak to Magriffon at the inn in Kazham.",
+      "Trade Magriffon the amount of gil he quotes. The request varies."
+    ],
+    "title": "Gullible's Travels"
+  },
+  "5:9": {
+    "symbol": "EVEN_MORE_GULLIBLES_TRAVELS",
+    "steps": [
+      "Reenter Kazham and trade Magriffon 35,000 gil for the map.",
+      "Inspect the Blue Rafflesia at F-7, H-10 and I-12 in Yuhtunga Jungle for nectar.",
+      "Return to Magriffon. Keep the scent if you plan to meet Lulupp."
+    ],
+    "title": "Even More Gullible's Travels"
+  },
+  "5:10": {
+    "symbol": "PERSONAL_HYGIENE",
+    "steps": [
+      "While scented, talk to Gatih Mijurabi. Start The Opo-opo and I first if you want it.",
+      "Stand under the waterfall at G-9 on map 4 of Korroloka Tunnel until the scent washes off.",
+      "Return to Gatih Mijurabi."
+    ]
+  },
+  "5:11": {
+    "symbol": "THE_OPO_OPO_AND_I",
+    "steps": [
+      "With the Rafflesia scent, speak to Lulupp. Trade in order, starting with a Broken Mithran Fishing Rod to Lulupp.",
+      "Give Kukupp a Workbench, Mumupp a Ten of Coins card and Roropp the Sands of Silence.",
+      "Give Popopp a Wandering Bulb, Bubupp Giant Fish Bones and Tatapp a Blackened Toad.",
+      "Give Kakapp a Wyvern Skull, Lalapp Ancient Salt and Nenepp a Lucky Egg."
+    ],
+    "title": "The Opo-opo and I"
+  },
+  "5:130": {
+    "symbol": "BLACK_MARKET",
+    "steps": [
+      "Speak to Muzaffar.",
+      "Trade four matching pieces of Eastern Pottery, Northern Fur or Southern Mummy to Muzaffar."
+    ]
+  },
+  "5:131": {
+    "symbol": "MAMA_MIA",
+    "steps": [
+      "Speak to Mamaulabion.",
+      "Choose the special items from the six elemental trials. Collect Egil’s Torch, Rust ‘B’ Gone, Bubbly Water, Desert Light, Elder Branch and Eye of Nept.",
+      "Take the Ancients’ Key from The Moonlit Path. Deliver all seven items to Mamaulabion and return after his wait."
+    ]
+  },
+  "5:132": {
+    "symbol": "STOP_YOUR_WHINING",
+    "steps": [
+      "Get the Empty Barrel from Washu.",
+      "Find the moving ??? on a tree in Yhoator Jungle and examine it to fill the barrel.",
+      "Return to Washu with the brew."
+    ]
+  },
+  "5:134": {
+    "symbol": "EVERYONES_GRUDGE",
+    "steps": [
+      "Ask Magephaud about Tonberries.",
+      "Trade three Gold Beastcoins to Magephaud. The priest key lets you seek forgiveness in the Temple of Uggalepih."
+    ],
+    "title": "Everyone's Grudge"
+  },
+  "5:137": {
+    "symbol": "ITS_NOT_YOUR_VAULT",
+    "steps": [
+      "Speak to Keal in Norg.",
+      "In Sea Serpent Grotto follow the west passage past F-7 and turn north to the ??? at C-5.",
+      "Return the Sealed Iron Box to Keal."
+    ]
+  },
+  "5:143": {
+    "symbol": "TWENTY_IN_PIRATE_YEARS",
+    "steps": [
+      "Speak to Ryoma as Ninja.",
+      "Visit Kagetora and then Ensetsu in Port Bastok.",
+      "Inspect the ??? in northern Eastern Altepa Desert, defeat the Tsuchigumo and check again.",
+      "Return the Trick Box to Ryoma."
+    ],
+    "title": "20 in Pirate Years"
+  },
+  "5:145": {
+    "symbol": "TRUE_WILL",
+    "steps": [
+      "Talk to Ryoma.",
+      "Check the ??? by Bloodlet Spring at I-7 in Yhoator Jungle. Defeat the Kappa and check again.",
+      "Return to Ryoma with the Old Trick Box, then visit Leodarion in Rabao.",
+      "Open a Treasure Coffer in Kuftal Tunnel. Bring the Large Trick Box to Leodarion."
+    ]
+  },
+  "5:149": {
+    "symbol": "AN_UNDYING_PLEDGE",
+    "steps": [
+      "Speak to Stray Cloud.",
+      "Check the ??? at K-6 in Sea Serpent Grotto and defeat Glyryvilu.",
+      "Bring the Caliginous Blade to Stray Cloud."
+    ]
+  },
+  "5:162": {
+    "symbol": "SOUL_SEARCHING",
+    "steps": [
+      "Finish Zilart mission 7 and keep the Prismatic Fragment.",
+      "Examine the Cermet Headstone in the Sanctuary of Zi’Tah."
+    ]
+  },
+  "5:192": {
+    "symbol": "DONT_FORGET_THE_ANTIDOTE",
+    "steps": [
+      "Speak to Edigey.",
+      "Hunt Doom Scorpions in Eastern Altepa Desert or Tulwar Scorpions in Western Altepa Desert. Trade Desert Venom to Edigey."
+    ],
+    "title": "Don't Forget the Antidote"
+  },
+  "5:196": {
+    "symbol": "THE_IMMORTAL_LU_SHANG",
+    "steps": [
+      "Bring a broken Lu Shang’s Fishing Rod to Irmilant.",
+      "Trade the broken rod, Ancient Lumber and a Light Crystal together to Irmilant."
+    ]
+  },
+  "5:201": {
+    "symbol": "INDOMITABLE_SPIRIT",
+    "steps": [
+      "Obtain Serpent Rumors from the fishing guild and speak to Irmilant.",
+      "Have Zaldon gut Lik and Gugrusaurus until you find Opal Silk and a Saber Shoot.",
+      "Trade both to Irmilant and return after the next conquest tally."
+    ]
+  },
+  "6:27": {
+    "symbol": "THE_WAYWARD_AUTOMATON",
+    "steps": [
+      "Speak to Iruki-Waraki as Puppetmaster and find Dnegan in Nashmau.",
+      "Check the ??? at I-10 in Caedarva Mire and defeat the toad. Inspect again.",
+      "Return to Iruki-Waraki."
+    ]
+  },
+  "6:28": {
+    "symbol": "OPERATION_TEATIME",
+    "steps": [
+      "Speak to Iruki-Waraki and trade a Sleeping Potion and Chai together.",
+      "Travel to Nashmau and speak to Dnegan. Follow the conversation about the drink.",
+      "Check the ??? behind the tree near K-5/K-6 in Caedarva Mire."
+    ]
+  },
+  "6:43": {
+    "symbol": "SAGA_OF_THE_SKYSERPENT",
+    "steps": [
+      "Speak to Fari-Wari while Rughadjeen is in Al Zahbi.",
+      "Enter Halvung from Wajaom Woodlands at C-8. Examine the ??? at H-11 for a Lilac Ribbon.",
+      "Return to Fari-Wari and speak again the next game day."
+    ]
+  },
+  "6:44": {
+    "symbol": "ODE_TO_THE_SERPENTS",
+    "steps": [
+      "Get Biyaada’s Letter from Fari-Wari.",
+      "Visit Gaweesh and Talhaal in Al Zahbi. Complete When the Bow Breaks and Fist of the People.",
+      "Report to Fari-Wari."
+    ]
+  },
+  "6:91": {
+    "symbol": "PROMOTION_SUPERIOR_PRIVATE",
+    "steps": [
+      "Speak to Naja Salaheem.",
+      "Find the Warhorse Hoofprint left by the Dark Rider in the Aht Urhgan field areas. Examine it for the print.",
+      "Report to Naja Salaheem."
+    ]
+  },
+  "6:93": {
+    "symbol": "PROMOTION_CORPORAL",
+    "steps": [
+      "Get the Quartz Transmitter from Naja Salaheem.",
+      "Examine a Warhorse Hoofprint in Wajaom Woodlands, Bhaflau Thickets, Caedarva Mire or Mount Zhayolm.",
+      "Return to Naja Salaheem with the reading."
+    ]
+  },
+  "6:95": {
+    "symbol": "PROMOTION_SERGEANT_MAJOR",
+    "steps": [
+      "Speak to Naja Salaheem for your promotion trials.",
+      "Count the push-ups in the first drill, call the timing for sit-ups in the second and whistle only at lagging runners in the third.",
+      "Speak to Naja Salaheem after passing all three. If she asks you to wait, return the next game day."
+    ],
+    "title": "Promotion: Sergeant Major"
+  },
+  "0:1": {
+    "symbol": "WATERS_OF_THE_CHEVAL",
+    "steps": [
+      "Speak to Miageau and trade 10 gil to Nouveil for a Blessed Waterskin.",
+      "Trade it at the Cheval River at H-5 in East Ronfaure.",
+      "Trade the filled skin to Miageau."
+    ]
+  },
+  "0:2": {
+    "symbol": "ROSEL_THE_ARMORER",
+    "steps": [
+      "Ask Rosel which prince ordered the armor.",
+      "Give Guilerme the receipt at the Chateau gates and name the prince Rosel mentioned.",
+      "Return to Rosel."
+    ]
+  },
+  "0:3": {
+    "symbol": "THE_PICKPOCKET",
+    "steps": [
+      "Get the Eagle Button from Miene.",
+      "Trade it to Esca in the West Ronfaure tower at F-6.",
+      "Return the Gilt Glasses to Altiret."
+    ]
+  },
+  "0:4": {
+    "symbol": "FATHER_AND_SON",
+    "steps": [
+      "Speak to Ailbeche, then his father Exoroche at the weapon shop in Southern San d’Oria.",
+      "Speak to Ailbeche again. Trade him the Willow Fishing Rod afterward for the Paladin follow-up."
+    ],
+    "start": [
+      231,
+      "Ailbeche"
+    ]
+  },
+  "0:5": {
+    "symbol": "THE_SEAMSTRESS",
+    "steps": [
+      "Speak to Hanaa Punaa.",
+      "Trade three Sheepskins to Hanaa Punaa."
+    ]
+  },
+  "0:7": {
+    "symbol": "THE_TRADER_IN_THE_FOREST",
+    "steps": [
+      "Accept the Supplies Order from Abeaule.",
+      "Trade it to Phairet at I-11 in West Ronfaure.",
+      "Bring the Batagreens to Abeaule."
+    ]
+  },
+  "0:9": {
+    "symbol": "THE_VICASQUES_SERMON",
+    "steps": [
+      "Trade Abioleget 70 gil for Blue Peas.",
+      "Give the peas to Andelain at J-11 in East Ronfaure.",
+      "Return to Abioleget."
+    ]
+  },
+  "0:10": {
+    "symbol": "A_SQUIRES_TEST",
+    "steps": [
+      "Speak to Balasiel.",
+      "Trade a Revival Tree Root to Balasiel."
+    ]
+  },
+  "0:11": {
+    "symbol": "GRAVE_CONCERNS",
+    "steps": [
+      "Speak twice to Andecia for Well Water.",
+      "Trade it to the Tombstone at I-10 in King Ranperre’s Tomb.",
+      "Trade the empty waterskin to Andecia."
+    ]
+  },
+  "0:12": {
+    "symbol": "THE_BRUGAIRE_CONSORTIUM",
+    "steps": [
+      "Get the three parcels from Fontoumant.",
+      "Give Regine the magic shop parcel, Apstaule the auction house parcel and Thierride the pub parcel.",
+      "Return to Fontoumant."
+    ]
+  },
+  "0:15": {
+    "symbol": "LIZARD_SKINS",
+    "steps": [
+      "Speak to Hanaa Punaa.",
+      "Trade three Lizard Skins to Hanaa Punaa."
+    ]
+  },
+  "0:23": {
+    "symbol": "TIGERS_TEETH",
+    "steps": [
+      "Speak to Taumila.",
+      "Trade three Black Tiger Fangs to Taumila."
+    ],
+    "title": "Tiger’s Teeth"
+  },
+  "0:27": {
+    "symbol": "A_PURCHASE_OF_ARMS",
+    "steps": [
+      "Take the Weapons Order from Helbort.",
+      "Deliver it to Alexius by the lake at I-6 in Jugner Forest.",
+      "Bring the receipt to Helbort."
+    ]
+  },
+  "0:29": {
+    "symbol": "A_KNIGHTS_TEST",
+    "steps": [
+      "Ask Balasiel for the Book of Tasks.",
+      "Visit Cahaurme and Baunise at the two gate towers for their books.",
+      "Inspect the Disused Well in Davoi at E-10 for the Knight’s Soul.",
+      "Return to Balasiel."
+    ]
+  },
+  "0:30": {
+    "symbol": "THE_MEDICINE_WOMAN",
+    "steps": [
+      "Talk to Abeaule and visit Amaura.",
+      "Trade Amaura an Insect Wing, Malboro Vine and Zinc Ore together.",
+      "Deliver the medicine to Abeaule."
+    ]
+  },
+  "0:31": {
+    "symbol": "BLACK_TIGER_SKINS",
+    "steps": [
+      "Speak to Hanaa Punaa.",
+      "Trade three Tiger Hides to Hanaa Punaa."
+    ]
+  },
+  "0:61": {
+    "symbol": "THE_RUMOR",
+    "steps": [
+      "Speak to Novalmauge.",
+      "Trade one vial of Beastman Blood to Novalmauge."
+    ]
+  },
+  "0:62": {
+    "symbol": "HER_MAJESTYS_GARDEN",
+    "steps": [
+      "Speak to Chalvatot.",
+      "Trade a chunk of Derfland Humus to Chalvatot."
+    ],
+    "title": "Her Majesty’s Garden"
+  },
+  "0:67": {
+    "symbol": "A_JOB_FOR_THE_CONSORTIUM",
+    "steps": [
+      "Get the goods from Portaure and take the airship to Port Jeuno.",
+      "Pass Haubijoux at arrivals at night. Being caught at customs fails the run.",
+      "Deliver to Yin Pocanakhu at the Tenshodo in Lower Jeuno.",
+      "Return to Portaure."
+    ]
+  },
+  "0:68": {
+    "symbol": "TROUBLE_AT_THE_SLUICE",
+    "steps": [
+      "Talk to Belgidiveau.",
+      "Bring a Dahlia to Novalmauge in Bostaunieux Oubliette.",
+      "Take the neutralizer to Belgidiveau."
+    ]
+  },
+  "0:69": {
+    "symbol": "THE_MERCHANTS_BIDDING",
+    "steps": [
+      "Speak to Parvipon.",
+      "Trade three Rabbit Hides to Parvipon."
+    ],
+    "title": "The Merchant’s Bidding"
+  },
+  "0:71": {
+    "symbol": "BLACKMAIL",
+    "steps": [
+      "Accept Dauperiat’s letter and deliver it to Halver.",
+      "Return to Dauperiat. Hunt Orcish Serjeants in Fort Ghelsba or Davoi.",
+      "Trade the Castle Floor Plans to Dauperiat."
+    ],
+    "pin_start": true
+  },
+  "0:72": {
+    "symbol": "THE_SETTING_SUN",
+    "steps": [
+      "Ask Vamorcote about the key.",
+      "Reach the Batallia Downs island via Eldieme Necropolis. Defeat Ahtu for the Engraved Key.",
+      "Trade the key to Vamorcote."
+    ]
+  },
+  "0:74": {
+    "symbol": "DISTANT_LOYALTIES",
+    "steps": [
+      "Talk to Femitte.",
+      "Trade a Mythril Ingot to Michea at F-10 in Bastok Markets.",
+      "Change areas and report to Femitte."
+    ]
+  },
+  "0:75": {
+    "symbol": "THE_RIVALRY",
+    "steps": [
+      "Choose Gallijaux instead of Joulet. Ufanne can check your total.",
+      "Trade Moat Carp or Forest Carp to Gallijaux in batches until his count reaches 10,000."
+    ],
+    "start": [
+      232,
+      "Gallijaux"
+    ]
+  },
+  "0:76": {
+    "symbol": "THE_COMPETITION",
+    "steps": [
+      "Choose Joulet instead of Gallijaux. Ufanne can check your total.",
+      "Trade Moat Carp or Forest Carp to Joulet in batches until his count reaches 10,000."
+    ],
+    "start": [
+      232,
+      "Joulet"
+    ]
+  },
+  "0:77": {
+    "symbol": "STARTING_A_FLAME",
+    "steps": [
+      "Speak to Legata.",
+      "Trade four Flint Stones to Legata."
+    ]
+  },
+  "0:78": {
+    "symbol": "FEAR_OF_THE_DARK",
+    "steps": [
+      "Speak to Secodiand.",
+      "Trade two Bat Wings to Secodiand."
+    ]
+  },
+  "0:79": {
+    "symbol": "WARDING_VAMPIRES",
+    "steps": [
+      "Speak to Maloquedil.",
+      "Trade two bulbs of Shaman Garlic to Maloquedil."
+    ]
+  },
+  "0:80": {
+    "symbol": "SLEEPLESS_NIGHTS",
+    "steps": [
+      "Speak to Paouala.",
+      "Trade a jug of Mary’s Milk to Paouala."
+    ]
+  },
+  "0:81": {
+    "symbol": "LUFETS_LAKE_SALT",
+    "steps": [
+      "Speak to Nogelle.",
+      "Trade three chunks of Lufet Salt to Nogelle."
+    ],
+    "title": "Lufet’s Lake Salt"
+  },
+  "0:84": {
+    "symbol": "THE_CRIMSON_TRIAL",
+    "steps": [
+      "Talk to Sharzalion as Red Mage.",
+      "Defeat Purpleflash Brukdok in Davoi at E-9/F-9 and trade the Davoi Storage Key to the moving Storage Hole.",
+      "Return to Sharzalion."
+    ]
+  },
+  "0:85": {
+    "symbol": "ENVELOPED_IN_DARKNESS",
+    "steps": [
+      "Get the old watch from Curilla. Trade Velvet Cloth to Pagisalis and return to Curilla.",
+      "Open a Treasure Chest in Crawlers’ Nest for Crawler Blood.",
+      "Bury the boots and blood at the ??? on map 2. Wait a minute and examine it again."
+    ]
+  },
+  "0:87": {
+    "symbol": "MESSENGER_FROM_BEYOND",
+    "steps": [
+      "Talk to Narcheral as White Mage.",
+      "At night inspect the ??? at B-8 on the secret beach in Valkurm Dunes. Defeat Marchelute.",
+      "Trade the Tavnazia Pass to Narcheral."
+    ]
+  },
+  "0:88": {
+    "symbol": "PRELUDE_OF_BLACK_AND_WHITE",
+    "steps": [
+      "Inspect the Prince Regent’s Room door in Chateau d’Oraguille as White Mage.",
+      "Obtain Yagudo Holy Water from a Yagudo Abbot in Castle Oztroja.",
+      "Trade the water and Moccasins to Narcheral."
+    ]
+  },
+  "0:95": {
+    "symbol": "CHASING_QUOTAS",
+    "steps": [
+      "Speak to Ceraulian and trade him a Gold Hairpin. Wait and talk again.",
+      "Visit Miaux in Northern San d’Oria, Ardea in Bastok Markets and Esca in West Ronfaure.",
+      "Reach the island in Batallia Downs via Eldieme Necropolis. Check the ??? at I-11, defeat Sturmtiger and check again.",
+      "Return to Ceraulian."
+    ]
+  },
+  "0:97": {
+    "symbol": "ECO_WARRIOR",
+    "steps": [
+      "Speak to Norejaie.",
+      "Accept the level restriction from Rojaireaut in Ordelle’s Caves. Prepare your party before proceeding.",
+      "Check the ??? in Ordelle’s Caves and defeat Necroplasm. Check again for the Indigested Meat.",
+      "Report to Rojaireaut.",
+      "Return to Norejaie."
+    ]
+  },
+  "0:98": {
+    "symbol": "METHODS_CREATE_MADNESS",
+    "steps": [
+      "Collect the Spear of Trials from Balasiel.",
+      "Use it for weapon skills and closing skillchains on experience-bearing foes. Reach 300 trial points and check that its latent bonus is gone.",
+      "Trade the weapon back to Balasiel for the trial map.",
+      "Inspect the ??? in Sea Serpent Grotto at H-6. Defeat Water Leaper and inspect again for the Annals of Truth.",
+      "Return to Balasiel."
+    ],
+    "trial": [
+      "SEA_SERPENT_GROTTO",
+      "qm1"
+    ]
+  },
+  "0:99": {
+    "symbol": "SOULS_IN_SHADOW",
+    "steps": [
+      "Collect the Scythe of Trials from Novalmauge.",
+      "Use it for weapon skills and closing skillchains on experience-bearing foes. Reach 300 trial points and check that its latent bonus is gone.",
+      "Trade the weapon back to Novalmauge for the trial map.",
+      "Inspect the ??? in Den of Rancor at I-13. Defeat Mokumokuren and inspect again for the Annals of Truth.",
+      "Return to Novalmauge."
+    ],
+    "trial": [
+      "DEN_OF_RANCOR",
+      "qm_mokumokuren"
+    ]
+  },
+  "0:100": {
+    "symbol": "A_TASTE_FOR_MEAT",
+    "steps": [
+      "Speak to Antreneau in the pub.",
+      "Trade five slices of Hare Meat to Thierride.",
+      "Return to Antreneau."
+    ]
+  },
+  "0:101": {
+    "symbol": "EXIT_THE_GAMBLER",
+    "steps": [
+      "Speak to Aurege and Guilberdrier.",
+      "Bet five gil at a time with Varchet in Southern San d’Oria until you win.",
+      "Report back to the carpenters."
+    ]
+  },
+  "0:102": {
+    "symbol": "OLD_WOUNDS",
+    "steps": [
+      "Collect the Sapara of Trials from Curilla.",
+      "Use it for weapon skills and closing skillchains on experience-bearing foes. Reach 300 trial points and check that its latent bonus is gone.",
+      "Trade the weapon back to Curilla for the trial map.",
+      "Inspect the ??? in Quicksand Caves at I-6. Defeat Girtablulu and inspect again for the Annals of Truth.",
+      "Return to Curilla."
+    ],
+    "trial": [
+      "QUICKSAND_CAVES",
+      "qm3"
+    ]
+  },
+  "0:105": {
+    "symbol": "A_TIMELY_VISIT",
+    "steps": [
+      "Speak to Deraquien, Narvecaint in La Theine Plateau and Deraquien again.",
+      "Visit Halver, Deraquien, Phillone and Deraquien in order.",
+      "Check the ??? in Jugner Forest at F-5 between 18:00 and 04:00. Defeat both enemies and check again.",
+      "Visit Phillone, Narvecaint and finally Phillone."
+    ]
+  },
+  "0:108": {
+    "symbol": "SIGNED_IN_BLOOD",
+    "steps": [
+      "Trade Sobane a Cathedral Tapestry from Orcish Fighters.",
+      "Visit Abelard in Selbina. Open a Treasure Chest in Ordelle’s Caves for the Torn-out Pages.",
+      "Return to Abelard, then Sobane."
+    ]
+  },
+  "0:109": {
+    "symbol": "TEA_WITH_A_TONBERRY",
+    "steps": [
+      "Speak to Sobane. Trade Attohwa Ginseng to Anguenet at J-10 in Carpenters’ Landing.",
+      "Take the Emfea route and speak to Riche aboard the barge.",
+      "Hunt Shadows in Fei’Yin. Trade Treasury Gold to the ??? at J-11 in Davoi, defeat Hematic Cyst and check again.",
+      "Return to Sobane."
+    ]
+  },
+  "0:114": {
+    "symbol": "ATELLOUNES_LAMENT",
+    "exclude": "Requires Seeing Spots from the Crystal War log."
+  },
+  "1:0": {
+    "symbol": "THE_SIRENS_TEAR",
+    "steps": [
+      "Speak to Wahid.",
+      "Unequip main and off-hand gear. Check the river ??? around J-9 in North Gustaberg for the Siren’s Tear.",
+      "Trade the tear to Wahid."
+    ]
+  },
+  "1:1": {
+    "symbol": "BEAUTY_AND_THE_GALKA",
+    "steps": [
+      "Trade Zinc Ore to Talib.",
+      "Speak to Parraggoh downstairs in Bastok Mines at H-5. Speak again if needed."
+    ]
+  },
+  "1:2": {
+    "symbol": "WELCOME_TO_BASTOK",
+    "steps": [
+      "Talk to Powhatan.",
+      "Equip a Shell Shield from Young Quadav and speak to Bartolomeo in Port Bastok.",
+      "Return to Powhatan."
+    ]
+  },
+  "1:3": {
+    "symbol": "GUEST_OF_HAUTEUR",
+    "steps": [
+      "Change areas after Welcome to Bastok and talk to Powhatan.",
+      "Equip a Maul or Replica Maul and speak to Steel Bones.",
+      "Deliver the letter to Powhatan."
+    ],
+    "title": "Guest of Hauteur"
+  },
+  "1:4": {
+    "symbol": "THE_QUADAVS_CURSE",
+    "steps": [
+      "Speak to Corann.",
+      "Trade one Quadav Backplate to Corann."
+    ]
+  },
+  "1:5": {
+    "symbol": "OUT_OF_ONES_SHELL",
+    "steps": [
+      "Speak to Ronan.",
+      "Trade three Shell Bugs to Ronan."
+    ]
+  },
+  "1:6": {
+    "symbol": "HEARTS_OF_MYTHRIL",
+    "steps": [
+      "Get flowers from Elki.",
+      "Examine the Monument atop Zegham Hill in North Gustaberg at J-7.",
+      "Return to Elki."
+    ]
+  },
+  "1:7": {
+    "symbol": "THE_ELEVENTHS_HOUR",
+    "steps": [
+      "Ask Elki about the toolbox.",
+      "Inspect the Old Toolbox on floor 3 of Palborough Mines at H-7/H-8.",
+      "Talk to Elki, then Babenn in Bastok Mines."
+    ]
+  },
+  "1:8": {
+    "symbol": "SHADY_BUSINESS",
+    "steps": [
+      "Speak to Talib.",
+      "Trade four chunks of Zinc Ore to Talib."
+    ]
+  },
+  "1:9": {
+    "symbol": "A_FOREMANS_BEST_FRIEND",
+    "steps": [
+      "Speak to Gudav.",
+      "Trade a Dog Collar from a Black Wolf in North Gustaberg at night to Gudav."
+    ]
+  },
+  "1:10": {
+    "symbol": "BREAKING_STONES",
+    "steps": [
+      "Ask Horatius for work.",
+      "In clear weather examine the ??? at I-5/J-5 in Dangruf Wadi.",
+      "Trade the Dangruf Stone to Horatius."
+    ]
+  },
+  "1:11": {
+    "symbol": "THE_COLD_LIGHT_OF_DAY",
+    "steps": [
+      "Ask Malene about the clock.",
+      "Trade a Quus to the ??? at M-10 in South Gustaberg. Defeat Bubbly Bernie.",
+      "Trade its Steam Clock to Malene."
+    ]
+  },
+  "1:12": {
+    "symbol": "GOURMET",
+    "steps": [
+      "Ask Salimah about dinner.",
+      "For the best price trade a Treant Bulb from 06:00, Wild Onion from noon or Sleepshroom from 18:00 until dawn."
+    ]
+  },
+  "1:13": {
+    "symbol": "THE_ELVAAN_GOLDSMITH",
+    "steps": [
+      "Speak to Michea.",
+      "Trade a Copper Ingot to Michea."
+    ]
+  },
+  "1:14": {
+    "symbol": "A_FLASH_IN_THE_PAN",
+    "steps": [
+      "Speak to Aquillina.",
+      "Trade four Flint Stones to Aquillina."
+    ]
+  },
+  "1:15": {
+    "symbol": "SMOKE_ON_THE_MOUNTAIN",
+    "steps": [
+      "Talk to Hungry Wolf.",
+      "Roast Giant Sheep Meat at the Goblin campfire in South Gustaberg near K-9. Check again once cooked.",
+      "Trade the Galkan Sausage to Hungry Wolf."
+    ]
+  },
+  "1:17": {
+    "symbol": "FOREVER_TO_HOLD",
+    "steps": [
+      "Speak to Qiji.",
+      "Trade a Brass Hairpin to Romilda and speak to Qiji again."
+    ]
+  },
+  "1:18": {
+    "symbol": "TILL_DEATH_DO_US_PART",
+    "steps": [
+      "Speak to Romilda.",
+      "Trade a pair of Cotton Gloves to Romilda."
+    ]
+  },
+  "1:19": {
+    "symbol": "FALLEN_COMRADES",
+    "steps": [
+      "Speak to Pavvke.",
+      "Trade one Silver Name Tag to Pavvke."
+    ]
+  },
+  "1:20": {
+    "symbol": "RIVALS",
+    "steps": [
+      "Speak to Detzo.",
+      "Trade a Mythril Sallet to Detzo."
+    ]
+  },
+  "1:21": {
+    "symbol": "MOM_THE_ADVENTURER",
+    "steps": [
+      "Get a Fire Crystal from Nbu Latteh.",
+      "Trade a Copper Ring to Roh Latteh in Bastok Mines.",
+      "Bring the letter to Nbu Latteh."
+    ]
+  },
+  "1:22": {
+    "symbol": "THE_SIGNPOST_MARKS_THE_SPOT",
+    "steps": [
+      "Speak to Nbu Latteh.",
+      "Inspect the Signpost at G-4/G-5 in Konschtat Highlands.",
+      "Take the painting to Roh Latteh in Bastok Mines."
+    ]
+  },
+  "1:24": {
+    "symbol": "STARDUST",
+    "steps": [
+      "Speak to Baldric.",
+      "During a dust storm check the ??? at H-9 in Valkurm Dunes.",
+      "Trade Valkurm Sunsand to Baldric."
+    ]
+  },
+  "1:25": {
+    "symbol": "MEAN_MACHINE",
+    "steps": [
+      "Speak to Unlucky Rat.",
+      "Trade a vial of Slime Oil to Unlucky Rat."
+    ]
+  },
+  "1:26": {
+    "symbol": "CIDS_SECRET",
+    "steps": [
+      "Ask Cid about Hilda.",
+      "Give Hilda a Rolanberry 874 C.E. in Port Bastok.",
+      "Take the unfinished letter to Cid."
+    ]
+  },
+  "1:27": {
+    "symbol": "THE_USUAL",
+    "steps": [
+      "Trade a King Truffle to Hilda.",
+      "Visit Raibaht in the Metalworks lab until he discusses the delivery.",
+      "Return to Hilda."
+    ],
+    "pin_start": true
+  },
+  "1:29": {
+    "symbol": "FATHER_FIGURE",
+    "steps": [
+      "Speak to Michea.",
+      "Trade a Silver Ingot to Michea."
+    ]
+  },
+  "1:30": {
+    "symbol": "THE_RETURN_OF_THE_ADVENTURER",
+    "steps": [
+      "Speak to Gwill.",
+      "Trade a stick of Cinnamon to Gwill."
+    ]
+  },
+  "1:31": {
+    "symbol": "DRACHENFALL",
+    "steps": [
+      "Get a Brass Canteen from Black Mud.",
+      "Go through Dangruf Wadi to North Gustaberg. Trade the canteen at the Waterfall Base.",
+      "Trade the filled canteen to Black Mud."
+    ]
+  },
+  "1:32": {
+    "symbol": "VENGEFUL_WRATH",
+    "steps": [
+      "Speak to Goraow.",
+      "Trade a Quadav Helm from an Old Quadav in Beadeaux to Goraow."
+    ]
+  },
+  "1:35": {
+    "symbol": "FEAR_OF_FLYING",
+    "steps": [
+      "Speak to Kurando.",
+      "Trade a Silkworm Egg from a Silk Caterpillar in Rolanberry Fields to Kurando."
+    ]
+  },
+  "1:36": {
+    "symbol": "THE_WISDOM_OF_ELDERS",
+    "steps": [
+      "Speak to Benita.",
+      "Trade a pinch of Bomb Ash to Benita."
+    ]
+  },
+  "1:37": {
+    "symbol": "GROCERIES",
+    "steps": [
+      "Speak to Tami for her note.",
+      "Visit Zelman at I-8 in Zeruhn Mines. If he asks for groceries, bring Meat Jerky.",
+      "Return to Tami."
+    ]
+  },
+  "1:38": {
+    "symbol": "THE_BARE_BONES",
+    "steps": [
+      "Speak to Degenhard.",
+      "Trade a Bone Chip to Degenhard."
+    ]
+  },
+  "1:39": {
+    "symbol": "MINESWEEPER",
+    "steps": [
+      "Speak to Gerbaum.",
+      "Trade three pinches of Zeruhn Soot to Gerbaum."
+    ]
+  },
+  "1:40": {
+    "symbol": "THE_DARKSMITH",
+    "steps": [
+      "Speak to Mighty Fist.",
+      "Trade two chunks of Darksteel Ore to Mighty Fist."
+    ]
+  },
+  "1:41": {
+    "symbol": "BUCKETS_OF_GOLD",
+    "steps": [
+      "Speak to Foss.",
+      "Trade five Rusty Buckets to Foss."
+    ]
+  },
+  "1:43": {
+    "symbol": "LOVE_AND_ICE",
+    "steps": [
+      "Read the Carrier Pigeon Letter from The Stars of Ifrit. Speak to Carmelo.",
+      "Take his song sheet to Mirror Pond at G-10 in Beaucedine Glacier.",
+      "Return to Carmelo."
+    ]
+  },
+  "1:45": {
+    "symbol": "THE_GUSTABERG_TOUR",
+    "steps": [
+      "Speak to Izabele. Form a party of at least two at level 15 or below.",
+      "Gather within 15 yalms of one another at F-8 in North Gustaberg and speak to Hunting Bear."
+    ]
+  },
+  "1:46": {
+    "symbol": "BITE_THE_DUST",
+    "steps": [
+      "Speak to Yazan.",
+      "Trade a Sand Bat Fang from Valkurm Dunes to Yazan."
+    ]
+  },
+  "1:47": {
+    "symbol": "BLADE_OF_DEATH",
+    "steps": [
+      "Talk to Gumbah with Chaosbringer.",
+      "Reach 200 total killing blows with the same blade, counting the first 100. Use regular attacks for the final hit.",
+      "Trade Chaosbringer to the ??? at J-7 in Gusgen Mines."
+    ]
+  },
+  "1:48": {
+    "symbol": "SILENCE_OF_THE_RAMS",
+    "steps": [
+      "Talk to Paujean.",
+      "Hunt Lumbering Lambert in La Theine Plateau and Rampaging Ram in Konschtat Highlands.",
+      "Trade the Lumbering Horn and Rampaging Horn to Paujean together."
+    ]
+  },
+  "1:49": {
+    "symbol": "ALTANAS_SORROW",
+    "steps": [
+      "Accept Virnage’s request.",
+      "Search the ??? among the debris at H-8 in Garlaige Citadel.",
+      "Bring the bucket to Virnage, then take his letter to Eperdur in Northern San d’Oria."
+    ]
+  },
+  "1:51": {
+    "symbol": "GHOSTS_OF_THE_PAST",
+    "steps": [
+      "Speak to Oggbi as Monk. Bring a Pickaxe.",
+      "Trade it to the ??? at G-7 in Gusgen Mines and defeat Wandering Ghost.",
+      "Trade the Miner’s Pendant to Oggbi."
+    ],
+    "start": [
+      236,
+      "Oggbi"
+    ]
+  },
+  "1:52": {
+    "symbol": "THE_FIRST_MEETING",
+    "steps": [
+      "Speak to Oggbi as Monk. Enter Qu’Bia Arena and exit into Fei’Yin for Dalzakk’s letter.",
+      "Check the Hide Flap at F-7/G-7 in Davoi, defeat Deloknok and Bilopdop and search the huts again.",
+      "Return to Oggbi."
+    ]
+  },
+  "1:53": {
+    "symbol": "TRUE_STRENGTH",
+    "steps": [
+      "Speak to Ayame.",
+      "Trade a Yagudo Drink to the ??? in Castle Oztroja’s altar room at H-8. Defeat Huu Xalmo the Savage.",
+      "Give Ayame the Xalmo Feather."
+    ]
+  },
+  "1:54": {
+    "symbol": "THE_DOORMAN",
+    "steps": [
+      "Talk to Phara.",
+      "Examine the Hide Flap near K-9 in Davoi. Defeat Barakbok and Gavotvut and search again.",
+      "Visit Phara, wait for the next game day and speak again. Finish with Naji in Metalworks."
+    ]
+  },
+  "1:55": {
+    "symbol": "THE_TALEKEEPERS_TRUTH",
+    "steps": [
+      "Visit Deidogg and Phara.",
+      "Check the ??? at G-10 in Palborough Mines and defeat Ni’Ghu Nestfender. Trade the Mottled Quadav Egg to Deidogg.",
+      "Hunt Parasites in the third-floor pond in Castle Oztroja. Bring Parasite Skin to Deidogg and return the next game day."
+    ]
+  },
+  "1:56": {
+    "symbol": "THE_TALEKEEPERS_GIFT",
+    "steps": [
+      "Speak to Deidogg, then Detzo, and trade a Ginger Cookie to Deidogg.",
+      "Check the ??? at K-9 in Behemoth’s Dominion. Defeat all three Goblins.",
+      "Leave for Qufim Island to finish."
+    ]
+  },
+  "1:57": {
+    "symbol": "DARK_LEGACY",
+    "steps": [
+      "Speak to Raibaht and Mighty Fist. Visit Cochal-Monchal in Windurst Waters.",
+      "Bring Yagudo Cherries to Giddeus. Deal with Quu Bokye and trade a cherry to the ??? at H-14.",
+      "Defeat Vaa Huja and check again for the Darksteel Formula.",
+      "Return to Raibaht."
+    ]
+  },
+  "1:58": {
+    "symbol": "DARK_PUPPET",
+    "steps": [
+      "Speak to Cid as Dark Knight.",
+      "In Ordelle’s Caves trade a Darksteel Ingot at I-8. Defeat Gerwitz’s Axe.",
+      "On map 3 trade the axe at H-8 and defeat Gerwitz’s Sword. Trade the sword at H-10 and defeat Gerwitz’s Soul.",
+      "Exit to La Theine Plateau at G-10."
+    ]
+  },
+  "1:59": {
+    "symbol": "BLADE_OF_EVIL",
+    "steps": [
+      "Enter Beadeaux as Dark Knight and obtain Quadav Mage Blood from Topaz Quadav.",
+      "Trade the blood to the ??? on floor 7 of Delkfutt’s Tower near J-6. Defeat Gerwitz’s Scythe.",
+      "Take the teleporter back for the final scene."
+    ]
+  },
+  "1:60": {
+    "symbol": "AYAME_AND_KAEDE",
+    "steps": [
+      "Talk to Kaede, Kagetora and Ensetsu in Port Bastok.",
+      "Inspect the ??? on map 5 of Korroloka Tunnel at K-8. Defeat the three leeches and inspect again.",
+      "Visit Ensetsu, then Ryoma in Norg. Return the sealed dagger to Ensetsu."
+    ]
+  },
+  "1:63": {
+    "symbol": "LOVERS_IN_THE_DUSK",
+    "steps": [
+      "Speak to Carmelo for the song.",
+      "Examine the ??? at H-8 in the Sanctuary of Zi’Tah between 16:00 and 18:00."
+    ]
+  },
+  "1:64": {
+    "symbol": "WISH_UPON_A_STAR",
+    "steps": [
+      "Speak to Zacc, Malene and Enu in order.",
+      "Use a Hatchet at a Logging Point in Yuhtunga Jungle to get a Fallen Star.",
+      "Trade it to Enu on a clear, cloudless night."
+    ],
+    "start": [
+      235,
+      "Zacc"
+    ]
+  },
+  "1:65": {
+    "symbol": "ECO_WARRIOR",
+    "steps": [
+      "Speak to Raifa.",
+      "Accept the level restriction from Degga in Gusgen Mines. Prepare your party before proceeding.",
+      "Check the ??? in Gusgen Mines and defeat the Puddings. Check again for the Indigested Meat.",
+      "Report to Degga.",
+      "Return to Raifa."
+    ]
+  },
+  "1:66": {
+    "symbol": "THE_WEIGHT_OF_YOUR_LIMITS",
+    "steps": [
+      "Collect the Axe of Trials from Iron Eater.",
+      "Use it for weapon skills and closing skillchains on experience-bearing foes. Reach 300 trial points and check that its latent bonus is gone.",
+      "Trade the weapon back to Iron Eater for the trial map.",
+      "Inspect the ??? in the Sanctuary of Zi’Tah at F-5. Defeat Greenman and inspect again for the Annals of Truth.",
+      "Return to Iron Eater."
+    ],
+    "trial": [
+      "THE_SANCTUARY_OF_ZITAH",
+      "qm1"
+    ]
+  },
+  "1:67": {
+    "symbol": "SHOOT_FIRST_ASK_QUESTIONS_LATER",
+    "steps": [
+      "Collect the Gun of Trials from Cid.",
+      "Use it for weapon skills and closing skillchains on experience-bearing foes. Reach 300 trial points and check that its latent bonus is gone.",
+      "Trade the weapon back to Cid for the trial map.",
+      "Inspect the ??? in the Boyahda Tree at G-10. Defeat Beet Leafhopper and inspect again for the Annals of Truth.",
+      "Return to Cid."
+    ],
+    "trial": [
+      "THE_BOYAHDA_TREE",
+      "qm1"
+    ]
+  },
+  "1:68": {
+    "symbol": "INHERITANCE",
+    "steps": [
+      "Collect the Sword of Trials from Gumbah.",
+      "Use it for weapon skills and closing skillchains on experience-bearing foes. Reach 300 trial points and check that its latent bonus is gone.",
+      "Trade the weapon back to Gumbah for the trial map.",
+      "Inspect the ??? in Western Altepa Desert at E-9. Defeat Maharaja and inspect again for the Annals of Truth.",
+      "Return to Gumbah."
+    ],
+    "trial": [
+      "WESTERN_ALTEPA_DESERT",
+      "qm1"
+    ]
+  },
+  "1:69": {
+    "symbol": "THE_WALLS_OF_YOUR_MIND",
+    "steps": [
+      "Collect the Knuckles of Trials from Oggbi.",
+      "Use it for weapon skills and closing skillchains on experience-bearing foes. Reach 300 trial points and check that its latent bonus is gone.",
+      "Trade the weapon back to Oggbi for the trial map.",
+      "Inspect the ??? in Bostaunieux Oubliette at I-8. Defeat Bodach and inspect again for the Annals of Truth.",
+      "Return to Oggbi."
+    ],
+    "trial": [
+      "BOSTAUNIEUX_OUBLIETTE",
+      "qm1"
+    ]
+  },
+  "1:73": {
+    "symbol": "FADED_PROMISES",
+    "steps": [
+      "Start as Ninja with Romualdo and speak to Ayame.",
+      "Open a Treasure Chest in Palborough Mines for the diary.",
+      "Visit Kagetora in Port Bastok, then Ayame and Alois in Metalworks."
+    ]
+  },
+  "1:74": {
+    "symbol": "BRYGID_THE_STYLIST_RETURNS",
+    "steps": [
+      "Show Brygid a piece of artifact armor.",
+      "Equip her requested body and leg pieces and speak again. Choose a reward before hunting.",
+      "Bring her the corresponding Fomor subligar from Phomiuna Aqueducts or the Sacrarium."
+    ]
+  },
+  "1:75": {
+    "symbol": "OUT_OF_THE_DEPTHS",
+    "steps": [
+      "Visit Ayame, Ravorara and Brakobrik. Collect 11 Hoary Bomb Ash from Ancient Bombs in Oldton Movalpolos.",
+      "Trade Brakobrik batches of one, two, three and four ash separately. Show all four finds to Ravorara.",
+      "Trade the last ash to Brakobrik and decline the offer for the Old Nametag.",
+      "Talk to Ravorara, then Pavvke in Bastok Mines."
+    ]
+  },
+  "1:77": {
+    "symbol": "A_QUESTION_OF_FAITH",
+    "steps": [
+      "Visit Ayame and Virnage. Accept the Dawn Talisman.",
+      "Speak to Rakorok in Oldton Movalpolos at K-10, defeat Bugallug and speak again.",
+      "Return to Virnage."
+    ]
+  },
+  "1:78": {
+    "symbol": "RETURN_TO_THE_DEPTHS",
+    "steps": [
+      "Speak to Ayame and visit Oldton Movalpolos.",
+      "Trade Misareaux Garlic to Muckvix in Lower Jeuno. Pay 2,000 gil for the letter.",
+      "Visit Magriffon in Kazham with 10,000 gil. Return to Muckvix for the pot.",
+      "Reach Mine Shaft #2716 via Tarnotik with Ahriman Tears. Check the Shaft Entrance and defeat Twilotak.",
+      "Return to Ayame."
+    ]
+  },
+  "1:79": {
+    "symbol": "TEAK_ME_TO_THE_STARS",
+    "steps": [
+      "Speak to Raibaht.",
+      "Trade a piece of Garhada Teak Lumber from Carpenters’ Landing to Raibaht."
+    ]
+  },
+  "1:82": {
+    "symbol": "CHIPS",
+    "steps": [
+      "Speak to Ghebi Damomohe in Lower Jeuno.",
+      "In Pso’Xja collect Carmine, Gray and Cyan Chips from lizards, diremites and chest monsters.",
+      "Trade the three chips together to Cid in Metalworks."
+    ]
+  },
+  "1:85": {
+    "symbol": "ACHIEVING_TRUE_POWER",
+    "steps": [
+      "Speak to Shamarhaan as Puppetmaster.",
+      "Get a Puppetmaster’s Testimony from Troll Puppetmasters. Trade it to Shamarhaan for passage to Navukgo Execution Chamber.",
+      "Trade the testimony at the Decorative Bronze Gate and win the duel."
+    ]
+  },
+  "2:3": {
+    "symbol": "MAKING_AMENDS",
+    "steps": [
+      "Speak to Hakkuru-Rinkuru.",
+      "Trade one block of Animal Glue to Hakkuru-Rinkuru."
+    ]
+  },
+  "2:4": {
+    "symbol": "MAKING_THE_GRADE",
+    "steps": [
+      "Ask Fuepepe about the tests.",
+      "Get Test Answers from Wendigos in Inner Horutoto Ruins. Show them to Fuepepe.",
+      "Trade the answers to Koru-Moru in Windurst Walls.",
+      "Return to Fuepepe."
+    ]
+  },
+  "2:6": {
+    "symbol": "WONDERING_MINSTREL",
+    "steps": [
+      "Visit Jatan-Paratan at Timbre Timbers. Speak to Yuli Yaam and Yung Yaam about the minstrel.",
+      "Visit Ruslan in the Merry Minstrel in Lower Jeuno.",
+      "Give Rosewood Lumber to Jatan-Paratan."
+    ]
+  },
+  "2:10": {
+    "symbol": "STAR_STRUCK",
+    "steps": [
+      "Get a Torn Epistle from Savanna Rarabs in West Sarutabaruta. Speak to Koru-Moru.",
+      "Hunt Crawlers in West Sarutabaruta and trade a Meteorite to Koru-Moru."
+    ],
+    "pin_start": true
+  },
+  "2:11": {
+    "symbol": "BLAST_FROM_THE_PAST",
+    "steps": [
+      "Talk to Koru-Moru after changing areas.",
+      "Examine the Fossil Rock at F-8 on map 2 in the Maze of Shakhrami. Defeat Ichorous Ire.",
+      "Bring the Burnite Shell Stone to Koru-Moru."
+    ]
+  },
+  "2:12": {
+    "symbol": "A_SMUDGE_ON_ONES_RECORD",
+    "steps": [
+      "Speak to Hariga-Origa.",
+      "Trade Slime Oil and a Frost Turnip to Hariga-Origa."
+    ]
+  },
+  "2:13": {
+    "symbol": "CHASING_TALES",
+    "steps": [
+      "Speak to Tosuka-Porika and Furakku-Norakku.",
+      "Visit Hae Jakkya in Windurst Woods, then return to Furakku-Norakku.",
+      "Find Hae Jakhya at G-9 in Southern San d’Oria. Return the book to Furakku-Norakku."
+    ]
+  },
+  "2:14": {
+    "symbol": "FOOD_FOR_THOUGHT",
+    "steps": [
+      "Speak to Ohbiru-Dohbiru, Kerutoto and Kenapa-Keppa for the orders.",
+      "Trade Grilled Hare to Kerutoto and a Hard-boiled Egg to Kenapa-Keppa.",
+      "Give Ohbiru-Dohbiru Pamtam Kelp, a Tortilla and Windurstian Tea together."
+    ],
+    "start": [
+      238,
+      "Ohbiru-Dohbiru"
+    ]
+  },
+  "2:15": {
+    "symbol": "OVERNIGHT_DELIVERY",
+    "steps": [
+      "Reenter after Food for Thought. Talk to Kenapa-Keppa four times after 07:00.",
+      "Meet Kotan-Purutan in Mhaura after 18:00.",
+      "Bring the small bag to Kenapa-Keppa before 06:00."
+    ]
+  },
+  "2:16": {
+    "symbol": "WATER_WAY_TO_GO",
+    "steps": [
+      "Get a canteen from Ohbiru-Dohbiru.",
+      "Fill it at a Giddeus Spring at E-12 or K-12.",
+      "Trade the water to Ohbiru-Dohbiru."
+    ]
+  },
+  "2:17": {
+    "symbol": "BLUE_RIBBON_BLUES",
+    "steps": [
+      "Give the Purple Ribbon from Roberta to Kerutoto. Wait and speak again to retrieve it.",
+      "Trade the ribbon to the Hume Bones in Eldieme Necropolis. Defeat Lich C Magnus and examine the bones again.",
+      "Take the Blue Ribbon to Kerutoto."
+    ]
+  },
+  "2:20": {
+    "symbol": "EARLY_BIRD_CATCHES_THE_BOOKWORM",
+    "steps": [
+      "Visit Tosuka-Porika, Furakku-Norakku and Orn.",
+      "Give a Silver Beastcoin to Quu Bokye in the Giddeus treasure room for the book.",
+      "Return it to Furakku-Norakku."
+    ]
+  },
+  "2:23": {
+    "symbol": "ALL_AT_SEA",
+    "steps": [
+      "Talk to Paytah and fish up a Ripped Cap.",
+      "Give it to Baren-Moren, then supply four Dhalmel Hides for repairs.",
+      "Trade the Sailor’s Cap to Paytah."
+    ]
+  },
+  "2:25": {
+    "symbol": "MIHGOS_AMIGO",
+    "steps": [
+      "Speak to Nanaa Mihgo.",
+      "Trade four Yagudo Bead Necklaces to Nanaa Mihgo."
+    ]
+  },
+  "2:26": {
+    "symbol": "ROCK_RACKETEER",
+    "steps": [
+      "Take Nanaa Mihgo’s stone to Ardea in Bastok Markets.",
+      "Return to Nanaa Mihgo, then see Varun. Mine the western Mythril Seam at I-9 on floor 3 of Palborough Mines with a Pickaxe.",
+      "Give Varun the Sharp Stone."
+    ],
+    "pin_start": true
+  },
+  "2:28": {
+    "symbol": "TEACHERS_PET",
+    "steps": [
+      "Speak to Moreno-Toeno.",
+      "Trade a Bird Feather and a Two-Leaf Mandragora Bud to Moreno-Toeno."
+    ]
+  },
+  "2:30": {
+    "symbol": "GLYPH_HANGER",
+    "steps": [
+      "Take Hariga-Origa’s note to Ipupu at I-8/J-8 in West Sarutabaruta.",
+      "Bring Ipupu’s reply to Hariga-Origa."
+    ],
+    "pin_start": true
+  },
+  "2:31": {
+    "symbol": "THE_FANGED_ONE",
+    "steps": [
+      "Speak to Perih Vashai.",
+      "Inspect the Tiger Bones near L-10 in Sauromugue Champaign. Let the Old Sabertooth die naturally before inspecting again.",
+      "Bring the fang to Perih Vashai."
+    ]
+  },
+  "2:32": {
+    "symbol": "CURSES_FOILED_AGAIN_1",
+    "steps": [
+      "Speak to Shantotto.",
+      "Trade two Bone Chips and one pinch of Bomb Ash to Shantotto."
+    ]
+  },
+  "2:33": {
+    "symbol": "CURSES_FOILED_AGAIN_2",
+    "steps": [
+      "Speak to Shantotto and ask Hiwon-Biwon for a lock of hair.",
+      "Trade two Bomb Arms, one Revival Tree Root and Hiwon’s Hair together to Shantotto."
+    ],
+    "title": "Curses, Foiled...Again!?"
+  },
+  "2:36": {
+    "symbol": "TRUTH_JUSTICE_AND_THE_ONION_WAY",
+    "steps": [
+      "Speak to Kohlo-Lakolo.",
+      "Trade one Rarab Tail to Kohlo-Lakolo."
+    ],
+    "title": "Truth, Justice, and the Onion Way!"
+  },
+  "2:38": {
+    "symbol": "SCOOPED",
+    "steps": [
+      "Speak to Naiko-Paneiko after Making Headlines.",
+      "Hunt Ocean Crabs aboard the Mhaura–Selbina ferry. Give Naiko-Paneiko a Bronze Box."
+    ]
+  },
+  "2:40": {
+    "symbol": "KNOW_ONES_ONIONS",
+    "steps": [
+      "Give Kohlo-Lakolo four Wild Onions.",
+      "Visit the House of the Hero in Windurst Walls.",
+      "Return to Kohlo-Lakolo."
+    ]
+  },
+  "2:41": {
+    "symbol": "INSPECTORS_GADGET",
+    "steps": [
+      "Speak to Kohlo-Lakolo and visit Chamama in Windurst Waters.",
+      "Trade Chamama four balls of Saruta Cotton for the fake moustache.",
+      "Return to Kohlo-Lakolo."
+    ]
+  },
+  "2:42": {
+    "symbol": "ONION_RINGS",
+    "steps": [
+      "Ask Kohlo-Lakolo about the ring.",
+      "Check the blank target near I-8 in Castle Oztroja for the Old Ring.",
+      "Return to Kohlo-Lakolo. If directed, visit the House of the Hero in Windurst Walls. Change areas and speak to him again."
+    ]
+  },
+  "2:43": {
+    "symbol": "A_GREETING_CARDIAN",
+    "steps": [
+      "Visit Kororo and teach Spare One a greeting.",
+      "Leave Windurst Woods, wait a minute and speak to Kororo again.",
+      "Speak to Five of Spades at the Buburimu Peninsula outpost.",
+      "Return to Kororo."
+    ]
+  },
+  "2:45": {
+    "symbol": "IN_A_STEW",
+    "steps": [
+      "Talk to Kuoh Rhel and Matata.",
+      "Trade three Woozyshrooms to Ranpi-Monpi in Windurst Waters.",
+      "Take the stew to Kuoh Rhel."
+    ]
+  },
+  "2:46": {
+    "symbol": "LET_SLEEPING_DOGS_LIE",
+    "steps": [
+      "Visit Mashuu-Ajuu, Paku-Nakku and Maabu-Sonbu in Port Windurst.",
+      "Use a Sickle at the ??? at E-5 in Pashhow Marshlands for Blazing Peppers. Trade them to Paku-Nakku.",
+      "Speak to Pechiru-Mashiru, blame the automaton butler when speaking to Paku-Nakku, then return to Pechiru-Mashiru."
+    ]
+  },
+  "2:50": {
+    "symbol": "SAY_IT_WITH_FLOWERS",
+    "steps": [
+      "Ask Moari-Kaaori about flowers and consult Ohbiru-Dohbiru.",
+      "Examine the cacti at F-6 in Tahrongi Canyon.",
+      "Trade the Tahrongi Cactus to Moari-Kaaori for the better reward."
+    ]
+  },
+  "2:63": {
+    "symbol": "CURSES_FOILED_A_GOLEM",
+    "steps": [
+      "Change areas, speak to Shantotto and choose the second answer to each question.",
+      "Speak twice to Torino-Samarino in the tower at I-7 in Beaucedine Glacier for the spell.",
+      "Avoid fighting in Fei’Yin. Inspect the northwest Cermet Door at F-6 on map 2. If the spell breaks, get another from Torino-Samarino on the next game day.",
+      "Return to Shantotto."
+    ],
+    "pin_start": true
+  },
+  "2:64": {
+    "symbol": "ACTING_IN_GOOD_FAITH",
+    "steps": [
+      "Get the spirit incense from Gantineux.",
+      "Check the moving ??? among the braziers in Eldieme Necropolis. The failed lighting attempt counts.",
+      "Visit Gantineux for a letter. Deliver it to Eperdur in Northern San d’Oria."
+    ]
+  },
+  "2:69": {
+    "symbol": "THE_TENSHODO_SHOWDOWN",
+    "steps": [
+      "Start as Thief with Nanaa Mihgo. Visit Harnek at the Tenshodo in Lower Jeuno and Elfriede in Selbina.",
+      "Steal Quadav Stew from Quadav in Beadeaux and trade it to Elfriede.",
+      "Take the signed envelope to Harnek."
+    ]
+  },
+  "2:70": {
+    "symbol": "AS_THICK_AS_THIEVES",
+    "steps": [
+      "Get the assignment from Nanaa Mihgo. Speak to Cha Lebagta and Bopa Greso.",
+      "Search the six tower ??? in Sauromugue Champaign. Defeat Climbpix Highrise. Remove your gear and trade the Grapnel at the indicated tower for the first signature.",
+      "Win at dice against Sniggnix in Lower Jeuno. In Dangruf Wadi win against Saltvix with Rock Salt, Grasswix with Gausebit Grass and Eggblix with a Lizard Egg.",
+      "Exit to North Gustaberg. Check the riverside ???, defeat Gambilox Wanderling and check again.",
+      "Trade the Regal Die to Sniggnix and report to Nanaa Mihgo."
+    ]
+  },
+  "2:71": {
+    "symbol": "HITTING_THE_MARQUISATE",
+    "steps": [
+      "Speak to Nanaa Mihgo. Trade four Quake Grenades to Yatniel in Lower Jeuno and visit Hagain in Mhaura.",
+      "Search the marked spots behind the first Banishing Gate in Garlaige Citadel. Defeat Chandelier before it explodes.",
+      "Trade Chandelier Coal at the marked spot. Follow the trail through Ordelle’s Caves to the hidden valley.",
+      "Trade a Pickaxe to the ??? at H-10 in La Theine Plateau."
+    ]
+  },
+  "2:72": {
+    "symbol": "SIN_HUNTING",
+    "steps": [
+      "Speak to Perih Vashai and visit Perchond in Ranguemont Pass.",
+      "Hunt Evil Weapons there and trade Glittersand to Perchond.",
+      "Visit Alexius in Jugner Forest, then inspect the tree ??? at H-6.",
+      "Return to Perih Vashai."
+    ]
+  },
+  "2:75": {
+    "symbol": "I_CAN_HEAR_A_RAINBOW",
+    "steps": [
+      "Obtain Carbuncle’s Ruby from leeches. Check the House of the Hero in Windurst Walls.",
+      "With the ruby, enter outdoor zones in clear skies, heat, rain, wind, dust, thunder and snow. Collect each color once.",
+      "Trade the ruby to the ??? at G-6 in La Theine Plateau."
+    ],
+    "pin_start": true
+  },
+  "2:76": {
+    "symbol": "CRYING_OVER_ONIONS",
+    "steps": [
+      "Talk to Kohlo-Lakolo and Honoi-Gomoi.",
+      "Hunt Spelunking Sabotenders in Quicksand Caves. Trade a Star Spinel to Honoi-Gomoi.",
+      "Visit Kohlo-Lakolo, then return to Honoi-Gomoi."
+    ]
+  },
+  "2:77": {
+    "symbol": "WILD_CARD",
+    "steps": [
+      "Speak to Honoi-Gomoi and Kohlo-Lakolo. Visit the House of the Hero in Windurst Walls.",
+      "Open a Treasure Coffer in Toraimarai Canal for Joker’s card.",
+      "Return to the House of the Hero or Apururu at the Manustery, following your earlier choice. Finish with Honoi-Gomoi."
+    ]
+  },
+  "2:78": {
+    "symbol": "THE_PROMISE",
+    "steps": [
+      "Talk to Kohlo-Lakolo, then Chamama in Windurst Waters.",
+      "Get Shoalweed from Recluse Spiders in Kuftal Tunnel and trade it to Chamama.",
+      "Take the sticker to Kohlo-Lakolo."
+    ]
+  },
+  "2:80": {
+    "symbol": "TORAIMARAI_TURMOIL",
+    "steps": [
+      "Speak to Ohbiru-Dohbiru.",
+      "Hunt Starmites in Toraimarai Canal and trade three Starmite Shells to Ohbiru-Dohbiru."
+    ]
+  },
+  "2:81": {
+    "symbol": "THE_PUPPET_MASTER",
+    "steps": [
+      "Visit the House of the Hero as Summoner. Speak to Koru-Moru.",
+      "Collect the Earth Pendulum from Juroro in Port Bastok. Trade it at the Cloister of Tremors and win the battle.",
+      "Speak to Juroro, then Koru-Moru."
+    ],
+    "pin_start": true
+  },
+  "2:84": {
+    "symbol": "ECO_WARRIOR",
+    "steps": [
+      "Speak to Lumomo.",
+      "Accept the level restriction from Ahko Mhalijikhari in the Maze of Shakhrami. Prepare your party before proceeding.",
+      "Check the ??? in the Maze of Shakhrami and defeat the Wyrmflies. Check again for the Indigested Meat.",
+      "Report to Ahko Mhalijikhari.",
+      "Return to Lumomo."
+    ]
+  },
+  "2:85": {
+    "symbol": "FROM_SAPLINGS_GROW",
+    "steps": [
+      "Collect the Bow of Trials from Perih Vashai.",
+      "Use it for weapon skills and closing skillchains on experience-bearing foes. Reach 300 trial points and check that its latent bonus is gone.",
+      "Trade the weapon back to Perih Vashai for the trial map.",
+      "Inspect the ??? in Cape Teriggan at G-7. Defeat Stolas and inspect again for the Annals of Truth.",
+      "Return to Perih Vashai."
+    ],
+    "trial": [
+      "CAPE_TERIGGAN",
+      "qm1"
+    ]
+  },
+  "2:86": {
+    "symbol": "ORASTERY_WOES",
+    "steps": [
+      "Collect the Club of Trials from Kuroido-Moido.",
+      "Use it for weapon skills and closing skillchains on experience-bearing foes. Reach 300 trial points and check that its latent bonus is gone.",
+      "Trade the weapon back to Kuroido-Moido for the trial map.",
+      "Inspect the ??? in Ro’Maeve at M-8. Defeat Eldhrimnir and inspect again for the Annals of Truth.",
+      "Return to Kuroido-Moido."
+    ],
+    "trial": [
+      "ROMAEVE",
+      "qm1"
+    ]
+  },
+  "2:87": {
+    "symbol": "BLOOD_AND_GLORY",
+    "steps": [
+      "Collect the Pole of Trials from Shantotto.",
+      "Use it for weapon skills and closing skillchains on experience-bearing foes. Reach 300 trial points and check that its latent bonus is gone.",
+      "Trade the weapon back to Shantotto for the trial map.",
+      "Inspect the ??? in Ifrit’s Cauldron at H-7. Defeat Cailleach Bheur and inspect again for the Annals of Truth.",
+      "Return to Shantotto."
+    ],
+    "trial": [
+      "IFRITS_CAULDRON",
+      "qm3"
+    ]
+  },
+  "2:92": {
+    "symbol": "ONE_GOOD_DEED",
+    "steps": [
+      "Speak to Chipmy-Popmy. Take the Manaclipper to Purgonorgo Isle.",
+      "Check the ??? at H-9, defeat six Peerifools and check again for the deed.",
+      "Report to Chipmy-Popmy, then travel through Attohwa Chasm to Boneyard Gully for the scene.",
+      "Return to Chipmy-Popmy."
+    ]
+  },
+  "3:0": {
+    "symbol": "CREST_OF_DAVOI",
+    "steps": [
+      "Speak to Baudin.",
+      "Trade a slice of Coeurl Meat to Baudin."
+    ]
+  },
+  "3:1": {
+    "symbol": "SAVE_MY_SISTER",
+    "steps": [
+      "Visit Baudin, Mailloquetat and Neraf-Najiruf in Ru’Lude Gardens.",
+      "Use the lantern at the four braziers in Eldieme Necropolis in order, F-9, H-7, F-7 and H-9.",
+      "Return to Baudin with the changed lantern."
+    ]
+  },
+  "3:2": {
+    "symbol": "A_CLOCK_MOST_DELICATE",
+    "steps": [
+      "Check the House door west of Collet near the clock tower.",
+      "Complete Deal with Tenshodo for the required key item. Check the same door again."
+    ],
+    "pin_start": true
+  },
+  "3:3": {
+    "symbol": "SAVE_THE_CLOCK_TOWER",
+    "steps": [
+      "Get the petition from Derrick. Collect ten signatures.",
+      "Visit Pitantimand in Port Jeuno, then Teigero-Bangero and Zauko in Lower Jeuno.",
+      "In Upper Jeuno visit Baudin, Collet, Constance, Monberaux, Souren, Zuber and Radeivepart.",
+      "Trade the signed petition to Derrick."
+    ]
+  },
+  "3:4": {
+    "symbol": "CHOCOBOS_WOUNDS",
+    "steps": [
+      "Talk to Brutus in Upper Jeuno until he asks you to feed the sick Chocobo. Bring four Gausebit Grasses.",
+      "Offer one grass to the Chocobo at a time. The first two refusals count. Wait at least 45 seconds between attempts.",
+      "Keep feeding until it has eaten four times."
+    ],
+    "start": [
+      244,
+      "Brutus"
+    ]
+  },
+  "3:5": {
+    "symbol": "SAVE_MY_SON",
+    "steps": [
+      "Examine the Merchant’s House door at G-11 in Lower Jeuno.",
+      "Collect Nightflowers at F-8 on Qufim Island between 21:30 and 04:00.",
+      "Return to the Merchant’s House door."
+    ]
+  },
+  "3:9": {
+    "symbol": "YOUR_CRYSTAL_BALL",
+    "steps": [
+      "Speak to Kurou-Morou and get an Ahriman Lens from Evil Eyes.",
+      "Trade it to the Rockwell in the Maze of Shakhrami. Wait one minute and check again.",
+      "Trade the Divination Sphere to Kurou-Morou."
+    ]
+  },
+  "3:10": {
+    "symbol": "COLLECT_TARUT_CARDS",
+    "steps": [
+      "Ask Chululu for Tarut cards.",
+      "Exchange duplicates with other players to collect Death, Hermit, King and Fool.",
+      "Trade all four different cards to Chululu."
+    ]
+  },
+  "3:13": {
+    "symbol": "RUBBISH_DAY",
+    "steps": [
+      "Speak to Chululu about the rubbish.",
+      "Hunt Fallen Evacuees for a Garlaige Key. Open the Incinerator room at I-7 on map 3 of Garlaige Citadel.",
+      "Speak to Mashira inside, then report to Chululu."
+    ]
+  },
+  "3:14": {
+    "symbol": "NEVER_TO_RETURN",
+    "steps": [
+      "Speak to Kurou-Morou.",
+      "Trade a Horn Hairpin to Kurou-Morou."
+    ]
+  },
+  "3:15": {
+    "symbol": "COMMUNITY_SERVICE",
+    "steps": [
+      "Speak to Zauko in Lower Jeuno between 18:00 and 21:00.",
+      "Light all twelve Streetlamps before 01:00.",
+      "Return to Zauko."
+    ]
+  },
+  "3:17": {
+    "symbol": "TENSHODO_MEMBERSHIP",
+    "steps": [
+      "Ask Ghebi Damomohe about Tenshodo membership.",
+      "Visit Warehouse 2 in Port Bastok and obtain the application from Jabbar.",
+      "Return to Ghebi Damomohe. If you already have a Tenshodo Invite, trade that instead."
+    ]
+  },
+  "3:24": {
+    "symbol": "NORTHWARD",
+    "steps": [
+      "Speak to Radeivepart.",
+      "Trade a Flame Degen to Radeivepart."
+    ]
+  },
+  "3:25": {
+    "symbol": "THE_ANTIQUE_COLLECTOR",
+    "steps": [
+      "Speak to Imasuke.",
+      "Trade a Kaiser Sword from Dancing Weapons on Qufim Island to Imasuke."
+    ]
+  },
+  "3:31": {
+    "symbol": "MYSTERIES_OF_BEADEAUX_I",
+    "steps": [
+      "Speak to Sattal-Mansal.",
+      "Trade a Quadav Charm from De’Vyu Headhunter in Beadeaux to Sattal-Mansal."
+    ]
+  },
+  "3:43": {
+    "symbol": "PRETTY_LITTLE_THINGS",
+    "steps": [
+      "Speak to Zona Shodhun.",
+      "Trade a Yellow Rock to Zona Shodhun."
+    ]
+  },
+  "3:59": {
+    "symbol": "AXE_THE_COMPETITION",
+    "steps": [
+      "Collect the Pick of Trials from Brutus.",
+      "Use it for weapon skills and closing skillchains on experience-bearing foes. Reach 300 trial points and check that its latent bonus is gone.",
+      "Trade the weapon back to Brutus for the trial map.",
+      "Inspect the ??? in Temple of Uggalepih at G-9. Defeat Yallery Brown and inspect again for the Annals of Truth.",
+      "Return to Brutus."
+    ],
+    "trial": [
+      "TEMPLE_OF_UGGALEPIH",
+      "qm9"
+    ]
+  },
+  "3:63": {
+    "symbol": "PAINFUL_MEMORY",
+    "steps": [
+      "Speak to Mertaire as Bard.",
+      "Inspect the Waters of Oblivion at E-5 in Ranguemont Pass. Defeat Tros and inspect again."
+    ]
+  },
+  "3:64": {
+    "symbol": "THE_REQUIEM",
+    "steps": [
+      "Speak to Bki Tbujhja and bring Holy Water.",
+      "Enter Eldieme Necropolis from Batallia Downs at F-5. Trade Holy Water at the Sarcophagus at D-4.",
+      "Defeat Yum Kimil and its companions. Check again for the Star Ring.",
+      "Return to Bki Tbujhja."
+    ]
+  },
+  "3:65": {
+    "symbol": "THE_CIRCLE_OF_TIME",
+    "steps": [
+      "Visit Mertaire as Bard and show the Star Ring to Imasuke in Port Jeuno.",
+      "Bury the ring at the Perennial Snow at I-10 in Xarcabard. Retrieve it after purification and see Imasuke again.",
+      "Get the Moon Ring from Chalvatot. Inspect the Altar at I-8 in Monastic Cavern and defeat Bugaboo.",
+      "Return to Chalvatot."
+    ]
+  },
+  "3:66": {
+    "symbol": "SEARCHING_FOR_THE_RIGHT_WORDS",
+    "steps": [
+      "Speak to Kurou-Morou and ask Ilumida in Upper Jeuno about the Moondrop.",
+      "Between 19:00 and 04:00 inspect the ??? at H-8 on the second map of the Boyahda Tree. Defeat Agas.",
+      "Inspect again while the moon is visible for the Moondrop. Return it to Ilumida."
+    ]
+  },
+  "3:68": {
+    "symbol": "DUCAL_HOSPITALITY",
+    "steps": [
+      "Ask Taillegeas in the palace dining hall for his order. The set varies.",
+      "Collect the items he lists and trade the entire order together to Taillegeas."
+    ]
+  },
+  "3:69": {
+    "symbol": "IN_THE_MOOD_FOR_LOVE",
+    "steps": [
+      "Speak to Odasel.",
+      "Hunt Gigas in Lufaise Meadows. Give a Chameleon Diamond to Odasel, then speak to Matoaka."
+    ]
+  },
+  "3:70": {
+    "symbol": "EMPTY_MEMORIES",
+    "steps": [
+      "Ask Harith in Ru’Lude Gardens about recollections.",
+      "Choose Pain for Hysteroanima, Fear for Psychoanima or Guilt for Terroanima. Trade one recollection with 2,000 gil to Harith."
+    ]
+  },
+  "3:71": {
+    "symbol": "HOOK_LINE_AND_SINKER",
+    "steps": [
+      "Speak to Omer.",
+      "Fish up Krakens off Qufim Island for an Egret Fishing Rod. Trade it to Omer."
+    ]
+  },
+  "3:72": {
+    "symbol": "A_CHOCOBOS_TALE",
+    "steps": [
+      "Speak to Nevela, then Wobke in Bastok Mines.",
+      "Trade three Warding Oils from Emerald Quadav to the Outpost Gate in Pashhow Marshlands. Return to Wobke.",
+      "Inspect the ??? at H-6 in Batallia Downs. Defeat Badshah and recover Silver Comet’s keepsake.",
+      "Return to Nevela."
+    ]
+  },
+  "3:86": {
+    "symbol": "STORMS_OF_FATE",
+    "steps": [
+      "Approach the palace in Ru’Lude Gardens.",
+      "Examine the Dilapidated Gate at F-7 on Misareaux Coast. Bring a Giant Scale into Riverne Site B01.",
+      "Enter Storms of Fate at the Unstable Displacement at E-7 and defeat Bahamut.",
+      "Return to the palace in Ru’Lude Gardens."
+    ]
+  },
+  "3:89": {
+    "symbol": "APOCALYPSE_NIGH",
+    "steps": [
+      "Visit the palace in Ru’Lude Gardens, then Sealion’s Den.",
+      "Check the Gate of the Gods in Grand Palace of Hu’Xzoi. Reach Empyreal Paradox through the Garden of Ru’Hmet.",
+      "Inspect the Transcendental Radiance and defeat Eald’narche and Kam’lanaut.",
+      "Visit Aldo at the Oaken Door in Lower Jeuno. After the day changes see Gilgamesh in Norg to choose an earring."
+    ]
+  },
+  "3:91": {
+    "symbol": "THE_ROAD_TO_AHT_URHGAN",
+    "steps": [
+      "Speak to Faursel at Neptune’s Spire in Lower Jeuno. Ask about passage to Aht Urhgan.",
+      "For the beginner route trade a Damselfly Worm, Magicked Skull, Crab Apron, Bloody Robe, Dhalmel Saliva and Wild Rabbit Tail together.",
+      "Change areas and return to Faursel for the boarding permit when ready."
+    ]
+  },
+  "3:92": {
+    "symbol": "CHOCOBO_ON_THE_LOOSE",
+    "steps": [
+      "Agree to help Brutus in Upper Jeuno.",
+      "Examine Chocobo Tracks at E-5 in La Theine Plateau.",
+      "Visit Hantileon at the Southern San d’Oria stables, then return to Brutus. Speak again for the egg."
+    ],
+    "title": "Chocobo on the Loose!"
+  },
+  "3:166": {
+    "symbol": "ALL_IN_THE_CARDS",
+    "steps": [
+      "Speak to Chululu after Collect Tarut Cards.",
+      "Trade duplicates with other players for Death, Hermit, King and Fool. Trade the four different cards together to Chululu."
+    ]
+  },
+  "4:0": {
+    "symbol": "RYCHARDE_THE_CHEF",
+    "steps": [
+      "Ask Take at the inn about work and visit Rycharde.",
+      "Trade two slices of Dhalmel Meat to Rycharde."
+    ]
+  },
+  "4:1": {
+    "symbol": "WAY_OF_THE_COOK",
+    "steps": [
+      "Return to Rycharde when his next job opens.",
+      "Trade Dhalmel Meat and a Beehive Chip together within three game days for the better payment."
+    ]
+  },
+  "4:2": {
+    "symbol": "UNENDING_CHASE",
+    "steps": [
+      "Return to Rycharde after Way of the Cook.",
+      "Trade a Puffball to Rycharde."
+    ]
+  },
+  "4:3": {
+    "symbol": "HIS_NAME_IS_VALGEIR",
+    "steps": [
+      "Accept the delivery from Rycharde.",
+      "Cross to Selbina and speak to Valgeir at the inn.",
+      "Return to Rycharde."
+    ]
+  },
+  "4:4": {
+    "symbol": "EXPERTISE",
+    "steps": [
+      "Visit Take at the inn in Mhaura, then Valgeir in Selbina.",
+      "Give Valgeir a Scream Fungus and Land Crab Meat together. Wait about 58 real minutes and speak again.",
+      "Bring the Land Crab Bisque to Take."
+    ],
+    "start": [
+      249,
+      "Take"
+    ]
+  },
+  "4:5": {
+    "symbol": "THE_CLUE",
+    "steps": [
+      "Speak to Rycharde.",
+      "Trade four Crawler Eggs to Rycharde."
+    ]
+  },
+  "4:6": {
+    "symbol": "THE_BASICS",
+    "steps": [
+      "Accept the delivery from Rycharde in Mhaura.",
+      "Visit Valgeir in Selbina. Bring his Baked Popoto back to Rycharde."
+    ]
+  },
+  "4:8": {
+    "symbol": "THE_SAND_CHARM",
+    "steps": [
+      "Speak to Blandine, then Zexu. Leave and return to Blandine.",
+      "Visit Celestina. Hunt Crossbones during a pirate attack on the Selbina–Mhaura ferry.",
+      "Trade a Sand Charm to Celestina."
+    ]
+  },
+  "4:17": {
+    "symbol": "UNDER_THE_SEA",
+    "steps": [
+      "Visit Yaya, Oswald, Jimaida and Zaldon in Selbina.",
+      "Fish a Fat Greedie in Selbina and trade it to Zaldon.",
+      "Bring the etched item to Oswald."
+    ]
+  },
+  "4:19": {
+    "symbol": "AN_EXPLORERS_FOOTSTEPS",
+    "steps": [
+      "Get Clay from Abelard in Selbina.",
+      "Trade the clay to a Stone Monument you have not copied yet. Start in West Ronfaure at I-10.",
+      "Trade the Clay Tablet to Abelard. Get fresh clay and repeat at other monuments."
+    ]
+  },
+  "4:22": {
+    "symbol": "THE_REAL_GIFT",
+    "steps": [
+      "Speak to Oswald.",
+      "Trade a Shall Shell to Oswald."
+    ]
+  },
+  "4:23": {
+    "symbol": "THE_RESCUE",
+    "steps": [
+      "Accept the rescue from Thunder Hawk.",
+      "Defeat De’Vyu Headhunter in Beadeaux and trade the Quadav Charm to the Jail Door at I-8.",
+      "Return to Thunder Hawk."
+    ]
+  },
+  "4:25": {
+    "symbol": "TEST_MY_METTLE",
+    "steps": [
+      "Ask Devean about the test.",
+      "Search the moving Jar in Davoi for Power Sandals.",
+      "Trade the sandals to Devean."
+    ]
+  },
+  "4:29": {
+    "symbol": "ITS_RAINING_MANNEQUINS",
+    "steps": [
+      "Speak to Fyi Chalmwoh in Mhaura, Ramona in Selbina and Cheupirudaux in Northern San d’Oria.",
+      "Collect Mannequin Head, Body, Hands, Legs and Feet. Trade all five to Fyi Chalmwoh.",
+      "Change areas and return for your mannequin."
+    ]
+  },
+  "4:30": {
+    "symbol": "RECYCLING_RODS",
+    "steps": [
+      "Speak to Keshab-Menjab.",
+      "Hunt Lancet Jagils on Purgonorgo Isle. Bring a Cleanly Snapped Rod to Keshab-Menjab."
+    ]
+  },
+  "4:64": {
+    "symbol": "A_HARD_DAYS_KNIGHT",
+    "steps": [
+      "Speak to Quelveuiat. Leave for Lufaise Meadows.",
+      "Inspect the ??? near H-10 and defeat Splinterspine Grukjuk.",
+      "Report to Quelveuiat. The crest key exchange is optional."
+    ]
+  },
+  "4:65": {
+    "symbol": "X_MARKS_THE_SPOT",
+    "steps": [
+      "Visit Despachiaire, Parelbriaux and Odeya.",
+      "Trade a Tavnazian Liver to Odeya. Enter Phomiuna Aqueducts.",
+      "Find the hidden hallway on map 3 and check the second Ornate Gate at K-8.",
+      "Return to Odeya."
+    ]
+  },
+  "4:66": {
+    "symbol": "A_BITTER_PAST",
+    "steps": [
+      "Speak to Frescheque, Raminey and Equette.",
+      "Check the ??? at I-8 in Lufaise Meadows. Defeat Blackbone Frazdiz and Rainbringer Vjatvot. Check again.",
+      "Return to Frescheque, then Equette."
+    ]
+  },
+  "4:67": {
+    "symbol": "THE_CALL_OF_THE_SEA",
+    "steps": [
+      "Speak to Equette, Anteurephiaux and Leporaitceau.",
+      "Examine the ??? at K-12 on Misareaux Coast. Defeat Bloody Coffin and inspect again.",
+      "Return to Anteurephiaux and then Equette."
+    ]
+  },
+  "4:72": {
+    "symbol": "UNFORGIVEN",
+    "steps": [
+      "Speak to Elysia. Search the ??? near the Walnut Door at K-9.",
+      "Bring the alabaster item to Elysia, then speak to Pradiulot at H-9."
+    ]
+  },
+  "4:73": {
+    "symbol": "SECRETS_OF_OVENS_LOST",
+    "steps": [
+      "Speak to Despachiaire and Jonette in Tavnazian Safehold.",
+      "Search the cookbook ??? in the Sacrarium classrooms or the Phomiuna Aqueducts library.",
+      "Take the Tavnazian Cookbook to Jonette."
+    ]
+  },
+  "4:74": {
+    "symbol": "PETALS_FOR_PARELBRIAUX",
+    "steps": [
+      "Speak to Chemioue, Parelbriaux, Chemioue again and Ondieulix.",
+      "During fog examine the ??? at G-6 in Lufaise Meadows for Baumesel.",
+      "Return to Ondieulix."
+    ]
+  },
+  "4:75": {
+    "symbol": "ELDERLY_PURSUITS",
+    "steps": [
+      "Visit Despachiaire, then Rouva in Southern San d’Oria.",
+      "Enter Carpenters’ Landing from Jugner Forest at E-6. Check the ??? at F-9, defeat Para and inspect again.",
+      "Visit Rouva, then Despachiaire."
+    ]
+  },
+  "4:77": {
+    "symbol": "BEHIND_THE_SMILE",
+    "steps": [
+      "Visit Enaremand, then Fyi Chalmwoh in Mhaura.",
+      "Enter Carpenters’ Landing from Jugner Forest at J-8. Inspect the ??? at I-10, defeat Bullheaded Grosvez and inspect again.",
+      "Return to Enaremand."
+    ]
+  },
+  "4:78": {
+    "symbol": "KNOCKING_ON_FORBIDDEN_DOORS",
+    "steps": [
+      "Visit Enaremand and Chemioue.",
+      "Climb the Wooden Ladder at C-9 on map 2 of Phomiuna Aqueducts.",
+      "In Misareaux Coast inspect the ??? at I-6 for Mire Incense. Check the waterfall at F-4 and protect Alsha through the fight.",
+      "Visit Fyi Chalmwoh in Mhaura to use the new mannequin options."
+    ]
+  },
+  "4:79": {
+    "symbol": "CONFESSIONS_OF_A_BELLMAKER",
+    "steps": [
+      "Examine the Stone Monument at C-7 in Riverne Site A01.",
+      "Visit Reinberta in Bastok Markets and Mevreauche in Northern San d’Oria.",
+      "Examine the monument again, defeat the Arcane Phantasm and recheck it."
+    ]
+  },
+  "4:80": {
+    "symbol": "IN_SEARCH_OF_THE_TRUTH",
+    "steps": [
+      "Speak to Tressia. Interview Fouagine, Noam, Zadant and Raminey.",
+      "Report the events to Tressia in chronological order, starting with Fouagine and Zadant.",
+      "Start at Noam and follow the trail through G-7, G-8 and H-8. Inspect the marked spots.",
+      "Return to Tressia, then visit Ondieulix."
+    ]
+  },
+  "4:96": {
+    "symbol": "BOMBS_AWAY",
+    "steps": [
+      "Speak to Buffalostalker Dodzbraz.",
+      "Trade two Cluster Cores to Buffalostalker Dodzbraz."
+    ]
+  },
+  "4:103": {
+    "symbol": "MISSIONARY_MOBLIN",
+    "steps": [
+      "Speak to Koblakiq.",
+      "Trade a Soiled Letter from Orcish Footsoldiers in Davoi to Koblakiq."
+    ],
+    "title": "Missionary Moblin"
+  },
+  "4:104": {
+    "symbol": "FOR_THE_BIRDS",
+    "steps": [
+      "Speak to Koblakiq. Bring Arnica Root through the Brass Door in Castle Oztroja.",
+      "Trade the root to Daa Bola the Seer on the I-7 ledge. Return to Koblakiq.",
+      "Find Ge’Fhu Yagudoeye in Beadeaux at G-10 and defeat him.",
+      "Return to Koblakiq."
+    ]
+  },
+  "4:105": {
+    "symbol": "BETTER_THE_DEMON_YOU_KNOW",
+    "steps": [
+      "Trade Koblakiq a Demon Pen from Castle Zvahl Baileys. Wait and speak again.",
+      "Check the ??? at I-8 in Castle Zvahl Baileys. Defeat Marquis Andrealphus before he escapes.",
+      "Check the ??? again and return to Koblakiq."
+    ]
+  },
+  "5:3": {
+    "symbol": "A_QUESTION_OF_TASTE",
+    "steps": [
+      "Take Etteh Sulaej’s letter to Angelica in Windurst Waters.",
+      "Bring the painting to the Stone Picture Frame in the Temple of Uggalepih at G-8.",
+      "Defeat the spawned enemy and inspect the frame again. Return to Etteh Sulaej."
+    ],
+    "pin_start": true
+  },
+  "5:6": {
+    "symbol": "YOU_CALL_THAT_A_KNIFE",
+    "steps": [
+      "Trade a Sandfish to Mhebi Juhbily and check the Shed. Speak to Vah Keshura.",
+      "Hunt Tonberry Pursuers for a Tonberry Board. Reach the kitchen through the Granite Door in the Temple of Uggalepih.",
+      "Trade the board to Chef Nonberry and return to Mhebi Juhbily."
+    ],
+    "title": "You Call That a Knife?"
+  },
+  "5:13": {
+    "symbol": "CLOAK_AND_DAGGER",
+    "steps": [
+      "Collect the Dagger of Trials from Jakoh Wahcondalo.",
+      "Use it for weapon skills and closing skillchains on experience-bearing foes. Reach 300 trial points and check that its latent bonus is gone.",
+      "Trade the weapon back to Jakoh Wahcondalo for the trial map.",
+      "Inspect the ??? in Gustav Tunnel at J-9. Defeat Baronial Bat and inspect again for the Annals of Truth.",
+      "Return to Jakoh Wahcondalo."
+    ],
+    "trial": [
+      "GUSTAV_TUNNEL",
+      "qm1"
+    ]
+  },
+  "5:129": {
+    "symbol": "FORGE_YOUR_DESTINY",
+    "steps": [
+      "Speak to Jaucribaix, then Aeka for Oriental Steel and Ranemaud for a Sacred Sprig.",
+      "Trade the steel at the cave ??? at D-8 in Konschtat Highlands. Defeat Forger for Bomb Steel.",
+      "Use a Hatchet at the tree at K-12 in the Sanctuary of Zi’Tah. Defeat Guardian Treant and trade the sprig for the branch.",
+      "Trade Bomb Steel and Sacred Branch to Jaucribaix. Return after the forging wait."
+    ]
+  },
+  "5:135": {
+    "symbol": "SECRET_OF_THE_DAMP_SCROLL",
+    "steps": [
+      "Show a Damp Scroll to Shivivi in Norg.",
+      "Trade it to the Hot Springs at Horlais Peak."
+    ]
+  },
+  "5:136": {
+    "symbol": "THE_SAHAGINS_STASH",
+    "steps": [
+      "Talk to Laisrean and head into Sea Serpent Grotto.",
+      "Use a Silver Beastcoin at the Silver Door at N-14. Drop at H-8 and follow the passage north to the ??? at H-3.",
+      "Inspect the stash and report to Laisrean."
+    ]
+  },
+  "5:138": {
+    "symbol": "LIKE_A_SHINING_SUBLIGAR",
+    "steps": [
+      "Speak to Heiji.",
+      "Trade Rusty Subligars to Heiji until you reach ten in total."
+    ]
+  },
+  "5:139": {
+    "symbol": "LIKE_SHINING_LEGGINGS",
+    "steps": [
+      "Speak to Heizo.",
+      "Trade Rusty Leggings to Heizo until you reach ten in total."
+    ]
+  },
+  "5:140": {
+    "symbol": "THE_SACRED_KATANA",
+    "steps": [
+      "Start with Jaucribaix as Samurai. Keep your Mumeito or ask Ranemaud for a replacement.",
+      "Get Fish Bait from Goblin Robbers in the Sanctuary of Zi’Tah. Trade it to the ??? at E-8.",
+      "Defeat Isonade and check again. Trade the Mumeito to Jaucribaix."
+    ]
+  },
+  "5:141": {
+    "symbol": "YOMI_OKURI",
+    "steps": [
+      "Talk to Jaucribaix. Give Washu a Bastore Sardine, Frost Turnip, Giant Sheep Meat and Hecteyes Eye.",
+      "Check the ??? at F-8 in the Labyrinth of Onzozo and defeat Ubume. Check again and return to Jaucribaix.",
+      "Check the ??? at B-7 in Valkurm Dunes between 18:00 and 04:00. Defeat Doman and Onryo and check again.",
+      "Return to Jaucribaix."
+    ]
+  },
+  "5:142": {
+    "symbol": "A_THIEF_IN_NORG",
+    "steps": [
+      "Speak to Jaucribaix, Phoochuchu in Port Jeuno and Sanosuke in Mhaura.",
+      "Check the closed House door at J-6 in Bastok Mines. Enter Waughroon Shrine and return to Jaucribaix for the charm.",
+      "Trade the Banishing Charm at the Burning Circle in Waughroon Shrine. Defeat all three demons.",
+      "Return to Jaucribaix and trade Gold Thread. Leave Norg and return for the armor."
+    ]
+  },
+  "5:144": {
+    "symbol": "I_LL_TAKE_THE_BIG_BOX",
+    "steps": [
+      "Visit Ryoma and Ensetsu in Port Bastok.",
+      "Give Leodarion an Oak Pole in Rabao. Return for the séance staff when ready.",
+      "Board the Mhaura to Selbina ferry at night. Defeat Enagakure and disembark in Selbina."
+    ]
+  },
+  "5:146": {
+    "symbol": "THE_POTENTIAL_WITHIN",
+    "steps": [
+      "Collect the Tachi of Trials from Jaucribaix.",
+      "Use it for weapon skills and closing skillchains on experience-bearing foes. Reach 300 trial points and check that its latent bonus is gone.",
+      "Trade the weapon back to Jaucribaix for the trial map.",
+      "Inspect the ??? in Kuftal Tunnel at L-7. Defeat Kettenkaefer and inspect again for the Annals of Truth.",
+      "Return to Jaucribaix."
+    ],
+    "trial": [
+      "KUFTAL_TUNNEL",
+      "qm3"
+    ]
+  },
+  "5:147": {
+    "symbol": "BUGI_SODEN",
+    "steps": [
+      "Collect the Kodachi of Trials from Ryoma.",
+      "Use it for weapon skills and closing skillchains on experience-bearing foes. Reach 300 trial points and check that its latent bonus is gone.",
+      "Trade the weapon back to Ryoma for the trial map.",
+      "Inspect the ??? in Labyrinth of Onzozo at I-6. Defeat Megapod Megalops and inspect again for the Annals of Truth.",
+      "Return to Ryoma."
+    ],
+    "trial": [
+      "LABYRINTH_OF_ONZOZO",
+      "qm1"
+    ]
+  },
+  "5:163": {
+    "symbol": "DIVINE_MIGHT",
+    "steps": [
+      "Inspect the blank target at H-11 in the Shrine of Ru’Avitau.",
+      "On a full moon night trade Illuminink and Parchment to Qu’Hau Spring in Ro’Maeve for an Ark Pentasphere.",
+      "Use the sphere at La’Loff Amphitheater and defeat all five Ark Angels together.",
+      "Return to the blank target in the Shrine of Ru’Avitau and choose an earring."
+    ],
+    "pin_start": true
+  },
+  "5:164": {
+    "symbol": "DIVINE_MIGHT_REPEAT",
+    "steps": [
+      "Revisit the blank target in the Shrine of Ru’Avitau to request a replacement. Check the exchange conditions before giving up your old earring.",
+      "Trade Light Ore to Qu’Hau Spring in Ro’Maeve on a full moon night for Moonlight Ore.",
+      "Repeat Divine Might with an Ark Pentasphere in La’Loff Amphitheater. Return to the shrine with the ore."
+    ],
+    "pin_start": true
+  },
+  "5:165": {
+    "symbol": "OPEN_SESAME",
+    "steps": [
+      "Speak to Lokpix in Eastern Altepa Desert.",
+      "Collect a Tremorstone in Quicksand Caves and obtain a Meteorite from Crawlers in West Sarutabaruta.",
+      "Trade both to Lokpix for the Loadstone."
+    ]
+  },
+  "5:193": {
+    "symbol": "THE_MISSING_PIECE",
+    "steps": [
+      "Speak to Alfesar. Search the moving ??? in Quicksand Caves for the tablet.",
+      "Bring the tablet to Alfesar and deliver his letter to Charlaimagnat in Northern San d’Oria.",
+      "Change areas and speak to Charlaimagnat again."
+    ]
+  },
+  "5:195": {
+    "symbol": "THE_KUFTAL_TOUR",
+    "steps": [
+      "Speak to Datta and gather at least two party members at level 40 or below.",
+      "Enter Kuftal Tunnel together. Gather within 15 yalms of each other and check the tour ???."
+    ]
+  },
+  "5:199": {
+    "symbol": "CHASING_DREAMS",
+    "steps": [
+      "Speak to Rudolfo and Zoriboh in Rabao. Visit Sohyon and Washu in Norg.",
+      "Fill the flask at four Giant Clams in Korroloka Tunnel. Check maps 1, 3, 5 and 2 at F-10, K-6, G-11 and I-10 respectively.",
+      "Visit Sohyon, then Gimb. Talk to Kagetora in Port Bastok and trade five Eastern Gems to Patient Wheel.",
+      "Visit Abelard in Selbina and enter Lufaise Meadows from Valkurm Dunes. Return to Zoriboh."
+    ]
+  },
+  "6:0": {
+    "symbol": "KEEPING_NOTES",
+    "steps": [
+      "Speak to Ahkk Jharcham.",
+      "Trade a sheet of Parchment and a jar of Black Ink together."
+    ]
+  },
+  "6:1": {
+    "symbol": "ARTS_AND_CRAFTS",
+    "steps": [
+      "Ask Hadahda for the assignment.",
+      "Get letters from Mhasbaf, Mathlouq, Zabahf, Ekhu Pesshyadha, Qutiba, Balakaf and Matifa in Whitegate.",
+      "Return to Hadahda. Trading back the Sutlac is optional."
+    ]
+  },
+  "6:2": {
+    "symbol": "OLDUUM",
+    "steps": [
+      "Get the assignment from Dkhaaya and bring Pickaxes.",
+      "Enter Aydeewa Subterrane from Bhaflau Thickets at I-7. Excavate at H-9 for an electro device.",
+      "Trade the find to Dkhaaya. Trade the Lightning Band to the Leypoint at G-8 in Wajaom Woodlands."
+    ]
+  },
+  "6:3": {
+    "symbol": "GOT_IT_ALL",
+    "steps": [
+      "Visit Tehf Kimasnahya, Ekhu Pesshyadha, Zabahf and Ekhu Pesshyadha again.",
+      "Take the vial to Tehf Kimasnahya. Visit J-10 in Whitegate and return to her.",
+      "Change areas and speak to Tehf Kimasnahya again."
+    ]
+  },
+  "6:5": {
+    "symbol": "AN_EMPTY_VESSEL",
+    "steps": [
+      "Visit Waoud and complete the divination. Accept the task when offered.",
+      "Trade the requested item to Waoud. His clue points to a Siren’s Tear, Valkurm Sunsand or Dangruf Stone.",
+      "Enter Aydeewa Subterrane from G-7 in Bhaflau Thickets. Approach the pool at H-9 and accept the transformation."
+    ]
+  },
+  "6:6": {
+    "symbol": "LUCK_OF_THE_DRAW",
+    "steps": [
+      "Visit Ratihb at the teahouse, then Mafwahb at the palace entrance at L-9 in Whitegate.",
+      "Get a Lamian Fang Key at I-7 in Caedarva Mire. Reach the ship in Arrapago Reef and inspect the ??? at H-10.",
+      "Enter Talacca Cove from Caedarva Mire. Inspect the western ??? for the Forgotten Hexagun and continue north to the Rock Slab."
+    ]
+  },
+  "6:7": {
+    "symbol": "NO_STRINGS_ATTACHED",
+    "steps": [
+      "Visit Shamarhaan in Bastok Markets, then Iruki-Waraki and Ghatsad in Whitegate.",
+      "Enter Arrapago Reef from Caedarva Mire. Examine the ??? on the wreck at H-10 for an antique automaton.",
+      "Return to Ghatsad and wait for repairs. Take the repaired automaton to Iruki-Waraki."
+    ]
+  },
+  "6:9": {
+    "symbol": "GIVE_PEACE_A_CHANCE",
+    "steps": [
+      "Talk to Mishhar. Check the ??? at K-7 in Wajaom Woodlands after 20:00.",
+      "Report to Mishhar. Enter Mamook from E-12 in Wajaom Woodlands and check the ??? at L-9.",
+      "Return to Mishhar."
+    ]
+  },
+  "6:12": {
+    "symbol": "A_TASTE_OF_HONEY",
+    "steps": [
+      "After Vanishing Act, change areas and ask Qutiba about her recipe.",
+      "Trade three pots of White Honey to Qutiba."
+    ]
+  },
+  "6:13": {
+    "symbol": "SUCH_SWEET_SORROW",
+    "steps": [
+      "Speak to Dabhuh.",
+      "Trade a Merrow Scale to Dabhuh."
+    ]
+  },
+  "6:14": {
+    "symbol": "FEAR_OF_THE_DARK_II",
+    "steps": [
+      "Speak to Suldiran.",
+      "Trade two Imp Wings to Suldiran."
+    ],
+    "title": "Fear of the Dark II"
+  },
+  "6:15": {
+    "symbol": "COOK_A_ROON",
+    "steps": [
+      "Ask Ququroon about the catch.",
+      "Trade Ahtapot, Istakoz, Istavrit, Istiridye and Mercanbaligi together to Ququroon."
+    ]
+  },
+  "6:16": {
+    "symbol": "THE_DIE_IS_CAST",
+    "steps": [
+      "Visit Ratihb, Ekhu Pesshyadha and Jijiroon in Nashmau.",
+      "Take a Lamian Fang Key into Arrapago Reef. Pass F-10 to map 2 and inspect the ??? at K-10.",
+      "Defeat Bukki, check again for the bag and return to Ratihb."
+    ]
+  },
+  "6:17": {
+    "symbol": "TWO_HORN_THE_SAVAGE",
+    "steps": [
+      "Speak to Milazahn. Trade 1,000 gil to Cacaroon and change areas.",
+      "Use the Viscous Liquid at E-8 in Mamook to disguise yourself. Inspect it again in disguise, defeat the Mamool Ja and check once more.",
+      "Return to Milazahn."
+    ]
+  },
+  "6:19": {
+    "symbol": "WHAT_FRIENDS_ARE_FOR",
+    "steps": [
+      "Speak to Tsetseroon. Enter Aydeewa Subterrane from D-9 in Wajaom Woodlands and inspect the ??? on map 3 at G-10.",
+      "Bring Tin Ore and a Cobalt Jellyfish to Tsetseroon. Return to the ??? with the pot.",
+      "Choose Wawaroon’s name for the map. Return to Tsetseroon."
+    ]
+  },
+  "6:20": {
+    "symbol": "ROCK_BOTTOM",
+    "steps": [
+      "Examine the blank target at L-7 on Mount Zhayolm and trade it a Pickaxe.",
+      "Leave the area and return. Trade a Mythril Pick at the same spot."
+    ],
+    "label": "Unmarked target",
+    "pin_start": true
+  },
+  "6:21": {
+    "symbol": "BEGINNINGS",
+    "steps": [
+      "Ask Waoud for a reading as Blue Mage.",
+      "Collect brands from Nareema at Azouph Isle, Nahshib at Dvucca Isle and Daswil at Mamool Ja Staging Point.",
+      "Visit Waudeen at Halvung and Meyaada at Ilrusi Atoll.",
+      "Return to Waoud with all five brands."
+    ]
+  },
+  "6:22": {
+    "symbol": "OMENS",
+    "steps": [
+      "Speak to Waoud. Enter Navukgo Execution Chamber via Mount Zhayolm and defeat the Immortal Flan at the Decorative Bronze Gate.",
+      "Visit Lathuya. Enter Aydeewa Subterrane from Wajaom Woodlands at K-9 and examine the marked spot at H-7.",
+      "Return to Lathuya in Whitegate."
+    ]
+  },
+  "6:23": {
+    "symbol": "TRANSFORMATIONS",
+    "steps": [
+      "Request a reading from Waoud as Blue Mage. Examine the Imperial Whitegate at L-8.",
+      "Enter Alzadaal Undersea Ruins. Check the unmarked target at G-7 and defeat Nepionic Soulflayer.",
+      "Check the target again for the closing scene."
+    ]
+  },
+  "6:24": {
+    "symbol": "EQUIPPED_FOR_ALL_OCCASIONS",
+    "steps": [
+      "As Corsair, check the ship ??? at H-10 in Arrapago Reef.",
+      "Reach the Iron Door in the Maze of Shakhrami. Defeat Lost Soul and check the door again for the wheel.",
+      "Return to the ship in Arrapago Reef, then report to Ratihb."
+    ],
+    "label": "Shipwreck (???)",
+    "pin_start": true
+  },
+  "6:25": {
+    "symbol": "NAVIGATING_THE_UNFRIENDLY_SEAS",
+    "steps": [
+      "Check the ship ??? at H-10 in Arrapago Reef.",
+      "Get a Hydrogauge from Leleroon in Nashmau. Trade it to the Leypoint at G-8 in Wajaom Woodlands.",
+      "After the wait, inspect the Leypoint again and return to the ship in Arrapago Reef."
+    ],
+    "label": "Shipwreck (???)",
+    "pin_start": true
+  },
+  "6:26": {
+    "symbol": "AGAINST_ALL_ODDS",
+    "steps": [
+      "Approach the Shararat Teahouse in Whitegate as Corsair.",
+      "Reach the Cutter at H-8 on map 3 of Arrapago Reef via Dvucca Isle.",
+      "Inspect the Cutter and defeat Yazquhl and Gowam in Against All Odds. Check the Cutter again after winning."
+    ],
+    "label": "Shararat Teahouse"
+  },
+  "6:29": {
+    "symbol": "PUPPETMASTER_BLUES",
+    "steps": [
+      "Talk to Iruki-Waraki, then Shamarhaan in Bastok Markets.",
+      "Check the ??? at L-8 on Mount Zhayolm for the toggle. Use it at the Rock Slab in Talacca Cove and defeat Valkeng.",
+      "Report to Shamarhaan in Bastok Markets.",
+      "Visit Iruki-Waraki, Sajhra at the Nashmau docks and Iruki-Waraki again."
+    ]
+  },
+  "6:30": {
+    "symbol": "MOMENT_OF_TRUTH",
+    "steps": [
+      "Return to Mishhar after Give Peace a Chance. Visit the teahouse and return to Mishhar.",
+      "Inspect the ??? at H-8 in Mamook. Reach the Ornamental Door in Jade Sepulcher.",
+      "Win Moment of Truth and return to Mishhar to select a reward."
+    ],
+    "title": "Moment of Truth"
+  },
+  "6:31": {
+    "symbol": "THREE_MEN_AND_A_CLOSET",
+    "steps": [
+      "Speak to Kubhe Ijyuhla. Approach the Ironbound Gate at H-10 in Whitegate and return to her.",
+      "Talk to Ratihb at the teahouse, then Tehf Kimasnahya.",
+      "Return to Kubhe Ijyuhla."
+    ]
+  },
+  "6:40": {
+    "symbol": "THE_BEAST_WITHIN",
+    "steps": [
+      "Speak to Waoud as Blue Mage. Obtain a Blue Mage’s Testimony from Mamool Ja Mimickers.",
+      "Trade it to the Imperial Whitegate for passage to Jade Sepulcher.",
+      "Trade the testimony at the Ornamental Door and defeat Raubahn."
+    ]
+  },
+  "6:41": {
+    "symbol": "BREAKING_THE_BONDS_OF_FATE",
+    "steps": [
+      "Obtain a Corsair’s Testimony from Lamia or Merrow. Bring it to the ship ??? at H-10 in Arrapago Reef as Corsair.",
+      "Trade the testimony at the Rock Slab in Talacca Cove and win the duel."
+    ],
+    "label": "Shipwreck (???)",
+    "pin_start": true
+  },
+  "6:45": {
+    "symbol": "WHEN_THE_BOW_BREAKS",
+    "steps": [
+      "Visit Gaweesh in Al Zahbi while Najelith is present.",
+      "Hunt Aht Urhgan Attercops in Wajaom Woodlands for a Frayed Arrow.",
+      "Trade the arrow to Giwahb Watchtower at F-5."
+    ]
+  },
+  "6:46": {
+    "symbol": "FIST_OF_THE_PEOPLE",
+    "steps": [
+      "Speak to Talhaal in Al Zahbi, then Fari-Wari in Whitegate.",
+      "Hunt tigers in Wajaom Woodlands for a Rusty Medal and trade it at the Leypoint at G-8.",
+      "Report to Fari-Wari while Zazarg is in Al Zahbi."
+    ]
+  },
+  "6:47": {
+    "symbol": "SOOTHING_WATERS",
+    "steps": [
+      "Visit Fari-Wari, Eunheem, Nadeey in Walahra Temple and Mihli Aliapoh in Al Zahbi.",
+      "Enter Aydeewa Subterrane from I-7 in Bhaflau Thickets. Hunt Diremites for Colorful Hair and trade it to the ??? at H-8.",
+      "Return to Fari-Wari while Mihli is in Al Zahbi."
+    ]
+  },
+  "6:48": {
+    "symbol": "EMBERS_OF_HIS_PAST",
+    "steps": [
+      "Speak to Fari-Wari. Between 18:00 and 06:00 inspect Sprightly Footsteps at L-7 and Withered Petals at L-6 on Mount Zhayolm.",
+      "Return to Whitegate for the next scene. Take a Hydrangea to the Withered Petals.",
+      "Return to Fari-Wari."
+    ]
+  },
+  "6:60": {
+    "symbol": "THE_PRANKSTER",
+    "steps": [
+      "Talk to Ahaadah. Walk beneath the roof at I-11. Follow the walkway at I-12 in Whitegate to the end for the scene.",
+      "Inspect the ??? at I-8 in Bhaflau Thickets, defeat Plague Chigoe and inspect again for the map."
+    ]
+  },
+  "6:61": {
+    "symbol": "DELIVERING_THE_GOODS",
+    "steps": [
+      "Accept Fochacha’s delivery.",
+      "Visit Qutiba and Ulamaal near the Shararat Teahouse.",
+      "Return to Fochacha."
+    ]
+  },
+  "6:62": {
+    "symbol": "VANISHING_ACT",
+    "steps": [
+      "Speak to Ulamaal and Fochacha, then visit the Alchemy Guild at G-5 in Whitegate.",
+      "Harvest in Wajaom Woodlands with a Sickle until you find the Rainbow Berry.",
+      "Return to Ulamaal."
+    ],
+    "start": [
+      50,
+      "Ulamaal"
+    ]
+  },
+  "6:63": {
+    "symbol": "STRIKING_A_BALANCE",
+    "steps": [
+      "Speak to Wazyih, Saliyahf and Wazyih again. Approach the crates at F-9.",
+      "Return to Saliyahf, then Wazyih. Search the moving target in Al Zahbi around the squares, stables and tunnels for Munahda’s item.",
+      "Travel back to Whitegate. Speak to Wazyih and then Saliyahf."
+    ]
+  },
+  "6:64": {
+    "symbol": "NOT_MEANT_TO_BE",
+    "steps": [
+      "Talk to Fhe Maksojha, examine the ??? at K-8 in Caedarva Mire and return to her.",
+      "Revisit the ??? and defeat Lamia No. 27 and Moshdahn. Inspect it again.",
+      "Return to Fhe Maksojha."
+    ]
+  },
+  "6:65": {
+    "symbol": "LED_ASTRAY",
+    "steps": [
+      "Speak to Mhasbaf and approach J-8 in Whitegate. Visit Tohka Telposkha at I-8.",
+      "Visit Rubahah at F-9 and Cacaroon at G-11. Walk through I-11 for the letter.",
+      "Deliver the letter to Tataroon in Nashmau."
+    ],
+    "title": "Led Astray"
+  },
+  "6:66": {
+    "symbol": "RAT_RACE",
+    "steps": [
+      "Speak to Kakkaroon and Nadee Periyaha. Trade an Imperial Bronze Piece to Cacaroon.",
+      "Trade Nashmau Stew to Kyokyoroon in Nashmau at H-7.",
+      "Return to Kakkaroon."
+    ]
+  },
+  "6:67": {
+    "symbol": "THE_PRINCE_AND_THE_HOPPER",
+    "steps": [
+      "Speak to Maudaal. Leave Whitegate through the hidden exit near H-10 to Wajaom Woodlands.",
+      "Enter Mamook at D-12. Examine the Toad’s Footprints at J-7 and near G-7/H-7.",
+      "Defeat Poroggo Casanova and its group. Check the footprint again and return to Maudaal."
+    ]
+  },
+  "6:74": {
+    "symbol": "WAKING_THE_COLOSSUS",
+    "steps": [
+      "Approach Naja Salaheem and inspect the Imperial Whitegate.",
+      "Visit the Audience Chamber in Ru’Lude Gardens. Get approval from Halver, Iron Eater and Kupipi, then return to the Audience Chamber.",
+      "Revisit the Imperial Whitegate. Trade three slabs of Plumbago to the Acid-eaten Door at I-9 on Mount Zhayolm.",
+      "Inspect the blank target near Nyzul Isle Staging Point and the Runic Seal in Alzadaal Undersea Ruins. Defeat Alexander.",
+      "Examine the Imperial Whitegate and report to Naja Salaheem."
+    ]
+  },
+  "6:75": {
+    "symbol": "DIVINE_INTERFERENCE",
+    "steps": [
+      "Approach Naja Salaheem and check the Imperial Whitegate.",
+      "Trade three slabs of Plumbago at the Acid-eaten Door at I-9 on Mount Zhayolm.",
+      "Check the blank target near Nyzul Isle Staging Point, then use the Runic Seal in Alzadaal Undersea Ruins to defeat Alexander.",
+      "Report to Naja Salaheem."
+    ]
+  },
+  "6:90": {
+    "symbol": "PROMOTION_PRIVATE_FIRST_CLASS",
+    "steps": [
+      "Speak to Naja Salaheem about promotion.",
+      "Trade her an Imp Wing from an Orderly Imp in Caedarva Mire."
+    ]
+  },
+  "6:92": {
+    "symbol": "PROMOTION_LANCE_CORPORAL",
+    "steps": [
+      "Visit Abquhbah and Nafiwaa at the Alchemy Guild.",
+      "Collect samples from the Mythralline Wellsprings in Wajaom Woodlands at H-11, G-11, I-7 and J-8 and Bhaflau Thickets at G-7.",
+      "Take the samples to Nafiwaa and mix the test tubes as directed. Return to Abquhbah after the wait."
+    ]
+  },
+  "6:94": {
+    "symbol": "PROMOTION_SERGEANT",
+    "steps": [
+      "Speak to Naja Salaheem and walk down Balrahn Way in Whitegate.",
+      "Take Sutlac to Totoroon in Nashmau at H-9. Decline his first offer and trade the sweet.",
+      "Check the ??? at I-10 in Caedarva Mire east of Nashmau. Return to Naja Salaheem."
+    ]
+  },
+  "6:96": {
+    "symbol": "PROMOTION_CHIEF_SERGEANT",
+    "steps": [
+      "Speak to Abquhbah, Hagakoff, Abquhbah, Hagakoff and Abquhbah in order.",
+      "Enter Aydeewa Subterrane from I-10 in Wajaom Woodlands. Check the mushroom patches near I-9, J-8, J-9 and E-7.",
+      "Leave and return between 04:00 and 06:00 for Scourshrooms. Take them to Abquhbah for cleaning."
+    ]
+  },
+  "6:97": {
+    "symbol": "PROMOTION_SECOND_LIEUTENANT",
+    "steps": [
+      "Enter the office and give Abquhbah three Imperial Gold Pieces to enroll.",
+      "Trade two Imperial Mythril Pieces to Abquhbah for each exam. Memorize the scenes for the first trial.",
+      "Bring the requested beastman equipment for the second trial. For the final quiz get seven of eight right.",
+      "Report to Abquhbah after the exams."
+    ],
+    "title": "Promotion: Second Lieutenant"
+  },
+  "6:98": {
+    "symbol": "PROMOTION_FIRST_LIEUTENANT",
+    "steps": [
+      "Enter Salaheem’s Sentinels and give Abquhbah five Imperial Gold Pieces. Wait for admission.",
+      "Pass the Qiqirn logic puzzle and the language test. Take notes on each translated word.",
+      "Win the final contest. After the day changes, leave and return between 15:00 and 17:00 to speak to Abquhbah."
+    ],
+    "title": "Promotion: First Lieutenant",
+    "label": "Salaheem’s Sentinels",
+    "pin_start": true
+  }
+}

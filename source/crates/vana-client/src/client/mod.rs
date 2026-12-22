@@ -479,7 +479,7 @@ fn macro_gate(w: &World) -> bool {
 /// The open windows but the action menu (playermo), which stays up while engaged: macros run while it is the only one
 /// (FUN_101a33e0 lets the focus be playermo, mp_pmode or a palette).
 fn window_over_actions(w: &World) -> bool {
-    w.report.open || w.tour.page.is_some() ||
+    w.report.open || w.tlmap.book.open || w.tour.page.is_some() ||
     w.swkbd.is_some()
         || w.lua.focused()
         || w.voice.focused()

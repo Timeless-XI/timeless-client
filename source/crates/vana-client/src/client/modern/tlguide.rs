@@ -23,6 +23,10 @@ pub(super) fn tracked(w: &World) -> Option<&Step> {
 }
 
 /// The mission's name from the game's own log (the nation's "between missions" has none).
+pub(super) fn mapped(w: &World) -> Option<&Step> {
+    w.tlmap.book.route.as_ref().or_else(|| tracked(w))
+}
+
 pub(super) fn mission_name(w: &World, s: &Step) -> String {
     if s.mission == mguide::NONE {
         return "Your next mission".into();
@@ -45,7 +49,7 @@ pub(super) struct Pin {
 }
 
 pub(super) fn pin(w: &World) -> Option<Pin> {
-    let s = tracked(w)?;
+    let s = mapped(w)?;
     if !w.mguide_on || s.zone == 0 {
         return None;
     }
@@ -63,6 +67,10 @@ pub(super) fn pin(w: &World) -> Option<Pin> {
 pub(super) fn grid(p: &Panels, s: &Step) -> Option<String> {
     let (x, z) = s.at?;
     let gu = p.gu?;
+    if let Some(k)=super::field_journal::objective_key(s.zone,x,z) {
+        let r=super::super::map::Region::find_key(gu.map_regions(),s.zone,u8::try_from(k).ok()?)?;
+        return super::super::map::Region::grid_at(&[r],s.zone,x,z);
+    }
     super::super::map::Region::grid_at(gu.map_regions(), s.zone, x, z)
 }
 
@@ -171,13 +179,14 @@ pub(super) fn draw(p: &mut Panels, w: &mut World) {
     if !w.timeless || !w.mguide_on || !w.in_scene() || !w.mguide.heard {
         return;
     }
-    let Some(step) = tracked(w).cloned() else { return };
+    let Some(step) = mapped(w).cloned() else { return };
     let logs: Vec<u8> = w.mguide.steps.iter().map(|s| s.log).collect();
     let name = mission_name(w, &step);
     let here = step.zone != 0 && step.zone == w.pos_zone;
     let marker = pin(w);
     let pinned = marker.is_some();
     let exit = marker.and_then(|pin| pin.exit_to).map(|z| super::tlmap::zone_name(p, w, z));
+    let mut stop = false;
     let mut show_route = false;
     let go = (step.zone != 0 && !here).then(|| super::tlmap::zone_name(p, w, step.zone));
     let (line, square) = step_line(p, w, &step);
@@ -196,7 +205,7 @@ pub(super) fn draw(p: &mut Panels, w: &mut World) {
         ui.set_width(262.0);
         // The storyline, with arrows when there is more than one.
         ui.horizontal(|ui| {
-            let many = logs.len() > 1;
+            let many = step.log < 250 && logs.len() > 1;
             if many && arrow_button(ui, false, muted) {
                 switch = Some(-1);
             }
@@ -242,7 +251,9 @@ pub(super) fn draw(p: &mut Panels, w: &mut World) {
                 }
             });
         }
+        if step.log >= 250 { stop = ui.small_button("Stop tracking").clicked(); }
     });
+    if stop { w.tlmap.book.stop(); }
     if show_route {
         super::tlmap::open_mission(w);
     }

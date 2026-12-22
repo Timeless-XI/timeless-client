@@ -1620,6 +1620,7 @@ pub(super) fn controls_mods(line: &str) -> bool {
 /// A line from a mod or a mod's bind, run as typed. Lines for the mods are queued here with their source, so that
 /// textcmd::run never takes them as the player's (it trims the line the same way, so the check matches).
 pub(super) fn run_line(w: &mut World, line: &str, mode: super::textcmd::Mode, from: From) {
+    if super::modern::field_journal::launch(w, line.trim()) { return; }
     let line = line.trim();
     if line.starts_with('/') && w.lua.takes(line) {
         w.lua.typed.push((line.to_string(), from));

@@ -35,6 +35,7 @@ mod kit;
 mod lists;
 pub mod master;
 pub mod tlmap;
+pub(crate) mod field_journal;
 mod lobby;
 mod loot;
 mod macros;
@@ -532,7 +533,9 @@ impl Modern {
         super::timeless::mguide::tick(w);
         tlmap::update(&p, w);
         tlmap::draw_mini(&mut p, w);
+        field_journal::sync(w);
         tlmap::draw_full(&mut p, w);
+        field_journal::draw(&mut p, w);
         tlguide::draw(&mut p, w);
         tlwelcome::draw(&mut p, w);
         equip::draw(&mut p, w);
@@ -1018,7 +1021,7 @@ fn default_place(id: &str) -> Place {
         "timers" => at(0.0, 0.2187),
         // Timeless XI: the minimap at the top right, under the network meter; the full map left of centre.
         "tl_minimap" => at(-0.012, 0.06),
-        "tl_fullmap" => at(0.2, 0.08),
+        "tl_field_journal" | "tl_fullmap" => at(0.2, 0.08),
         // The Timers' three windows down the same edge (the recasts where the one window was).
         "timers_recasts" => at(0.0, 0.2187),
         // The training regime lower on the same edge.

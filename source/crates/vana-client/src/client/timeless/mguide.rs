@@ -48,6 +48,7 @@ pub struct Step {
 
 #[derive(Default)]
 pub struct Guide {
+    pub journal_info: Option<([u8; 6], [u32; 4])>,
     /// The last full answer, a step per storyline.
     pub steps: Vec<Step>,
     building: Vec<Step>,
@@ -140,7 +141,11 @@ pub fn line(w: &mut World, text: &str) {
     g.heard = true;
     let mut f = body.splitn(3, '|');
     match f.next() {
-        Some("B") => g.building.clear(),
+        Some("B") => {
+            g.building.clear();
+            g.journal_info = None;
+        }
+        Some("J") => g.journal_info = parse_info(&body),
         Some("S") => {
             if let Some(step) = parse_step(&body) {
                 g.building.push(step);
@@ -175,6 +180,31 @@ pub fn line(w: &mut World, text: &str) {
 }
 
 /// A step line's fields ("S|log|mission|step|steps|zone|npc|x|z|number").
+fn parse_info(body: &str) -> Option<([u8; 6], [u32; 4])> {
+    let mut fields = body.split('|');
+    if fields.next()? != "J" {
+        return None;
+    }
+    let mut fame = [0; 6];
+    let mut points = [0; 4];
+    for n in &mut fame {
+        *n = fields.next()?.parse().ok()?;
+        if *n > 9 {
+            return None;
+        }
+    }
+    for bits in &mut points {
+        *bits = u32::from_str_radix(fields.next()?, 16).ok()?;
+    }
+    fields.next().is_none().then_some((fame, points))
+}
+
+#[test]
+fn journal_info_requires_the_entire_snapshot() {
+    assert_eq!(parse_info("J|1|2|3|4|5|6|80000000|0|0|ff"), Some(([1, 2, 3, 4, 5, 6], [0x80000000, 0, 0, 255])));
+    assert!(parse_info("J|1|2|3|4|5|6|ff").is_none());
+}
+
 fn parse_step(body: &str) -> Option<Step> {
     let n: Vec<&str> = body.get(2..)?.split('|').collect();
     if n.len() < 8 {
@@ -237,7 +267,10 @@ mod tests {
     #[test]
     fn step_lines_read() {
         let s = parse_step("S|1|10|3|4|147|0|||Bastok 3-1").unwrap();
-        assert_eq!((s.log, s.mission, s.step, s.steps, s.zone, s.at, s.number.as_str()), (1, 10, 3, 4, 147, None, "Bastok 3-1"));
+        assert_eq!(
+            (s.log, s.mission, s.step, s.steps, s.zone, s.at, s.number.as_str()),
+            (1, 10, 3, 4, 147, None, "Bastok 3-1")
+        );
         let s = parse_step("S|1|65535|1|1|236|0|132|-3|Bastok").unwrap();
         assert_eq!(s.at, Some((132.0, -3.0)));
         assert!(parse_step("S|1|2").is_none());
@@ -255,7 +288,8 @@ mod tests {
     #[test]
     fn the_missions_log_cursor_switches_the_tracker() {
         let mut g = Guide::default();
-        g.steps = vec![parse_step("S|1|10|3|4|147|0|||Bastok 3-1").unwrap(), parse_step("S|6|5|1|2|0|0|||CoP 2-2").unwrap()];
+        g.steps =
+            vec![parse_step("S|1|10|3|4|147|0|||Bastok 3-1").unwrap(), parse_step("S|6|5|1|2|0|0|||CoP 2-2").unwrap()];
         // Opening the log on a current mission doesn't switch.
         assert!(!g.log_cursor((1, 2), Some(1)));
         assert_eq!(g.tracked, None);

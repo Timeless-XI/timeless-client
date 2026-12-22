@@ -640,6 +640,7 @@ fn state_gate(w: &mut World, flags: u16) -> bool {
 
 /// Runs a line (FUN_10080dc0).
 pub fn run(w: &mut World, line: &str, mode: Mode) {
+    if super::modern::field_journal::launch(w, line.trim()) { return; }
     let line = line.trim();
     if line.is_empty() {
         return;
@@ -663,6 +664,9 @@ pub fn run(w: &mut World, line: &str, mode: Mode) {
 
 /// A line past the mods' dispatch and typed filters: a mod's action lines start here.
 pub(super) fn run_unfiltered(w: &mut World, line: &str, mode: Mode) {
+    if w.timeless && line.trim().eq_ignore_ascii_case("/journey") {
+        super::modern::field_journal::launch(w,"/journey");return;
+    }
     if line.trim().eq_ignore_ascii_case("/gettingstarted") || line.trim().eq_ignore_ascii_case("/journey") {
         super::getting_started::open(w, if line.trim().eq_ignore_ascii_case("/journey") {9} else {0});
         return;

@@ -41,7 +41,7 @@ pub(super) fn draw(p: &mut Panels, w: &mut World) {
 fn card(p: &mut Panels, w: &mut World) {
     let Some(c) = w.welcome.card.clone() else { return };
     let mut action = None;
-    let active = super::tlguide::tracked(w).filter(|s|!s.text.is_empty());
+    let active = super::tlguide::mapped(w).filter(|s|!s.text.is_empty());
     let line = active.map(|s|super::tlguide::step_line(p,w,s).0);
     let timeless = p.m.theme.timeless();
     let close = card_panel(p, &c, &mut action, line.as_deref(), |cmd| {
@@ -99,7 +99,7 @@ fn card_panel(p: &mut Panels, c: &welcome::Card, action: &mut Option<&'static st
             ui.horizontal_wrapped(|ui|{
                 for (icon, label, cmd, hint) in [
                     (Icon::Journal, "Journal · Missions", "//ql missions", "/ql missions"),
-                    (Icon::Journey, "After level 10", "/journey", "/journey"),
+                    (Icon::Journey, "Adventurer’s Journey", "/journey", "/journey"),
                     (Icon::Hourglass, "Getting Started", "/gettingstarted", "/gettingstarted"),
                 ] {
                     if available(cmd) && button(ui, super::pewter::active(Some(m),true), icon, label, hint, None).clicked() { *action = Some(cmd); }

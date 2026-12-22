@@ -103,7 +103,7 @@ const PAGES: [(&str, &str, &str); 8] = [
     (
         "Mission Tracker",
         "Select the Journal book in the hourglass menu. Choose Missions for your next step. Use the Tracker switch to keep it on screen.",
-        "For a recap, choose Server then Welcome in the hourglass menu. Choose After level 10 for training and crafting ideas.",
+        "For a recap, choose Server then Welcome in the hourglass menu. Open Journey in the Journal for training, crafting and job paths.",
     ),
 ];
 
@@ -235,6 +235,7 @@ pub(super) fn draw(w: &mut World, ctx: &egui::Context, skin: super::modern::pewt
         let busy = w.tl_bar.book.is_some() || w.angler.guide.open
             || w.tl_fish.play.is_some()
             || w.tlmap.full.is_some()
+            || w.tlmap.book.open
             || w.quests.is_some()
             || w.lua.guide_tool_open()
             || ctx.input(|i| i.pointer.primary_down() || i.key_down(Key::Escape) || i.key_down(Key::Enter));
@@ -380,7 +381,7 @@ pub(super) fn draw(w: &mut World, ctx: &egui::Context, skin: super::modern::pewt
  let secondary = match page {
      3 => Some("Practice fishing"),
      6 => Some("How do I fight?"),
-     7 => Some("After level 10"),
+     7 => Some(if w.timeless {"Adventurer’s Journey"}else{"After level 10"}),
      _ => None,
  };
  if let Some(label) = secondary {
@@ -389,6 +390,7 @@ pub(super) fn draw(w: &mut World, ctx: &egui::Context, skin: super::modern::pewt
          match page {
              3 => command=Some("/tfish practice"),
              6 => next=Some(8),
+             7 if w.timeless=>command=Some("/journey"),
              7 => next=Some(9),
              _ => {}
          }
