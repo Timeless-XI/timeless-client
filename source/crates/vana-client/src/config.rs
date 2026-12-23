@@ -1137,7 +1137,7 @@ impl Config {
     /// The scene's size for a window of `window` pixels (0003 / 0004; 0 = the window's, not retail).
     pub fn background(&self, window: [u32; 2]) -> [u32; 2] {
         #[cfg(windows)]
-        if crate::client::launch_guard::safe() { return window; }
+        if crate::client::launch_guard::limited() { return window; }
         match [self.tool("0003"), self.tool("0004")] {
             [w, h] if w > 0 && h > 0 => [w.min(8192), h.min(8192)],
             _ => window,
@@ -1160,7 +1160,7 @@ impl Config {
     /// The frame limit in effect: FFXI_FRAME_LIMIT overrides the file (test runs), 0 = unlimited.
     pub fn frame_limit(&self) -> u32 {
         #[cfg(windows)]
-        if crate::client::launch_guard::safe() {
+        if crate::client::launch_guard::limited() {
             return 30;
         }
         std::env::var("FFXI_FRAME_LIMIT").ok().and_then(|v| v.parse().ok()).unwrap_or(self.frame_limit)
