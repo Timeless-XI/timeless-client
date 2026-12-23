@@ -6,7 +6,7 @@ CAPTION "Timeless XI   /   Startup help"
 FONT 9, "Segoe UI"
 BEGIN
     LTEXT "Timeless XI closed before startup finished.", 101, 12, 10, 315, 13
-    LTEXT "Safe mode opens a smaller window for one session. It skips optional mods, automatic login, controllers and the opening movie. Your usual settings stay in place.", -1, 12, 26, 314, 34
+    LTEXT "Safe mode uses a 960 x 540 window, 30 FPS, VSync and reduced graphics for one session. It skips optional mods, automatic login, controllers and the opening movie.", -1, 12, 26, 314, 34
     LTEXT "&Graphics for safe mode", -1, 12, 65, 110, 12
     COMBOBOX 102, 129, 62, 195, 64, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
     GROUPBOX "Startup details", -1, 12, 85, 313, 104

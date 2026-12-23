@@ -160,7 +160,10 @@ choice for this configuration after three seconds of visible frames. A second in
 opens startup help. A launch with an explicit `WGPU_BACKEND` skips automatic selection.
 
 Hold **F8** during startup for manual help. **Start normally** clears the remembered backend.
-**Start safe mode** applies only to this session. The startup marker is local to the config file.
+**Start safe mode** applies only to this session. Select DirectX 12 or Vulkan before starting.
+The client uses a 960 × 540 window, 30 FPS, FIFO VSync, 1× filtering and no anti-aliasing.
+It skips optional GPU timestamps, indirect culling and wireframe support. Saved display
+preferences remain unchanged. The startup marker is local to the config file.
 Older builds without a marker cannot trigger automatic recovery on the first upgraded launch.
 
 Settings are in `config.json` in the config folder: `~/.config/vana-client` on Linux, `%APPDATA%\vana-client` on

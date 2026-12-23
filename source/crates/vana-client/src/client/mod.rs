@@ -9945,7 +9945,7 @@ impl App {
             cfg.username = user.clone();
         }
         let frame_limit = cfg.frame_limit();
-        crate::render::ANISOTROPY.store(cfg.anisotropy.clamp(1, 16), std::sync::atomic::Ordering::Relaxed);
+        crate::render::ANISOTROPY.store(recovery::anisotropy(cfg.anisotropy), std::sync::atomic::Ordering::Relaxed);
         crate::render::MIPMAPS.store(cfg.tool("0000") != 0, std::sync::atomic::Ordering::Relaxed);
         crate::render::set_uncompressed(cfg.tool("0018") >= 2);
         crate::render::MAP_COMPRESSED.store(cfg.tool("0019") == 0, std::sync::atomic::Ordering::Relaxed);
@@ -10156,7 +10156,7 @@ impl App {
     fn apply_settings(&mut self) {
         self.frame_limit = self.cfg.frame_limit();
         self.present_dirty = true;
-        crate::render::ANISOTROPY.store(self.cfg.anisotropy.clamp(1, 16), std::sync::atomic::Ordering::Relaxed);
+        crate::render::ANISOTROPY.store(recovery::anisotropy(self.cfg.anisotropy), std::sync::atomic::Ordering::Relaxed);
         crate::render::MIPMAPS.store(self.cfg.tool("0000") != 0, std::sync::atomic::Ordering::Relaxed);
         crate::render::set_uncompressed(self.cfg.tool("0018") >= 2);
         crate::render::MAP_COMPRESSED.store(self.cfg.tool("0019") == 0, std::sync::atomic::Ordering::Relaxed);
@@ -10213,6 +10213,9 @@ impl App {
     /// Window size and mode (0001 / 0002 / 0034) on the live window. Test runs stay windowed unless
     /// FFXI_TEST_WINDOW is set.
     fn apply_window(&self, window: &Window) {
+        if recovery::startup_safe() {
+            return;
+        }
         if self.drive.driven() && std::env::var_os("FFXI_TEST_WINDOW").is_none() {
             return;
         }
@@ -21098,7 +21101,7 @@ impl App {
             || gamma.iter().any(|g| (g - 1.0).abs() > 1e-3)
             || world_phase
             || lcd
-            || self.cfg.antialias != 0
+            || (self.cfg.antialias != 0 && !recovery::startup_safe())
             || self.cfg.grading != 0;
         let (scene_view, scene_depth, scene_tex) = if scaled {
             self.scene_scale
@@ -21390,7 +21393,7 @@ impl App {
                 size,
                 gamma,
                 lcd.then_some((LCD_SHIFT, self.lcd_frame % 2 == 1)),
-                self.cfg.antialias != 0,
+                self.cfg.antialias != 0 && !recovery::startup_safe(),
                 self.cfg.grading,
             );
         }
@@ -25380,6 +25383,11 @@ impl ApplicationHandler for App {
         if caps.usages.contains(wgpu::TextureUsages::COPY_SRC) {
             config.usage |= wgpu::TextureUsages::COPY_SRC;
         }
+        log::info!(
+            "startup display: safe={safe} size={}x{} format={:?} present={:?} latency={} fps={} anisotropy={} antialias={}",
+            config.width, config.height, config.format, config.present_mode, config.desired_maximum_frame_latency,
+            self.frame_limit, recovery::anisotropy(self.cfg.anisotropy), !safe && self.cfg.antialias != 0
+        );
         surface.configure(&gpu.device, &config);
         let depth = depth_view(&gpu.device, config.width, config.height);
         let egui_ctx = app_egui_context();
@@ -25815,6 +25823,10 @@ fn fullscreen(
 /// Vsync when the limit is at or under the monitor's refresh rate; above it or unlimited, Mailbox, then
 /// Immediate, so FIFO does not hold the rate to the monitor.
 fn present_mode(caps: &wgpu::SurfaceCapabilities, limit: u32, window: &Window) -> wgpu::PresentMode {
+    if recovery::startup_safe() {
+        // The standard synchronized queue avoids optional tearing / mailbox modes.
+        return wgpu::PresentMode::Fifo;
+    }
     let refresh =
         window.current_monitor().and_then(|m| m.refresh_rate_millihertz()).map_or(60.0, |mhz| mhz as f32 / 1000.0);
     if limit != 0 && limit as f32 <= refresh + 0.5 {

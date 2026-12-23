@@ -1159,6 +1159,10 @@ impl Config {
 
     /// The frame limit in effect: FFXI_FRAME_LIMIT overrides the file (test runs), 0 = unlimited.
     pub fn frame_limit(&self) -> u32 {
+        #[cfg(windows)]
+        if crate::client::launch_guard::safe() {
+            return 30;
+        }
         std::env::var("FFXI_FRAME_LIMIT").ok().and_then(|v| v.parse().ok()).unwrap_or(self.frame_limit)
     }
 }

@@ -181,6 +181,12 @@ impl Gpu {
             | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS
             | wgpu::Features::INDIRECT_FIRST_INSTANCE
             | wgpu::Features::POLYGON_MODE_LINE;
+        // Safe mode uses the existing CPU culling and solid rendering paths.
+        // Keep BC texture support to avoid expanding all game textures in VRAM.
+        #[cfg(windows)]
+        if crate::client::launch_guard::safe() {
+            wanted &= wgpu::Features::TEXTURE_COMPRESSION_BC;
+        }
         // FFXI_NO_GPU_TIME / FFXI_NO_CULL: without the timestamps or the culling's indirect draws (driver checks).
         if std::env::var_os("FFXI_NO_GPU_TIME").is_some() {
             wanted.remove(wgpu::Features::TIMESTAMP_QUERY | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS);

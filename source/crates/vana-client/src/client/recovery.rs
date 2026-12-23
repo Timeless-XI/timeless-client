@@ -9,6 +9,11 @@ pub(super) fn startup_safe() -> bool {
     { false }
 }
 
+/// Apply the override to new samplers without touching the persisted preference.
+pub(super) fn anisotropy(configured: u16) -> u16 {
+    if startup_safe() { 1 } else { configured.clamp(1, 16) }
+}
+
 pub(super) fn active() -> bool {
     if startup_safe() { return true; }
     static FLAG: OnceLock<bool> = OnceLock::new();
@@ -63,7 +68,7 @@ impl Help {
     ui.add_space(8.);
     if safe{
      if startup_safe() {
-        ui.label("Startup safe mode is on. Controllers and the opening movie are off until you restart.");
+        ui.label("Safe mode uses 30 FPS with VSync and reduced graphics. Controllers and the opening movie are off until you restart.");
      }
      ui.label("Recovery mode is on. This session skips optional mods and automatic sign-in. Your settings are unchanged.");
     }else{
