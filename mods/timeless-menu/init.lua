@@ -27,6 +27,7 @@ menu.run = function(line)
     menu.state.note_at = os.clock()
   end
   menu.state.refresh_at = os.clock() + 0.3
+  return ok, err
 end
 
 menu.setup()

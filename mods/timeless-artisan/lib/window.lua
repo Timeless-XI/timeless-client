@@ -177,7 +177,8 @@ end
 
 local function waiting(c, y)
   if C.ST.ready then return y end
-  local text = C.waiting_too_long()
+  local text = C.net.denied and "Open Mods, select Timeless Artisan and review Permissions. Journey planning still works."
+    or C.waiting_too_long()
     and "The server isn't answering. Timeless Artisan needs the server's timeless_artisan module: the chances, storage and crafting wait for it."
     or "Asking the server for your skills and storage…"
   c:rect(0, y, W.CW, 26, { 240, 190, 90, 30 }, { round = 5 })

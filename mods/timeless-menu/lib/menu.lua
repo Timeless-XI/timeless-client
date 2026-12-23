@@ -324,7 +324,14 @@ local function launch(line)
     -- Transfer focus once. A late click on the old canvas cannot reopen it.
     if not ui.is_open(M.WIN) then return end
     ui.close(M.WIN)
-    M.run(line)
+    local ok, err = M.run(line)
+    if ok == false then
+      local denied = tostring(err):find("permission", 1, true)
+      M.state.note = denied and "Allow Actions for Timeless Menu in Settings > Mods."
+        or "Couldn’t open this shortcut. Check Settings > Mods."
+      M.state.note_at = os.clock()
+      M.open()
+    end
   end
 end
 
@@ -374,7 +381,7 @@ function M.draw(c)
   end
   for _, link in ipairs({
     { "Getting Started", "/gettingstarted", "getting_started" },
-    { "After level 10", "/journey", "journey" },
+    { "Adventurer's Journey", "/journey", "journey" },
     { "Report a bug", "/bugreport", "report" },
   }) do
     c:button(0, y, SIDE, 30, link[1], { style = "plain", key = link[3],
@@ -397,7 +404,7 @@ function M.draw(c)
     end
   end
   if M.state.note and os.clock() - M.state.note_at < 8 then
-    c:text(RX, ry + 8, M.state.note, { size = 0.8, colour = S.FAINT, w = RW })
+    c:text(RX, ry + 8, M.state.note, { size = 1, colour = S.TEXT, w = RW })
   end
   -- One height for every category, so the window doesn't jump about
   c:grow(math.max(tallest + 56, y + 60))

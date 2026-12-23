@@ -140,7 +140,9 @@ function C.request(text) C.net.out[#C.net.out + 1] = text end
 function C.flush()
   if #C.net.out == 0 or C.now() < C.net.next_send then return end
   local text = table.remove(C.net.out, 1)
-  pcall(action.send, text)
+  local sent, err = pcall(action.send, text)
+  local denied = not sent and tostring(err):find("packets.write", 1, true) ~= nil
+  if C.net.denied ~= denied then C.net.denied = denied C.changed() end
   C.net.next_send = C.now() + 0.12
 end
 function C.hello()
@@ -286,6 +288,7 @@ end
 
 -- Why a recipe can't be crafted right now (nil: it can)
 function C.block(r)
+  if C.net.denied then return "Open Mods, select Timeless Artisan and review Permissions. You can plan in Journey without access." end
   if not C.ST.ready then return "Waiting for the server's Timeless Artisan module." end
   local o, c = C.odds(r), C.check(r)
   if o.too_hard then return "Too difficult: more than 15 levels above your skill." end

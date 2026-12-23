@@ -60,7 +60,7 @@ function K.draw(c)
   end
   y = y + 48
   -- chances
-  y = c:heading(0, y, K.CW, "Your chances", C.ST.ready and nil or "waiting for the server")
+  y = c:heading(0, y, K.CW, "Your chances", C.net.denied and "check permissions" or (not C.ST.ready and "waiting for the server" or nil))
   if C.ST.ready then
     if o.too_hard then
       c:para(12, y, K.CW - 24, "More than 15 levels above your skill: it would almost always break.", { colour = S.BAD, size = 0.85 })
