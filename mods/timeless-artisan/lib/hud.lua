@@ -17,7 +17,7 @@ function H.draw(c)
   local v = C.queue_view()
   local y = 0
   if not C.ST.ready then
-    c:text(0, y, C.waiting_too_long() and "The server isn't answering." or "Connecting…", { size = 0.8, colour = S.WARN, w = H.CW })
+    c:text(0, y, C.net.denied and "Review Artisan permissions" or C.waiting_too_long() and "The server isn't answering." or "Connecting…", { size = 0.8, colour = S.WARN, w = H.CW })
     y = y + 20
   elseif v then
     c:text(0, y, v.recipe and v.recipe.name or "Crafting…", { bold = true, colour = S.GOLD, size = 0.85, w = H.CW - 70 })
