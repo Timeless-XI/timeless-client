@@ -1,0 +1,266 @@
+//! Record only the startup interval. A held file lock distinguishes a second
+//! copy from an interrupted run. Never parse or send the player's log.
+use std::{
+    fs::{File, OpenOptions},
+    io::{Read, Seek, Write},
+    path::Path,
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, AtomicU8, Ordering::Relaxed},
+    },
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+const STEPS: [&str; 8] = [
+    "Client files",
+    "Window setup",
+    "Graphics initialization",
+    "Adapter selection",
+    "Graphics device",
+    "Preparing title",
+    "Opening movie",
+    "First frames",
+];
+#[repr(usize)]
+#[derive(Clone, Copy)]
+pub(super) enum Stage {
+    Files,
+    Window,
+    Graphics,
+    Adapter,
+    Device,
+    Title,
+    Movie,
+    Frames,
+}
+const MODES: [&str; 3] = ["Normal", "Safe / DirectX 12", "Safe / Vulkan"];
+const APIS: [&str; 4] = ["Pending", "DirectX 12", "Vulkan", "Other"];
+const VENDORS: [&str; 5] = ["Pending", "AMD", "NVIDIA", "Intel", "Other"];
+static MODE: AtomicU8 = AtomicU8::new(0);
+static ACTIVE: AtomicBool = AtomicBool::new(false);
+static SESSION: Mutex<Option<Session>> = Mutex::new(None);
+pub(crate) fn mode() -> u8 {
+    MODE.load(Relaxed)
+}
+pub(crate) fn safe() -> bool {
+    mode() != 0
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct Record {
+    build: String,
+    time: u64,
+    step: usize,
+    mode: usize,
+    api: usize,
+    vendor: usize,
+}
+impl Record {
+    fn new(mode: u8) -> Self {
+        Self {
+            build: VERSION.into(),
+            time: SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs(),
+            step: Stage::Files as usize,
+            mode: mode as usize,
+            api: 0,
+            vendor: 0,
+        }
+    }
+    fn encode(&self) -> String {
+        format!("{} {} {} {} {} {}", self.build, self.time, self.step, self.mode, self.api, self.vendor)
+    }
+    fn decode(s: &str) -> Option<Self> {
+        let mut it = s.split_ascii_whitespace();
+        let build = it.next()?;
+        if build.len() > 38 || !build.replace("-timeless.", "").bytes().all(|b| b.is_ascii_digit() || b == b'.') {
+            return None;
+        }
+        let r = Self {
+            build: build.into(),
+            time: it.next()?.parse().ok()?,
+            step: it.next()?.parse().ok()?,
+            mode: it.next()?.parse().ok()?,
+            api: it.next()?.parse().ok()?,
+            vendor: it.next()?.parse().ok()?,
+        };
+        (it.next().is_none()
+            && r.step < STEPS.len()
+            && r.mode < MODES.len()
+            && r.api < APIS.len()
+            && r.vendor < VENDORS.len())
+        .then_some(r)
+    }
+    fn summary(&self) -> String {
+        format!(
+            "Timeless XI {}  /  Windows  /  Ref TX-{}\r\nLast stage: {}  /  {}\r\nGraphics: {}  /  {}",
+            self.build, self.time, STEPS[self.step], MODES[self.mode], APIS[self.api], VENDORS[self.vendor]
+        )
+    }
+    fn try_vulkan(&self) -> bool {
+        self.mode == 1 || (self.mode == 0 && self.api == 1)
+    }
+}
+struct Session {
+    file: File,
+    current: Record,
+    last: Option<Record>,
+    first: Option<Instant>,
+}
+impl Session {
+    fn open(path: &Path) -> Option<(Self, bool)> {
+        let mut file = OpenOptions::new().create(true).truncate(false).read(true).write(true).open(path).ok()?;
+        file.try_lock().ok()?;
+        let mut text = String::new();
+        let _ = Read::by_ref(&mut file).take(256).read_to_string(&mut text);
+        let active = text.strip_prefix("starting ").and_then(Record::decode);
+        let interrupted = active.is_some();
+        let last = active.or_else(|| text.strip_prefix("ready ").and_then(Record::decode));
+        Some((Self { file, current: Record::new(0), last, first: None }, interrupted))
+    }
+    fn checkpoint(&mut self, ready: bool) -> std::io::Result<()> {
+        let line = if ready {
+            self.last.as_ref().map_or_else(String::new, |r| format!("ready {}", r.encode()))
+        } else {
+            format!("starting {}", self.current.encode())
+        };
+        self.file.rewind()?;
+        self.file.write_all(line.as_bytes())?;
+        self.file.set_len(line.len() as u64)
+    }
+}
+unsafe extern "C" {
+    fn tx_launch_help(summary: *const u16, vulkan: i32, manual: i32, test: i32) -> i32;
+}
+fn dialog(record: Option<&Record>, manual: bool, test: i32) -> i32 {
+    let text = record.map_or_else(
+        || format!("Timeless XI {VERSION}  /  Windows\r\nNo previous interrupted startup recorded."),
+        Record::summary,
+    );
+    let text: Vec<u16> = text.encode_utf16().chain(Some(0)).collect();
+    // The modal dialog consumes the string synchronously and retains no pointer.
+    unsafe { tx_launch_help(text.as_ptr(), i32::from(record.is_some_and(Record::try_vulkan)), i32::from(manual), test) }
+}
+pub(super) fn requested() -> bool {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_F8};
+    unsafe { GetAsyncKeyState(VK_F8 as i32) < 0 }
+}
+pub(super) fn begin(manual: bool) -> bool {
+    let path = crate::config::config_path().with_extension("startup");
+    let mut state = Session::open(&path);
+    let failed = state.as_ref().is_some_and(|s| s.1);
+    if manual || failed {
+        let last = state.as_ref().and_then(|(s, _)| s.last.as_ref());
+        match dialog(last, !failed, 0) {
+            1 => {}
+            n @ (2 | 3) => MODE.store((n - 1) as u8, Relaxed),
+            _ => return false, // Keep the interrupted record for next time.
+        }
+    }
+    if let Some((mut s, _)) = state.take() {
+        s.current = Record::new(mode());
+        if s.checkpoint(false).is_ok() {
+            *SESSION.lock().unwrap() = Some(s);
+            ACTIVE.store(true, Relaxed);
+        }
+    }
+    true
+}
+pub(super) fn stage(step: Stage) {
+    if !ACTIVE.load(Relaxed) {
+        return;
+    }
+    if let Some(s) = SESSION.lock().unwrap().as_mut() {
+        s.current.step = step as usize;
+        let _ = s.checkpoint(false);
+    }
+}
+pub(super) fn device(api: wgpu::Backend, vendor: u32) {
+    if let Some(s) = SESSION.lock().unwrap().as_mut() {
+        s.current.api = match api {
+            wgpu::Backend::Dx12 => 1,
+            wgpu::Backend::Vulkan => 2,
+            _ => 3,
+        };
+        s.current.vendor = match vendor {
+            0x1002 | 0x1022 => 1,
+            0x10de => 2,
+            0x8086 => 3,
+            _ => 4,
+        };
+        s.current.step = Stage::Title as usize;
+        let _ = s.checkpoint(false);
+    }
+}
+pub(super) fn presented() {
+    if !ACTIVE.load(Relaxed) {
+        return;
+    }
+    let mut guard = SESSION.lock().unwrap();
+    let Some(s) = guard.as_mut() else { return };
+    if let Some(t) = s.first {
+        if t.elapsed() < Duration::from_secs(3) {
+            return;
+        }
+        let _ = s.checkpoint(true);
+        guard.take();
+        ACTIVE.store(false, Relaxed);
+    } else {
+        s.first = Some(Instant::now());
+        s.current.step = Stage::Frames as usize;
+        let _ = s.checkpoint(false);
+    }
+}
+pub(super) fn clean_exit() {
+    if let Some(mut s) = SESSION.lock().unwrap().take() {
+        let _ = s.checkpoint(true);
+    }
+    ACTIVE.store(false, Relaxed);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn interrupted_then_successful() {
+        let path = std::env::temp_dir().join(format!(
+            "tx-launch-{}-{}.test",
+            std::process::id(),
+            SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        let (mut a, failed) = Session::open(&path).unwrap();
+        assert!(!failed);
+        a.current.step = Stage::Device as usize;
+        a.checkpoint(false).unwrap();
+        assert!(Session::open(&path).is_none());
+        let expected = a.current.clone();
+        drop(a);
+        let (mut b, failed) = Session::open(&path).unwrap();
+        assert!(failed);
+        assert_eq!(b.last, Some(expected.clone()));
+        b.checkpoint(false).unwrap();
+        b.checkpoint(true).unwrap();
+        drop(b);
+        let (c, failed) = Session::open(&path).unwrap();
+        assert!(!failed);
+        assert_eq!(c.last, Some(expected));
+    }
+    #[test]
+    fn only_known_fields() {
+        for s in ["account 1 2 3 4 5", "1.2 1 2 0 0 999", "1.2 1 2 0 0 0 extra", "1.2 0 300 0 0 0", ""] {
+            assert!(Record::decode(s).is_none());
+        }
+        let mut r = Record::new(1);
+        assert!(r.try_vulkan());
+        r.mode = 2;
+        assert!(!r.try_vulkan());
+        assert_eq!(Record::decode(&r.encode()), Some(r));
+    }
+    #[test]
+    fn native_dialog_buttons() {
+        assert_eq!(dialog(None, true, 1), 2);
+        assert_eq!(dialog(Some(&Record::new(1)), false, 1), 3);
+        assert_eq!(dialog(None, true, 106), 1);
+        assert_eq!(dialog(None, true, 2), 0);
+    }
+}

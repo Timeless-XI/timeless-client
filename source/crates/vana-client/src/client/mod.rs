@@ -12,6 +12,9 @@ mod getting_started;
 mod tool_button;
 mod zone_entry;
 mod login_links;
+mod recovery;
+#[cfg(windows)]
+pub(crate) mod launch_guard;
 pub mod cloth;
 pub mod combat;
 mod costume;
@@ -69,6 +72,8 @@ mod flash;
 mod footsteps;
 mod game_ui;
 mod gamepad;
+#[cfg(windows)]
+mod devices;
 #[cfg(target_os = "linux")]
 mod gamepad_sdl;
 mod pshid;
@@ -9678,6 +9683,7 @@ pub struct App {
     window_applied: std::cell::Cell<Option<([u32; 2], u32)>>,
     /// Timeless XI: Stay logged in has logged in by itself (or a choice was made on the form) this run.
     auto_login_done: bool,
+    recovery: recovery::Help,
     /// Timeless XI: when the app started (Stay logged in waits up to a few seconds from here for the client update
     /// check, so an out-of-date client lands on the character menu with Update showing).
     started_at: Instant,
@@ -9950,6 +9956,7 @@ impl App {
         // Timeless XI: the setup wizard (TimelessXI-Setup.exe) plays no movie and checks for no updates.
         let setup_mode = timeless::setup::wanted();
         let opening = (!setup_mode
+            && !recovery::startup_safe()
             && cfg.tool("0022") != 0
             && (!drive.driven() || std::env::var_os("FFXI_OPENING").is_some()))
             .then(|| opening::Opening::open(&cfg.ffxi_dir().join("mov")))
@@ -10034,7 +10041,8 @@ impl App {
             window_dirty: false,
             size_pin: Default::default(),
             window_applied: Default::default(),
-            auto_login_done: false,
+            auto_login_done: recovery::active(),
+            recovery: Default::default(),
             started_at: Instant::now(),
             refullscreen: Default::default(),
             // The window is created on the configured monitor (full-screen modes), so nothing to move yet.
@@ -13774,6 +13782,9 @@ impl App {
                     }
                     // Timeless XI: the Welcome Back card and the Alpha Tester window (timeless/welcome.rs), kept out of
                     // the log.
+                    if world.timeless && kind == timeless::welcome::KIND {
+                        modern::field_journal::expedition::receive(world, &text);
+                    }
                     if kind == timeless::welcome::KIND && text.starts_with("BR1|") {
                         world.report.ack(&text);
                         continue;
@@ -17471,7 +17482,15 @@ impl App {
                         page: false,
                         events: Vec::new(),
                     };
-                    let shown = if self.login_error.is_some() || self.twofa.is_some() || self.update_ui.is_some() {
+                    let recoverable = tl_form && !busy && !fading && self.login_error.is_none()
+                        && self.twofa.is_none() && self.update_ui.is_none();
+                    let was_open = self.recovery.open;
+                    if recoverable && self.recovery.show(ctx, modern::pewter::active(self.modern.as_ref(),tl_form),web_login) {
+                        self.exit_requested = true;
+                    }
+                    let recovering = recoverable && (was_open || self.recovery.open);
+                    if recovering { self.auto_login_done = true; }
+                    let shown = if recovering || self.login_error.is_some() || self.twofa.is_some() || self.update_ui.is_some() {
                         &none
                     } else {
                         &input
@@ -19948,7 +19967,7 @@ impl App {
         if !self.shown {
             self.shown = true;
             gfx.window.set_visible(true);
-            if self.first_run.is_none() && self.tl_setup.is_none() {
+            if !recovery::startup_safe() && self.first_run.is_none() && self.tl_setup.is_none() {
                 self.refullscreen.set(Some(3));
             }
         }
@@ -20054,6 +20073,22 @@ impl App {
         if let Some(on) = p.save_rumble.take() {
             cfg.gamepad_rumble = on;
         }
+        #[cfg(windows)]
+        if let Some(raw)=p.devices.raw.as_ref(){
+            if let Some((main,alt,on,bg,dead))=p.save.take(){
+                let profile=p.devices.store.profiles.entry(raw.id.clone()).or_default();
+                profile.actions=Some((main,alt));profile.retail=false;profile.dead=Some(dead as f32/100.);
+                (cfg.gamepad,cfg.gamepad_background)=(on,bg);
+                p.devices.dirty=true;
+            }
+            if p.use_retail {
+                let profile=p.devices.store.profiles.entry(raw.id.clone()).or_default();
+                profile.actions=None;profile.retail=true;p.use_retail=false;
+                p.devices.dirty=true;
+            }
+        }
+        #[cfg(windows)]
+        p.devices.sync(cfg,&mut gp.devices,&mut save);
         if let Some((padsin, padexsin, on, bg, dead)) = p.save.take() {
             (cfg.gamepad_padsin, cfg.gamepad_padexsin) = (padsin, padexsin);
             (cfg.gamepad, cfg.gamepad_background) = (on, bg);
@@ -20068,9 +20103,10 @@ impl App {
             gp.reload_retail(cfg.game_dir.clone());
         }
         if save {
-            log::info!("gamepad: settings saved (padsin {:?})", cfg.gamepad_padsin);
+            log::info!("gamepad: saving controller settings");
             if let Err(e) = cfg.save() {
                 log::warn!("config save: {e:#}");
+                #[cfg(windows)] {p.devices.status="Save failed. Changes apply only to this session.".into();}
             }
             // The Settings window's copy follows, so its next store keeps them.
             if let Some(s) = w.settings.as_mut() {
@@ -20080,10 +20116,19 @@ impl App {
         let p = &mut w.padcfg;
         p.set = Some(gamepad::settings(cfg, gp.retail()));
         p.dead = (cfg.gamepad_deadzone * 100.0).round() as u32;
+        #[cfg(windows)]
+        if cfg.gamepad {
+            if let Some(s)=&gp.devices.effective{p.set=Some(s.clone());}
+            if let Some(d)=gp.devices.dead{p.dead=(d*100.).round() as u32;}
+        }
         p.retail = gp.retail().map(|r| r.source.clone());
         p.pads = gp.pads();
         // Timeless XI: the live view: the pad as it is now, the confirm swap, and the marks (Controller Options).
         p.live = gp.live().cloned();
+        #[cfg(windows)]
+        if let (Some(wiz),Some(raw))=(&p.devices.wizard,&p.devices.raw){
+            p.live=Some(wiz.preview(raw));
+        }
         p.swap = cfg.pad_cross.swap;
         p.ps = match cfg.pad_cross.icons {
             1 => false,
@@ -20479,7 +20524,7 @@ impl App {
                 g.window.set_visible(true);
             }
             // A full-screen state asked for while the window was hidden is not kept by KWin; ask again once mapped.
-            if self.first_run.is_none() && self.tl_setup.is_none() {
+            if !recovery::startup_safe() && self.first_run.is_none() && self.tl_setup.is_none() {
                 self.refullscreen.set(Some(3));
             }
         }
@@ -20565,16 +20610,26 @@ impl App {
         let party_cursor = matches!(&self.phase, Phase::World(w) if w.party_cursor.is_some());
         // The Controller window waiting for a button: the pad goes to it.
         let capture = matches!(&self.phase, Phase::World(w) if w.padcfg.open && w.padcfg.listening.is_some());
+        #[cfg(windows)]
+        let capture=capture||matches!(&self.phase,Phase::World(w) if w.padcfg.open && w.padcfg.devices.wizard.is_some());
         let ctx = gamepad::Ctx { menu, palette, tabs, field, keyboard, party_cursor, capture };
+        #[cfg(windows)]
+        { self.gamepad.devices.inspecting=matches!(&self.phase, Phase::World(w) if w.padcfg.open); }
         let phase = &mut self.phase;
         let mut to_mods = |b: &[u8], a: [f32; 6], on: bool| match phase {
             Phase::World(w) => lua::input::pad_filter(w, b, a, on),
             _ => Vec::new(),
         };
-        let mut pad = self.gamepad.poll(&self.cfg, gfx.window.has_focus(), ctx, dt, &mut to_mods);
+        let mut pad = if recovery::startup_safe() {
+            gamepad::Frame::default()
+        } else {
+            self.gamepad.poll(&self.cfg, gfx.window.has_focus(), ctx, dt, &mut to_mods)
+        };
         // FUN_10007ae0: the frame's rumble, from the world only (the creator's foley tracks carry none).
         let sum = if let Phase::World(w) = &self.phase { rumble_sum(w) } else { 0 };
-        self.gamepad.rumble(&self.cfg, gfx.window.has_focus(), sum, dt);
+        if !recovery::startup_safe() {
+            self.gamepad.rumble(&self.cfg, gfx.window.has_focus(), sum, dt);
+        }
         if let Phase::World(w) = &mut self.phase {
             Self::controller_window(&mut self.cfg, &mut self.gamepad, w, pad.capture.as_ref(), dt);
         }
@@ -21665,6 +21720,10 @@ impl App {
         }
         let m_encode = Instant::now();
         perf::timed(|| "present".into(), || gfx.gpu.queue.present(frame));
+        #[cfg(windows)]
+        if self.shown && (self.ui_drawn || matches!(self.phase, Phase::World(_))) {
+            launch_guard::presented();
+        }
         self.perf.counts = counts;
         self.perf.frame(t0, [m_update, m_ui, m_acquire, m_actors, m_encode, Instant::now()]);
         // Timeless XI: HD Lab's frame rate readout.
@@ -21787,9 +21846,12 @@ fn prepare_landscape(w: &mut World, gfx: &Gfx, format: wgpu::TextureFormat, gras
         }
         return;
     }
-    let grass = grass && w.cover_fx.is_none();
-    let drift = drift && w.drift_fx.is_none();
-    if !(grass || drift) || !w.preload.as_ref().is_some_and(|p| matches!(p.zone, 100 | 101)) {
+    // Prepare both a direct login and an approaching border. Use the same
+    // zone predicates as the artists' effects, leaving unrelated areas alone.
+    let zones = [w.zone, w.preload.as_ref().map(|p| p.zone)];
+    let grass = grass && w.cover_fx.is_none() && zones.into_iter().flatten().any(timeless::daylight::hd_test_zone);
+    let drift = drift && w.drift_fx.is_none() && zones.into_iter().flatten().any(timeless::daylight::has_drift);
+    if !(grass || drift) {
         return;
     }
     let gpu = &gfx.gpu;
@@ -21801,7 +21863,7 @@ fn prepare_landscape(w: &mut World, gfx: &Gfx, format: wgpu::TextureFormat, gras
         let start = Instant::now();
         let cover = grass.then(|| crate::render::cover::CoverGpu::from_device(&device, &queue, format, false));
         let particles = drift.then(|| crate::render::drift::Drift::from_device(&device, format));
-        log::info!("Ronfaure landscape pipelines prepared in {} ms", start.elapsed().as_millis());
+        log::info!("Outdoor landscape pipelines prepared in {} ms", start.elapsed().as_millis());
         (cover, particles)
     }).ok();
 }
@@ -22300,11 +22362,17 @@ fn world_lighting(cx: &WorldDraw, w: &mut World, r: &mut ZoneRenderer, wf: &Worl
                 _ => t,
             }
         };
-        let chain: Vec<(&'static str, f32)> = chain.into_iter().map(|(t, k)| (pick(t), k)).collect();
         let mix = |a: &dyn Fn(&str) -> Option<crate::dat::weather::Env>| -> Option<crate::dat::weather::Env> {
-            let mut env = a(chain[0].0)?;
+            let sample = |tag: &'static str| {
+                let mut e = a(pick(tag))?;
+                if modern && matches!(w.zone, Some(103 | 113 | 114 | 125)) {
+                    storm::mineral_haze(&mut e, tag);
+                }
+                Some(e)
+            };
+            let mut env = sample(chain[0].0)?;
             for &(tag, t) in &chain[1..] {
-                if let Some(e) = a(tag) {
+                if let Some(e) = sample(tag) {
                     env = crate::dat::weather::Env::lerp(&env, &e, t);
                 }
             }
@@ -24772,7 +24840,7 @@ fn draw_effects(
                     &mut fg.encoder,
                     camera,
                     &f,
-                    scene_fmt,
+                    eg,
                     &cfg,
                 )
             },
@@ -25210,10 +25278,15 @@ impl ApplicationHandler for App {
         };
         // No game files yet: the first-start window is a fixed size, whatever the config says.
         let bootstrap = setup_mode || firstrun::needed(&self.cfg.ffxi_dir());
+        #[cfg(windows)]
+        launch_guard::stage(launch_guard::Stage::Window);
+        let safe = recovery::startup_safe();
         let [ww, wh] = if setup_mode {
             // Timeless XI: the wizard is laid out in points; the window is that size at the screen's scale.
             let s = event_loop.primary_monitor().map_or(1.0, |m| m.scale_factor());
             timeless::setup::WINDOW.map(|v| (v as f64 * s).round() as u32)
+        } else if safe {
+            [960, 540]
         } else if bootstrap {
             firstrun::WINDOW
         } else {
@@ -25222,9 +25295,9 @@ impl ApplicationHandler for App {
         // Test runs are windowed, unless their config puts them borderless on a named monitor (mode 3), which keeps
         // them off the screen the user works on.
         let test_monitor = self.drive.driven() && self.cfg.window_mode() == 3 && !self.cfg.monitor.is_empty();
-        let mode = if bootstrap || (self.drive.driven() && !test_monitor) { 1 } else { self.cfg.window_mode() };
+        let mode = if safe || bootstrap || (self.drive.driven() && !test_monitor) { 1 } else { self.cfg.window_mode() };
         let monitor =
-            pick_monitor(&self.cfg.monitor, event_loop.primary_monitor(), event_loop.available_monitors(), [ww, wh]);
+            pick_monitor(if safe { "" } else { &self.cfg.monitor }, event_loop.primary_monitor(), event_loop.available_monitors(), [ww, wh]);
         let full = fullscreen(mode, [ww, wh], monitor.clone());
         let mut attrs = Window::default_attributes()
             .with_title(title)
@@ -25232,7 +25305,7 @@ impl ApplicationHandler for App {
             .with_inner_size(winit::dpi::PhysicalSize::new(ww, wh))
             .with_decorations(mode == 1)
             // Timeless XI: opens maximized again when it was maximized last time (Windowed mode).
-            .with_maximized(mode == 1 && !bootstrap && self.cfg.window_maximized)
+            .with_maximized(!safe && mode == 1 && !bootstrap && self.cfg.window_maximized)
             .with_visible(false)
             .with_active(!self.drive.driven())
             .with_window_icon(window_icon());
@@ -25263,15 +25336,27 @@ impl ApplicationHandler for App {
         if let Some(m) = window.current_monitor() {
             crate::gamecfg::set_desktop(m.size().width, m.size().height);
         }
+        #[cfg(windows)]
+        launch_guard::stage(launch_guard::Stage::Graphics);
         let instance = crate::render::create_instance(wgpu::InstanceDescriptor::new_with_display_handle(Box::new(
             event_loop.owned_display_handle(),
         )));
         let surface = instance.create_surface(window.clone()).expect("creating the surface");
+        #[cfg(windows)]
+        launch_guard::stage(launch_guard::Stage::Adapter);
         self.gpus = crate::render::adapter_names(&instance, Some(&surface));
-        let gpu = Gpu::with_adapter(instance, Some(&surface), &self.cfg.gpu).expect("opening the GPU");
+        #[cfg(windows)]
+        launch_guard::stage(launch_guard::Stage::Device);
+        let gpu = Gpu::with_adapter(instance, Some(&surface), if safe { "" } else { &self.cfg.gpu }).expect("opening the GPU");
+        #[cfg(windows)]
+        {
+            let info = gpu.adapter.get_info();
+            launch_guard::device(info.backend, info.vendor);
+            if self.opening.is_some() { launch_guard::stage(launch_guard::Stage::Movie); }
+        }
         let size = window.inner_size();
         // A software adapter (a VM without a GPU): the first time, the scene draws at half the window's size.
-        if gpu.adapter.get_info().device_type == wgpu::DeviceType::Cpu && !self.cfg.software_gpu_seen {
+        if !safe && gpu.adapter.get_info().device_type == wgpu::DeviceType::Cpu && !self.cfg.software_gpu_seen {
             self.cfg.software_gpu_seen = true;
             if !self.cfg.tool.contains_key("0003") && !self.cfg.tool.contains_key("0004") {
                 self.cfg.set_tool("0003", (size.width / 2).max(320));
@@ -25420,7 +25505,7 @@ impl ApplicationHandler for App {
                 resize_surface(gfx, now);
                 // Timeless XI: remember a maximized window (Windowed mode only; full screen and borderless report
                 // their own states).
-                if self.cfg.window_mode() == 1
+                if !recovery::startup_safe() && self.cfg.window_mode() == 1
                     && gfx.window.fullscreen().is_none()
                     && gfx.window.is_minimized() != Some(true)
                     && now.width > 0
@@ -25946,8 +26031,11 @@ pub fn timeless_release_sign(key: &std::path::Path, tag: &str, asset: &std::path
 
 pub fn run(mut cfg: Config, drive: Drive) -> Result<()> {
     #[cfg(windows)]
-    if !drive.driven() && !timeless::setup::wanted() && startup::before_graphics(&cfg) {
-        return Ok(());
+    if !drive.driven() && !timeless::setup::wanted() {
+        let manual = launch_guard::requested();
+        if startup::before_graphics(&cfg) || !launch_guard::begin(manual || launch_guard::requested()) {
+            return Ok(());
+        }
     }
     if desktop::supported()
         && let Err(e) = desktop::settle()
@@ -25968,6 +26056,8 @@ pub fn run(mut cfg: Config, drive: Drive) -> Result<()> {
     let event_loop = EventLoop::new()?;
     let mut app = App::new(cfg, drive);
     event_loop.run_app(&mut app)?;
+    #[cfg(windows)]
+    launch_guard::clean_exit();
     Ok(())
 }
 

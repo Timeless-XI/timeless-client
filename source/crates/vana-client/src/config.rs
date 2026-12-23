@@ -540,6 +540,8 @@ pub struct Config {
     /// TimelessXI: how big mods' canvases are drawn in the modern windows, in percent (100 as the mod drew them), so
     /// a mod's small print can be made readable without growing the whole interface.
     pub modern_mod_scale: u32,
+    #[serde(default, skip_serializing_if="std::collections::BTreeMap::is_empty")]
+    pub timeless_hud_profiles: std::collections::BTreeMap<String,ModernLayout>,
     pub modern_places: std::collections::BTreeMap<String, ModernLayout>,
     pub modern_chat_font: f32,
     /// The modern edge windows folded to their tabs, by panel (the minimap, Wide Scan).
@@ -574,6 +576,8 @@ pub struct Config {
     /// The button settings in retail's padsin000 format (FFXiPadConfig's registry value: 32 numbers, XInput button
     /// numbers or axis codes 32 + n); empty = gamepad::DEFAULT_PADSIN.
     pub gamepad_padsin: String,
+    #[serde(skip_serializing_if="serde_json::Value::is_null")]
+    pub controller_devices: serde_json::Value,
     /// padexsin000, the map used while slot 34 is held; empty = gamepad::DEFAULT_PADEXSIN.
     pub gamepad_padexsin: String,
     /// Timeless XI: the controller's cross hotbar and its page of settings (owner 2026-12-11).
@@ -749,7 +753,9 @@ pub fn mods_dir() -> PathBuf {
 
 /// The enabled mods' folders, highest priority first (none with FFXI_NO_MODS set).
 pub fn enabled_mod_dirs() -> Vec<PathBuf> {
-    if std::env::var_os("FFXI_NO_MODS").is_some() {
+    #[cfg(windows)]
+    if crate::client::launch_guard::safe() { return Vec::new(); }
+    if std::env::var_os("FFXI_NO_MODS").is_some() || std::env::var_os("TIMELESS_RECOVERY").as_deref()==Some(std::ffi::OsStr::new("1")) {
         return Vec::new();
     }
     Config::load().mods.iter().filter(|m| m.enabled).map(|m| mods_dir().join(&m.name)).filter(|d| d.is_dir()).collect()
@@ -895,6 +901,7 @@ impl Default for Config {
             modern_scale: 60,
             modern_opacity: 0.85,
             modern_mod_scale: 100,
+            timeless_hud_profiles: Default::default(),
             modern_places: Default::default(),
             modern_chat_font: 15.0,
             modern_folded: Default::default(),
@@ -916,6 +923,7 @@ impl Default for Config {
             mission_tracker: true,
             mission_track: Default::default(),
             servmes_seen: Default::default(),
+            controller_devices: serde_json::Value::Null,
             gamepad_padsin: String::new(),
             gamepad_padexsin: String::new(),
             voice: Default::default(),
@@ -1128,6 +1136,8 @@ impl Config {
 
     /// The scene's size for a window of `window` pixels (0003 / 0004; 0 = the window's, not retail).
     pub fn background(&self, window: [u32; 2]) -> [u32; 2] {
+        #[cfg(windows)]
+        if crate::client::launch_guard::safe() { return window; }
         match [self.tool("0003"), self.tool("0004")] {
             [w, h] if w > 0 && h > 0 => [w.min(8192), h.min(8192)],
             _ => window,

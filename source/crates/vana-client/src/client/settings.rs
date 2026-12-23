@@ -1321,6 +1321,7 @@ impl SettingsUi {
     }
 
     pub fn open_kind(c: &Config, window: [u32; 2], kind: Kind) -> Self {
+        let lua_info = crate::modpack::lua_info();
         let mut s = Self {
             kind,
             s: Settings::of(c),
@@ -1346,9 +1347,9 @@ impl SettingsUi {
             mod_pages: Vec::new(),
             mod_changes: Vec::new(),
             tab_rows: Vec::new(),
-            lua_names: crate::modpack::lua_folders(),
+            lua_names: lua_info.keys().cloned().collect(),
             m_dat_tab: 0,
-            lua_info: crate::modpack::lua_info(),
+            lua_info,
         };
         s.col = s.marked_col();
         s
@@ -2131,8 +2132,12 @@ impl SettingsUi {
         self.tab = tab.min(self.tabs().len() - 1);
         if self.on_mods() {
             let m = self.mods_ui.get_or_insert_with(super::modsui::Mods::open);
-            m.wait_scan();
-            let _ = m.tick(&mut self.s.mods);
+            // Rendering an offline shot needs a deterministic catalogue. The live Mods
+            // window polls all three receivers in tick(), including while changing tabs.
+            if !self.in_game {
+                m.wait_scan();
+                let _ = m.tick(&mut self.s.mods);
+            }
         }
         self.row = row.min(self.row_count());
         self.col = self.marked_col();

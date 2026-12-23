@@ -370,10 +370,12 @@ fn vnoise(p: vec2<f32>) -> f32 {
     let curl = cos(t * 0.83 + h2 * 30.0);
     vel = vec3<f32>(0.0);
     wobble = vec3<f32>(u.right.w + curl, lift * (0.12 + 0.48 * gust), u.up.w + lift * 0.8);
-    ext = vec3<f32>(halfw, halfw * (0.11 + 0.14 * gust), halfw);
-    let veil = h4 < 0.22 && gust > 0.0;
+    // Keep the wrapping volume fixed in world space. Scaling it with
+    // every gust shifted all the layers at once far from the map origin.
+    ext = vec3<f32>(halfw, halfw * 0.25, halfw);
+    let veil = h4 < 0.22;
     size = select(0.009 + 0.009 * h3, 0.48 + 0.55 * h3, veil);
-    alpha = select(0.25, 0.17 * gust, veil) * (0.75 + 0.25 * curl);
+    alpha = select(0.25, 0.15 * gust, veil) * (0.75 + 0.25 * curl);
     o.leaf = vec2<f32>(select(0.0, 1.0, veil), h2);
   }
   if (fi >= u.params.z) {
@@ -395,6 +397,8 @@ fn vnoise(p: vec2<f32>) -> f32 {
   var right = u.right.xyz;
   var up = u.up.xyz;
   if (kind == 3u) {
+    let height_band = 0.44 + 0.56 * smoothstep(2.0, 6.5, length(u.wind.xyz));
+    alpha *= 1.0 - smoothstep(height_band * 0.65, height_band, abs(rel.y) / ext.y);
     // A streak along the wind as it falls on the screen
     let w = u.wind.xyz;
     let sx = dot(w, right);

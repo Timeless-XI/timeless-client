@@ -148,6 +148,8 @@ pub struct Tester {
     pub folded: bool,
     /// When !unstuck is ready again; the player's open bug reports.
     pub unstuck_ready: Option<Instant>,
+    /// Valid only for an explicit click on this character's tester panel.
+    pub confirm_home_until: Option<Instant>,
     pub bugs: u32,
     /// When the window was last woken (shown, hovered, used); it dims AWAKE after.
     pub woke: Option<Instant>,
@@ -166,7 +168,10 @@ impl Tester {
 
     /// !unstuck's note: "Ready", or "4:12" until it is.
     pub fn unstuck_note(&self, now: Instant) -> Option<String> {
-        let left = self.unstuck_ready.map_or(0, |t| t.saturating_duration_since(now).as_secs());
+        let left = self.unstuck_ready.map_or(0, |t| {
+            let d = t.saturating_duration_since(now);
+            d.as_secs() + u64::from(d.subsec_nanos() != 0)
+        });
         (left > 0).then(|| format!("{}:{:02}", left / 60, left % 60))
     }
 }

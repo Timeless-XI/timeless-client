@@ -159,9 +159,17 @@ fn waves(p: vec2<f32>, t: f32) -> vec2<f32> {
   if (!hit && (surf || u.eye.w > 0.5)) { return textureLoad(scene, px, 0); }
   if (!hit) { return c; }
 
-  // Preserve the beach up to the depth tolerance of the sloping bank.
-  if (surf && (far.y <= level + 0.09 || t_hit >= 24.0)) { return textureLoad(scene, px, 0); }
-  if (u.eye.w > 0.5 && d0 < 1.0 && far.y <= level - 0.02) { return textureLoad(scene, px, 0); }
+  let deep = select((far.y - level), 0.0, d0 >= 1.0);
+  // The shore: where what's drawn is the water mesh itself (deep about 0) the water is whole; over the bed it fades
+  // in over its first 0.3 yalms of depth; on the bank (drawn above the surface) there is none, so no hard line
+  // Leave a short transition at the bank for depth reconstruction error on slopes.
+  // An actual surface mesh at zero depth still receives full reflections.
+  let start = select(0.02, 0.09, u.eye.w > 0.5);
+  let bank = select(smoothstep(start, 0.3, deep), 1.0, abs(deep) < 0.02 || d0 >= 1.0);
+  // One continuous ramp through the mesh and shallow bed. Keep sky,
+  // above-water objects and the distant painted sea intact.
+  let shore = select(bank, smoothstep(0.09, 0.32, deep) * (1.0 - smoothstep(5.0, 24.0, t_hit)), surf);
+  if (shore == 0.0 || reach == 0.0) { return textureLoad(scene, px, 0); }
   let tsec = u.params.x;
   let q = eye + ray * t_hit;
   let slope = waves(q.xz, tsec);
@@ -188,7 +196,7 @@ fn waves(p: vec2<f32>, t: f32) -> vec2<f32> {
     p = p + rr * stride;
     stride = stride * 1.12;
     let s = to_screen(p);
-    if (s.x < 0.0 || s.x > 1.0 || s.y < 0.0 || s.y > 1.0 || s.z <= 0.0 || s.z >= 1.0) {
+    if (s.x < 0.0 || s.x >= 1.0 || s.y < 0.0 || s.y >= 1.0 || s.z <= 0.0 || s.z >= 1.0) {
       if (s.y < 0.0 && rr.y < 0.0 && s.z > 0.0 && k > 1) {
         // Off the top: carried on to the edge along the ray's way across the screen
         // A soft patch of it, not the one pixel (owner, 2026-12-14: every ray in a column took the same few pixels
@@ -213,7 +221,10 @@ fn waves(p: vec2<f32>, t: f32) -> vec2<f32> {
       // Open sky along the ray: the sky's colour there
       if (rr.y < 0.0 && k > 3) {
         refl = textureSampleLevel(scene, samp, s.xy, 0.0).rgb;
-        found = 0.85;
+        // Let the original sea take over gradually as the reflection
+        // leaves the viewport, just as for geometry hits.
+        let rim = min(min(s.x, 1.0 - s.x), min(s.y, 1.0 - s.y));
+        found = 0.85 * smoothstep(0.0, 0.08, rim);
         break;
       }
       continue;
@@ -251,7 +262,6 @@ fn waves(p: vec2<f32>, t: f32) -> vec2<f32> {
   // What lies under: the bed (when the water's mesh doesn't hide it) seen through murky water, as retail's dark
   // green-grey streams and ponds: a good part of it hidden even in the shallows, nearly all of it where it's deep.
   var under = c.rgb;
-  let deep = select((far.y - level), 0.0, d0 >= 1.0);
   let night = u.params.w;
   let tint = mix(vec3<f32>(0.09, 0.12, 0.10), vec3<f32>(0.02, 0.04, 0.05), night);
   if (!surf && deep > 0.02) {
@@ -260,16 +270,6 @@ fn waves(p: vec2<f32>, t: f32) -> vec2<f32> {
     let absorption = select(0.0, 0.067 * smoothstep(0.10, 0.42, deep), u.eye.w > 0.5);
     under = mix(under, tint, clamp(k + absorption, 0.0, 0.92));
   }
-  // The shore: where what's drawn is the water mesh itself (deep about 0) the water is whole; over the bed it fades
-  // in over its first 0.3 yalms of depth; on the bank (drawn above the surface) there is none, so no hard line
-  // Leave a short transition at the bank for depth reconstruction error on slopes.
-  // An actual surface mesh at zero depth still receives full reflections.
-  let start = select(0.02, 0.09, u.eye.w > 0.5);
-  let bank = select(smoothstep(start, 0.3, deep), 1.0, abs(deep) < 0.02 || d0 >= 1.0);
-  // One continuous ramp through the mesh and shallow bed. Keep sky,
-  // above-water objects and the distant painted sea intact.
-  let shore = select(bank, smoothstep(0.09, 0.32, deep) * (1.0 - smoothstep(5.0, 24.0, t_hit)), surf);
-  if ((surf || u.eye.w > 0.5) && shore == 0.0) { return textureLoad(scene, px, 0); }
   // Still, dark water mirrors well: about a third looking straight down, nearly all at a low angle (owner,
   // 2026-12-14: at the old fresnel's 18% the reflections were hardly seen); what it mirrors a shade darker and
   // greener, as through the water's own colour

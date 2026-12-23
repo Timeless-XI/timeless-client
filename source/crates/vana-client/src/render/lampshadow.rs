@@ -507,6 +507,19 @@ mod tests {
     #[test]
     fn zone_shader_is_valid() {
         let m = wgpu::naga::front::wgsl::parse_str(include_str!("zone.wgsl")).expect("parse");
+        // A valid shader can still read a different uniform field after a Rust-only change.
+        use crate::render::Uniforms;
+        let (_, ty) = m.types.iter().find(|(_, ty)| ty.name.as_deref() == Some("Uniforms")).unwrap();
+        let wgpu::naga::TypeInner::Struct { members, span } = &ty.inner else { panic!("Uniforms must be a struct") };
+        assert_eq!(*span as usize, std::mem::size_of::<Uniforms>());
+        for (field, expected) in [
+            ("canopy", std::mem::offset_of!(Uniforms, canopy)),
+            ("canopy_weight", std::mem::offset_of!(Uniforms, canopy_weight)),
+            ("land", std::mem::offset_of!(Uniforms, land)),
+        ] {
+            let entry = members.iter().find(|m| m.name.as_deref() == Some(field)).unwrap();
+            assert_eq!(entry.offset as usize, expected, "{field}");
+        }
         wgpu::naga::valid::Validator::new(Default::default(), wgpu::naga::valid::Capabilities::all())
             .validate(&m)
             .expect("valid");

@@ -13,10 +13,13 @@ use std::{collections::BTreeSet, path::PathBuf, sync::OnceLock};
 
 #[path = "adventure.rs"]
 mod adventure;
+#[path = "planning.rs"]
+mod planning;
+#[path = "expedition.rs"]
+pub(crate) mod expedition;
 const PANEL: &str = "tl_field_journal";
 #[derive(Deserialize)]
 struct Index {
-    camps: Vec<adventure::Camp>,
     recipes: Vec<adventure::Recipe>,
     hps: Vec<(usize, u16, String)>,
     entries: Vec<Entry>,
@@ -53,6 +56,12 @@ struct Entry {
     #[serde(default)]
     job: Option<(u8, String)>,
     #[serde(default)]
+    confirmed: Vec<usize>,
+    #[serde(default)]
+    alternatives: bool,
+    #[serde(default)]
+    prelog: bool,
+    #[serde(default)]
     after_accept: usize,
     #[serde(default)]
     turn_in: usize,
@@ -60,6 +69,8 @@ struct Entry {
     proofs: Vec<(u16, usize)>,
     #[serde(default)]
     set_keys: Vec<u16>,
+    #[serde(default)]
+    pack_steps: Vec<(u16,u32,usize)>,
     #[serde(default)]
     outline: bool,
     #[serde(default)]
@@ -101,7 +112,12 @@ impl Entry {
             .unwrap_or(&self.place)
     }
     fn automatic(&self) -> bool {
-        self.after_accept != 0 || self.turn_in != 0 || !self.proofs.is_empty() || !self.set_keys.is_empty()
+        !self.confirmed.is_empty() || self.after_accept != 0 || self.turn_in != 0 ||
+            !self.proofs.is_empty() || !self.set_keys.is_empty() || !self.pack_steps.is_empty()
+    }
+    fn inventory_hint(&self, count: impl Fn(u16)->u32) -> usize {
+        self.pack_steps.iter().filter(|&&(item, need, _)| need > 0 && count(item)>=need)
+            .map(|r| r.2).max().unwrap_or_default()
     }
     fn collection(&self, has: impl Fn(u16) -> bool) -> usize {
         if self.set_keys.is_empty() {
@@ -114,10 +130,18 @@ impl Entry {
         }
     }
     fn suggested(&self, w: &World) -> usize {
-        if self.mission() || !quests::has(&w.journal, self.log as usize, self.id as u32, false) {
+        if self.mission() || (!self.prelog && !quests::has(&w.journal, self.log as usize, self.id as u32, false)) {
             return 0;
         }
-        let mut n = self.after_accept.max(self.collection(|key| w.has_key_item(key)));
+        let confirmed = w.mguide.quest_steps.iter().find_map(|&(log, id, step)| {
+            (log == self.log && id == self.id && self.confirmed.contains(&step)).then_some(step)
+        }).unwrap_or(0);
+        if self.prelog {
+            return if quests::has(&w.journal,self.log as usize,self.id as u32,true){0}else{confirmed};
+        }
+        let mut n = confirmed.max(self.after_accept)
+            .max(self.collection(|key| w.has_key_item(key)))
+            .max(self.inventory_hint(|item| owned(w,item)));
         if (self.log, self.id) == (3, 128) {
             if let Some(i) = self.materials.iter().position(|(_, id, q, _)| owned(w, *id) < *q) {
                 n = i + 2;
@@ -176,8 +200,21 @@ impl Entry {
         }
         let a = self.log as usize;
         let has = |n, done| quests::has(j, a, n, done);
+        if self.prelog && self.suggested(w)>0 {return (Active,"Following the server’s progress for this unlisted quest.".into());}
         if has(self.id as u32, false) {
-            return (Active, "Accepted. Check the quest description for your next task.".into());
+            return (
+                Active,
+                if !self.pack_steps.is_empty() && self.suggested(w)>0 && self.suggested(w)==self.inventory_hint(|item| owned(w,item)) {
+                    "You’re carrying the item for this step. Check any earlier tasks first."
+                } else if self.after_accept != 0 && self.suggested(w) == self.after_accept && !w.mguide.quest_steps.iter().any(|&(log,id,_)| log==self.log && id==self.id) {
+                    "Already past the first task? Pick your next step in the guide."
+                } else if self.suggested(w) > 0 {
+                    "Following your quest log. Choose any guide step to override."
+                } else {
+                    "Choose a guide step until your progress is clear."
+                }
+                .into(),
+            );
         }
         if has(self.id as u32, true) {
             return (Done, "Recorded in your quest log. Repeat eligibility may vary.".into());
@@ -256,6 +293,7 @@ impl Status {
 #[derive(Default, Serialize, Deserialize, Clone, PartialEq)]
 #[serde(default)]
 struct Saved {
+    plan: planning::Plan,
     tab: usize,
     selected: [Option<u32>; 2],
     marks: BTreeSet<u32>,
@@ -284,11 +322,17 @@ pub(crate) struct Book {
     pick: isize,
     follow: bool,
     craft: usize,
+    planning: planning::Session,
+    crew: expedition::Crew,
     filter: usize,
     query: String,
     reveal: Option<u32>,
     pub(super) route: Option<Step>,
     pub(super) return_to_book: bool,
+    // Zone, opening deadline and whether the requested Artisan preview actually appeared.
+    records_return: bool,
+    legacy_return: Option<(u16,std::time::Instant,bool)>,
+    recipe_return: Option<(u16, std::time::Instant, bool)>,
     error: bool,
     replace_query: bool,
     move_by: isize,
@@ -344,6 +388,7 @@ impl Book {
     // Match the native map keyboard path. The game releases egui focus each frame.
     pub(super) fn events(&mut self, events: &[egui::Event]) -> bool {
         use egui::Key::*;
+        if self.price_input(events) { return true; }
         let mut taken = self.typing;
         for e in events {
             match e {
@@ -364,7 +409,8 @@ impl Book {
                     return true;
                 }
                 egui::Event::Key { key: F, modifiers, pressed: true, .. }
-                    if self.saved.tab != 3 && (modifiers.command || modifiers.ctrl) =>
+                    if (self.saved.tab != 3 || matches!(self.topic, 2 | 8))
+                        && (modifiers.command || modifiers.ctrl) =>
                 {
                     self.typing = true;
                     self.replace_query = true;
@@ -374,7 +420,7 @@ impl Book {
                     if self.typing {
                         self.typing = false;
                         self.replace_query = false;
-                    } else {
+                    } else if !self.previous_quest() {
                         self.open = false;
                         self.save();
                     }
@@ -486,7 +532,13 @@ impl Book {
         }
     }
     pub(super) fn kind(&self) -> &'static str {
-        if self.route.as_ref().is_some_and(|s| s.log == 252) {
+        if self.route.as_ref().is_some_and(|s| s.log == 253 && s.number == "Hunting") {
+            "Hunting"
+        } else if self.route.as_ref().is_some_and(|s| s.log == 254) {
+            "Expedition"
+        } else if self.route.as_ref().is_some_and(|s| s.log == 253) {
+            "Shopping"
+        } else if self.route.as_ref().is_some_and(|s| s.log == 252) {
             "Training"
         } else if self.route.as_ref().is_some_and(|s| s.log == 251) {
             "Quest"
@@ -555,9 +607,11 @@ pub(super) fn sync(w: &mut World) {
     }
     load(w);
     let Some((id, n)) = w.tlmap.book.saved.route else { return };
-    if id & adventure::CAMP != 0 {
+    if id & adventure::CAMP != 0 { return w.tlmap.book.stop(); } // Retired manual waypoint.
+    if id & (planning::SHOP | expedition::DEST) != 0 {
         if w.tlmap.book.route.is_none() {
-            w.tlmap.book.route = adventure::page_step(id, n);
+            w.tlmap.book.route =
+                if id & expedition::DEST != 0 {expedition::step(id,n)} else { planning::shop_step(id, n) };
             if w.tlmap.book.route.is_none() {
                 w.tlmap.book.stop()
             }
@@ -633,6 +687,8 @@ fn label(ui: &mut Ui, text: &str, color: Color32) {
     ui.label(RichText::new(text).strong().color(color));
 }
 enum Action {
+    Records,
+    Dispatch(String),
     Preview(Region, Option<&'static Location>),
     Guide(u32, usize),
     Resume,
@@ -1174,7 +1230,11 @@ fn details(ui: &mut Ui, p: &View, w: &World, b: &mut Book, e: &'static Entry, ac
             },
             focus,
         );
-        ui.label(format!("{}  {}  {}", l.npc, place_name(p, w, l.zone), grid(p, l)));
+        if l.at.is_none() && matches!(l.npc.as_str(), "Field task" | "Next task") {
+            ui.label(place_name(p, w, l.zone));
+        } else {
+            ui.label(format!("{}  {}  {}", l.npc, place_name(p, w, l.zone), grid(p, l)));
+        }
         if let Some([x, z]) = l.at {
             ui.weak(format!("X {x:.1}   Z {z:.1}"));
         }
@@ -1182,7 +1242,7 @@ fn details(ui: &mut Ui, p: &View, w: &World, b: &mut Book, e: &'static Entry, ac
             approach(ui, p, w, l.zone, act);
         }
         if l.at.is_none() {
-            ui.weak("Zone only. Exact location unknown.");
+            ui.weak("The route ends at the zone entrance. Use the guide to search inside.");
         }
     } else {
         if l.npc.is_empty() {
@@ -1195,13 +1255,7 @@ fn details(ui: &mut Ui, p: &View, w: &World, b: &mut Book, e: &'static Entry, ac
         ui.label(format!("Requires {} or higher", e.fame));
     }
     if !e.mission() && !b.history.is_empty() && ui.button("◀ Back to previous quest").clicked() {
-        if let Some((parent, q, f, y)) = b.history.pop() {
-            b.saved.selected[1] = Some(parent);
-            b.query = q;
-            b.filter = f;
-            b.saved.offset[1] = y;
-            b.reveal_selected = true;
-        }
+        b.previous_quest();
     }
     for (area, n, title) in &e.requires {
         let done = quests::has(&w.journal, *area, *n, true);
@@ -1233,10 +1287,17 @@ fn details(ui: &mut Ui, p: &View, w: &World, b: &mut Book, e: &'static Entry, ac
     }
     if !e.materials.is_empty() && status != Status::Done {
         ui.push_id(id, |ui| {
+            let ready=e.materials.iter().filter(|(_,item,qty,_)|owned(w,*item)>=*qty).count();
+            if e.alternatives {
+                ui.label(if ready>0 {"Choose one · At least one option in your bag"} else {"Choose one of these options"});
+            } else if e.materials.len()>1 {
+                ui.label(format!("Materials in your bag · {ready}/{} ready",e.materials.len()));
+            }
             for (name, item, qty, sources) in &e.materials {
                 let owned = owned(w, *item);
                 let need = qty.saturating_sub(owned);
-                let summary = format!("{name} · {owned} in inventory · {need} missing");
+                let summary = if need==0 {format!("{name} · Ready ({owned}/{qty})")}
+                    else {format!("{name} · {owned}/{qty} in inventory · Need {need}")};
                 if sources.is_empty() {
                     ui.label(summary);
                 } else {
@@ -1273,9 +1334,13 @@ fn details(ui: &mut Ui, p: &View, w: &World, b: &mut Book, e: &'static Entry, ac
             }
         } else if status != Status::Done
             && dest != 0
-            && (live.is_some() || l.at.is_some())
+            && (live.is_some()
+                || l.at.is_some()
+                || (next > 0 && dest != w.pos_zone && tlmap::exit_toward(w, dest).is_some()))
             && ui
-                .button(if next > 0 || live.is_some() {
+                .button(if next > 0 && l.at.is_none() {
+                    "Track route to zone"
+                } else if next > 0 || live.is_some() {
                     "Track current step"
                 } else if e.mission() && !(e.log < 3 && e.id == 0) {
                     "Track objective"
@@ -1598,7 +1663,70 @@ fn browse(ui: &mut Ui, p: &View, w: &World, b: &mut Book, act: &mut Option<Actio
         });
     });
 }
+fn chapter(ui:&mut Ui, m:&super::Modern, name:&str, icon:&str, selected:bool)->bool {
+    let mut text=egui::text::LayoutJob::default();
+    text.append(name,26.,egui::TextFormat{font_id:egui::FontId::new(m.theme.ui*1.12,super::menu_family()),
+        color:m.theme.color(if selected {"gold"} else {"text"}),..Default::default()});
+    let edge=m.theme.color(if selected {"focus"} else {"bronze"});
+    let response=ui.add(egui::Button::new(text).min_size(egui::vec2(0.,34.)).corner_radius(2.)
+        .fill(if selected {edge.gamma_multiply(0.27)} else {m.theme.color("surface")})
+        .stroke(egui::Stroke::new(1.,edge.gamma_multiply(if selected {1.}else{0.5}))));
+    super::pewter::symbol(ui,m,icon,response.rect);
+    if selected || response.hovered(){
+        let bar=response.rect.shrink(2.);
+        ui.painter().line_segment([bar.left_bottom(),bar.right_bottom()],egui::Stroke::new(2.,m.theme.color("focus")));
+    }
+    response.clicked()
+}
+
+impl Book {
+    fn previous_quest(&mut self)->bool {
+        if self.saved.tab!=1 {return false;}
+        let Some((parent,q,f,y))=self.history.pop() else {return false};
+        self.saved.selected[1]=Some(parent);
+        self.query=q;
+        self.filter=f;
+        self.saved.offset[1]=y;
+        self.reveal_selected=true;
+        true
+    }
+    pub(crate) fn has_child(&self)->bool {self.recipe_return.is_some() || self.legacy_return.is_some() || self.records_return}
+    pub(super) fn cancel_children(&mut self) {
+        self.return_to_book=false;
+        self.recipe_return=None;
+        self.records_return=false;
+        self.legacy_return=None;
+        self.preview_pin=None;
+    }
+}
+
 pub(super) fn draw(p: &mut Panels, w: &mut World) {
+    if w.tlmap.book.records_return && w.quests.is_none() {
+        w.tlmap.book.records_return=false;
+        w.tlmap.book.open=w.timeless && w.in_scene();
+    }
+    if let Some((zone,until,seen))=w.tlmap.book.legacy_return {
+        if !w.timeless || !w.in_scene() || w.pos_zone!=zone || w.tlmap.book.open {
+            w.tlmap.book.legacy_return=None;
+        } else if w.lua.guide_tool_open() {
+            w.tlmap.book.legacy_return=Some((zone,until,true));
+        } else if seen || std::time::Instant::now()>=until {
+            w.tlmap.book.legacy_return=None;
+            w.tlmap.book.open=true;
+        }
+    }
+    if let Some((zone, until, seen)) = w.tlmap.book.recipe_return {
+        if w.tlmap.book.open || !w.timeless || !w.in_scene() || w.pos_zone != zone {
+            w.tlmap.book.recipe_return = None;
+        } else if w.lua.journey_recipe_open() {
+            w.tlmap.book.recipe_return = Some((zone, until, true));
+        } else if seen || std::time::Instant::now() >= until {
+            w.tlmap.book.recipe_return = None;
+            if !w.lua.guide_tool_open() {
+                w.tlmap.book.open = true;
+            }
+        }
+    }
     if !w.timeless || !w.in_scene() || !w.tlmap.book.open {
         return;
     }
@@ -1618,19 +1746,14 @@ pub(super) fn draw(p: &mut Panels, w: &mut World) {
         ui.spacing_mut().interact_size.y = 27.;
         ui.spacing_mut().item_spacing = egui::vec2(7., 5.);
         ui.horizontal_wrapped(|ui| {
-            for (i, title) in ["Missions", "Quests", "World atlas", "Journey"].iter().enumerate() {
-                if ui.selectable_label(b.saved.tab == i, *title).clicked() {
-                    b.tab(i)
-                }
+            for (i,(title,icon)) in [("Missions","icons/quest_log"),("Quests","icons/quest"),("World atlas","icons/map"),("Journey","icons/abilities")].iter().enumerate() {
+                if chapter(ui,view.m,title,icon,b.saved.tab==i) && b.saved.tab!=i {b.tab(i)}
             }
-            ui.add_space(10.);
-            for (title, cmd) in
-                [("Stories", "//ql stories"), ("Custom quests", "//ql quests"), ("Overview", "//ql tracker")]
-            {
-                if ui.button(title).clicked() {
-                    act = Some(Action::Legacy(cmd))
+            ui.menu_button("More",|ui|{
+                for (title,cmd) in [("Stories","//ql stories"),("Custom quests","//ql quests"),("Overview","//ql tracker")] {
+                    if ui.button(title).clicked(){act=Some(Action::Legacy(cmd));ui.close();}
                 }
-            }
+            });
         });
         if b.saved.tab == 3 {
             adventure::draw(ui, &view, w, &mut b, &mut act, height);
@@ -1675,8 +1798,10 @@ pub(super) fn draw(p: &mut Panels, w: &mut World) {
             }
         }
         ui.separator();
-        if b.saved.tab == 3 {
-            ui.weak("← → / LB/RB Tabs    ↑ ↓ Topics    PgUp/Dn or trigger + ↑ ↓ Pick    Enter Open    Esc Close");
+        if b.price_open() {
+            ui.weak("Price in gil    Up to 9 digits    Enter Save    Esc Cancel");
+        } else if b.saved.tab == 3 {
+            ui.weak("← → / LB/RB Tabs    ↑ ↓ Topics    PgUp/Dn or trigger + ↑ ↓ Pick    Enter Open    Esc Back");
         } else if b.saved.tab==2 {
             ui.weak("LB/RB Tabs    ↑ ↓ Zones    PgUp/Dn Filters    Enter Map or approach    Ctrl+Enter Favorite    Ctrl+F Find");
         } else {
@@ -1689,20 +1814,32 @@ pub(super) fn draw(p: &mut Panels, w: &mut World) {
         }
     });
     if p.m.take_closed(PANEL) {
-        b.open = false;
-        b.typing = false
+        let editing=b.price_open();
+        b.cancel_price();
+        let back=p.m.back_target.borrow().as_deref()==Some(PANEL);
+        b.open=back && (editing || b.typing || b.previous_quest());
+        b.typing=false;
+        if !back {b.history.clear();}
     }
     if let Some(a) = act {
         b.open = false;
         b.typing = false;
         b.return_to_book = true;
+        b.cancel_price();
         b.preview_pin = None;
         match a {
+            Action::Dispatch(cmd) => {
+                b.open = true;
+                b.return_to_book = false;
+                super::super::textcmd::run(w, &cmd, super::super::textcmd::Mode::Internal);
+            }
             Action::Recipe(id) => {
                 b.return_to_book = false;
+                b.recipe_return = Some((w.pos_zone, std::time::Instant::now()+std::time::Duration::from_secs(3), false));
                 w.lua.type_line(&format!("//journeyrecipe {id}"));
             }
             Action::Legacy(cmd) => {
+                if cmd!="//ql tracker" { b.legacy_return=Some((w.pos_zone,std::time::Instant::now()+std::time::Duration::from_millis(500),false)); } else {b.open=true;}
                 b.return_to_book = false;
                 w.lua.type_line(cmd);
             }
@@ -1721,6 +1858,12 @@ pub(super) fn draw(p: &mut Panels, w: &mut World) {
                     f.guided = false;
                 }
             }
+            Action::Records => {
+                b.return_to_book=false;
+                b.records_return=true;
+                super::super::quests::open(w);
+                w.journal_roe = Some(0);
+            }
             Action::Resume => {
                 w.mguide_on = true;
                 w.tlmap.book.route = b.route.clone();
@@ -1733,9 +1876,10 @@ pub(super) fn draw(p: &mut Panels, w: &mut World) {
                 w.mguide_save = true;
                 tlmap::open_mission(w);
             }
-            Action::Guide(id, n) if id & adventure::CAMP != 0 => {
+            Action::Guide(id, n) if id & (planning::SHOP | expedition::DEST) != 0 => {
                 b.saved.route = Some((id, n));
-                b.route = adventure::page_step(id, n);
+                b.route =
+                    if id & expedition::DEST != 0 {expedition::step(id,n)} else { planning::shop_step(id, n) };
                 w.mguide_on = true;
                 w.tlmap.book.route = b.route.clone();
                 tlmap::open_mission(w);
@@ -1829,6 +1973,35 @@ mod tests {
         assert_eq!(b.query.chars().count(), 100);
     }
     #[test]
+    fn back_restores_parent_and_dismiss_cancels_nested_returns() {
+        let mut b=Book::default();
+        b.show(1);
+        b.history.push((42,"Bastok".into(),2,120.));
+        assert!(b.previous_quest());
+        assert_eq!((b.saved.selected[1],b.query.as_str(),b.filter,b.saved.offset[1]),(Some(42),"Bastok",2,120.));
+        assert!(!b.previous_quest());
+        b.show(3);
+        b.topic=2;
+        b.choice=11;
+        b.query="zinc".to_owned();
+        b.recipe_return=Some((103,std::time::Instant::now(),true));
+        b.return_to_book=true;
+        b.cancel_children();
+        assert!(!b.has_child() && !b.return_to_book);
+        assert_eq!((b.topic,b.choice,b.query.as_str()),(2,11,"zinc"));
+    }
+    #[test]
+    fn verified_expanded_routes() {
+        for e in &index().entries {
+            for &n in &e.confirmed {assert!(destination(e,n).is_some(),"{} {}",e.name,n);}
+            assert!(!e.alternatives || e.turn_in==0);
+        }
+        assert!(prereq(0,113).unwrap().confirmed.contains(&22));
+        assert_eq!(prereq(4,24).unwrap().confirmed,vec![3,4]);
+        assert_eq!(prereq(2,80).unwrap().inventory_hint(|_|2),0);
+        assert_eq!(prereq(2,80).unwrap().inventory_hint(|_|3),3);
+    }
+    #[test]
     fn navigation_wraps_tabs_without_changing_tracking() {
         let mut b = Book::default();
         b.saved.route = Some((42, 3));
@@ -1912,6 +2085,23 @@ mod tests {
         assert_eq!(e.collection(|_| true), 3);
     }
     #[test]
+    fn inventory_cues_respect_quantities_and_later_items() {
+        let river=prereq(0,1).unwrap();
+        assert_eq!(river.inventory_hint(|i| u32::from(i==602)),2);
+        assert_eq!(river.inventory_hint(|i| u32::from(i==603 || i==602)),3);
+        assert_eq!(river.inventory_hint(|_|0),0);
+        let crawler=prereq(2,39).unwrap();
+        assert_eq!(crawler.inventory_hint(|_|2),0);
+        for item in [816,1156] {
+            assert_eq!(crawler.inventory_hint(|i| if item==i {3} else {0}),2);
+        }
+        for e in &index().entries {
+            for (item,needed,to) in &e.pack_steps {
+                assert!(*item>0 && *needed>0 && destination(e,*to).is_some());
+            }
+        }
+    }
+    #[test]
     fn verified_signals_and_sheets() {
         let e = prereq(1, 11).unwrap();
         assert_eq!((e.after_accept, e.turn_in), (2, 3));
@@ -1940,16 +2130,6 @@ mod tests {
         assert_eq!(b.pick, 1);
         assert!(b.navigate(egui::Key::ArrowRight));
         assert_eq!(b.saved.tab, 0);
-        for (z, sites, pages) in &index().camps {
-            for i in 1..=pages.len() {
-                for n in 0..sites.len() {
-                    let s = adventure::page_step(adventure::CAMP | ((i as u32) << 16) | *z as u32, n).unwrap();
-                    assert_eq!(s.zone, *z);
-                    assert!(s.at.is_some());
-                }
-            }
-        }
-        assert!(adventure::page_step(adventure::CAMP, 0).is_none());
         assert!(index().recipes.iter().all(|(skill, _, _, items, _)| (49..=56).contains(skill) && !items.is_empty()));
     }
     #[test]

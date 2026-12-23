@@ -121,13 +121,21 @@ fn rows(mods: &[(String, String)]) -> Vec<(String, String)> {
 
 /// The editor (/uimodes): per panel a toggle for each mode (lit: shown) and a pin; fades on or off; Reset; Close.
 /// True when the config changed.
-pub fn editor(p: &mut Panels, open: &mut bool, cfg: &mut ModernModes, mode: Mode, mods: &[(String, String)]) -> bool {
+pub fn editor(
+    p: &mut Panels,
+    open: &mut bool,
+    cfg: &mut ModernModes,
+    mode: Mode,
+    mods: &[(String, String)],
+    profiles: Option<(&str, &mut super::hud_profiles::Profiles)>,
+) -> bool {
     if !*open {
         return false;
     }
     let m = p.m;
     let mut changed = false;
     let mut close = false;
+    let mut edit = None;
     let note = format!("now: {}", MODES[mode as usize].1);
     let at = p.ctx.content_rect().center() - vec2(300.0, 230.0);
     p.panel_at(
@@ -136,6 +144,9 @@ pub fn editor(p: &mut Panels, open: &mut bool, cfg: &mut ModernModes, mode: Mode
         600.0,
         at,
         |ui| {
+            if let Some((key, data)) = &profiles {
+                edit = super::hud_profiles::controls(ui, key, data);
+            }
             ui.label(
                 egui::RichText::new(
                     "Which panels each mode shows, the mods' windows too. A pinned panel always shows.",
@@ -145,7 +156,9 @@ pub fn editor(p: &mut Panels, open: &mut bool, cfg: &mut ModernModes, mode: Mode
             );
             ui.add_space(6.0);
             let font = FontId::proportional(m.theme.small);
-            let max_h = (p.ctx.content_rect().height() * 0.6).max(200.0);
+            let max_h = (p.ctx.content_rect().height() * 0.6)
+                .min(p.ctx.content_rect().height() - if profiles.is_some() { 260. } else { 150. })
+                .max(100.0);
             egui::ScrollArea::vertical().max_height(max_h).auto_shrink([false, true]).show(ui, |ui| {
                 egui::Grid::new(Id::unique("modern ui modes")).spacing(vec2(8.0, 4.0)).show(ui, |ui| {
                     ui.label("");
@@ -208,6 +221,10 @@ pub fn editor(p: &mut Panels, open: &mut bool, cfg: &mut ModernModes, mode: Mode
             });
         },
     );
+    if let (Some(op), Some((key, saved))) = (edit, profiles) {
+        super::hud_profiles::commit(p.layout, saved, key, op);
+        changed = true;
+    }
     // Escape closes it in the key chain (client/mod.rs), so it reaches nothing under it.
     if close {
         *open = false;

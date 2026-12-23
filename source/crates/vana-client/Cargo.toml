@@ -1,6 +1,6 @@
 [package]
 name = "vana-client"
-version = "1.0.14-timeless.62"
+version = "1.0.14-timeless.63"
 edition = "2024"
 license = "MIT"
 
@@ -93,4 +93,5 @@ objc2-io-kit = { version = "0.3.2", default-features = false, features = ["pwr_m
 libc = "0.2"
 
 [build-dependencies]
+cc = "1"
 embed-resource = "3.0.12"

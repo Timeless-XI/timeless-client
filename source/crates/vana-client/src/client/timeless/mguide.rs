@@ -48,6 +48,8 @@ pub struct Step {
 
 #[derive(Default)]
 pub struct Guide {
+    pub quest_steps: Vec<(u8, u16, usize)>,
+    pending_quests: Vec<(u8, u16, usize)>,
     pub journal_info: Option<([u8; 6], [u32; 4])>,
     /// The last full answer, a step per storyline.
     pub steps: Vec<Step>,
@@ -143,7 +145,17 @@ pub fn line(w: &mut World, text: &str) {
     match f.next() {
         Some("B") => {
             g.building.clear();
+            g.pending_quests.clear();
             g.journal_info = None;
+        }
+        Some("Q1") => {
+            for item in body.split('|').skip(1) {
+                if let Some(q) = parse_quest(item)
+                    && g.pending_quests.len() < 256
+                {
+                    g.pending_quests.push(q);
+                }
+            }
         }
         Some("J") => g.journal_info = parse_info(&body),
         Some("S") => {
@@ -159,6 +171,7 @@ pub fn line(w: &mut World, text: &str) {
             }
         }
         Some("E") => {
+            g.quest_steps = std::mem::take(&mut g.pending_quests);
             let new = std::mem::take(&mut g.building);
             // A step finished (the same mission one step on, or the next mission): show it done for a moment.
             for old in &g.steps {
@@ -180,6 +193,14 @@ pub fn line(w: &mut World, text: &str) {
 }
 
 /// A step line's fields ("S|log|mission|step|steps|zone|npc|x|z|number").
+fn parse_quest(item: &str) -> Option<(u8, u16, usize)> {
+    let mut f = item.split(':');
+    let area = f.next()?.parse().ok()?;
+    let id = f.next()?.parse().ok()?;
+    let step = f.next()?.parse().ok()?;
+    (area <= 6 && id < 256 && (2..=match (area,id){(0,113)|(1,84)|(2,94)|(3,90)=>22,(5,11)=>10,_=>9}).contains(&step) && f.next().is_none()).then_some((area, id, step))
+}
+
 fn parse_info(body: &str) -> Option<([u8; 6], [u32; 4])> {
     let mut fields = body.split('|');
     if fields.next()? != "J" {
@@ -263,6 +284,14 @@ fn ask(w: &mut World) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn confirmed_steps_are_bounded() {
+        assert_eq!(parse_quest("6:46:2"), Some((6, 46, 2)));
+        for bad in ["7:45:2", "1:256:3", "1:9:0", "2:4:2:4", "0:4:-1", "4:4:99"] {
+            assert_eq!(parse_quest(bad), None);
+        }
+    }
 
     #[test]
     fn step_lines_read() {

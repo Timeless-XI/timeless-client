@@ -1,9 +1,8 @@
 //! Suggested goals are optional. No commands to accept, warp or craft.
 use super::*;
-pub(super) type Camp = (u16, Vec<[f32; 2]>, Vec<[u8; 2]>);
 pub(super) type Recipe = (usize, u16, String, Vec<(u16, u32, String)>, u32);
 pub(super) const CAMP: u32 = 1 << 29;
-const JOBS: [&str; 19] = [
+pub(super) const JOBS: [&str; 19] = [
     "", "WAR", "MNK", "WHM", "BLM", "RDM", "THF", "PLD", "DRK", "BST", "BRD", "RNG", "SAM", "NIN", "DRG", "SMN", "BLU",
     "COR", "PUP",
 ];
@@ -30,21 +29,6 @@ const AF: [(usize, u32); 19] = [
 ];
 const JOB_PATHS: [(usize, u32); 12] =
     [(0, 10), (1, 28), (3, 5), (3, 11), (2, 31), (5, 129), (1, 60), (0, 93), (2, 75), (6, 5), (6, 6), (6, 7)];
-pub(super) fn page_step(id: u32, n: usize) -> Option<Step> {
-    let zone = id as u16;
-    let (_, sites, pages) = index().camps.iter().find(|r| r.0 == zone)?;
-    let page = (id >> 16 & 255) as usize;
-    let [lo, hi] = *pages.get(page.checked_sub(1)?)?;
-    let [x, z] = *sites.get(n)?;
-    Some(Step {
-        log: 252,
-        zone,
-        at: Some((x, z)),
-        number: "Field training".into(),
-        text: format!("Field Manual · Page {page} (Lv. {lo}–{hi}). Check enemies before engaging."),
-        ..Default::default()
-    })
-}
 fn walk(from: u16, to: u16) -> Option<Vec<u16>> {
     if from == to { Some(vec![]) } else { tlmap::walking_route(from, to) }
 }
@@ -68,91 +52,7 @@ pub(super) fn travel(w: &World, dest: u16) -> Option<String> {
         format!("Home Point → {hp} · then {hops} zone crossing{}", if hops == 1 { "" } else { "s" })
     })
 }
-fn training(w: &World, lv: u8, job: u8) -> Option<(u32, usize)> {
-    let party = w.party.party().filter(|m| m.away == 0 && m.hp > 0 && m.id != w.my_id);
-    let count = party.count();
-    let healing = w.party.party().any(|m| m.away == 0 && m.hp > 0 && matches!(m.jobs[0], 3 | 5));
-    let target = lv as i32
-        + if count >= 3 && healing {
-            2
-        } else if count > 0 {
-            0
-        } else if matches!(job, 3 | 4 | 10) {
-            -2
-        } else {
-            -1
-        };
-    let mut best = None;
-    for (z, sites, pages) in &index().camps {
-        let mut distance = None;
-        for (i, &[lo, hi]) in pages.iter().enumerate() {
-            if hi < lv.saturating_sub(4)
-                || lo > lv.saturating_add(3)
-                || hi > lv.saturating_add(if count >= 3 { 10 } else { 6 })
-            {
-                continue;
-            }
-            let d = *distance.get_or_insert_with(|| walk(w.pos_zone, *z).map_or(15, |p| p.len().min(15)));
-            let score = (lo as i32 + hi as i32 - 2 * target).abs() as usize + d * 2;
-            if best.is_none_or(|(s, _, _)| score < s) {
-                let site = if *z == w.pos_zone {
-                    sites
-                        .iter()
-                        .enumerate()
-                        .min_by_key(|(_, v)| ((v[0] - w.pos.x).hypot(v[1] - w.pos.z) * 100.) as i32)
-                        .map_or(0, |v| v.0)
-                } else {
-                    0
-                };
-                best = Some((score, CAMP | ((i as u32 + 1) << 16) | *z as u32, site));
-            }
-        }
-    }
-    best.map(|(_, i, n)| (i, n))
-}
-fn craft(w: &World, chosen: usize) -> Option<(String, u32)> {
-    let skills = w.skill_base.as_ref()?;
-    let mut items = std::collections::HashMap::<u16, u32>::new();
-    for (&(bag, _), &(id, n)) in &w.inv.slots {
-        if bag == super::super::super::items::INVENTORY {
-            *items.entry(id).or_default() += n;
-        }
-    }
-    let (skill, cap, name, needs, rid) = index()
-        .recipes
-        .iter()
-        .filter(|(skill, cap, _, _, _)| {
-            let n = skills[*skill];
-            let lv = (n >> 5) & 1023;
-            n != 65535 && (chosen == 0 || *skill == chosen + 48) && *cap > lv && *cap <= lv + 5
-        })
-        .min_by_key(|(skill, cap, name, needs, _)| {
-            let missing: u32 = needs.iter().map(|(i, q, _)| q.saturating_sub(*items.get(i).unwrap_or(&0))).sum();
-            // Prefer a synth the player can make now. When bags are empty,
-            // suggest common guild supplies before rare or distant ingredients.
-            let basic = matches!(
-                name.as_str(),
-                "Arrowwood Lumber" | "Grass Thread" | "Sheep Leather" | "Bone Hairpin" | "Antidote" | "Hard-boiled Egg"
-            ) || (name == "Bronze Ingot" && needs.iter().any(|v| v.0 == 641))
-                || (name == "Copper Ingot" && needs.iter().any(|v| v.0 == 640));
-            let started = needs.iter().any(|(id, _, _)| items.get(id).copied().unwrap_or(0) > 0);
-            (missing > 0, !started, !basic, missing, *cap - ((skills[*skill] >> 5) & 1023), needs.len())
-        })?;
-    let list = needs
-        .iter()
-        .filter_map(|(i, q, label)| {
-            let missing = q.saturating_sub(*items.get(i).unwrap_or(&0));
-            (missing > 0).then(|| format!("{missing} × {label}"))
-        })
-        .collect::<Vec<_>>();
-    let detail = if list.is_empty() {
-        "Materials in inventory".to_owned()
-    } else {
-        format!("Missing from bags · {}", list.join(", "))
-    };
-    Some((format!("{} {} · {name} (cap {cap})\n{detail}", CRAFTS[skill - 48], skills[*skill] >> 5 & 1023), *rid))
-}
-const CRAFTS: [&str; 9] = [
+pub(super) const CRAFTS: [&str; 9] = [
     "Any craft",
     "Woodworking",
     "Smithing",
@@ -175,7 +75,7 @@ fn milestone_at_exact_cap_is_still_relevant() {
         assert!(!cleared_cap(255, cap));
     }
 }
-fn visit(b: &mut Book, e: &Entry) {
+pub(super) fn visit(b: &mut Book, e: &Entry) {
     let tab = usize::from(!e.mission());
     b.tab(tab);
     b.saved.selected[tab] = Some(e.key());
@@ -217,24 +117,29 @@ pub(super) fn draw(ui: &mut Ui, p: &View, w: &World, b: &mut Book, act: &mut Opt
     let (job, lv) = w.stats.as_ref().map_or((0, 0), |st| st.main);
     let main = JOBS.get(job as usize).unwrap_or(&"");
     let size = w.party.party().filter(|m| m.away == 0).count().max(1);
-    let tabs = ["For you", "Train", "Craft", "Support job", "Rank", "New jobs", "Artifact gear", "Limit breaks"];
+    let tabs =
+        ["For you", "RoE", "Craft", "Support job", "Rank", "New jobs", "Artifact gear", "Limit breaks", "Loadout", "Together"];
     b.topic = b.topic.saturating_add_signed(b.move_by).min(tabs.len() - 1);
-    if b.topic == 2 {
-        b.craft = b.craft.saturating_add_signed(b.pick).min(CRAFTS.len() - 1);
-    }
     b.choice = b.choice.saturating_add_signed(b.pick).min(b.choice_count.saturating_sub(1));
     b.choice_count = 0;
     ui.horizontal_wrapped(|ui| {
-        ui.heading("Adventurer’s Journey");
+        ui.label(egui::RichText::new("Adventurer’s Journey").font(egui::FontId::new(p.m.theme.ui*1.24,super::super::menu_family())).color(p.m.theme.color("gold")));
         label(ui, &format!("{main}  Lv. {lv}   ·   {}   ·   {size} here", place_name(p, w, w.pos_zone)), accent);
         if b.saved.route.is_some() && ui.button("Stop tracking").clicked() {
             b.stop()
         }
     });
     ui.horizontal_wrapped(|ui| {
-        for (i, name) in tabs.iter().enumerate() {
-            if ui.selectable_label(i == b.topic, *name).clicked() {
-                b.topic = i
+        for (i,name) in tabs.iter().enumerate(){
+            if i==3 {
+                let selected=(3..=7).contains(&b.topic);
+                let title=if selected{tabs[b.topic]}else{"Milestones"};
+                ui.menu_button(egui::RichText::new(title).color(if selected{accent}else{p.m.theme.color("text")}),|ui|{
+                    for n in 3..=7 {if ui.selectable_value(&mut b.topic,n,tabs[n]).clicked(){ui.close();}}
+                });
+            } else if !(4..=7).contains(&i) {
+                let title=egui::RichText::new(*name).color(if i==b.topic {accent} else {p.m.theme.color("text")});
+                if ui.add(egui::Button::new(title).selected(i==b.topic).corner_radius(2.)).clicked(){b.topic=i;}
             }
         }
     });
@@ -244,6 +149,20 @@ pub(super) fn draw(ui: &mut Ui, p: &View, w: &World, b: &mut Book, act: &mut Opt
     if b.last_topic != topic {
         b.choice = 0;
         b.last_topic = topic;
+        b.typing = false;
+        b.query.clear();
+    }
+    if topic == 9 {
+        expedition::draw(ui,p,w,b,act,height);
+        return;
+    }
+    if topic == 2 {
+        planning::craft(ui, p, w, b, act, (height - 103.).max(104.));
+        return;
+    }
+    if topic == 8 {
+        planning::loadout(ui, p, w, b, act, (height - 126.).max(104.));
+        return;
     }
     egui::ScrollArea::vertical().id_salt(("journey",topic)).max_height((height-35.).max(92.)).auto_shrink([false,false]).show(ui,|ui|{
  let active=b.route.as_ref().or_else(||super::super::tlguide::tracked(w)).cloned();
@@ -269,25 +188,12 @@ pub(super) fn draw(ui: &mut Ui, p: &View, w: &World, b: &mut Book, act: &mut Opt
  label(ui,"From your bookmarks",accent);goal(ui,p,w,b,e,enter);ui.separator();
  }
  }
- if topic==1 || (topic==0 && b.route.as_ref().is_none_or(|s|s.log!=252)){
- label(ui,"Field training",accent);
- if let Some((id,n))=training(w,lv,job) && let Some(s)=page_step(id,n){
- ui.label(format!("{} · {}",place_name(p,w,s.zone),s.text));
- if s.zone!=w.pos_zone {if let Some(h)=travel(w,s.zone){ui.weak(h);}}
- ui.horizontal_wrapped(|ui|{let chosen=if topic==0{pick_action(ui,b)}else{enter};
- if button(ui,Some(p.m),Icon::Map,"Track manual","",None).clicked()||chosen{*act=Some(Action::Guide(id,n));}
- });
-
- if topic==1{ui.weak("Pick the page at the manual. Check enemy strength first. The suggestion considers your job, nearby party members, healing and travel distance.");}
- }else{ui.weak("No nearby Field Manual page matches this level. Try a Grounds Tome in a dungeon.");}
- ui.separator();
+ if topic==1 {
+ label(ui,"Records of Eminence",accent);
+ ui.label("Choose a record for the area you’re exploring. Check its targets before you head out.");
+ if button(ui,Some(p.m),Icon::Records,"Open Records of Eminence","",None).clicked()||enter {
+     *act=Some(Action::Records);
  }
- if topic==2{
- label(ui,"At the workbench",accent);
- {ui.horizontal_wrapped(|ui|{for(i,t)in CRAFTS.iter().enumerate(){if ui.selectable_label(b.craft==i,*t).clicked(){b.craft=i;}}});}
- let recipe=craft(w,b.craft);if let Some((hint,_))=&recipe{ui.label(hint);}else{ui.weak("No simple recipe within five skill levels. Browse Recipes for more options.");}
- ui.weak("Check shared Storage and success chances in Artisan before buying materials.");
- let card=recipe.filter(|_|w.lua.takes("/journeyrecipe"));if super::super::super::getting_started::loaded(w,"//artisan recipes") && (button(ui,Some(p.m),Icon::Artisan,if card.is_some(){"View recipe"}else{"Artisan · Recipes"},"",None).clicked()||(enter&&topic==2)){*act=Some(card.map_or(Action::Legacy("//artisan recipes"),|(_,id)|Action::Recipe(id)))}
  }
  match topic{
  3=>{

@@ -7,6 +7,13 @@ fn main() {
         return;
     }
     // Windows gives the main thread 1 MB of stack (Linux 8): a debug build's frames overflow it at start.
+    println!("cargo:rerun-if-changed=src/client/pad_windows.cpp");
+    println!("cargo:rerun-if-changed=src/client/recovery_windows.cpp");
+    println!("cargo:rerun-if-changed=assets/startup-recovery.rc");
+    cc::Build::new().cpp(true).file("src/client/pad_windows.cpp").file("src/client/recovery_windows.cpp").compile("timeless_pad");
+    for lib in ["dinput8", "dxguid", "xinput9_1_0", "user32", "shell32"] {
+        println!("cargo:rustc-link-lib={lib}");
+    }
     match std::env::var("CARGO_CFG_TARGET_ENV").as_deref() {
         Ok("msvc") => println!("cargo:rustc-link-arg-bins=/STACK:16777216"),
         Ok("gnu") => println!("cargo:rustc-link-arg-bins=-Wl,--stack,16777216"),
@@ -33,6 +40,7 @@ fn main() {
         &rc,
         format!(
             r#"1 ICON "timeless/timeless.ico"
+#include "startup-recovery.rc"
 1 VERSIONINFO
 FILEVERSION {nums}
 PRODUCTVERSION {nums}

@@ -65,6 +65,39 @@ pub fn strength(weather: u16) -> f32 {
     }
 }
 
+/// Dust softens direct sunlight and obscures distant silhouettes. Apply the grade before
+/// the zone and weather blends so adjoining areas share the same air and there is no
+/// second transition. Preserve the existing light level after dark and any denser fog.
+pub fn mineral_haze(env: &mut crate::dat::weather::Env, tag: &str) {
+    if env.flags & 1 != 0 {
+        return;
+    }
+    let amount = match tag {
+        "dust" => 0.55,
+        "sand" => 1.0,
+        _ => return,
+    };
+    let tint = |rgb: &mut [u8; 4], strength: f32| {
+        let a = strength * amount;
+        let v = (f32::from(rgb[0]) + f32::from(rgb[1]) + f32::from(rgb[2])) / 3.0;
+        for (c, scale) in rgb.iter_mut().zip([1.12, 0.97, 0.76]) {
+            *c = (f32::from(*c) * (1.0 - a) + v * scale * a).round() as u8;
+        }
+    };
+    for g in [&mut env.bg, &mut env.actor] {
+        g.light_scale *= 1.0 - 0.38 * amount;
+        g.fog_start += (g.fog_start.min(9.0) - g.fog_start) * amount;
+        g.fog_end += (g.fog_end.min(78.0) - g.fog_end) * amount;
+        tint(&mut g.fog, 0.86);
+        tint(&mut g.ambient, 0.48);
+        tint(&mut g.sun, 0.6);
+    }
+    tint(&mut env.clear, 0.86);
+    for ring in &mut env.sky {
+        tint(ring, 0.76);
+    }
+}
+
 /// A double weather's single kin (the zone's effects and light for it when the zone has none of its own).
 pub fn lighter(tag: &str) -> Option<&'static str> {
     Some(match tag {
@@ -444,6 +477,29 @@ impl Lerp for f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dusty_day_keeps_darkness_alpha_and_interior_lighting() {
+        use crate::dat::weather::Env;
+        let mut e = Env::retail_default();
+        mineral_haze(&mut e, "fine");
+        assert_eq!(e.bg.light_scale, 1.0);
+        e.flags = 1;
+        mineral_haze(&mut e, "sand");
+        assert_eq!(e.bg.fog_start, 80.);
+        e.flags = 0;
+        e.bg.fog = [0, 0, 0, 42];
+        mineral_haze(&mut e, "sand");
+        assert_eq!(e.bg.fog, [0, 0, 0, 42]);
+        assert_eq!(e.bg.fog_end, 78.);
+        assert!(e.bg.light_scale < 0.7 && e.actor.fog[0] > e.actor.fog[2]);
+        let mut light = Env::retail_default();
+        light.bg.fog_end = 40.;
+        light.bg.fog_start = 1.;
+        mineral_haze(&mut light, "dust");
+        assert_eq!(light.bg.fog_end, 40.);
+        assert!(light.bg.light_scale > e.bg.light_scale && light.bg.light_scale < 1.);
+    }
 
     fn frame(weather: u16) -> Frame {
         Frame { on: true, dt: 1.0, weather, zone: Some(112), outdoor: true, covered: false }

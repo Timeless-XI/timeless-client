@@ -140,6 +140,10 @@ impl Mods {
         }
     }
 
+    pub fn checking_catalogue(&self) -> bool {
+        self.scan.is_some() || self.list.is_some() || self.dat_list.is_some()
+    }
+
     /// Waits for the scan and the catalogue (offscreen shots).
     pub fn wait_scan(&mut self) {
         if let Some(p) = self.scan.take().and_then(|r| r.recv().ok()) {

@@ -200,12 +200,27 @@ the text field (or opens the chat line with it). The d-pad moves its cursor, A t
 Backspace, RB a space, X switches to capitals and symbols, Y is Enter, LT / RT move the caret, Start is Tab and Back
 closes it. Any key on a real keyboard closes it too. The modern UI draws it as one of its panels.
 
-To change them in game, open Settings > Controller (in the modern interface): the Controller window is the tool's
-XInput page. Pick a function and press the button for it (on a Movement, Camera or Menus direction, push a stick to give
-that device the whole stick); Button Combination Settings are the buttons used while Button Combination is held. It also
-has the tool's Enable Gamepad and background options, the stick dead zone, the XInput setup and Copy Assignment. What it
-saves goes to config.json (`gamepad_padsin`, `gamepad_padexsin`) and wins over the registry; Use Retail Settings clears
-them again. Force feedback and the device choice (`padguid000`) are not used yet.
+Open **Settings > Controller** in Timeless or Modern. Use **Button assignments** to choose the
+action performed by a button. Button Combination Settings applies while holding the combination
+button. The live view shows the controller and what the game reads.
+
+On Windows, if the wrong controls light up, choose **Input & calibration** (F2). Start with
+Automatic. The existing system input path stays active for working, uncalibrated controllers.
+XInput and DirectInput select a Windows input source. Match any physical switch on the adapter
+and reconnect after changing it. Button labels only change the picture.
+
+To identify an unfamiliar layout, choose the controller and **Calibrate controller**. Center both
+sticks and release the triggers. Follow the prompts, moving each control fully and releasing it
+before the next step. Check the live view before saving. Escape cancels calibration. Skipped
+controls are left unassigned. If both triggers share a single axis, the adapter may only report
+the difference between them. A profile cannot recover information the adapter never sent.
+
+Settings are local to Timeless XI. DirectInput profiles follow the device instance and XInput
+profiles follow the Windows slot. **Reset profile** removes only that profile. The original
+gamepad settings remain the fallback. **Use Retail Settings** reads retail assignments and
+never writes to retail. DirectInput assignments require a matching device when retail provides
+its GUID and a calibration that can translate every binding. Unsupported mappings fall back
+to standard actions with a notice. Use Button assignments to customize them.
 
 Many desktops do not count pad input as activity, so while the pad is in use the client keeps the screen awake
 (Linux: the screen saver inhibit, or the desktop portal's; Windows: the display timer; macOS: IOKit power assertions).

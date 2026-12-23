@@ -1441,6 +1441,7 @@ fn draw_peek(p: &mut Panels, w: &mut World) {
         return;
     }
     if m.take_closed(FULL) {
+        if m.back_target.borrow().as_deref()!=Some(FULL) { w.tlmap.book.cancel_children(); }
         close_full(w);
         return;
     }
@@ -1499,6 +1500,7 @@ pub(super) fn draw_full(p: &mut Panels, w: &mut World) {
             return;
         }
         if m.take_closed(FULL) {
+            if m.back_target.borrow().as_deref()!=Some(FULL) { w.tlmap.book.cancel_children(); }
             close_full(w);
         }
         return;
@@ -1808,7 +1810,8 @@ pub(super) fn draw_full(p: &mut Panels, w: &mut World) {
                     }
                 } else {
                     super::tlguide::mark(&painter, q, 8.0);
-                    let label = mission_far.as_ref().map_or("Mission".into(), |zn| format!("Mission ▸ {zn}"));
+                    let kind = w.tlmap.book.kind();
+                    let label = mission_far.as_ref().map_or(kind.into(), |zn| format!("{kind} ▸ {zn}"));
                     painter.text(q + vec2(10.0, 0.0), Align2::LEFT_CENTER, label, FontId::proportional(11.0), ink);
                 }
             }
@@ -2036,6 +2039,7 @@ pub(super) fn draw_full(p: &mut Panels, w: &mut World) {
         return;
     }
     if m.take_closed(FULL) {
+        if m.back_target.borrow().as_deref()!=Some(FULL) { w.tlmap.book.cancel_children(); }
         close_full(w);
         return;
     }

@@ -49,11 +49,6 @@ def human(s): return s.replace('_',' ').strip()
 def entry(group,index,num,name,zone,npc,**kwargs):
     return dict(group=group,log=index,id=num,name=name,zone=zone,npc=display(zone,npc),at=pos(zone,npc),**kwargs)
 def steps():
-    lib=c.CDLL(str(Path('libluajit_64.dll').resolve()))
-    lib.luaL_newstate.restype=c.c_void_p
-    L=c.c_void_p(lib.luaL_newstate())
-    lib.luaL_openlibs(L)
-    lib.lua_tolstring.restype=c.c_char_p
     s=b"""
 local base='modules/mission_guide/lua/mission_guide_'
 local num=dofile(base..'numbers.lua')
@@ -72,6 +67,14 @@ for _,part in ipairs({'nations','zilart','cop','toau'}) do
 end
 return table.concat(out,'\\n')
 """
+    return lua_rows(s)
+
+def lua_rows(s):
+    lib=c.CDLL(str(Path('libluajit_64.dll').resolve()))
+    lib.luaL_newstate.restype=c.c_void_p
+    L=c.c_void_p(lib.luaL_newstate())
+    lib.luaL_openlibs(L)
+    lib.lua_tolstring.restype=c.c_char_p
     if lib.luaL_loadstring(L,s) or lib.lua_pcall(L,0,1,0): raise ValueError(lib.lua_tolstring(L,-1,None))
     result=lib.lua_tolstring(L,-1,None).decode()
     lib.lua_close(L)
@@ -370,17 +373,9 @@ limit_break(132,66,[
 item_ids=enum(read('scripts/enum/item.lua'))
 fames={'San d\'Oria':0,'Bastok':1,'Windurst':2,'Jeuno':3,'Selbina Rabao':4,'Norg':5}
 drops=collections.defaultdict(list)
-for f in sorted(Path('data/zones').glob('*/mobs.yaml')):
-    zone=zones.get(f.parent.name.upper())
-    if not zone or not era(zone):continue
-    spawn_names=dict(re.findall(r'^    template:\s+(\S+)\s*\n    script:\s+(\S+)',read(f),re.M))
-    for monster,body in re.findall(r'^  ([\w-]+):[ \t]*\n(.*?)(?=^  \S|^\S|\Z)',read(f),re.M|re.S):
-        block=re.search(r'^      drops:\n((?:^        .*\n)+)',body,re.M)
-        if block:
-            for symbol in re.findall(r'^          item: +(\w+)',block[1],re.M):
-                if symbol.upper() in item_ids:
-                    src=[zone,human(spawn_names.get(monster,monster))]
-                    if src not in drops[item_ids[symbol.upper()]]:drops[item_ids[symbol.upper()]].append(src)
+import hunt_sites
+for iid, sites in hunt_sites.in_era(zones,era,item_ids).items():
+    drops[iid]=[s[:2] for s in sites]
 for k,e in quests.items():
     t=re.sub(r'--\[\[.*?\]\]|--[^\n]*','',read(sources[k]),flags=re.S)
     if e.get('fame'):
@@ -616,6 +611,9 @@ for code,route in routes.items():
         if pos(z,n):e['guide'][3].update(zone=z,at=pos(z,n),npc='Trial site (???)')
     e.pop('outline')
     if 'title' in route:e['name']=route['title']
+medal = quests[6,46]['guide'][1]
+assert 'Leypoint' in medal['text']
+quests[6,46]['guide'][1] = objective('WAJAOM_WOODLANDS', 'Leypoint', medal['text'])
 for e in quests.values():
     for link in e.get('requires',[]):
         if tuple(link[:2]) in quests:link[2]=quests[tuple(link[:2])]['name']
@@ -673,19 +671,65 @@ for k,e in quests.items():
         e['turn_in']=5
     if e.get('after_accept') and not e['guide'][1]['zone']:del e['after_accept']
 print('Verified gates',[(field,sum(bool(e.get(field)) for e in quests.values())) for field in ('job','level','standing','requires','materials','after_accept','turn_in')])
-# Use the server's page order and its actual manual locations. Keep one
-# list of ordinary synths, excluding special recipes.
-camps=[]
-training=read('scripts/globals/regimes.lua').partition('[xi.regime.type.GROUNDS] =')[0]
-for name,section in re.findall(r'\[xi.zone.(\w+)\]\s*=\s*\{(.*?)(?=\[xi.zone.|\Z)',training,re.S):
-    z=zones.get(name)
-    if not z or not era(z) or not npcs[z,'Field_Manual']:continue
-    pages=[]
-    for row in re.findall(r'\{\s*([\d, ]+)\s*\}',section):
-        numbers=[int(x) for x in row.split(',') if x.strip()]
-        if len(numbers)!=8:continue
-        pages.append(numbers[4:6])
-    if pages:camps.append([z,sorted(npcs[z,'Field_Manual']),pages])
+import journey_hints
+# Keep a return conversation separate from the preceding field task. Only place an
+# exact marker if the serving NPC has one unambiguous location in the zone.
+def contact(z,n,text):
+    at=pos(z,n)
+    assert at, (z,n)
+    return dict(zone=z,at=at,npc=display(z,n),text=text)
+def zone_step(z,text):
+    assert era(z)
+    return dict(zone=z,at=None,npc='Field task',text=text)
+# NPC cutscene variables are advanced by individual scripts, including door and area triggers.
+door=contact(233,'_6h0','Examine the door to Prince Trion’s chambers. Leave a free inventory slot for your reward.')
+door['npc']='Prince Royal’s Room'
+quests[0,91]['guide']=[
+ contact(231,'Ailbeche','Speak to Ailbeche as a level 50 or higher Paladin.'),
+ contact(230,'Exoroche','Speak to Exoroche in Southern San d’Oria.'),
+ contact(231,'Ailbeche','Return to Ailbeche and show him a Giant Shell Bug by trading it.'),
+ zone_step(151,'Use the bug as bait in Castle Oztroja. Catch and defeat Odontotyrannus. Show the fish to Ailbeche before visiting Selbina.'),
+ contact(248,'Zaldon','Trade Odontotyrannus to Zaldon for the Knight’s Boots.'),
+ contact(231,'Ailbeche','Return to Ailbeche with the boots.'),
+ contact(230,'Exoroche','Speak to Exoroche again.'),
+ door.copy()]
+quests[0,92]['guide']=[
+ contact(230,'Vemalpeau','Accept at Prince Trion’s door as Paladin, then speak to Vemalpeau.'),
+ contact(230,'Najjar','Talk to Najjar.'),
+ contact(230,'Ullasa','Talk to Ullasa.'),
+ zone_step(161,'Open a coffer in Castle Zvahl Baileys for Mique’s Paintbrush. Return to Vemalpeau.'),
+ contact(230,'qm3','Examine the picture in Vemalpeau’s house to get the Strange Sheet of Paper. Show it to Exoroche.'),
+ contact(149,'Village_Well','Check the Village Well. Defeat the two Orcs and trade the Well Weight to the well.'),
+ contact(231,'Ailbeche','Speak to Ailbeche about the Knight’s Confession.'),
+ dict(zone=104,at=[-484,292],npc='Maiden’s Spring',text='Approach Maiden’s Spring in Jugner Forest.'),
+ door.copy()]
+quests[0,92]['guide'][4]['npc']='Picture · ???'
+g=quests[1,59]['guide']
+g[1]=contact(157,'qm1',g[1]['text'])
+g[1]['npc']='???'
+g[2]=zone_step(157,g[2]['text'])
+g=quests[2,13]['guide']
+g[-1]['text']='Find Hae Jakhya at G-9 in Southern San d’Oria for the overdue book.'
+g.append(contact(238,'Furakku-Norakku','Return A Song of Love to Furakku-Norakku.'))
+g=quests[3,15]['guide']
+g[1]=zone_step(245,g[1]['text'])
+g=quests[5,141]['guide']
+g.insert(2,contact(252,'Jaucribaix','Bring the Yomotsu Feather to Jaucribaix. Follow his instructions and return for the Yomotsu Hirasaka.'))
+g=quests[6,20]['guide']
+g[1]=dict(g[0],text=g[1]['text'])
+g=quests[6,23]['guide']
+g[1]=contact(72,'blank_transformations',g[1]['text'])
+g[2]=dict(g[1],text=g[2]['text'])
+g=quests[6,40]['guide']
+g[2]=zone_step(67,g[2]['text'])
+g=quests[6,96]['guide']
+g[0]=contact(50,'Abquhbah','Accept from Abquhbah. Speak to Hagakoff, return to Abquhbah, then see Hagakoff again.')
+g[1]=zone_step(68,'Enter Aydeewa Subterrane from I-10 in Wajaom Woodlands. Collect a Scourshroom from a fresh Mushroom Patch.')
+g[2]=zone_step(68,'Plant it at a different unused patch. Leave the zone, then return to that patch to harvest. Early morning can improve your haul.')
+g.append(contact(50,'Abquhbah','After harvesting, return to Abquhbah in Whitegate. Repeat the planting cycle if more polishing is needed.'))
+journey_hints.apply(quests, sources, ki, read, logs, qids,item_ids)
+import journey_progress
+journey_progress.apply(quests,ki,item_ids,drops,read,contact,sources)
 import csv
 recipes=[]
 names={v:k.replace('_',' ').title() for k,v in item_ids.items()}
@@ -704,13 +748,13 @@ for line in read('sql/synth_recipes.sql').splitlines():
     if nums[1] or nums[2] or sum(bool(v) for v in nums[3:11])!=1:continue
     skill=max(nums[3:11])
     ingredients=collections.Counter(v for v in [nums[11]]+nums[13:21] if v)
-    if len(ingredients)>4 or not all(v in names for v in ingredients) or not 1<=skill<=100:continue
+    if not ingredients or not all(v in names for v in ingredients) or not 1<=skill<=100:continue
     if not re.fullmatch(r"[a-zA-Z0-9 '.+-]+",row[29]):continue
     craft=nums[3:11].index(skill)+1
     if cards.get(nums[0])!=[craft,skill,nums[11],dict(collections.Counter(v for v in nums[13:21] if v))]:continue
     recipes.append([craft+48,skill,row[29],[[v,n,names[v]] for v,n in ingredients.items()],nums[0]])
-print('Camps',len(camps),'crafts',len(recipes))
-assert len(camps)>=20 and len(recipes)>100
+print('Crafts',len(recipes))
+assert len(recipes)>100
 hps=[]
 for idx,zone,label in re.findall(r'^\s*\[\s*(\d+)\]\s*=.*?xi\.zone\.(\w+).*?--\s*([^\n]+)',read('scripts/globals/homepoint.lua'),re.M):
     z=zones.get(zone)
@@ -726,7 +770,7 @@ for key,e in ms.items():
 rows=[ms[k] for k in sorted(ms)]+[quests[k] for k in sorted(quests)]
 print('missions',len(ms),'steps',sum(len(i['steps']) for i in ms.values()),'quests',len(quests),'located',sum(bool(e['at']) for e in quests.values()),'simple',sum(e['plain'] for e in quests.values()))
 
-Path(sys.argv[1]).write_text(json.dumps(dict(camps=camps,recipes=recipes,entries=rows,hps=hps,zones=sorted(z for z in zones.values() if era(z))),ensure_ascii=False,indent=1)+'\n',encoding='utf8',newline='\n')
+Path(sys.argv[1]).write_text(json.dumps(dict(recipes=recipes,entries=rows,hps=hps,zones=sorted(z for z in zones.values() if era(z))),ensure_ascii=False,indent=1)+'\n',encoding='utf8',newline='\n')
 
 
 # Optional review sheet. Keep file paths out of the client asset.
@@ -738,3 +782,6 @@ if len(sys.argv)>2:
         for k,e in sorted(quests.items()):
             if not e['npc']:
                 writer.writerow([e['group'],e['name'],*k,'Map position' if e['npc'] else 'Starting contact',sources[k]])
+
+import journey_catalogue
+journey_catalogue.build(globals(), Path(sys.argv[1]).with_name('journey_catalogue.json'))

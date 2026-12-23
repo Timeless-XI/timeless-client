@@ -376,6 +376,18 @@ fn apply(w: &mut World, mouse: Mouse, sort: Option<SortWin>, sub: Option<Sub>) {
     }
 }
 
+/// A catalogue item has no instance data. Use Equipment's own DAT description, marks and icon.
+pub(super) fn catalog_card(ui:&mut Ui,m:&super::Modern,gu:Option<&super::GameUi>,w:&World,id:u16)->bool {
+    let (Some(gu),Some(cache))=(gu,w.item_info.as_ref()) else{return false};
+    let Some(it)=cache.item(id) else{return false};
+    let cx=iteminfo::Ctx { now:super::super::vana_now(w) as u32,equipped:false,shop:false,container:None,flags:0,voucher:None };
+    let info=iteminfo::build(&it,None,&cx,&|g,k|gu.item_msg(g,k),&|_|0.0,gu.aug_ctx().as_ref());
+    let icon=m.item_icon(ui.ctx(),cache,id);
+    egui::Frame::new().inner_margin(8).fill(m.theme.color("charcoal")).stroke(egui::Stroke::new(1.,m.theme.color("bronze")))
+        .corner_radius(2.).show(ui,|ui|{ui.set_min_width(ui.available_width());body(ui,m,&info,icon);});
+    true
+}
+
 /// The item info panel for the item the game describes now: the icon, the name in its colour with the Aug / Rare / Ex
 /// / Temp marks, the second line, the description, the jobs, the augments, the extra line, the signature and the item
 /// level (iteminfo::build, wrapped by egui rather than paged); the equipped item it is compared with above it.
@@ -443,7 +455,10 @@ pub(super) fn mark_badge(ctx: &egui::Context, mark: usize) -> Option<egui::Textu
 
 /// One item's description in the panel.
 fn body(ui: &mut Ui, m: &super::Modern, info: &iteminfo::Info, icon: Option<egui::TextureId>) {
-    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 38.0), Sense::hover());
+    let font = FontId::new(m.theme.title, FontFamily::Name(super::STRONG.into()));
+    let title=ui.painter().layout(info.name.clone(),font,tint(m,info.name_tint),(ui.available_width()-44.).max(1.));
+    let wrap_marks=!info.marks.is_empty() && title.size().x+50.+info.marks.len() as f32*48.>ui.available_width();
+    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 38.0f32.max(title.size().y+4.)), Sense::hover());
     if let Some(t) = icon {
         ui.painter().image(
             t,
@@ -452,16 +467,9 @@ fn body(ui: &mut Ui, m: &super::Modern, info: &iteminfo::Info, icon: Option<egui
             Color32::WHITE,
         );
     }
-    let font = FontId::new(m.theme.title, FontFamily::Name(super::STRONG.into()));
-    let name = ui.painter().text(
-        pos2(r.min.x + 42.0, r.center().y),
-        Align2::LEFT_CENTER,
-        &info.name,
-        font,
-        tint(m, info.name_tint),
-    );
-    // The marks as tags after the name (windowps 293 Aug, 294 Rare, 295 Ex, 296 Tmp, 842 Alt).
-    let mut x = name.max.x + 8.0;
+    ui.painter().galley(pos2(r.left()+42.,r.center().y-title.size().y/2.),title.clone(),tint(m,info.name_tint));
+    let mut x=if wrap_marks {r.left()}else{r.left()+50.+title.size().x};
+    let r=if wrap_marks {ui.allocate_exact_size(vec2(ui.available_width(),24.),Sense::hover()).0}else{r};
     for mark in &info.marks {
         // Timeless XI: Rare and Ex as retail's badges, upscaled (assets/timeless/marks_hd).
         if let Some(t) = mark_badge(ui.ctx(), *mark) {

@@ -304,6 +304,11 @@ fn coast(zone: u16) -> bool {
     matches!(zone, 103 | 118 | 4 | 25 | 126 | 236 | 248 | 249 | 26 | 24 | 1 | 3)
 }
 
+/// Ambient drift can start before the first outdoor frame arrives.
+pub fn has_drift(zone: u16) -> bool {
+    leaves(zone).is_some() || meadow(zone) || desert(zone) > 0.0 || coast(zone)
+}
+
 /// The wind (yalms a second, y down): its strength by the weather, turning slowly.
 pub fn wind(zone: u16, weather: u16, seconds: f32) -> Vec3 {
     let speed = match weather {

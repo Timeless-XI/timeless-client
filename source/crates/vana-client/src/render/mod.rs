@@ -96,7 +96,11 @@ impl PipeCache {
 pub(crate) fn create_instance(desc: wgpu::InstanceDescriptor) -> wgpu::Instance {
     #[cfg(target_os = "windows")]
     let desc = wgpu::InstanceDescriptor {
-        backends: desc.backends & (wgpu::Backends::DX12 | wgpu::Backends::VULKAN),
+        backends: match crate::client::launch_guard::mode() {
+            1 => wgpu::Backends::DX12,
+            2 => wgpu::Backends::VULKAN,
+            _ => desc.backends & (wgpu::Backends::DX12 | wgpu::Backends::VULKAN),
+        },
         ..desc
     };
     log::info!("Initializing graphics backends: {:?}", desc.backends);
