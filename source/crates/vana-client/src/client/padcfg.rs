@@ -309,6 +309,8 @@ pub fn copy_assignment(main: &[i32], alt: &mut [i32]) {
 /// takes `save` / `retail` / `reread` back (client/mod.rs).
 #[derive(Default)]
 pub struct PadCfg {
+    #[cfg(windows)]
+    pub devices: super::devices::Panel,
     pub open: bool,
     /// The settings in use (gamepad::settings).
     pub set: Option<gamepad::Settings>,

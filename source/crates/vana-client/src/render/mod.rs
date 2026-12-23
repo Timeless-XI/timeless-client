@@ -96,7 +96,11 @@ impl PipeCache {
 pub(crate) fn create_instance(desc: wgpu::InstanceDescriptor) -> wgpu::Instance {
     #[cfg(target_os = "windows")]
     let desc = wgpu::InstanceDescriptor {
-        backends: desc.backends & (wgpu::Backends::DX12 | wgpu::Backends::VULKAN),
+        backends: match crate::client::launch_guard::backend() {
+            1 => wgpu::Backends::DX12,
+            2 => wgpu::Backends::VULKAN,
+            _ => desc.backends & (wgpu::Backends::DX12 | wgpu::Backends::VULKAN),
+        },
         ..desc
     };
     log::info!("Initializing graphics backends: {:?}", desc.backends);
@@ -164,6 +168,10 @@ impl Gpu {
             .context("no suitable GPU adapter")?,
         };
         let info = adapter.get_info();
+        #[cfg(windows)]
+        if surface.is_some() {
+            crate::client::launch_guard::device(info.backend, info.vendor);
+        }
         log::info!("GPU: {} ({:?}, {:?})", info.name, info.backend, info.device_type);
         // BC textures go up compressed when the adapter has them (zone and model DXT1 / DXT3); timestamps between
         // passes give the F12 overlay its GPU times (render/gputime.rs); indirect draws from any instance let the
@@ -173,6 +181,12 @@ impl Gpu {
             | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS
             | wgpu::Features::INDIRECT_FIRST_INSTANCE
             | wgpu::Features::POLYGON_MODE_LINE;
+        // Safe mode uses the existing CPU culling and solid rendering paths.
+        // Keep BC texture support to avoid expanding all game textures in VRAM.
+        #[cfg(windows)]
+        if crate::client::launch_guard::safe() {
+            wanted &= wgpu::Features::TEXTURE_COMPRESSION_BC;
+        }
         // FFXI_NO_GPU_TIME / FFXI_NO_CULL: without the timestamps or the culling's indirect draws (driver checks).
         if std::env::var_os("FFXI_NO_GPU_TIME").is_some() {
             wanted.remove(wgpu::Features::TIMESTAMP_QUERY | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS);

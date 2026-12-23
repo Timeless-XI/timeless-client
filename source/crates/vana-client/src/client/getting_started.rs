@@ -17,6 +17,7 @@ pub(super) struct Tour {
     just_opened: bool,
     selected: usize,
     visit: Option<Visit>,
+    menu: Option<(u16,Instant,bool)>,
 }
 
 // Only a tool opened from a guide page gets a return path. A hidden guide must
@@ -27,6 +28,17 @@ struct Visit {
 }
 
 impl Tour {
+    pub(super) fn cancel_return(&mut self) { self.visit=None; self.menu=None; }
+    pub(super) fn from_menu(&mut self,zone:u16) {
+        self.menu=Some((zone,Instant::now()+Duration::from_secs(2),false));
+    }
+    fn resume_menu(&mut self,zone:u16,busy:bool,now:Instant)->bool {
+        let Some((origin,deadline,seen))=self.menu else{return false};
+        if zone!=origin {self.menu=None;}
+        else if busy {self.menu=Some((origin,now+Duration::from_millis(100),true));}
+        else if now>=deadline { self.menu=None;return seen; }
+        false
+    }
     fn visit(&mut self, page: usize, now: Instant) {
         self.page = None;
         self.visit = Some(Visit { page, resume_after: now + Duration::from_millis(200) });
@@ -47,7 +59,7 @@ impl Tour {
 /// Handle this before forwarding input to the game so one Escape closes only
 /// the Almanac. A search field, chat or a confirmation gets first refusal.
 pub(super) fn almanac_back(w: &mut World, ctx: &egui::Context) {
-    if w.tour.visit.is_some()
+    if w.timeless
         && w.angler.guide.open
         && !w.angler.guide.typing
         && !w.typing && !w.report.open
@@ -103,7 +115,7 @@ const PAGES: [(&str, &str, &str); 8] = [
     (
         "Mission Tracker",
         "Select the Journal book in the hourglass menu. Choose Missions for your next step. Use the Tracker switch to keep it on screen.",
-        "For a recap, choose Server then Welcome in the hourglass menu. Choose After level 10 for training and crafting ideas.",
+        "For a recap, choose Server then Welcome in the hourglass menu. Open Journey in the Journal for training, crafting and job paths.",
     ),
 ];
 
@@ -187,19 +199,15 @@ fn point(ctx: &egui::Context, panel: egui::Rect, rect: egui::Rect, sand: Color32
 fn training(level: u8, nation: u8) -> &'static str {
     match level {
         0..=6 => match nation {
-            0 => "West Ronfaure · Field Manual page 1. Look for targets near the gate.",
-            1 => "South Gustaberg · Field Manual page 1. Look for targets near the gate.",
-            2 => "East Sarutabaruta · Field Manual page 1. Look for targets near the gate.",
-            _ => "Start with page 1 at the Field Manual outside your city.",
+            0 => "Look for West Ronfaure objectives near the gate.",
+            1 => "Look for South Gustaberg objectives near the gate.",
+            2 => "Look for East Sarutabaruta objectives near the gate.",
+            _ => "Look for objectives just outside your city.",
         },
-        7..=11 => "Konschtat Highlands · Field Manual page 1. Targets are level 8–11.",
-        12..=14 => "Konschtat Highlands · Field Manual page 5. Targets are level 12–14.",
-        15..=19 => "Valkurm Dunes · Field Manual page 1. Targets are level 15–19.",
-        20..=25 => "Valkurm Dunes · Look through the Field Manual for a page close to your party’s level.",
-        26..=29 => "Qufim Island · Field Manual page 1. Targets are level 26–29.",
-        _ => {
-            "Choose a Field Manual page near your level. Check Records of Eminence for matching objectives before heading out."
-        }
+        7..=14 => "Check Konschtat Highlands objectives before heading out.",
+        15..=25 => "Look for Valkurm Dunes objectives that fit your party.",
+        26..=29 => "Check Qufim Island objectives with your party.",
+        _ => "Choose an objective for the area you plan to explore.",
     }
 }
 
@@ -213,6 +221,9 @@ fn topic(ui: &mut egui::Ui, skin: super::modern::pewter::Skin<'_>, title: &str, 
 pub(super) fn draw(w: &mut World, ctx: &egui::Context, skin: super::modern::pewter::Skin<'_>,
     cfg: &mut crate::config::Config, window: [u32; 2]) {
     use super::modern::pewter;
+    if w.tour.menu.is_some() && w.report.open {
+        w.tour.resume_menu(w.pos_zone,true,Instant::now());
+    }
     if !w.in_scene()
         || w.event.is_some()
         || w.report.open
@@ -227,6 +238,15 @@ pub(super) fn draw(w: &mut World, ctx: &egui::Context, skin: super::modern::pewt
     if w.welcome.card.is_some() {
         return;
     }
+    if w.tour.menu.is_some() {
+        let busy=w.tour.page.is_some() || w.tour.visit.is_some() || w.angler.guide.open || w.tlmap.book.open || w.tlmap.full.is_some() || w.quests.is_some()
+            || w.lua.guide_tool_open() || w.tlmap.book.has_child();
+        if !w.timeless || w.lua.timeless_menu_open(){w.tour.menu=None;}
+        else if w.tour.resume_menu(w.pos_zone,busy,Instant::now()) && w.lua.takes("/tm"){
+            w.lua.type_line("//tm");
+            return;
+        }
+    }
     if w.tour.pending {
         open(w, 0);
     }
@@ -235,6 +255,7 @@ pub(super) fn draw(w: &mut World, ctx: &egui::Context, skin: super::modern::pewt
         let busy = w.tl_bar.book.is_some() || w.angler.guide.open
             || w.tl_fish.play.is_some()
             || w.tlmap.full.is_some()
+            || w.tlmap.book.open || w.tlmap.book.has_child()
             || w.quests.is_some()
             || w.lua.guide_tool_open()
             || ctx.input(|i| i.pointer.primary_down() || i.key_down(Key::Escape) || i.key_down(Key::Enter));
@@ -251,6 +272,10 @@ pub(super) fn draw(w: &mut World, ctx: &egui::Context, skin: super::modern::pewt
     let mut back = keys && ctx.input(|i| i.key_pressed(Key::ArrowLeft));
     let mut forward = keys && ctx.input(|i| i.key_pressed(Key::ArrowRight) || i.key_pressed(Key::Enter));
     let mut close = !opened && ctx.input(|i| i.key_pressed(Key::Escape));
+    if close && !w.tour.standalone && !w.tour.topics && page>0 {
+        back=true;
+        close=false;
+    }
     if keys && !w.tour.standalone {
         let up = ctx.input(|i| i.key_pressed(Key::ArrowUp));
         let down = ctx.input(|i| i.key_pressed(Key::ArrowDown));
@@ -312,7 +337,11 @@ pub(super) fn draw(w: &mut World, ctx: &egui::Context, skin: super::modern::pewt
  pewter::grip(ui,18.,skin.is_some());
  if let Some(m)=skin {
  let heading=if !w.tour.standalone {"Getting Started"}else if page==8{"How do I fight?"}else{"After level 10"};
- close|=pewter::header(ui,m,"getting_started",heading,true);
+ if pewter::header(ui,m,"getting_started",heading,true) {
+     if m.took_header_back("getting_started") && !w.tour.standalone {
+         if w.tour.topics {w.tour.topics=false;} else if page>0 {back=true;} else {close=true;}
+     } else {w.tour.cancel_return();close=true;}
+ }
  }
  egui::ScrollArea::vertical().id_salt((page,w.tour.topics)).max_height(body_height).show(ui,|ui|{
  if page < 8 && !w.tour.topics {
@@ -380,7 +409,7 @@ pub(super) fn draw(w: &mut World, ctx: &egui::Context, skin: super::modern::pewt
  let secondary = match page {
      3 => Some("Practice fishing"),
      6 => Some("How do I fight?"),
-     7 => Some("After level 10"),
+     7 => Some(if w.timeless {"Adventurer’s Journey"}else{"After level 10"}),
      _ => None,
  };
  if let Some(label) = secondary {
@@ -389,6 +418,7 @@ pub(super) fn draw(w: &mut World, ctx: &egui::Context, skin: super::modern::pewt
          match page {
              3 => command=Some("/tfish practice"),
              6 => next=Some(8),
+             7 if w.timeless=>command=Some("/journey"),
              7 => next=Some(9),
              _ => {}
          }
@@ -408,7 +438,7 @@ pub(super) fn draw(w: &mut World, ctx: &egui::Context, skin: super::modern::pewt
  _=>None} {ui.push_id(page,|ui|ui.collapsing("Chat shortcuts",|ui|{ui.weak(hint);}));}
  }else if page==8 {
  if skin.is_none()||!w.tour.standalone{ui.heading("How do I fight?");}
- for line in ["1. Choose a training page. In South Gustaberg, Page 1 is six eligible hornets.","2. Target one nearby enemy and choose Check. Start with Easy Prey away from other enemies.","3. Face the enemy and choose Attack. Your regular attacks are automatic.",tip(jobs[0]),"4. After combat, move somewhere safe. Choose Heal to rest and again to stand.","5. Check the chat log for automatic page rewards. The page resets for another round."]{ui.add_space(7.);ui.label(line);}
+ for line in ["1. Open Records of Eminence and choose a nearby objective.","2. Target one nearby enemy and choose Check. Start with Easy Prey away from other enemies.","3. Face the enemy and choose Attack. Your regular attacks are automatic.",tip(jobs[0]),"4. After combat, move somewhere safe. Choose Heal to rest and again to stand.","5. Open Records of Eminence to check your progress and rewards."]{ui.add_space(7.);ui.label(line);}
  ui.collapsing("Chat shortcuts",|ui|{ui.weak("Check  /check <t>     Attack  /attack <t>     Rest  /heal");});
  }else{
  if skin.is_none()||!w.tour.standalone{ui.heading("Your next adventure");}
@@ -424,9 +454,9 @@ pub(super) fn draw(w: &mut World, ctx: &egui::Context, skin: super::modern::pewt
  ui.add_space(6.);ui.colored_label(if level>=lv{blue}else{Color32::LIGHT_GRAY},format!("Lv. {lv}   {line}"));
  }
  ui.add_space(8.);
- ui.colored_label(blue,"Training");
+ ui.colored_label(blue,"Records of Eminence");
  ui.label(training(level,w.journal.nation));
- ui.weak("Check enemies before engaging. Choose an easier page if you’re solo.");
+ ui.weak("Check enemies before engaging. Start with Easy Prey if you’re solo.");
  ui.add_space(8.);
  ui.colored_label(blue,"Try a craft");
  ui.label("Search Recipes for Bronze Ingot. Check your chances and Storage first. One recipe uses a Fire Crystal, three Copper Ore and one Tin Ore.");
@@ -441,7 +471,7 @@ pub(super) fn draw(w: &mut World, ctx: &egui::Context, skin: super::modern::pewt
  ui.add_space(10.);ui.separator();ui.add_space(6.);
  ui.horizontal(|ui|{
      let width = ((ui.available_width()-2.*ui.spacing().item_spacing.x)/3.).clamp(54.,90.);
-     if ui.add_sized([width,34.],egui::Button::new("Close")).clicked(){next=None;}
+     if ui.add_sized([width,34.],egui::Button::new("Close")).clicked(){w.tour.cancel_return();next=None;}
      if !w.tour.standalone && !w.tour.topics {
          ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{
              let label=if page<7{"Next  →"}else if page==7{"Finish"}else{"Return"};
@@ -506,6 +536,23 @@ mod tests {
     use super::{training, Tour, Instant, Duration};
 
     #[test]
+    fn menu_history_is_one_shot_and_cancelable() {
+        let mut tour=Tour::default();
+        let now=Instant::now();
+        tour.from_menu(1);
+        assert!(!tour.resume_menu(1,true,now));
+        assert!(tour.resume_menu(1,false,now+Duration::from_secs(1)));
+        assert!(!tour.resume_menu(1,false,now+Duration::from_secs(2)));
+        tour.visit(4,now);
+        tour.from_menu(1);
+        tour.cancel_return();
+        assert!(tour.visit.is_none() && tour.menu.is_none());
+        tour.from_menu(1);
+        assert!(!tour.resume_menu(2,true,now));
+        assert!(tour.menu.is_none());
+    }
+
+    #[test]
     fn tool_returns_once_to_the_launching_page() {
         let mut t = Tour::default();
         let now = Instant::now();
@@ -543,7 +590,7 @@ mod tests {
         for (nation, zone) in [(0, "Ronfaure"), (1, "Gustaberg"), (2, "Sarutabaruta")] {
             assert!(training(1, nation).contains(zone));
         }
-        assert!(training(12, 1).contains("page 5"));
+        assert!(training(12, 1).contains("Konschtat"));
         assert!(training(15, 1).contains("Valkurm"));
         assert!(training(26, 1).contains("Qufim"));
         assert!(!training(75, 1).contains("page 1"));

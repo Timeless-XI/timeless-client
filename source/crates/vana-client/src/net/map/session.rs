@@ -113,10 +113,12 @@ fn sub_ids(plain: &[u8]) -> String {
 
 /// FUN_100dc430: the socket binds to 54090, then 50 more tries 0x100 apart (a u16, so it wraps), at every connection; a
 /// zone change comes from the same port, which LSB's older map servers key the session by.
-fn bind_socket() -> Result<UdpSocket> {
+fn bind_socket(server: SocketAddr) -> Result<UdpSocket> {
+    // Keep local map traffic on this PC, even while waiting for the first reply.
+    let host = if server.ip().is_loopback() { "127.0.0.1" } else { "0.0.0.0" };
     let mut port = 54090u16;
     for _ in 0..=50 {
-        if let Ok(s) = UdpSocket::bind(("0.0.0.0", port)) {
+        if let Ok(s) = UdpSocket::bind((host, port)) {
             return Ok(s);
         }
         port = port.wrapping_add(0x100);
@@ -156,7 +158,7 @@ fn seq_after(seq: u16) -> u16 {
 
 impl MapSession {
     pub fn connect(server: SocketAddr, key: &[u8; 20], codec: Codec) -> Result<Self> {
-        let sock = bind_socket()?;
+        let sock = bind_socket(server)?;
         sock.connect(server)?;
         log::info!("map: {server} from local port {}", sock.local_addr()?.port());
         Ok(Self {
@@ -537,6 +539,16 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn local_map_clients_bind_only_loopback_before_connect() {
+        let server = "127.0.0.1:54230".parse().unwrap();
+        let a = bind_socket(server).unwrap();
+        let b = bind_socket(server).unwrap();
+        assert!(a.local_addr().unwrap().ip().is_loopback());
+        assert!(b.local_addr().unwrap().ip().is_loopback());
+        assert_ne!(a.local_addr().unwrap().port(), b.local_addr().unwrap().port());
+    }
 
     /// The sequence steps over 0, and the lag is the next sequence less the server's ack.
     #[test]

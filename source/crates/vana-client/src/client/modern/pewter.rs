@@ -84,10 +84,14 @@ pub(crate) fn panel(ui: &mut Ui, skin: Skin<'_>, fallback: Frame, margin: i8, bo
 
 pub(crate) fn header(ui: &mut Ui, m: &Modern, id: &str, text: &str, close: bool) -> bool {
     let at = ui.cursor().left_top() + vec2(ui.available_width() - 8., 14.);
+    super::BACK_ROOM.set(close);
     CLOSE_ROOM.set(if close { CLOSE_W } else { 0. });
     title_row(ui, m, &Title { icon: None, text, note: None, name: false });
     title_rule(ui, m, Margin::same(12));
-    close && close_x(ui, m, at, id, false)
+    if !close {return false;}
+    let back=super::back_arrow(ui,m,egui::pos2(ui.min_rect().left()+12.,at.y),id,false);
+    if back {*m.back_target.borrow_mut()=Some(id.to_owned());}
+    close_x(ui,m,at,id,false) || back
 }
 
 pub(crate) fn symbol(ui: &Ui, m: &Modern, key: &str, rect: egui::Rect) {

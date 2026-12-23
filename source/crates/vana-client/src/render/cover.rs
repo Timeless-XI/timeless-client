@@ -1030,7 +1030,7 @@ fn dapple(p: vec3<f32>) -> f32 {
     let inside = 1.0 - smoothstep(0.75, 1.0, r);
     shade = min(shade, mix(1.0, mix(0.3, 1.0, holes), inside * 0.9 * u.canopy_weight[i / 4u][i % 4u]));
   }
-  return shade;
+  return mix(1.0, shade, smoothstep(0.10, 0.18, sun.y));
 }
 
 // Ronfaure fungi. A chestnut, honey or russet cap with a paler growing edge.

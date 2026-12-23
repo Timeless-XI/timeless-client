@@ -35,6 +35,7 @@ mod kit;
 mod lists;
 pub mod master;
 pub mod tlmap;
+pub(crate) mod field_journal;
 mod lobby;
 mod loot;
 mod macros;
@@ -48,6 +49,7 @@ mod regioninfo;
 pub use modwin::Click as ModClick;
 mod minor;
 mod modes;
+mod hud_profiles;
 mod paint;
 mod pending;
 pub mod plates;
@@ -179,6 +181,8 @@ pub struct Modern {
     /// presses: its id, the presses left, the frames to wait before the next.
     closing: std::cell::RefCell<Vec<String>>,
     /// Timeless XI: the panels shown with `Show::close` Some(true) whose X was clicked, until their owner takes it.
+    dismiss_chain: std::cell::Cell<bool>,
+    back_target: std::cell::RefCell<Option<String>>,
     closed: std::cell::RefCell<std::collections::HashSet<String>>,
     escaping: std::cell::RefCell<Option<(String, u8, u8)>>,
     /// Last frame's panel rects (what docked panels sit on before their target draws), a panel being moved or resized
@@ -291,6 +295,8 @@ impl Modern {
             grid: Default::default(),
             marquee: Default::default(),
             closing: Default::default(),
+            dismiss_chain: Default::default(),
+            back_target: Default::default(),
             closed: Default::default(),
             escaping: Default::default(),
             scan_at: Default::default(),
@@ -532,7 +538,9 @@ impl Modern {
         super::timeless::mguide::tick(w);
         tlmap::update(&p, w);
         tlmap::draw_mini(&mut p, w);
+        field_journal::sync(w);
         tlmap::draw_full(&mut p, w);
+        field_journal::draw(&mut p, w);
         tlguide::draw(&mut p, w);
         tlwelcome::draw(&mut p, w);
         equip::draw(&mut p, w);
@@ -583,12 +591,17 @@ impl Modern {
         charlnk::draw(&mut p, w);
         mogdoor(&mut p, w);
         event_input(&mut p, w);
-        if modes::editor(&mut p, &mut w.uimodes_open, &mut cfg.modern_modes, mode, &mod_windows) {
+        if modes::editor(&mut p, &mut w.uimodes_open, &mut cfg.modern_modes, mode, &mod_windows, if w.timeless {Some((&key,&mut cfg.timeless_hud_profiles))}else{None}) {
             *p.changed = true;
         }
         }
         // Timeless XI: the close X's clicked (close_x): a HUD panel closes until UI Modes (/uimodes) brings it back; a
         // window closes as Escape closes it, pressed for it a frame apart until no window is left up.
+        if self.dismiss_chain.replace(false) {
+            w.tour.cancel_return();
+            w.tlmap.book.cancel_children();
+        }
+        self.back_target.borrow_mut().take();
         let closing: Vec<String> = self.closing.borrow_mut().drain(..).collect();
         for id in closing {
             if let Some(name) = modes::close(&mut cfg.modern_modes, &id, &mod_windows) {
@@ -1018,7 +1031,7 @@ fn default_place(id: &str) -> Place {
         "timers" => at(0.0, 0.2187),
         // Timeless XI: the minimap at the top right, under the network meter; the full map left of centre.
         "tl_minimap" => at(-0.012, 0.06),
-        "tl_fullmap" => at(0.2, 0.08),
+        "tl_field_journal" | "tl_fullmap" => at(0.2, 0.08),
         // The Timers' three windows down the same edge (the recasts where the one window was).
         "timers_recasts" => at(0.0, 0.2187),
         // The training regime lower on the same edge.
@@ -1331,6 +1344,7 @@ struct Show<'s> {
     /// Timeless XI: its close X (close_x): None by its id (`closable`); Some(true) shown, its click left to the panel's
     /// owner (`Modern::take_closed`); Some(false) none.
     close: Option<bool>,
+    hud_only: bool,
     /// Timeless XI: where it starts until the player moves it (then its saved place): still movable, unlike `at`.
     start: Option<Pos2>,
 }
@@ -1349,6 +1363,7 @@ impl Default for Show<'_> {
             cap: 0.0,
             full: None,
             close: None,
+            hud_only: false,
             start: None,
         }
     }
@@ -1734,6 +1749,8 @@ impl<'a> Panels<'a> {
             && o.cap == 0.0;
         let user_s = if place.s > 0.0 { place.s } else { 1.0 };
         let owned = o.close == Some(true);
+        let back = close && !o.hud_only && (owned || CLOSE_WINDOWS.contains(&id)) && id!="tl_angler"
+            && !modes::PANELS.iter().any(|p| p.0 == id) && room.x >= 100.;
         // A panel at a fixed point may stand partly off screen (the Timers slid in).
         let shown = egui::Area::new(Id::unique(("modern panel", id)))
             .order(Order::Middle)
@@ -1763,6 +1780,7 @@ impl<'a> Panels<'a> {
                     ui.spacing_mut().item_spacing.y = keep;
                 }
                 if close {
+                    BACK_ROOM.set(back);
                     CLOSE_ROOM.set(CLOSE_W);
                     TITLE_ROW.set(None);
                 }
@@ -1782,6 +1800,7 @@ impl<'a> Panels<'a> {
                 let r = inner.response.rect;
                 let showing = Rect::from_min_max(pos2(r.min.x, r.max.y - r.height() * fold), r.max);
                 ui.painter().set(bg, paint::faded(borders::window(m, frame, showing), alpha));
+                BACK_ROOM.set(false);
                 CLOSE_ROOM.set(0.0);
                 if close {
                     // Beside the title when it has one, else in the corner; on a frameless panel (the status icons,
@@ -1791,8 +1810,25 @@ impl<'a> Panels<'a> {
                         Some(t) => (pos2(t.max.x + CLOSE_W / 2.0 + 2.0, t.center().y), false),
                         None => (pos2(showing.max.x - 16.0, showing.min.y + 1.0), true),
                     };
+                    if back && frame != "none" && (owned || self.focus.is_none() || self.focus==Some(id)) {
+                        let origin = if badge {pos2(showing.left()+18., showing.top()+3.)}
+                            else {pos2(r.left()+margin.left as f32+12.,at.y)};
+                        if back_arrow(ui,m,origin,id,badge) {
+                            if owned {
+                                *m.back_target.borrow_mut() = Some(id.to_owned());
+                                m.closed.borrow_mut().insert(id.to_owned());
+                            } else {
+                                // Unlike X, cancel only one level of the active menu.
+                                *m.escaping.borrow_mut() = Some((id.to_owned(),1,0));
+                            }
+                        }
+                    }
                     let bare = frame == "none";
                     if (!bare || ui.rect_contains_pointer(showing.expand(8.0))) && close_x(ui, m, at, id, badge) {
+                        if back && matches!(id, "tl_field_journal" | "tl_fullmap" | "tl_actions"
+                            | "window" | "list" | "cats" | "command" | "command sub") {
+                            m.dismiss_chain.set(true);
+                        }
                         if owned {
                             m.closed.borrow_mut().insert(id.to_string());
                         } else {
@@ -2185,6 +2221,9 @@ impl Modern {
     }
 
     /// Timeless XI: whether the close X of panel `id` (shown with `Show::close` Some(true)) was clicked; taken.
+    pub(crate) fn took_header_back(&self,id:&str)->bool {
+        self.back_target.borrow_mut().take().as_deref()==Some(id)
+    }
     pub(super) fn take_closed(&self, id: &str) -> bool {
         self.closed.borrow_mut().remove(id)
     }
@@ -2385,6 +2424,7 @@ const CLOSE_W: f32 = 22.0;
 
 thread_local! {
     /// Timeless XI: room the panel being drawn keeps for its close X (taken by its first title row), and that row.
+    static BACK_ROOM: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static CLOSE_ROOM: std::cell::Cell<f32> = const { std::cell::Cell::new(0.0) };
     static TITLE_ROW: std::cell::Cell<Option<Rect>> = const { std::cell::Cell::new(None) };
 }
@@ -2420,8 +2460,22 @@ pub(super) fn close_x(ui: &Ui, m: &Modern, at: Pos2, id: &str, badge: bool) -> b
     let stroke = egui::Stroke::new(1.4, c);
     p.line_segment([at + vec2(-d, -d), at + vec2(d, d)], stroke);
     p.line_segment([at + vec2(-d, d), at + vec2(d, -d)], stroke);
-    let body = if modes::PANELS.iter().any(|p| p.0 == id) { "Reopen from System → UI Modes." } else { "" };
+    let body = if modes::PANELS.iter().any(|p| p.0 == id) { "Reopen from System → UI Modes." }
+        else if id.starts_with("mod:timeless-") || matches!(id,"tl_field_journal"|"tl_fullmap"|"getting_started"|"tl_actions") {"Close this menu and its parents."}
+        else {""};
     m.tip(ui, r, "Close", body);
+    resp.clicked()
+}
+
+fn back_arrow(ui:&Ui,m:&Modern,at:Pos2,id:&str,badge:bool)->bool {
+    let r=Rect::from_center_size(at,vec2(26.,26.));
+    let resp=ui.interact(r,Id::unique(("tl back",id)),Sense::click());
+    let p=ui.painter();
+    if badge || resp.hovered() {p.circle_filled(at,12.,m.theme.color("charcoal"));}
+    let stroke=egui::Stroke::new(1.6,m.theme.color(if resp.hovered() {"focus"} else {"gold"}));
+    let tip=at-vec2(7.,0.);
+    for end in [vec2(6.,-6.),vec2(6.,6.),vec2(14.,0.)] {p.line_segment([tip,tip+end],stroke);}
+    m.tip(ui,r,"Back","Return to the previous menu.");
     resp.clicked()
 }
 
@@ -2438,7 +2492,8 @@ fn title_row_in(ui: &mut Ui, m: &Modern, t: &Title, colour: egui::Color32) {
     const GAP: f32 = 12.0;
     // Timeless XI: a panel's first title row leaves room at its right for the panel's close X (close_x).
     let reserved = CLOSE_ROOM.replace(0.0);
-    let width = ui.available_width() - reserved;
+    let inset = if BACK_ROOM.replace(false) {32.} else {0.};
+    let width = ui.available_width() - reserved - inset;
     let icon = t.icon.and_then(|i| m.art.sprite(i));
     let lead = if icon.is_some() { 34.0 } else { 0.0 };
     // Timeless XI: Timeless View's titles are letter-spaced capitals in its serif (Pewter Hairline).
@@ -2498,7 +2553,8 @@ fn title_row_in(ui: &mut Ui, m: &Modern, t: &Title, colour: egui::Color32) {
     };
     let line_h = painter.layout_no_wrap("Ag".into(), small.clone(), muted).size().y;
     let h = 28.0f32.max(lines.len() as f32 * line_h + 2.0);
-    let (r, _) = ui.allocate_exact_size(vec2(width, h), egui::Sense::hover());
+    let (mut r, _) = ui.allocate_exact_size(vec2(width+inset, h), egui::Sense::hover());
+    r.min.x += inset;
     if reserved > 0.0 {
         TITLE_ROW.set(Some(r));
     }

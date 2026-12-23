@@ -89,6 +89,7 @@ struct Uniforms {
     // Timeless XI (Dappled Sunlight, trees.x bit 32): the nearest trees' canopies (render/mod.rs `canopy`): x, its
     // foot's y, z, its height (0: none).
     canopy: array<vec4<f32>, 16>,
+    canopy_weight: array<vec4<f32>, 4>,
     // Timeless XI (Ronfaure looks, client/timeless/daylight.rs `land`): x the clouds' shadows (0 none), y the meadow
     // on green ground (0 off), z the wind's waves across it, w seconds.
     land: vec4<f32>,
@@ -471,9 +472,9 @@ fn dapple(p: vec3<f32>, sun: vec3<f32>) -> f32 {
         let n = dnoise((q + sway) * 1.3) * 0.6 + dnoise(q * 3.1 + sway * 2.0) * 0.4;
         let holes = smoothstep(0.56, 0.68, n);
         let inside = 1.0 - smoothstep(0.75, 1.0, r);
-        shade = min(shade, mix(1.0, mix(0.3, 1.0, holes), inside * 0.9));
+        shade = min(shade, mix(1.0, mix(0.3, 1.0, holes), inside * 0.9 * u.canopy_weight[i / 4u][i % 4u]));
     }
-    return shade;
+    return mix(1.0, shade, smoothstep(0.10, 0.18, sun.y));
 }
 
 // A continuous high cloud track, independent of ground gusts. Four orbits
@@ -603,6 +604,7 @@ fn ron_floor(rgb: vec3<f32>, p: vec3<f32>, texel: vec3<f32>, dist: f32, slope: f
 
     // Share the sixteen nearby canopy anchors. Reject trees on a different terrace.
     var best = 100.0;
+    var root_weight = 0.0;
     var delta = vec2<f32>(0.0);
     var height = 0.0;
     for (var j = 0u; j < 16u; j++) {
@@ -613,6 +615,7 @@ fn ron_floor(rgb: vec3<f32>, p: vec3<f32>, texel: vec3<f32>, dist: f32, slope: f
             best = r2;
             delta = offset;
             height = tree.w;
+            root_weight = u.canopy_weight[j / 4u][j % 4u];
         }
     }
     let r = sqrt(best);
@@ -624,6 +627,7 @@ fn ron_floor(rgb: vec3<f32>, p: vec3<f32>, texel: vec3<f32>, dist: f32, slope: f
     let fringe = (1.0 - smoothstep(0.02, 0.135, abs(texel.r - texel.g))) * (mottle - 0.5);
     var c = ron_surface(rgb, p.xz, texel, dist) * (1.0 + 0.12 * (mottle - 0.5));
     c *= vec3<f32>(1.0 - 0.18 * fringe, 1.0 + 0.22 * fringe, 1.0 - 0.13 * fringe);
+    let bare_soil = c;
     if (canopy > 0.0) {
         let contact = 1.0 - smoothstep(0.15, size * 1.34, r);
         c *= (1.0 - 0.32 * contact - 0.09 * canopy);
@@ -651,6 +655,7 @@ fn ron_floor(rgb: vec3<f32>, p: vec3<f32>, texel: vec3<f32>, dist: f32, slope: f
             let hue = mix(vec3<f32>(0.82, 0.55, 0.34), vec3<f32>(1.63, 1.18, 0.53), seed.x);
             c = mix(c, hue * dot(c, vec3<f32>(0.3, 0.6, 0.1)), mask);
         }
+        c = mix(bare_soil, c, root_weight);
     }
     return mix(rgb, clamp(c, vec3<f32>(0.0), vec3<f32>(1.0)), fade);
 }
@@ -799,6 +804,13 @@ fn border_w(p: vec3<f32>) -> f32 {
 }
 
 // The border's shared lights at p, per pixel (as point_lights, Smooth), brighter at night as the lamps' slots are.
+// Soften the carried light at arm's length. An upright wall can get far
+// closer to this light than the floor. Preserve the pool on horizontal ground.
+fn carried_falloff(n: vec3<f32>, d2: f32) -> f32 {
+    let wall = 1.0 - smoothstep(0.22, 0.80, abs(n.y));
+    return 1.0 / (max(d2, 1.0) + 13.0 * wall);
+}
+
 fn border_points(p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
     var sum = vec3<f32>(0.0);
     let k = select(1.0, 1.0 + 0.6 * u.night.z, u.night.x > 0.5);
@@ -812,7 +824,10 @@ fn border_points(p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
         if (d2 >= r2) { continue; }
         let q = d2 / r2;
         let win = (1.0 - q * q) * (1.0 - q * q);
-        sum = sum + boost(c.rgb) * c.w * k * max(dot(n, l * inverseSqrt(max(d2, 1e-6))), 0.0) * win / max(d2, 1.0);
+        // The shared light list may include the same carried light in this zone's frame.
+        let carried = u.own_b.w > 0.0 && all(a == u.own_a);
+        let falloff = select(1.0 / max(d2, 1.0), carried_falloff(n, d2), carried);
+        sum = sum + boost(c.rgb) * c.w * k * max(dot(n, l * inverseSqrt(max(d2, 1e-6))), 0.0) * win * falloff;
     }
     return sum;
 }
@@ -830,7 +845,7 @@ fn own_point(p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
     let k = select(1.0, 1.0 + 0.6 * u.night.z, u.night.x > 0.5);
     let q = d2 / r2;
     let win = (1.0 - q * q) * (1.0 - q * q);
-    return boost(c.rgb) * c.w * k * max(dot(n, l * inverseSqrt(max(d2, 1e-6))), 0.0) * win / max(d2, 1.0);
+    return boost(c.rgb) * c.w * k * max(dot(n, l * inverseSqrt(max(d2, 1e-6))), 0.0) * win * carried_falloff(n, d2);
 }
 
 // Retail's fixed function (FUN_1017c9c0, D3D8 POINT lights from the table, FUN_10178530: Att0 = Att1 = 0, Att2 =

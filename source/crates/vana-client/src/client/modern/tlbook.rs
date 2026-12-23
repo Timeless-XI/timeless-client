@@ -78,7 +78,7 @@ pub fn draw(p: &mut Panels, w: &mut World) {
     } else {
         Vec::new()
     };
-    p.panel(
+    p.panel_closable(
         "tl_actions",
         Some(Title {
             icon: Some("icons/abilities"),
@@ -252,6 +252,7 @@ pub fn draw(p: &mut Panels, w: &mut World) {
             }
         }
     }
+    if p.m.take_closed("tl_actions") {mouse.close=true;}
     w.tl_bar.macro_edit = edit;
     w.tl_bar.book = if mouse.close { None } else { Some(st) };
     if mouse.close {

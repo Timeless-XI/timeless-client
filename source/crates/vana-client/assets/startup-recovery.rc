@@ -1,0 +1,20 @@
+// Native Windows controls. No game resources, renderer or web view required.
+#include <windows.h>
+812 DIALOGEX 0, 0, 338, 225
+STYLE DS_SETFONT | DS_CENTER | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Timeless XI   /   Startup help"
+FONT 9, "Segoe UI"
+BEGIN
+    LTEXT "Timeless XI closed before startup finished.", 101, 12, 10, 315, 13
+    LTEXT "Safe mode uses a 960 x 540 window, 30 FPS, VSync and reduced graphics for one session. It skips optional mods, automatic login, controllers and the opening movie.", -1, 12, 26, 314, 34
+    LTEXT "&Graphics for safe mode", -1, 12, 65, 110, 12
+    COMBOBOX 102, 129, 62, 195, 64, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    GROUPBOX "Startup details", -1, 12, 85, 313, 104
+    EDITTEXT 103, 20, 98, 296, 36, ES_MULTILINE | ES_READONLY | WS_VSCROLL | WS_TABSTOP
+    LTEXT "For private help, copy these details. In the Timeless XI Discord, open #tickets, choose Get help and paste them. Nothing is sent automatically.", -1, 20, 138, 295, 24
+    PUSHBUTTON "&Copy details", 104, 20, 164, 90, 17
+    PUSHBUTTON "Open &Discord", 105, 116, 164, 90, 17
+    DEFPUSHBUTTON "Start &safe mode", IDOK, 12, 198, 110, 19
+    PUSHBUTTON "Start &normally", 106, 127, 198, 106, 19
+    PUSHBUTTON "E&xit", IDCANCEL, 238, 198, 87, 19
+END

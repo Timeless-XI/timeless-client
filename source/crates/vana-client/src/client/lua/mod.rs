@@ -297,6 +297,8 @@ impl Looks<'_> {
 pub struct Host {
     vms: Vec<Vm>,
     started: bool,
+    // Timeless batches only optional permission hints at login, never load errors.
+    batch_permissions: bool,
     /// `/lua hide`: every mod's HUD, windows and world drawing hidden (they keep running); shared with a parked stand-in.
     all_hidden: std::rc::Rc<std::cell::Cell<bool>>,
     /// The map the mods' HUD maps draw (opened and followed as the minimap's).
@@ -770,7 +772,7 @@ impl Host {
         vm.st.borrow_mut().char_file = Self::char_file(w);
         vm.st.borrow_mut().settings = settings;
         vm.st.borrow_mut().granted = granted;
-        if !missing.is_empty() {
+        if !missing.is_empty() && !self.batch_permissions {
             let id = vm.manifest.id.clone();
             vm.st.borrow_mut().notices.push(format!(
                 "{} asks for {}: allow it in its settings (/lua settings {id}) or with /lua grant {id} {}.",
@@ -863,6 +865,7 @@ impl Host {
         install_stubs(root.clone());
         let (character, job) = (super::uiconf::character(&w.world_name, &w.name), super::uiconf::job_of(w));
         self.dir.borrow_mut().at = Some((character.clone(), job.map(str::to_string)));
+        self.batch_permissions = cfg.timeless_ui && cfg.modern_ui;
         for r in cfg.mods.iter().filter(|r| r.active(Some(&character), job) == Some(true)) {
             let dir = root.join(&r.name);
             if !dir.join("mod.toml").is_file() || self.vms.iter().any(|v| v.dir == dir) {
@@ -871,6 +874,19 @@ impl Host {
             if let Err(e) = self.load(Some(w), dir) {
                 log::warn!("lua mod {}: {e}", r.name);
                 w.chat.push_colour(format!("Mod {}: {e}", r.name), ERROR);
+            }
+        }
+        if std::mem::take(&mut self.batch_permissions) {
+            let count = self.vms.iter().filter(|vm| {
+                let state = vm.st.borrow();
+                vm.manifest.permissions.iter().any(|p| !state.granted.contains(p))
+            }).count();
+            if count > 0 {
+                let what = if count == 1 { "mod has" } else { "mods have" };
+                w.chat.push_colour(
+                    format!("{count} {what} permissions off. In Settings > Mods, search for review and select Permissions."),
+                    DIM,
+                );
             }
         }
         for vm in self.vms.iter().filter(|v| v.manifest.lobby) {
@@ -904,6 +920,7 @@ impl Host {
     fn start_lobby(&mut self) {
         self.lobby_started = true;
         let cfg = crate::config::Config::load();
+        self.batch_permissions = cfg.timeless_ui && cfg.modern_ui;
         let root = mods_dir();
         for r in cfg.mods.iter().filter(|r| r.enabled) {
             let dir = root.join(&r.name);
@@ -915,6 +932,7 @@ impl Host {
                 log::warn!("lua mod {}: {e}", r.name);
             }
         }
+        self.batch_permissions = false;
         for id in watched() {
             self.set_watch(&id, true);
         }
@@ -1286,6 +1304,7 @@ fn emit_mod_events(vm: &Vm, events: &[(String, &'static str, Vec<serde_json::Val
 }
 
 pub(super) fn frame(w: &mut World, gu: Option<&super::game_ui::GameUi>) {
+    if super::recovery::active() { return; }
     if !w.lua.opt_owners.is_empty() {
         release_options(w);
     }
@@ -1516,6 +1535,12 @@ pub(super) fn frame(w: &mut World, gu: Option<&super::game_ui::GameUi>) {
             host.print_seq += 1;
         }
         out.extend(notices.into_iter().map(|n| (n, ERROR)));
+        // Only a launch from the hourglass carries a return path. Slash commands don't.
+        if w.timeless && vm.manifest.id=="timeless-menu"
+            && !vm.st.borrow().windows.iter().any(|win|win.id=="timeless_menu" && win.open)
+            && vm_ops.iter().any(|op| matches!(op,Op::Run(line,_,_) if matches!(line.as_str(),"/almanac"|"//artisan"|"//cmgr"|"//ql"|"/journey"|"/gettingstarted"|"/bugreport"))) {
+            w.tour.from_menu(w.pos_zone);
+        }
         ops.extend(vm_ops);
         if save_now {
             save(vm, Some(w));
@@ -1620,6 +1645,7 @@ pub(super) fn controls_mods(line: &str) -> bool {
 /// A line from a mod or a mod's bind, run as typed. Lines for the mods are queued here with their source, so that
 /// textcmd::run never takes them as the player's (it trims the line the same way, so the check matches).
 pub(super) fn run_line(w: &mut World, line: &str, mode: super::textcmd::Mode, from: From) {
+    if super::modern::field_journal::launch(w, line.trim()) { return; }
     let line = line.trim();
     if line.starts_with('/') && w.lua.takes(line) {
         w.lua.typed.push((line.to_string(), from));
@@ -1641,6 +1667,7 @@ pub(in crate::client) struct LobbyOut {
 /// The mod phase before login, for the lobby mods: events, timers, sockets and `frame`; no world is lent, so game
 /// state errors. Lines a mod prints go to the log file.
 pub(in crate::client) fn lobby_frame(host: &mut Host, view: lobby::View) -> LobbyOut {
+    if super::recovery::active() { return LobbyOut::default(); }
     let screen = view.screen;
     *host.lobby.borrow_mut() = view;
     if !host.lobby_started {
@@ -4156,6 +4183,15 @@ impl Host {
 
     // A tool can lose keyboard focus while it remains visible. Pinned HUD
     // trackers (e.g. the Journal tracker) should never strand a hidden tour.
+    pub(super) fn timeless_menu_open(&self)->bool {
+        self.running().any(|s|s.windows.iter().any(|win|win.open && win.id=="timeless_menu"))
+    }
+
+    pub(super) fn journey_recipe_open(&self) -> bool {
+        self.running().any(|s| s.windows.iter().any(|w| w.open && matches!(w.id.as_str(),
+            "artisan_recipe" | "artisan_amount" | "artisan")))
+    }
+
     pub(super) fn guide_tool_open(&self) -> bool {
         !self.all_hidden.get() && self.running().any(|s| s.windows.iter().any(|w| {
             w.open && (w.focus || matches!(w.id.as_str(),

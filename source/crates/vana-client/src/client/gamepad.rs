@@ -404,6 +404,8 @@ fn gilrs_pad(pad: &gilrs::Gamepad) -> Pad {
 
 #[derive(Default)]
 pub struct Gamepad {
+    #[cfg(windows)]
+    pub devices: super::devices::Runtime,
     gilrs: Option<Gilrs>,
     /// When Gilrs::new may be tried (again), and its last error (logged once, not every retry).
     next_try: Option<Instant>,
@@ -498,19 +500,34 @@ impl Gamepad {
             }
             self.retail = r;
         }
-        let set = settings(cfg, self.retail.as_ref());
+        #[allow(unused_mut)]
+        let mut set = settings(cfg, self.retail.as_ref());
         if !set.on && !capture {
+            #[cfg(windows)]
+            {self.devices.raw=None;self.devices.list.clear();self.devices.detected="Disabled".into();self.devices.effective=None;}
             self.live = None;
             mods(&[], [0.0; 6], false);
             return self.release_all();
         }
         self.connect();
+        let input=self.read_pad();
+        #[cfg(windows)]
+        let input={
+            let native_ps=self.ps.as_ref().and_then(|s|s.state()).is_some();
+            let input=self.devices.poll(cfg,input,native_ps);
+            self.devices.apply(&mut set,self.retail.as_ref());
+            input
+        };
+        #[cfg(windows)]
+        let dead=self.devices.dead.unwrap_or(cfg.gamepad_deadzone);
+        #[cfg(not(windows))]
+        let dead=cfg.gamepad_deadzone;
         let (padsin, padexsin) = (set.padsin.as_str(), set.padexsin.as_str());
         if self.maps.as_ref().is_none_or(|m| m.0 != padsin || m.1 != padexsin) {
             self.maps =
                 Some((padsin.to_string(), padexsin.to_string(), PadMap::parse(padsin), PadMap::parse(padexsin)));
         }
-        let pad = match self.read_pad() {
+        let pad = match input {
             Some(p) if focused || set.background => p,
             _ => {
                 self.live = None;
@@ -555,7 +572,7 @@ impl Gamepad {
             self.mode = 0;
         }
         let (held, v) =
-            read(map, alt, &Device { buttons: &buttons, axis: &axis }, self.mode, modes, cfg.gamepad_deadzone);
+            read(map, alt, &Device { buttons: &buttons, axis: &axis }, self.mode, modes, dead);
         // Timeless XI: confirm and cancel traded (the controller settings).
         let held = if cfg.pad_cross.swap { swap_confirm(held) } else { held };
         if held & !self.prev & bit(slot::STICK_MODE) != 0 {
@@ -743,10 +760,18 @@ impl Gamepad {
         let ps = self.ps.as_ref().and_then(|s| s.name()).is_some() || is_ps_name(&name);
         #[cfg(not(windows))]
         let ps = is_ps_name(&name);
+        #[cfg(windows)]
+        let ps=match self.devices.profile().map(|p|p.layout){Some(1)=>false,Some(2)=>true,_=>ps};
         Some((name, ps))
     }
 
     pub fn pads(&self) -> Vec<String> {
+        #[cfg(windows)]
+        if let Some(r)=&self.devices.raw {
+            let mut names=vec![r.name.clone()];
+            names.extend(self.devices.list.iter().filter(|v|v.id!=r.id).map(|v|v.name.clone()));
+            return names;
+        }
         let mut v: Vec<(bool, String)> = self
             .gilrs
             .iter()

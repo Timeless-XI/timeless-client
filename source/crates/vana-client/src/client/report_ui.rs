@@ -155,7 +155,10 @@ pub(super) fn draw(w: &mut World, ctx: &egui::Context, live: bool, skin: super::
  ui.set_max_height((size.y-if skin.is_some(){96.}else{55.}).max(120.));
  pewter::grip(ui,15.,skin.is_some());
  let can_close=r.result.is_none()&&(r.started.is_none()||r.id!=0||r.started.is_some_and(|t|t.elapsed()>Duration::from_secs(12)));
- if let Some(m)=skin {close=pewter::header(ui,m,"game_report","Report a bug",can_close);}
+ if let Some(m)=skin {
+     close=pewter::header(ui,m,"game_report","Report a bug",can_close);
+     if close && !m.took_header_back("game_report") { w.tour.cancel_return(); }
+ }
  egui::ScrollArea::vertical().max_height((size.y-if skin.is_some(){96.}else{55.}).max(120.)).show(ui,|ui|{
  if skin.is_none(){ui.heading("Timeless XI  /  Report a bug");}
  ui.label(format!("Zone {}  ·  {}   ·   Visible in #bug-reports",w.pos_zone,env!("CARGO_PKG_VERSION")));

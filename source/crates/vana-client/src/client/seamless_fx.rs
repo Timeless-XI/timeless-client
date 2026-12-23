@@ -154,7 +154,7 @@ impl Across {
 
     /// Each frame after this zone's effects: the zone across's, ticked with the carried camera, their lights written
     /// into its renderer's light table, and the warm copy of the zone you are in. `f` is this zone's frame (its
-    /// clock); `scene_fmt` the effects' target.
+    /// clock); source lends the current scene's compiled effects pipelines.
     #[allow(clippy::too_many_arguments)]
     pub fn step(
         &mut self,
@@ -168,7 +168,7 @@ impl Across {
         encoder: &mut wgpu::CommandEncoder,
         camera: &crate::render::Camera,
         f: &crate::fx::Frame,
-        scene_fmt: wgpu::TextureFormat,
+        source: &crate::render::effects::EffectsGpu,
         cfg: &NightCfg,
     ) {
         for s in self.slots.iter_mut() {
@@ -209,16 +209,16 @@ impl Across {
             (Some(rd), _) => (&mut rd.gpu.0, Some(&rd.data.1)),
             (None, Some((z, r))) if *z == to => (r, back_ground.filter(|(bz, _)| *bz == to).map(|(_, g)| g)),
             _ => {
-                self.step_home(zone, home, gpu, encoder, camera, f, scene_fmt);
+                self.step_home(zone, home, gpu, encoder, camera, f, source);
                 return;
             }
         };
         if let Some(i) = self.slots.iter().position(|s| s.zone == to) {
             let s = &mut self.slots[i];
             s.home_at = None;
-            step_across(s, to, xf, pos, border, r, ground, gpu, encoder, camera, f, scene_fmt, cfg, home.depth);
+            step_across(s, to, xf, pos, border, r, ground, gpu, encoder, camera, f, source, cfg, home.depth);
         }
-        self.step_home(zone, home, gpu, encoder, camera, f, scene_fmt);
+        self.step_home(zone, home, gpu, encoder, camera, f, source);
     }
 
     /// The warm copy of the zone you are in: ticked with the real camera; while it fades out after a crossing its
@@ -232,7 +232,7 @@ impl Across {
         encoder: &mut wgpu::CommandEncoder,
         camera: &crate::render::Camera,
         f: &crate::fx::Frame,
-        scene_fmt: wgpu::TextureFormat,
+        source: &crate::render::effects::EffectsGpu,
     ) {
         let Some(i) = self.slots.iter().position(|s| s.zone == zone) else { return };
         let r = home.renderer;
@@ -278,7 +278,7 @@ impl Across {
         tick(&mut s.fx, &af, home.ground);
         // Its lamps scanned all along, ready for when it is the zone across.
         s.lamps.update(&mut s.fx, home.ground, home.lamp_lights);
-        let eg = s.gpu.get_or_insert_with(|| crate::render::effects::EffectsGpu::new(gpu, scene_fmt));
+        let eg = s.gpu.get_or_insert_with(|| source.neighbor(gpu));
         match (fading, self.dummy.as_ref()) {
             (Some(_), _) | (None, None) => eg.set_lights(&r.lights),
             (None, Some(d)) => eg.set_lights(d),
@@ -372,7 +372,7 @@ fn step_across(
     encoder: &mut wgpu::CommandEncoder,
     camera: &crate::render::Camera,
     f: &crate::fx::Frame,
-    scene_fmt: wgpu::TextureFormat,
+    source: &crate::render::effects::EffectsGpu,
     cfg: &NightCfg,
     depth: (&wgpu::TextureView, Mat4),
 ) {
@@ -410,7 +410,7 @@ fn step_across(
     };
     s.fx.seam_fade = 0.0;
     tick(&mut s.fx, &af, ground);
-    let eg = s.gpu.get_or_insert_with(|| crate::render::effects::EffectsGpu::new(gpu, scene_fmt));
+    let eg = s.gpu.get_or_insert_with(|| source.neighbor(gpu));
     eg.set_lights(&r.lights);
     let b = r.light_boost;
     eg.set_light(

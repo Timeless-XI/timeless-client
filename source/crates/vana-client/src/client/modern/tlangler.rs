@@ -929,7 +929,10 @@ impl super::Modern {
                 ui.painter().line_segment([pos2(a.x, b.y), pos2(b.x, a.y)], Stroke::new(1.4, c));
                 if resp.on_hover_text("Close the Almanac").clicked() {
                     closed = true;
+                    self.dismiss_chain.set(true);
                 }
+                closed |= super::back_arrow(ui,self,pos2(top.min.x+12.,top.min.y+14.),"angler guide",false);
+                super::BACK_ROOM.set(true);
                 super::title_row(
                     ui,
                     self,

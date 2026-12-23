@@ -238,6 +238,24 @@ pub fn draw(p: &mut Panels, w: &mut World) {
         // Timeless XI: its close X: a HUD window closes into UI Modes (as the built-in HUD panels do), any other as
         // Escape closes it (the mod hears "close").
         if p.m.take_closed(&id) {
+            if !win.hud && p.m.back_target.borrow().as_deref() != Some(id.as_str()) {
+                // Close only related open windows. Back leaves the parent and its filters intact.
+                let family: &[&str] = match win.id.as_str() {
+                    "artisan_recipe" | "artisan" | "artisan_amount" => &["artisan_amount","artisan_recipe","artisan"],
+                    "companion_manager" | "companion_view" => &["companion_view","companion_manager"],
+                    "journal" | "timeless_menu" => &[win.id.as_str()],
+                    _ => &[],
+                };
+                if !family.is_empty() {
+                    w.tour.cancel_return();
+                    if matches!(win.id.as_str(),"artisan_recipe"|"artisan"|"artisan_amount"|"journal") {
+                        w.tlmap.book.cancel_children();
+                    }
+                    for &other in family {
+                        if other != win.id {super::super::lua::close_window_by(w,&mod_id,other);}
+                    }
+                }
+            }
             if win.hud {
                 p.m.closing.borrow_mut().push(id.clone());
             } else {
@@ -311,7 +329,7 @@ fn panel(
         let (alpha, fold) = if t < 1.0 { (t, t) } else { (1.0, 1.0) };
         // Timeless XI: a close X on every mod window but a prompt (modal) or a popup; modwin::draw acts on it.
         let close = Some(!win.modal && !win.popup);
-        let show = Show { title, size: vec2(width, 0.0), frame, at, alpha, fold, close, ..Default::default() };
+        let show = Show { hud_only: win.hud || !win.open, title, size: vec2(width, 0.0), frame, at, alpha, fold, close, ..Default::default() };
         let shown = p.show(pid, show, |ui, _| {
             if t < 1.0 {
                 ui.multiply_opacity(t);

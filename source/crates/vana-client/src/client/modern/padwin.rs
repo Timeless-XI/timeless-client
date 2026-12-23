@@ -34,6 +34,13 @@ pub fn takes_keys(w: &World) -> bool {
 pub fn open(w: &mut World) {
     let p = &mut w.padcfg;
     (p.open, p.listening, p.note) = (true, None, String::new());
+    #[cfg(windows)]
+    {
+        p.devices.page = false;
+        p.devices.wizard = None;
+        p.devices.status.clear();
+        p.devices.reset = false;
+    }
     p.follow.set(true);
     p.raise = true;
     w.sounds.push(Se::Select as u32);
@@ -48,6 +55,33 @@ pub fn events(w: &mut World, events: &[egui::Event]) -> bool {
     for e in events {
         let egui::Event::Key { key, pressed: true, modifiers, .. } = e else { continue };
         let p = &mut w.padcfg;
+        #[cfg(windows)]
+        if *key == egui::Key::F2 && p.devices.wizard.is_none() {
+            p.devices.page = !p.devices.page;
+            p.listening = None;
+            continue;
+        }
+        #[cfg(windows)]
+        if p.devices.page {
+            if *key == egui::Key::Escape {
+                if p.devices.wizard.take().is_none() {
+                    p.devices.page = false;
+                }
+                p.devices.status.clear();
+            } else if *key == egui::Key::Backspace
+                && let Some(wiz) = p.devices.wizard.as_mut()
+                && wiz.index > 0
+            {
+                wiz.undo();
+            } else if *key == egui::Key::Enter
+                && let Some(wiz) = p.devices.wizard.as_mut()
+                && !wiz.started()
+                && let Some(r) = &p.devices.raw
+            {
+                wiz.neutral(r);
+            }
+            continue;
+        }
         let sound = match key {
             egui::Key::Escape if p.listening.is_some() => {
                 (p.listening, p.note) = (None, "Left as it was.".into());
@@ -154,7 +188,10 @@ fn list(ui: &mut Ui, m: &super::Modern, p: &PadCfg, click: &mut Option<Click>) {
                 // At the right edge: the left one is the selected row's (Timeless View's hourglass).
                 let lit = super::padlive::accent(m.theme.timeless());
                 if held {
-                    let bar = egui::Rect::from_min_max(pos2(rect.max.x - 3.0, rect.min.y + 4.0), pos2(rect.max.x, rect.max.y - 4.0));
+                    let bar = egui::Rect::from_min_max(
+                        pos2(rect.max.x - 3.0, rect.min.y + 4.0),
+                        pos2(rect.max.x, rect.max.y - 4.0),
+                    );
                     ui.painter().rect_filled(bar, 1.0, lit);
                 }
                 let ink = if on { m.theme.color("gold") } else { m.theme.color("text") };
@@ -250,7 +287,7 @@ fn side(ui: &mut Ui, m: &super::Modern, p: &PadCfg, click: &mut Option<Click>) {
         }
         heading(ui, m, "Settings in Use", false);
         let (from, colour) = match set.source {
-            Source::Config => ("Saved by Vana Client in config.json.".to_string(), "text"),
+            Source::Config => ("Saved in Timeless XI.".to_string(), "text"),
             Source::Retail => (
                 format!(
                     "The retail Gamepad Config tool's, read from {}.",
@@ -258,7 +295,7 @@ fn side(ui: &mut Ui, m: &super::Modern, p: &PadCfg, click: &mut Option<Click>) {
                 ),
                 "gold",
             ),
-            Source::Default => ("The XInput setup (no saved settings).".to_string(), "muted"),
+            Source::Default => ("Standard action assignments.".to_string(), "muted"),
         };
         note(ui, m, &from, colour);
         if set.saved && p.retail.is_some() {
@@ -275,7 +312,7 @@ fn side(ui: &mut Ui, m: &super::Modern, p: &PadCfg, click: &mut Option<Click>) {
         };
         note(ui, m, &pads, "muted");
         ui.add_space(6.0);
-        let labels = ["XInput Setup", "Copy Assignment", "Use Retail Settings", "Look Again"];
+        let labels = ["Default actions", "Copy Assignment", "Use Retail Settings", "Look Again"];
         let off = if p.retail.is_none() || !set.saved { 1 << 2 } else { 0 };
         match kit::buttons(ui, m, &labels, None, 0, off) {
             Some(0) => *click = Some(Click::Defaults),
@@ -330,7 +367,7 @@ fn apply(w: &mut World, c: Click) {
         }
         Click::Retail => {
             p.use_retail = true;
-            p.note = "Using the retail Gamepad Config tool's settings.".into();
+            p.note = "Checking compatible retail assignments.".into();
             Se::Select
         }
         Click::Reread => {
@@ -357,7 +394,7 @@ pub fn draw(p: &mut Panels, w: &mut World) {
     if std::mem::take(&mut w.padcfg.raise) || column {
         p.ctx.move_to_top(egui::LayerId::new(egui::Order::Middle, egui::Id::unique(("modern panel", "controller"))));
     }
-    if let Some(c) = window(p, &w.padcfg) {
+    if let Some(c) = window(p, &mut w.padcfg) {
         apply(w, c);
     }
 }
@@ -372,7 +409,22 @@ pub(super) fn sample(p: &mut Panels) {
     s.row = padcfg::rows().position(|r| r.0 == "Movement").unwrap_or(0);
     s.listening = Some(LISTEN);
     s.follow.set(true);
-    window(p, &s);
+    #[cfg(windows)]
+    {
+        s.devices.detected = "XInput".into();
+        if std::env::var_os("VANA_SHOT_CALIBRATION").is_some() {
+            use super::super::devices::{Mode, Raw};
+            let r =
+                Raw { id: "di:sample".into(), name: "USB controller".into(), kind: Mode::Direct, ..Default::default() };
+            s.devices.page = true;
+            s.devices.detected = "DirectInput".into();
+            s.devices.list.push(r.clone());
+            s.devices.raw = Some(r);
+            s.pads = vec!["USB controller".into()];
+            s.ps = true;
+        }
+    }
+    window(p, &mut s);
 }
 
 /// Timeless XI: the live view (modern/padlive.rs) with what the pad is doing: the sticks, the triggers, the dead zone,
@@ -387,6 +439,11 @@ fn live(ui: &mut Ui, m: &super::Modern, p: &PadCfg) {
             ui.set_width(LIST_W + SIDE_W + 16.0 - LIVE_W - 16.0);
             heading(ui, m, "Live View", true);
             let Some(pad) = &p.live else {
+                #[cfg(windows)]
+                if p.devices.raw.is_some() && p.devices.detected.ends_with("setup needed") {
+                    note(ui, m, "Open Input & calibration and select Calibrate controller.", "focus");
+                    return;
+                }
                 let line = match &p.set {
                     Some(s) if !s.on => "The gamepad is off (Gamepad Options).",
                     _ if p.pads.is_empty() => "Connect a controller, then press any button to see it here.",
@@ -443,7 +500,7 @@ fn live(ui: &mut Ui, m: &super::Modern, p: &PadCfg) {
     });
 }
 
-fn window(p: &mut Panels, s: &PadCfg) -> Option<Click> {
+fn window(p: &mut Panels, s: &mut PadCfg) -> Option<Click> {
     let m = p.m;
     let mut click = None;
     p.panel(
@@ -451,7 +508,34 @@ fn window(p: &mut Panels, s: &PadCfg) -> Option<Click> {
         Some(Title { icon: Some("icons/config"), text: "Controller", note: None, name: false }),
         LIST_W + SIDE_W + 40.0,
         |ui| {
+            #[cfg(windows)]
+            {
+                let d = &mut s.devices;
+                if let Some(k) = kit::tab_strip(
+                    ui,
+                    m,
+                    "pad setup pages",
+                    &["Button assignments", "Input & calibration  ·  F2"],
+                    d.page as usize,
+                    true,
+                ) {
+                    d.page = k == 1;
+                    d.wizard = None;
+                    d.reset = false;
+                    s.listening = None;
+                }
+                note(ui, m, &format!("Input mode  ·  {}     /     {}", d.store.mode.label(), d.detected), "focus");
+            }
             live(ui, m, s);
+            #[cfg(windows)]
+            if s.devices.page {
+                device_panel(ui, m, &mut s.devices);
+                return;
+            }
+            #[cfg(windows)]
+            if !s.devices.warning.is_empty() {
+                note(ui, m, &s.devices.warning, "tp");
+            }
             ui.add_space(8.0);
             ui.horizontal_top(|ui| {
                 list(ui, m, s, &mut click);
@@ -467,11 +551,191 @@ fn window(p: &mut Panels, s: &PadCfg) -> Option<Click> {
                 note(
                     ui,
                     m,
-                    "Vana Client's copy of the retail Gamepad Config tool (Config > Gamepad). Changes apply at once.",
+                    "Changes apply to Timeless XI only. For incorrect inputs, open Input & calibration.",
                     "muted",
                 );
             });
         },
     );
     click
+}
+
+#[cfg(windows)]
+fn device_panel(ui: &mut Ui, m: &super::Modern, d: &mut super::super::devices::Panel) {
+    use super::super::devices::{AXES, LABEL, Mode, Wizard};
+    ui.add_space(6.);
+    if let Some(raw) = d.raw.as_ref() {
+        let keys = raw
+            .keys
+            .iter()
+            .map(|v| match *v {
+                128 => "POV right".into(),
+                129 => "POV left".into(),
+                130 => "POV up".into(),
+                131 => "POV down".into(),
+                v => format!("#{}", v + 1),
+            })
+            .collect::<Vec<_>>()
+            .join(" ");
+        let axes = AXES
+            .iter()
+            .zip(raw.axes)
+            .map(|(name, v)| format!("{name} {:+.0}", v * 100.))
+            .collect::<Vec<_>>()
+            .join("   ");
+        note(ui, m, &format!("{}   ·   Buttons  {}", raw.name, if keys.is_empty() { "—" } else { &keys }), "text");
+        note(ui, m, &axes, "muted");
+        if let Some(w) = d.wizard.as_mut() {
+            if !w.started() {
+                heading(ui, m, "Center the sticks", false);
+                note(
+                    ui,
+                    m,
+                    "Release both triggers and all buttons. Leave the sticks centered, then choose Begin.",
+                    "text",
+                );
+                note(ui, m, &w.message, "tp");
+                match kit::buttons(ui, m, &["Begin", "Cancel"], None, 0, 0) {
+                    Some(0) => w.neutral(raw),
+                    Some(1) => d.wizard = None,
+                    _ => {}
+                }
+            } else if let Some(step) = w.step() {
+                heading(ui, m, &format!("{} of 20   ·   {}", w.index + 1, LABEL[step]), false);
+                note(
+                    ui,
+                    m,
+                    "Press or move only this control fully, then release it. Skip a control only if it is missing.",
+                    "text",
+                );
+                note(ui, m, &w.message, "focus");
+                match kit::buttons(ui, m, &["Previous", "Skip", "Cancel"], None, 0, u64::from(w.index == 0)) {
+                    Some(0) => w.undo(),
+                    Some(1) => w.skip(),
+                    Some(2) => d.wizard = None,
+                    _ => {}
+                }
+            } else {
+                let missing = w.map.0.iter().filter(|b| b.is_none()).count();
+                heading(ui, m, "Check the live view above", false);
+                note(
+                    ui,
+                    m,
+                    &format!(
+                        "Test both sticks, triggers, Start and Select. {missing} skipped controls will be unassigned."
+                    ),
+                    "text",
+                );
+                match kit::buttons(ui, m, &["Save profile", "Previous", "Cancel"], None, 0, u64::from(missing == 20)) {
+                    Some(0) => {
+                        d.store.profiles.entry(raw.id.clone()).or_default().bindings = Some(w.map.clone());
+                        d.dirty = true;
+                        d.wizard = None;
+                        d.status = "Calibration saved for this controller.".into();
+                    }
+                    Some(1) => w.undo(),
+                    Some(2) => d.wizard = None,
+                    _ => {}
+                }
+            }
+            return;
+        }
+    }
+    heading(ui, m, "Input mode", false);
+    if let Some(k) = kit::buttons(ui, m, &["Automatic", "XInput", "DirectInput"], None, 1 << d.store.mode as u8, 0) {
+        d.store.mode = [Mode::Auto, Mode::Xbox, Mode::Direct][k];
+        d.store.preferred.clear();
+        d.dirty = true;
+        d.status.clear();
+        d.reset = false;
+        return;
+    }
+    let mut names = vec!["Auto-select controller".to_owned()];
+    let mut ids = vec![String::new()];
+    for r in &d.list {
+        if d.store.mode == Mode::Auto || r.kind == d.store.mode {
+            names.push(format!("{} · {}", names.len(), r.name));
+            ids.push(r.id.clone());
+        }
+    }
+    if !ids.contains(&d.store.preferred) {
+        ids.push(d.store.preferred.clone());
+        names.push("Saved controller disconnected".into())
+    }
+    if let Some(k) = kit::choice(ui, m, &names, ids.iter().position(|id| id == &d.store.preferred).unwrap_or(0), 0) {
+        d.store.preferred = ids[k].clone();
+        d.dirty = true;
+        d.status.clear();
+        d.reset = false;
+        return;
+    }
+    if let Some(r) = &d.raw {
+        let p = d.store.profiles.entry(r.id.clone()).or_default();
+        heading(ui, m, "Button labels", false);
+        if let Some(k) = kit::buttons(ui, m, &["Automatic", "Xbox", "PlayStation"], None, 1 << p.layout.min(2), 0) {
+            p.layout = k as u8;
+            d.dirty = true;
+        }
+        if r.kind == Mode::Xbox || p.bindings.is_some() {
+            let mut values = p.threshold.unwrap_or([0.2; 2]);
+            ui.horizontal(|ui| {
+                for (i, v) in values.iter_mut().enumerate() {
+                    let mut n = (*v * 100.).round() as u32;
+                    ui.label(["L2 / LT", "R2 / RT"][i]);
+                    if ui.add(egui::Slider::new(&mut n, 5..=95).suffix("%")).changed() {
+                        *v = n as f32 / 100.;
+                        d.dirty = true;
+                    }
+                }
+            });
+            if values != p.threshold.unwrap_or([0.2; 2]) {
+                p.threshold = Some(values);
+            }
+        }
+        note(
+            ui,
+            m,
+            if r.kind == Mode::Xbox {
+                "XInput profiles follow the Windows slot. Recheck your profile if you switch controllers."
+            } else {
+                "Calibrate in the mode you use to play. Reconnect your adapter after switching modes."
+            },
+            "muted",
+        );
+        if d.reset {
+            note(ui, m, "Remove calibration, button assignments and preferences for this controller?", "tp");
+            match kit::buttons(ui, m, &["Restore defaults", "Cancel"], None, 0, 0) {
+                Some(0) => {
+                    d.store.profiles.remove(&r.id);
+                    d.dirty = true;
+                    d.reset = false;
+                    d.status = "Using default settings.".into()
+                }
+                Some(1) => d.reset = false,
+                _ => {}
+            }
+        } else {
+            match kit::buttons(ui, m, &["Calibrate controller", "Reset profile"], None, 0, 0) {
+                Some(0) => {
+                    d.wizard = Some(Wizard::new(r.id.clone()));
+                    d.status.clear()
+                }
+                Some(1) => d.reset = true,
+                _ => {}
+            }
+        }
+    } else {
+        note(
+            ui,
+            m,
+            "Connect a controller and enable Gamepad in Button assignments. If your adapter has a mode switch, select the same mode here.",
+            "muted",
+        );
+    }
+    if !d.warning.is_empty() {
+        note(ui, m, &d.warning, "tp")
+    }
+    if !d.status.is_empty() {
+        note(ui, m, &d.status, "focus")
+    }
 }

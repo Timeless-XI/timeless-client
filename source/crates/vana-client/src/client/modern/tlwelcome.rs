@@ -41,7 +41,7 @@ pub(super) fn draw(p: &mut Panels, w: &mut World) {
 fn card(p: &mut Panels, w: &mut World) {
     let Some(c) = w.welcome.card.clone() else { return };
     let mut action = None;
-    let active = super::tlguide::tracked(w).filter(|s|!s.text.is_empty());
+    let active = super::tlguide::mapped(w).filter(|s|!s.text.is_empty());
     let line = active.map(|s|super::tlguide::step_line(p,w,s).0);
     let timeless = p.m.theme.timeless();
     let close = card_panel(p, &c, &mut action, line.as_deref(), |cmd| {
@@ -99,7 +99,7 @@ fn card_panel(p: &mut Panels, c: &welcome::Card, action: &mut Option<&'static st
             ui.horizontal_wrapped(|ui|{
                 for (icon, label, cmd, hint) in [
                     (Icon::Journal, "Journal · Missions", "//ql missions", "/ql missions"),
-                    (Icon::Journey, "After level 10", "/journey", "/journey"),
+                    (Icon::Journey, "Adventurer’s Journey", "/journey", "/journey"),
                     (Icon::Hourglass, "Getting Started", "/gettingstarted", "/gettingstarted"),
                 ] {
                     if available(cmd) && button(ui, super::pewter::active(Some(m),true), icon, label, hint, None).clicked() { *action = Some(cmd); }
@@ -236,6 +236,11 @@ fn tester(p: &mut Panels, w: &mut World) {
     }
     let out = tester_panel(p, &w.welcome.tester, now);
     w.welcome.tester.rect = out.rect;
+    if out.hide || out.fold || out.cancel_home || out.run.is_some() {
+        w.welcome.tester.confirm_home_until = None;
+    } else if out.ask_home {
+        w.welcome.tester.confirm_home_until = Some(now + std::time::Duration::from_secs(15));
+    }
     if out.fold {
         let t = &mut w.welcome.tester;
         t.folded = !t.folded;
@@ -262,6 +267,8 @@ struct TesterOut {
     run: Option<&'static str>,
     fold: bool,
     hide: bool,
+    ask_home: bool,
+    cancel_home: bool,
 }
 
 fn tester_panel(p: &mut Panels, t: &welcome::Tester, now: Instant) -> TesterOut {
@@ -277,6 +284,9 @@ fn tester_panel(p: &mut Panels, t: &welcome::Tester, now: Instant) -> TesterOut 
         })
         .collect();
     let ready = t.unstuck_note(now).is_none();
+    let confirming = ready && t.confirm_home_until.is_some_and(|until| now < until);
+    let mut ask_home = false;
+    let mut cancel_home = false;
     let m = p.m;
     let (text, muted, gold, title_c) = (m.theme.color("text"), m.theme.color("muted"), m.theme.color("tp"), m.theme.color("gold"));
     let small = m.theme.small;
@@ -336,11 +346,29 @@ fn tester_panel(p: &mut Panels, t: &welcome::Tester, now: Instant) -> TesterOut 
                 ui.painter().rect_filled(row.response.rect.expand(2.0), 2.0, m.theme.color("focus").gamma_multiply(0.12));
             }
             if resp.clicked() {
-                run = Some(cmd);
+                if *cmd == "!unstuck" {
+                    ask_home = ready && !confirming;
+                    cancel_home = confirming;
+                } else {
+                    run = Some(cmd);
+                }
             }
         }
         ui.add_space(4.0);
-        ui.label(RichText::new("Choose an action. Hover for its chat shortcut.").size(small).color(muted));
+        if confirming {
+            ui.label(RichText::new("Return to your Home Point? This logs your position and starts a five-minute cooldown.").size(small).color(text));
+            ui.horizontal_wrapped(|ui| {
+                if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    cancel_home = true;
+                } else if ui.button("Return home").clicked() {
+                    run = Some("!unstuck");
+                }
+            });
+        } else if super::super::recovery::active() {
+            ui.label(RichText::new("Recovery mode · Optional mods are off. Stuck in scenery? Choose Unstuck to return home.").size(small).color(muted));
+        } else {
+            ui.label(RichText::new("Choose an action. Hover for its chat shortcut.").size(small).color(muted));
+        }
         // Hide: a small boxed button at the bottom right (owner 2026-12-13; it was "Hide For Now" in the title row).
         ui.add_space(4.0);
         ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
@@ -354,7 +382,7 @@ fn tester_panel(p: &mut Panels, t: &welcome::Tester, now: Instant) -> TesterOut 
             }
         });
     });
-    TesterOut { rect, run, fold, hide }
+    TesterOut { rect, run, fold, hide, ask_home, cancel_home }
 }
 
 /// `vana-client modern-shot --welcome`: the card as the canvas's mock (a day away, three sales, seven rows, the alpha

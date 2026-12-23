@@ -143,15 +143,33 @@ impl ModMgr {
         }
     }
 
+    fn restricted(&self, i: usize) -> bool {
+        self.s.mod_id(i).is_some_and(|id| self.pages.iter().any(|p| {
+            p.id.eq_ignore_ascii_case(&id) && p.rows.iter().any(|r| r.key.starts_with(PERM) && r.at != 0)
+        }))
+    }
+
     /// The installed mods the search lets through, by their place in the list.
     fn shown(&self) -> Vec<usize> {
         let q = self.find.trim().to_lowercase();
         let rows = self.s.mods_rows().0;
         (0..rows.len())
             .filter(|&i| {
+                match q.as_str() {
+                    "review" => return rows[i].1 && self.restricted(i),
+                    "enabled" => return rows[i].1,
+                    "disabled" => return !rows[i].1,
+                    _ => {}
+                }
                 q.is_empty()
                     || rows[i].0.to_lowercase().contains(&q)
-                    || self.s.mod_id(i).is_some_and(|f| f.to_lowercase().contains(&q))
+                    || self.s.mod_id(i).is_some_and(|f| {
+                        f.to_lowercase().contains(&q)
+                            || self.s.lua_info.get(&f).is_some_and(|info| {
+                                info.description.to_lowercase().contains(&q)
+                                    || info.commands.keys().any(|k| k.to_lowercase().contains(&q))
+                            })
+                    })
             })
             .collect()
     }
@@ -1088,7 +1106,7 @@ fn list(ui: &mut Ui, m: &super::Modern, mm: &ModMgr, updates: &[bool], follow: b
         let r = kit::field(
             ui,
             m,
-            if placeholder { "Search mods" } else { &mm.find },
+            if !placeholder { &mm.find } else if m.theme.timeless() { "Search mods or type review" } else { "Search mods" },
             (mm.finding || (mm.focus == Focus::List && !mm.find.is_empty())).then(|| mm.find.chars().count()),
             LIST_W,
             FontId::proportional(m.theme.small),
@@ -1101,7 +1119,7 @@ fn list(ui: &mut Ui, m: &super::Modern, mm: &ModMgr, updates: &[bool], follow: b
         let rows = mm.s.mods_rows().0;
         let shown = mm.shown();
         if rows.is_empty() {
-            note(ui, m, "No mods installed yet: Get mods has ours.", "muted");
+            note(ui, m, "No mods installed. Check for updates when you next sign in.", "muted");
         } else if shown.is_empty() {
             note(ui, m, "No mod matches.", "muted");
         }
@@ -1129,6 +1147,11 @@ fn list(ui: &mut Ui, m: &super::Modern, mm: &ModMgr, updates: &[bool], follow: b
                     room += g.size().x + 8.0;
                     ui.painter().galley(pos2(right.x - room, right.y - g.size().y / 2.0), g, Color32::WHITE);
                 }
+                if m.theme.timeless() && *on && mm.restricted(i) {
+                    let g = ui.painter().layout_no_wrap("review".into(), font.clone(), m.theme.color("tp"));
+                    room += g.size().x + 8.0;
+                    ui.painter().galley(pos2(right.x - room, right.y - g.size().y / 2.0), g, Color32::WHITE);
+                }
                 let label = kit::elide(ui, name, &font, row.rect.width() - room - 20.0);
                 let ink = if Some(row.index) == cursor { m.theme.color("gold") } else { kit::ink(m, row) };
                 ui.painter().text(pos2(row.rect.min.x + 10.0, right.y), Align2::LEFT_CENTER, label, font.clone(), ink);
@@ -1146,6 +1169,20 @@ fn list(ui: &mut Ui, m: &super::Modern, mm: &ModMgr, updates: &[bool], follow: b
             }
         }
     });
+}
+
+/// Describe the action first. Full command help stays under Commands.
+/// Never give advice about an unrecognized external mod.
+fn overview(id: &str) -> Option<&'static str> {
+    Some(match id {
+        "timeless-artisan" => "Choose Artisan in the Timeless Menu to browse recipes, check chances and manage crafting storage.",
+        "timeless-menu" => "Select the hourglass to open the Timeless Menu. Pin the tools you use most.",
+        "timeless-journal" => "Choose Journal in the Timeless Menu to check missions and quests.",
+        "timeless-companions" => "Choose Companions in the Timeless Menu to manage your party.",
+        "timeless-castbars" => "See what monsters are casting and when it lands. A red frame warns of an area attack or a spell aimed at you.",
+        "timeless-champions" => "Hover over the badges above a Champion to learn what each trait does before you engage.",
+        _ => return None,
+    })
 }
 
 /// The picked mod's page: its head, then the sub's tabs and body.
@@ -1201,10 +1238,12 @@ fn page(
                 }
             });
         });
-        if !sel.info.description.is_empty() {
+        let summary = if m.theme.timeless() { overview(&sel.id) } else { None };
+        let description = summary.unwrap_or_else(|| sel.info.description.trim());
+        if !description.is_empty() {
             ui.add(
                 egui::Label::new(
-                    egui::RichText::new(sel.info.description.trim()).size(m.theme.small).color(m.theme.color("text")),
+                    egui::RichText::new(description).size(m.theme.small).color(m.theme.color("text")),
                 )
                 .wrap(),
             );
@@ -1474,6 +1513,9 @@ fn form(
 fn get_mods(ui: &mut Ui, m: &super::Modern, s: &SettingsUi, row: usize, follow: bool, click: &mut Vec<Click>) {
     let Some(state) = s.mods_state() else { return };
     let busy = state.installing();
+    if state.checking_catalogue() {
+        note(ui, m, "Checking for mods and updates…", "muted");
+    }
     let standard = state.standard();
     // The archives found (Update All is the Installed tab's).
     let offers: Vec<_> = s.mods_rows().1.into_iter().filter(|o| !o.all).collect();
