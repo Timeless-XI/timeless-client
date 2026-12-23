@@ -1327,6 +1327,11 @@ fn main() -> Result<()> {
     unsafe {
         windows_sys::Win32::System::Console::AttachConsole(windows_sys::Win32::System::Console::ATTACH_PARENT_PROCESS);
     }
+    #[cfg(windows)]
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--tx-inventory")) {
+        client::crash_evidence::inventory_child();
+        return Ok(());
+    }
     let cli = Cli::parse();
     // The client also logs to a file (earlier runs kept beside it, see rotate_logs), its effect lines included for now; Windows logs
     // every command (a GUI exe started without a console loses stderr). The offscreen tools leave the file alone.
@@ -1340,6 +1345,8 @@ fn main() -> Result<()> {
     let path = config::log_path();
     if (client || cfg!(windows))
         && let Ok(file) = path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|_| {
+            #[cfg(windows)]
+            client::crash_evidence::preserve(&path);
             rotate_logs(&path);
             std::fs::File::create(&path)
         })
@@ -1347,6 +1354,8 @@ fn main() -> Result<()> {
         log.target(env_logger::Target::Pipe(Box::new(Tee(file))));
         let default = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |info| {
+            #[cfg(windows)]
+            client::crash_evidence::trace();
             log::error!("{info}\n{}", std::backtrace::Backtrace::force_capture());
             default(info);
         }));

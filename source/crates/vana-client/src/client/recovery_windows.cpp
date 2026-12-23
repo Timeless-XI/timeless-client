@@ -6,17 +6,28 @@
 extern "C" int tx_graphics_tick(void*,int,wchar_t*);
 extern "C" int tx_crash(void*,int,wchar_t*);
 static INT_PTR CALLBACK crashProc(HWND d,UINT msg,WPARAM wp,LPARAM lp) {
-    wchar_t text[2048]={};
+    wchar_t text[12289]={};
     if(msg==WM_INITDIALOG) {
         SetWindowLongPtrW(d,DWLP_USER,lp);
         tx_crash(reinterpret_cast<void*>(lp),0,text);
-        SetDlgItemTextW(d,201,text);
+        EnableWindow(GetDlgItem(d,IDOK),FALSE);
+        SetDlgItemTextW(d,201,L"Reading hardware and recent crash evidence...");
+        if(!SetTimer(d,66,100,nullptr)) EndDialog(d,0);
         return TRUE;
     }
     void* state=reinterpret_cast<void*>(GetWindowLongPtrW(d,DWLP_USER));
     if(!state) return FALSE;
     if(msg==WM_CLOSE || (msg==WM_COMMAND && LOWORD(wp)==IDCANCEL)) {
         if(IsWindowEnabled(GetDlgItem(d,IDCANCEL))) EndDialog(d,0);
+        return TRUE;
+    }
+    if(msg==WM_TIMER && wp==66) {
+        int rc=tx_crash(state,3,text);
+        if(rc!=-1) {
+            KillTimer(d,66);
+            SetDlgItemTextW(d,201,text);
+            EnableWindow(GetDlgItem(d,IDOK),rc==0);
+        }
         return TRUE;
     }
     bool send=msg==WM_COMMAND && LOWORD(wp)==IDOK && IsWindowEnabled(GetDlgItem(d,IDOK));
@@ -48,6 +59,8 @@ struct LaunchHelp {
     int suggested;
     bool manual;
     int test; // A nonzero value is only supplied by the native dialog tests.
+    bool reporting;
+    bool checked;
 };
 static INT_PTR CALLBACK launchHelpProc(HWND dialog, UINT message, WPARAM wp, LPARAM lp) {
     if(message == WM_INITDIALOG) {
@@ -87,7 +100,9 @@ static INT_PTR CALLBACK launchHelpProc(HWND dialog, UINT message, WPARAM wp, LPA
             for(int id: {1,102,104,106,107,111}) EnableWindow(GetDlgItem(dialog,id),id!=107 || data->saved>=0);
             SetDlgItemTextW(dialog,108,L"&Test graphics");
             if(result>0) SendDlgItemMessageW(dialog,102,CB_SETCURSEL,result-1,0);
-            SetDlgItemTextW(dialog,109,result>0?L"Passing option selected. Choose Compatibility Mode to keep it. Open logs to share this test privately.":L"No passing baseline. Open logs to share this test privately.");
+            data->checked=true;
+            SetDlgItemTextW(dialog,109,result>0?L"Passing option selected. Choose Compatibility Mode to keep it. Choose Report a Crash to share results.":L"No passing baseline. Choose Report a Crash to review the results.");
+            if(data->reporting) PostMessageW(dialog,WM_COMMAND,111,0);
         }
         return TRUE;
     }
@@ -96,6 +111,12 @@ static INT_PTR CALLBACK launchHelpProc(HWND dialog, UINT message, WPARAM wp, LPA
     if(data->testing && LOWORD(wp)!=108 && LOWORD(wp)!=IDCANCEL) return TRUE;
     switch(LOWORD(wp)) {
         case 111:
+            if(!data->checked) {
+                data->reporting=true;
+                SendMessageW(dialog,WM_COMMAND,108,0);
+                return TRUE;
+            }
+            data->reporting=false;
             DialogBoxParamW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(813),dialog,crashProc,reinterpret_cast<LPARAM>(data->check));
             return TRUE;
         case 107: EndDialog(dialog,SendDlgItemMessageW(dialog,102,CB_GETCURSEL,0,0)==1?5:4);return TRUE;
@@ -107,12 +128,15 @@ static INT_PTR CALLBACK launchHelpProc(HWND dialog, UINT message, WPARAM wp, LPA
                 for(int id: {1,102,104,106,107,111}) EnableWindow(GetDlgItem(dialog,id),id!=107 || data->saved>=0);
                 SetDlgItemTextW(dialog,108,L"&Test graphics");
                 SetDlgItemTextW(dialog,109,L"Test canceled. No settings changed.");
+                data->checked=true;
+                if(data->reporting) PostMessageW(dialog,WM_COMMAND,111,0);
             } else if(SetTimer(dialog,64,100,nullptr)) {
                 data->testing=true;
+                data->checked=false;
                 for(int id: {1,102,104,106,107,111}) EnableWindow(GetDlgItem(dialog,id),FALSE);
                 SetDlgItemTextW(dialog,108,L"Stop &test");
                 SetDlgItemTextW(dialog,104,L"&Copy details");
-                SetDlgItemTextW(dialog,109,L"Testing graphics locally. You can stop at any time.");
+                SetDlgItemTextW(dialog,109,data->reporting?L"Testing graphics locally. Stop test to preview partial results. Nothing sent yet.":L"Testing graphics locally. You can stop at any time.");
                 tx_graphics_tick(data->check,1,nullptr);
             }
             return TRUE;
@@ -138,7 +162,7 @@ static INT_PTR CALLBACK launchHelpProc(HWND dialog, UINT message, WPARAM wp, LPA
     }
 }
 extern "C" int tx_launch_help(const wchar_t* summary,int vulkan,int manual,int test,void* check,int saved) {
-    LaunchHelp data={check,saved,false,summary,vulkan,manual!=0,test};
+    LaunchHelp data={check,saved,false,summary,vulkan,manual!=0,test,false,false};
     int result=static_cast<int>(DialogBoxParamW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(812),nullptr,
                                                launchHelpProc,reinterpret_cast<LPARAM>(&data)));
     if(result<0 && !test){

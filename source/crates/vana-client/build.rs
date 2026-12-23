@@ -10,8 +10,9 @@ fn main() {
     println!("cargo:rerun-if-changed=src/client/pad_windows.cpp");
     println!("cargo:rerun-if-changed=src/client/recovery_windows.cpp");
     println!("cargo:rerun-if-changed=assets/startup-recovery.rc");
-    cc::Build::new().cpp(true).file("src/client/pad_windows.cpp").file("src/client/recovery_windows.cpp").compile("timeless_pad");
-    for lib in ["dinput8", "dxguid", "xinput9_1_0", "user32", "shell32"] {
+    println!("cargo:rerun-if-changed=src/client/diagnostics.cpp");
+    cc::Build::new().cpp(true).file("src/client/diagnostics.cpp").file("src/client/pad_windows.cpp").file("src/client/recovery_windows.cpp").compile("timeless_pad");
+    for lib in ["dinput8", "dxguid", "xinput9_1_0", "user32", "shell32", "dxgi", "advapi32"] {
         println!("cargo:rustc-link-lib={lib}");
     }
     match std::env::var("CARGO_CFG_TARGET_ENV").as_deref() {
