@@ -137,8 +137,10 @@ pub(super) struct Check {
     path: PathBuf,
     offset: u64,
     log: Option<File>,
+    faults: String,
     report: String,
     pub(super) startup: String,
+    inventory: Option<std::sync::mpsc::Receiver<Option<String>>>,
     preview: String,
     pending: Option<std::sync::mpsc::Receiver<Option<String>>>,
     sent: Option<String>,
@@ -154,8 +156,10 @@ impl Check {
             path: PathBuf::new(),
             offset: 0,
             log: None,
+            faults: String::new(),
             report: format!("Timeless XI {} | Graphics check not run", env!("CARGO_PKG_VERSION")),
             startup: String::new(),
+            inventory: None,
             preview: String::new(),
             pending: None,
             sent: None,
@@ -170,6 +174,8 @@ impl Check {
     }
     fn start(&mut self) -> Result<()> {
         self.stop();
+        self.inventory = None;
+        self.faults.clear();
         self.index = 0;
         self.passed = 0;
         self.report = format!(
@@ -218,6 +224,9 @@ impl Check {
                     stage.and_then(|i| STEPS.get(i)).unwrap_or(&"Startup")
                 )
             };
+            if result != "PASS" {
+                self.faults.push_str(&format!("Probe {} | {}\r\n", self.index + 1, classify(&output)));
+            }
             self.running = None;
             let gpu = output
                 .lines()
@@ -282,7 +291,7 @@ unsafe extern "C" fn tx_graphics_tick(ptr: *mut std::ffi::c_void, action: i32, o
     }
     let result = check.tick().unwrap_or_else(|_| {
         check.stop();
-        check.report.push_str("Could not run test. Check folder access and available space.\r\n");
+        // The report records how many tests completed, even on a launch error.
         0
     });
     if result != -2 {
@@ -361,8 +370,39 @@ unsafe extern "C" fn tx_crash(ptr: *mut std::ffi::c_void, action: i32, out: *mut
     let c = unsafe { &mut *ptr.cast::<Check>() };
     let (status, msg) = match action {
         0 => {
-            c.preview = format!("{}\r\nPrevious log signal: {}\r\n{}", c.startup, previous_signal(), c.report);
-            (0, c.preview.clone())
+            c.preview.clear();
+            let (tx, rx) = std::sync::mpsc::channel();
+            c.inventory = Some(rx);
+            let _ = std::thread::Builder::new().spawn(move || {
+                let _ = tx.send(super::crash_evidence::inventory());
+            });
+            return -1;
+        }
+        3 => {
+            let Some(rx) = c.inventory.as_ref() else { return -1 };
+            let hardware = match rx.try_recv() {
+                Err(std::sync::mpsc::TryRecvError::Empty) => return -1,
+                v => v.ok().flatten().unwrap_or_else(|| "Inventory unavailable\r\n".into()),
+            };
+            c.inventory = None;
+            let evidence = super::crash_evidence::evidence();
+            c.preview = format!(
+                "{}\r\nPrevious log signal: {}\r\n{}\r\nHardware snapshot\r\n{}{}Recent crash evidence\r\n{}",
+                c.startup,
+                previous_signal(),
+                c.report.trim_end(),
+                hardware,
+                c.faults,
+                evidence
+            );
+            let hint = super::crash_evidence::advice(&c.preview);
+            c.preview.push_str(&format!("Suggested check: {hint}"));
+            if c.preview.len() > 12288 || !c.preview.is_ascii() {
+                c.preview.clear();
+                (-2, "Could not prepare a complete preview.".to_owned())
+            } else {
+                (0, c.preview.clone())
+            }
         }
         1 if !c.preview.is_empty() && c.pending.is_none() && c.sent.is_none() => {
             let body = c.preview.clone();
@@ -402,7 +442,7 @@ unsafe extern "C" fn tx_crash(ptr: *mut std::ffi::c_void, action: i32, out: *mut
             }
         }
     };
-    for (i, b) in msg.encode_utf16().take(2047).chain(Some(0)).enumerate() {
+    for (i, b) in msg.encode_utf16().take(12288).chain(Some(0)).enumerate() {
         unsafe {
             *out.add(i) = b;
         }

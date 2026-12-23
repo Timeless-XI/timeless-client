@@ -20,7 +20,7 @@ BEGIN
     PUSHBUTTON "Open &logs", 110, 178, 237, 73, 17
     PUSHBUTTON "Open &Discord", 105, 254, 237, 75, 17
     PUSHBUTTON "&Report a Crash", 111, 12, 269, 106, 20
-    LTEXT "Review the diagnostic log before sending it privately to staff.", -1, 125, 268, 212, 25
+    LTEXT "Run local tests and review hardware and crash details before sending to staff.", -1, 125, 268, 212, 25
     PUSHBUTTON "Start &normally", 106, 12, 299, 106, 20
     LTEXT "Restore normal graphics and turn off Compatibility Mode.", -1, 125, 298, 136, 27
     PUSHBUTTON "E&xit", IDCANCEL, 266, 299, 71, 20
@@ -31,7 +31,7 @@ STYLE DS_SETFONT | DS_CENTER | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMEN
 CAPTION "Timeless XI   /   Report a Crash"
 FONT 9, "Segoe UI"
 BEGIN
-    LTEXT "Send this diagnostic log to staff on Discord? It excludes chat, account details and screenshots. To add graphics results, go back and choose Test graphics first.", -1, 12, 9, 334, 34
+    LTEXT "Review the full report below. Only Send to staff shares it in private Discord. Includes hardware and up to three recent incidents. No chat, account details or screenshots.", -1, 12, 9, 334, 34
     EDITTEXT 201, 12, 45, 334, 138, ES_MULTILINE | ES_READONLY | WS_VSCROLL | WS_TABSTOP
     LTEXT "Nothing has been sent.", 202, 12, 188, 334, 24
     DEFPUSHBUTTON "&Back", IDCANCEL, 12, 217, 92, 20

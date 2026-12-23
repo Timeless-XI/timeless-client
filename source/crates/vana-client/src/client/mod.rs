@@ -17,6 +17,8 @@ mod recovery;
 pub(crate) mod launch_guard;
 #[cfg(windows)]
 pub(crate) mod graphics_check;
+#[cfg(windows)]
+pub(crate) mod crash_evidence;
 pub mod cloth;
 pub mod combat;
 mod costume;
