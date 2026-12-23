@@ -152,6 +152,17 @@ This writes the username and a generated password to `account.json`.
 
 ## Configuration
 
+### Windows startup recovery
+
+If graphics setup stops after a backend has been identified, launch the game again. The client
+tries the other backend once (Vulkan or DirectX 12) with normal game settings. It remembers the
+choice for this configuration after three seconds of visible frames. A second interruption
+opens startup help. A launch with an explicit `WGPU_BACKEND` skips automatic selection.
+
+Hold **F8** during startup for manual help. **Start normally** clears the remembered backend.
+**Start safe mode** applies only to this session. The startup marker is local to the config file.
+Older builds without a marker cannot trigger automatic recovery on the first upgraded launch.
+
 Settings are in `config.json` in the config folder: `~/.config/vana-client` on Linux, `%APPDATA%\vana-client` on
 Windows and `~/Library/Application Support/vana-client` on macOS. The client's data (the game files by default,
 mods, `known_servers.json` and the log, `vana-client.log`, with the run before it as `vana-client.prev.log`) is in the

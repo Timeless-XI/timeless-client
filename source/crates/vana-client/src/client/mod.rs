@@ -25349,11 +25349,7 @@ impl ApplicationHandler for App {
         launch_guard::stage(launch_guard::Stage::Device);
         let gpu = Gpu::with_adapter(instance, Some(&surface), if safe { "" } else { &self.cfg.gpu }).expect("opening the GPU");
         #[cfg(windows)]
-        {
-            let info = gpu.adapter.get_info();
-            launch_guard::device(info.backend, info.vendor);
-            if self.opening.is_some() { launch_guard::stage(launch_guard::Stage::Movie); }
-        }
+        launch_guard::stage(launch_guard::Stage::Title);
         let size = window.inner_size();
         // A software adapter (a VM without a GPU): the first time, the scene draws at half the window's size.
         if !safe && gpu.adapter.get_info().device_type == wgpu::DeviceType::Cpu && !self.cfg.software_gpu_seen {
@@ -25397,6 +25393,8 @@ impl ApplicationHandler for App {
             Some(gpu.device.limits().max_texture_dimension_2d as usize),
         );
         let egui_renderer = egui_wgpu::Renderer::new(&gpu.device, config.format, Default::default());
+        #[cfg(windows)]
+        if self.opening.is_some() { launch_guard::stage(launch_guard::Stage::Movie); }
         // Zone, posing and mip pipelines are compiled now, off this thread.
         gpu.warm(&[config.format]);
         window.request_redraw();

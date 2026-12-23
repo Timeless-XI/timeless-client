@@ -96,7 +96,7 @@ impl PipeCache {
 pub(crate) fn create_instance(desc: wgpu::InstanceDescriptor) -> wgpu::Instance {
     #[cfg(target_os = "windows")]
     let desc = wgpu::InstanceDescriptor {
-        backends: match crate::client::launch_guard::mode() {
+        backends: match crate::client::launch_guard::backend() {
             1 => wgpu::Backends::DX12,
             2 => wgpu::Backends::VULKAN,
             _ => desc.backends & (wgpu::Backends::DX12 | wgpu::Backends::VULKAN),
@@ -168,6 +168,10 @@ impl Gpu {
             .context("no suitable GPU adapter")?,
         };
         let info = adapter.get_info();
+        #[cfg(windows)]
+        if surface.is_some() {
+            crate::client::launch_guard::device(info.backend, info.vendor);
+        }
         log::info!("GPU: {} ({:?}, {:?})", info.name, info.backend, info.device_type);
         // BC textures go up compressed when the adapter has them (zone and model DXT1 / DXT3); timestamps between
         // passes give the F12 overlay its GPU times (render/gputime.rs); indirect draws from any instance let the

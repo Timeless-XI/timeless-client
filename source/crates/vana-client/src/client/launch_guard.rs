@@ -38,6 +38,12 @@ const MODES: [&str; 3] = ["Normal", "Safe / DirectX 12", "Safe / Vulkan"];
 const APIS: [&str; 4] = ["Pending", "DirectX 12", "Vulkan", "Other"];
 const VENDORS: [&str; 5] = ["Pending", "AMD", "NVIDIA", "Intel", "Other"];
 static MODE: AtomicU8 = AtomicU8::new(0);
+// Restrict driver probing independently of safe mode. Automatic retries keep
+// the player's normal window, mods, controllers and login settings.
+static BACKEND: AtomicU8 = AtomicU8::new(0);
+pub(crate) fn backend() -> u8 {
+    BACKEND.load(Relaxed)
+}
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 static SESSION: Mutex<Option<Session>> = Mutex::new(None);
 pub(crate) fn mode() -> u8 {
@@ -106,6 +112,8 @@ struct Session {
     current: Record,
     last: Option<Record>,
     first: Option<Instant>,
+    preferred: u8,
+    retrying: bool,
 }
 impl Session {
     fn open(path: &Path) -> Option<(Self, bool)> {
@@ -113,17 +121,48 @@ impl Session {
         file.try_lock().ok()?;
         let mut text = String::new();
         let _ = Read::by_ref(&mut file).take(256).read_to_string(&mut text);
-        let active = text.strip_prefix("starting ").and_then(Record::decode);
+        let mut lines = text.lines();
+        let text = lines.next().unwrap_or_default();
+        let preferred = match lines.next() {
+            Some("preferred 1") => 1,
+            Some("preferred 2") => 2,
+            _ => 0,
+        };
+        let retrying = text.starts_with("retrying ");
+        let active = text.strip_prefix("starting ").or_else(|| text.strip_prefix("retrying ")).and_then(Record::decode);
         let interrupted = active.is_some();
         let last = active.or_else(|| text.strip_prefix("ready ").and_then(Record::decode));
-        Some((Self { file, current: Record::new(0), last, first: None }, interrupted))
+        Some((Self { file, current: Record::new(0), last, first: None, preferred, retrying }, interrupted))
+    }
+    fn alternate(&self) -> Option<u8> {
+        let r = self.last.as_ref()?;
+        // A second failure goes to the dialog, never into a retry loop.
+        if self.retrying || r.mode != 0 || !(Stage::Graphics as usize..=Stage::Title as usize).contains(&r.step) {
+            return None;
+        }
+        match r.api {
+            1 => Some(2),
+            2 => Some(1),
+            _ => None,
+        }
+    }
+    fn stable(&mut self) -> std::io::Result<()> {
+        if self.retrying && matches!(self.current.api, 1 | 2) {
+            self.preferred = self.current.api as u8;
+        }
+        self.checkpoint(true)
     }
     fn checkpoint(&mut self, ready: bool) -> std::io::Result<()> {
-        let line = if ready {
+        let mut line = if ready {
             self.last.as_ref().map_or_else(String::new, |r| format!("ready {}", r.encode()))
+        } else if self.retrying {
+            format!("retrying {}", self.current.encode())
         } else {
             format!("starting {}", self.current.encode())
         };
+        if self.preferred != 0 {
+            line.push_str(&format!("\npreferred {}", self.preferred));
+        }
         self.file.rewind()?;
         self.file.write_all(line.as_bytes())?;
         self.file.set_len(line.len() as u64)
@@ -149,16 +188,28 @@ pub(super) fn begin(manual: bool) -> bool {
     let path = crate::config::config_path().with_extension("startup");
     let mut state = Session::open(&path);
     let failed = state.as_ref().is_some_and(|s| s.1);
-    if manual || failed {
+    let explicit = std::env::var_os("WGPU_BACKEND").is_some();
+    let alternate = state.as_ref().and_then(|(s, failed)| {
+        if *failed && !manual && !explicit { s.alternate() } else { None }
+    });
+    if manual || (failed && alternate.is_none()) {
         let last = state.as_ref().and_then(|(s, _)| s.last.as_ref());
         match dialog(last, !failed, 0) {
-            1 => {}
+            1 => {
+                // "Start normally" also lets F8 reset a remembered backend.
+                if let Some((s, _)) = state.as_mut() { s.preferred = 0; }
+            }
             n @ (2 | 3) => MODE.store((n - 1) as u8, Relaxed),
             _ => return false, // Keep the interrupted record for next time.
         }
     }
+    let preferred = state.as_ref().map_or(0, |(s, _)| s.preferred);
+    let selected = if safe() { mode() } else if explicit { 0 } else { alternate.unwrap_or(preferred) };
+    BACKEND.store(selected, Relaxed);
     if let Some((mut s, _)) = state.take() {
+        s.retrying = alternate.is_some();
         s.current = Record::new(mode());
+        s.current.api = selected as usize;
         if s.checkpoint(false).is_ok() {
             *SESSION.lock().unwrap() = Some(s);
             ACTIVE.store(true, Relaxed);
@@ -175,7 +226,7 @@ pub(super) fn stage(step: Stage) {
         let _ = s.checkpoint(false);
     }
 }
-pub(super) fn device(api: wgpu::Backend, vendor: u32) {
+pub(crate) fn device(api: wgpu::Backend, vendor: u32) {
     if let Some(s) = SESSION.lock().unwrap().as_mut() {
         s.current.api = match api {
             wgpu::Backend::Dx12 => 1,
@@ -188,7 +239,7 @@ pub(super) fn device(api: wgpu::Backend, vendor: u32) {
             0x8086 => 3,
             _ => 4,
         };
-        s.current.step = Stage::Title as usize;
+        s.current.step = Stage::Device as usize;
         let _ = s.checkpoint(false);
     }
 }
@@ -202,7 +253,7 @@ pub(super) fn presented() {
         if t.elapsed() < Duration::from_secs(3) {
             return;
         }
-        let _ = s.checkpoint(true);
+        let _ = s.stable();
         guard.take();
         ACTIVE.store(false, Relaxed);
     } else {
@@ -244,6 +295,43 @@ mod tests {
         let (c, failed) = Session::open(&path).unwrap();
         assert!(!failed);
         assert_eq!(c.last, Some(expected));
+    }
+    #[test]
+    fn alternate_once_and_remember_only_stable_frames() {
+        let path = std::env::temp_dir().join(format!("tx-backend-{}-{}.test",
+            std::process::id(), SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()));
+        let (mut s, _) = Session::open(&path).unwrap();
+        let mut r = Record::new(0);
+        r.api = 2;
+        for stage in [Stage::Files, Stage::Window, Stage::Movie, Stage::Frames] {
+            r.step = stage as usize;
+            s.last = Some(r.clone());
+            assert_eq!(s.alternate(), None);
+        }
+        r.step = Stage::Title as usize;
+        s.last = Some(r.clone());
+        assert_eq!(s.alternate(), Some(1));
+        r.api = 1;
+        s.last = Some(r.clone());
+        assert_eq!(s.alternate(), Some(2));
+        r.mode = 1;
+        s.last = Some(r.clone());
+        assert_eq!(s.alternate(), None);
+        r.mode = 0;
+        s.current = r;
+        s.retrying = true;
+        s.checkpoint(false).unwrap();
+        drop(s);
+        let (mut s, failed) = Session::open(&path).unwrap();
+        assert!(failed);
+        assert_eq!(s.alternate(), None);
+        assert_eq!(s.preferred, 0);
+        s.current.api = 1;
+        s.stable().unwrap();
+        drop(s);
+        let (s, failed) = Session::open(&path).unwrap();
+        assert!(!failed);
+        assert_eq!(s.preferred, 1);
     }
     #[test]
     fn only_known_fields() {
