@@ -1320,6 +1320,10 @@ impl std::io::Write for Tee {
 
 fn main() -> Result<()> {
     #[cfg(windows)]
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--tx-graphics-probe")) {
+        return client::graphics_check::probe();
+    }
+    #[cfg(windows)]
     unsafe {
         windows_sys::Win32::System::Console::AttachConsole(windows_sys::Win32::System::Console::ATTACH_PARENT_PROCESS);
     }

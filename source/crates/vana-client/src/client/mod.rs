@@ -15,6 +15,8 @@ mod login_links;
 mod recovery;
 #[cfg(windows)]
 pub(crate) mod launch_guard;
+#[cfg(windows)]
+pub(crate) mod graphics_check;
 pub mod cloth;
 pub mod combat;
 mod costume;
@@ -10213,7 +10215,7 @@ impl App {
     /// Window size and mode (0001 / 0002 / 0034) on the live window. Test runs stay windowed unless
     /// FFXI_TEST_WINDOW is set.
     fn apply_window(&self, window: &Window) {
-        if recovery::startup_safe() {
+        if recovery::limited() {
             return;
         }
         if self.drive.driven() && std::env::var_os("FFXI_TEST_WINDOW").is_none() {
@@ -21101,7 +21103,7 @@ impl App {
             || gamma.iter().any(|g| (g - 1.0).abs() > 1e-3)
             || world_phase
             || lcd
-            || (self.cfg.antialias != 0 && !recovery::startup_safe())
+            || (self.cfg.antialias != 0 && !recovery::limited())
             || self.cfg.grading != 0;
         let (scene_view, scene_depth, scene_tex) = if scaled {
             self.scene_scale
@@ -21393,7 +21395,7 @@ impl App {
                 size,
                 gamma,
                 lcd.then_some((LCD_SHIFT, self.lcd_frame % 2 == 1)),
-                self.cfg.antialias != 0 && !recovery::startup_safe(),
+                self.cfg.antialias != 0 && !recovery::limited(),
                 self.cfg.grading,
             );
         }
@@ -25283,7 +25285,7 @@ impl ApplicationHandler for App {
         let bootstrap = setup_mode || firstrun::needed(&self.cfg.ffxi_dir());
         #[cfg(windows)]
         launch_guard::stage(launch_guard::Stage::Window);
-        let safe = recovery::startup_safe();
+        let safe = recovery::limited();
         let [ww, wh] = if setup_mode {
             // Timeless XI: the wizard is laid out in points; the window is that size at the screen's scale.
             let s = event_loop.primary_monitor().map_or(1.0, |m| m.scale_factor());
@@ -25384,7 +25386,7 @@ impl ApplicationHandler for App {
             config.usage |= wgpu::TextureUsages::COPY_SRC;
         }
         log::info!(
-            "startup display: safe={safe} size={}x{} format={:?} present={:?} latency={} fps={} anisotropy={} antialias={}",
+            "startup display: limited={safe} size={}x{} format={:?} present={:?} latency={} fps={} anisotropy={} antialias={}",
             config.width, config.height, config.format, config.present_mode, config.desired_maximum_frame_latency,
             self.frame_limit, recovery::anisotropy(self.cfg.anisotropy), !safe && self.cfg.antialias != 0
         );
@@ -25511,7 +25513,7 @@ impl ApplicationHandler for App {
                 resize_surface(gfx, now);
                 // Timeless XI: remember a maximized window (Windowed mode only; full screen and borderless report
                 // their own states).
-                if !recovery::startup_safe() && self.cfg.window_mode() == 1
+                if !recovery::limited() && self.cfg.window_mode() == 1
                     && gfx.window.fullscreen().is_none()
                     && gfx.window.is_minimized() != Some(true)
                     && now.width > 0
@@ -25823,10 +25825,14 @@ fn fullscreen(
 /// Vsync when the limit is at or under the monitor's refresh rate; above it or unlimited, Mailbox, then
 /// Immediate, so FIFO does not hold the rate to the monitor.
 fn present_mode(caps: &wgpu::SurfaceCapabilities, limit: u32, window: &Window) -> wgpu::PresentMode {
-    if recovery::startup_safe() {
+    if recovery::limited() {
         // The standard synchronized queue avoids optional tearing / mailbox modes.
         return wgpu::PresentMode::Fifo;
     }
+    normal_present_mode(caps, limit, window)
+}
+
+fn normal_present_mode(caps: &wgpu::SurfaceCapabilities, limit: u32, window: &Window) -> wgpu::PresentMode {
     let refresh =
         window.current_monitor().and_then(|m| m.refresh_rate_millihertz()).map_or(60.0, |mhz| mhz as f32 / 1000.0);
     if limit != 0 && limit as f32 <= refresh + 0.5 {
@@ -26043,7 +26049,7 @@ pub fn run(mut cfg: Config, drive: Drive) -> Result<()> {
     #[cfg(windows)]
     if !drive.driven() && !timeless::setup::wanted() {
         let manual = launch_guard::requested();
-        if startup::before_graphics(&cfg) || !launch_guard::begin(manual || launch_guard::requested()) {
+        if startup::before_graphics(&cfg) || !launch_guard::begin(manual || launch_guard::requested(), &cfg) {
             return Ok(());
         }
     }

@@ -184,7 +184,7 @@ impl Gpu {
         // Safe mode uses the existing CPU culling and solid rendering paths.
         // Keep BC texture support to avoid expanding all game textures in VRAM.
         #[cfg(windows)]
-        if crate::client::launch_guard::safe() {
+        if crate::client::launch_guard::limited() {
             wanted &= wgpu::Features::TEXTURE_COMPRESSION_BC;
         }
         // FFXI_NO_GPU_TIME / FFXI_NO_CULL: without the timestamps or the culling's indirect draws (driver checks).

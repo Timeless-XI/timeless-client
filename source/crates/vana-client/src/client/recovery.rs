@@ -9,9 +9,16 @@ pub(super) fn startup_safe() -> bool {
     { false }
 }
 
+pub(super) fn limited() -> bool {
+    #[cfg(windows)]
+    { super::launch_guard::limited() }
+    #[cfg(not(windows))]
+    { false }
+}
+
 /// Apply the override to new samplers without touching the persisted preference.
 pub(super) fn anisotropy(configured: u16) -> u16 {
-    if startup_safe() { 1 } else { configured.clamp(1, 16) }
+    if limited() { 1 } else { configured.clamp(1, 16) }
 }
 
 pub(super) fn active() -> bool {
@@ -50,7 +57,7 @@ impl Help {
                 .movable(false)
                 .order(egui::Order::Foreground)
                 .show(ctx, |ui| {
-                    if ui.button(if safe { "Recovery mode · F8" } else { "Login help · F8" }).clicked()
+                    if ui.button(if safe { "Recovery mode · F8" } else if limited() { "Compatibility Mode · F8" } else { "Login help · F8" }).clicked()
                         || ui.input(|i| i.key_pressed(egui::Key::F8))
                     {
                         self.open = true;
@@ -66,6 +73,9 @@ impl Help {
      if pewter::header(ui,m,"login_recovery","Login help",true){self.open=false;}
     }else{ui.heading("Login help");}
     ui.add_space(8.);
+    if limited() && !startup_safe() {
+        ui.label("Compatibility Mode is on. Hold F8 while launching and choose Start normally to restore your usual graphics.");
+    }
     if safe{
      if startup_safe() {
         ui.label("Safe mode uses 30 FPS with VSync and reduced graphics. Controllers and the opening movie are off until you restart.");
