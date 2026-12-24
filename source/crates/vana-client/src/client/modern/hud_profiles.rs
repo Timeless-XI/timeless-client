@@ -1,5 +1,6 @@
 //! Timeless View-only local HUD snapshots. They never capture the open menu,
 //! panel content, button binds, chat text, player identity or other displays.
+use super::super::padnav::{PadClick,Panel::Modes};
 use super::modes::PANELS;
 use crate::config::{ModernLayout as Layout, ModernPlace};
 use std::collections::BTreeMap;
@@ -38,6 +39,21 @@ fn preset(combat: bool) -> Layout {
     }
     new
 }
+fn screen_preset(kind: &str) -> Layout {
+    let mut l = preset(kind != "Desktop");
+    // Inset the widgets that otherwise sit at the physical edges.
+    let (edge, top, cast) = match kind {
+        "Ultrawide" => (0.16, 0.06, 0.70),
+        "TV" => (0.065, 0.09, 0.60),
+        "Controller" => (0.035, 0.06, 0.55),
+        _ => return l,
+    };
+    for (id,x,y) in [("tl_minimap",-edge,top), ("skillchains",-edge,top+0.25),
+        ("cast",0.40,cast), ("pending",0.40,cast-0.06), ("target",0.39,top)] {
+        l.insert(id.into(),ModernPlace{x,y,..Default::default()});
+    }
+    l
+}
 pub(super) enum Edit {
     Apply(Layout),
     Save(String),
@@ -46,17 +62,22 @@ pub(super) fn controls(ui: &mut egui::Ui, scope: &str, profiles: &Profiles) -> O
     let mut op = None;
     ui.horizontal_wrapped(|ui| {
         ui.label("HUD layout");
-        if ui.button("Travel").on_hover_text("Keep the center clear with casting on the left").clicked() {
-            op = Some(Edit::Apply(preset(false)));
+        for (kind, tip) in [("Desktop","Travel layout with casting on the left"),
+            ("Ultrawide","Bring the map and skillchains inward"),
+            ("TV","Inset the map and raise casting above the lower HUD"),
+            ("Controller","Leave extra space for the cross hotbar")] {
+            if ui.button(kind).on_hover_text(tip).pad_click(Modes) {
+                op=Some(Edit::Apply(screen_preset(kind)));
+            }
         }
-        if ui.button("Battle").on_hover_text("Target and casting nearer the center").clicked() {
+        if ui.button("Battle").on_hover_text("Target and casting nearer the center").pad_click(Modes) {
             op = Some(Edit::Apply(preset(true)));
         }
-        if ui.button("Original").on_hover_text("Restore standard HUD positions and sizes").clicked() {
+        if ui.button("Original").on_hover_text("Restore standard HUD positions and sizes").pad_click(Modes) {
             op = Some(Edit::Apply(Layout::new()));
         }
         let last = profiles.get(&format!("{scope}/undo"));
-        if ui.add_enabled(last.is_some(), egui::Button::new("Undo")).clicked()
+        if ui.add_enabled(last.is_some(), egui::Button::new("Undo")).pad_click(Modes)
             && let Some(saved) = last
         {
             op = Some(Edit::Apply(saved.clone()));
@@ -68,19 +89,19 @@ pub(super) fn controls(ui: &mut egui::Ui, scope: &str, profiles: &Profiles) -> O
             let k = format!("{scope}/{slot}");
             let saved = profiles.get(&k);
             ui.push_id(&k, |ui| {
-                if ui.add_enabled(saved.is_some(), egui::Button::new(format!("Load {slot}"))).clicked()
+                if ui.add_enabled(saved.is_some(), egui::Button::new(format!("Load {slot}"))).pad_click(Modes)
                     && let Some(s) = saved
                 {
                     op = Some(Edit::Apply(s.clone()));
                 }
                 if saved.is_some() {
                     ui.menu_button(format!("Replace {slot}"), |ui| {
-                        if ui.button("Save current layout over this slot").clicked() {
+                        if ui.button("Save current layout over this slot").pad_click(Modes) {
                             op = Some(Edit::Save(k.clone()));
                             ui.close();
                         }
                     });
-                } else if ui.button(format!("Save {slot}")).clicked() {
+                } else if ui.button(format!("Save {slot}")).pad_click(Modes) {
                     op = Some(Edit::Save(k.clone()));
                 }
             });
@@ -117,5 +138,10 @@ mod tests {
         assert_eq!(l, initial);
         assert!(!p.contains_key("two/undo"));
         assert_ne!(preset(false), preset(true));
+        let layouts=["Desktop","TV","Controller","Ultrawide"].map(screen_preset);
+        for (i,a) in layouts.iter().enumerate(){
+            assert_eq!(capture(a),*a);
+            assert!(!layouts[..i].contains(a));
+        }
     }
 }

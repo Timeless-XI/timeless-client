@@ -79,6 +79,7 @@ pub struct Settings {
     pub timeless_key_labels: u32,
     pub timeless_ready_chime: bool,
     pub modern_scale: u32,
+    pub timeless_text_percent: u32,
     pub modern_opacity: u32,
     pub modern_mod_scale: u32,
     /// The mod packs in priority order (the Mods page; config `mods`).
@@ -165,6 +166,7 @@ impl Settings {
             timeless_key_labels: c.timeless_key_labels,
             timeless_ready_chime: c.timeless_ready_chime,
             modern_scale: c.modern_scale,
+            timeless_text_percent: c.timeless_text_percent,
             modern_opacity: pct(c.modern_opacity),
             modern_mod_scale: c.modern_mod_scale,
             mods: crate::modpack::merged(&c.mods, &crate::modpack::folders()),
@@ -242,6 +244,7 @@ impl Settings {
         c.timeless_key_labels = self.timeless_key_labels;
         c.timeless_ready_chime = self.timeless_ready_chime;
         c.modern_scale = self.modern_scale;
+        c.timeless_text_percent = self.timeless_text_percent;
         c.modern_opacity = self.modern_opacity as f32 / 100.0;
         c.modern_mod_scale = self.modern_mod_scale;
         c.mods = self.mods.clone();
@@ -351,6 +354,7 @@ enum Val {
     TimelessKeyLabels,
     TimelessChime,
     ModernScale,
+    TimelessText,
     ModernOpacity,
     ModScale,
     ResetPlaces,
@@ -446,13 +450,13 @@ const MAP_SIZES: &[(u32, &str); 3] = &[(0, "SMALL"), (1, "MEDIUM"), (2, "LARGE")
 const MAP_TURNS: &[(u32, &str); 2] = &[(0, "CAMERA"), (1, "NORTH")];
 const MAP_TRAIL: &[(u32, &str); 2] = &[(0, "OFF"), (5, "ON")];
 /// The controller options' choices.
-const PAD_SHOW: &[(u32, &str)] = &[(0, "ALWAYS"), (1, "WHILE HELD"), (2, "IN COMBAT")];
-const PAD_EX: &[(u32, &str)] = &[(0, "ONE THEN THE OTHER"), (1, "DOUBLE-TAP"), (2, "OFF")];
-const PAD_OVER: &[(u32, &str)] = &[(1, "TRIGGER WINS"), (0, "MENU WINS")];
-const PAD_ICONS: &[(u32, &str)] = &[(0, "AUTO"), (1, "XBOX"), (2, "PLAYSTATION")];
-const PAD_CONFIRM: &[(u32, &str)] = &[(0, "A / CROSS"), (1, "B / CIRCLE")];
-const PAD_CAMERA: &[(u32, &str)] = &[(0, "NORMAL"), (1, "INVERTED")];
-const PAD_ENGAGE: &[(u32, &str)] = &[(1, "NEAREST ENEMY"), (0, "NOTHING")];
+const PAD_SHOW: &[(u32, &str)] = &[(0, "Always"), (1, "Hold trigger"), (2, "In combat")];
+const PAD_EX: &[(u32, &str)] = &[(0, "Both triggers"), (1, "Double tap"), (2, "Off")];
+const PAD_OVER: &[(u32, &str)] = &[(1, "Actions first"), (0, "Menus first")];
+const PAD_ICONS: &[(u32, &str)] = &[(0, "Auto"), (1, "Xbox"), (2, "PlayStation")];
+const PAD_CONFIRM: &[(u32, &str)] = &[(0, "Standard"), (1, "Swapped")];
+const PAD_CAMERA: &[(u32, &str)] = &[(0, "Normal"), (1, "Inverted")];
+const PAD_ENGAGE: &[(u32, &str)] = &[(1, "Nearest enemy"), (0, "Require target")];
 /// Speech Bubbles' choices.
 const BUBBLES: &[(u32, &str)] = &[(0, "OFF"), (1, "PARTY"), (2, "PARTY + SAY")];
 /// Timeless XI: an Interface Size slider's text at stop `i` (shown while it is dragged, before it is set).
@@ -535,6 +539,7 @@ fn pad_rows() -> &'static [SRow] {
     use Val::*;
     use When::*;
     const PAD: &[SRow] = &[
+        row("Timeless Text", "Adjust menu lettering in Timeless View. Chat has its own font setting.", TimelessText, &[(95,"95%"),(100,"100%"),(105,"105%"),(110,"110%"),(115,"115%")], Now),
         row(
             "Cross Hotbar",
             "Hold LT or RT to use eight actions each with the d-pad and the face buttons. Each job keeps its own.",
@@ -544,16 +549,14 @@ fn pad_rows() -> &'static [SRow] {
         ),
         row(
             "Show Cross Hotbar",
-            "ALWAYS: dimmed at the bottom once you use a controller, lit while a trigger is held. WHILE HELD: only \
-             while a trigger is held. IN COMBAT: while you fight, and while a trigger is held.",
+            "Always keeps the bar dim when idle. Hold trigger hides it until you hold a trigger. In combat also shows it during battle.",
             PadShow,
             PAD_SHOW,
             Now,
         ),
         row(
             "Expanded Bars",
-            "Eight more actions. ONE THEN THE OTHER: hold LT then RT, or RT then LT. DOUBLE-TAP: tap a trigger twice \
-             and hold it.",
+            "Hold one trigger, then the other. Reverse the order for the other bar. With Double tap, tap a trigger twice and hold the second press.",
             PadEx,
             PAD_EX,
             Now,
@@ -561,26 +564,25 @@ fn pad_rows() -> &'static [SRow] {
         row("Change Sets", "With a trigger held, LB and RB change the set: four sets for each job.", PadSets, OFF_ON, Now),
         row(
             "Cross Hotbar Over Menus",
-            "TRIGGER WINS: a held trigger uses your actions even with the Battle menu or another window open. MENU \
-             WINS: an open window keeps the controller.",
+            "Menus first keeps the triggers available for navigation. Actions first lets you use hotbar actions over the Battle menu. Settings always keeps control.",
             PadOver,
             PAD_OVER,
             Now,
         ),
-        row("Button Icons", "AUTO: the icons of the controller you are using.", PadIcons, PAD_ICONS, Now),
-        row("Confirm Button", "Which button confirms in menus; the other one cancels.", PadSwap, PAD_CONFIRM, Now),
-        row("Camera Up and Down", "INVERTED: push the right stick up to look down.", PadInvert, PAD_CAMERA, Now),
+        row("Button Icons", "Auto follows the controller. Choose Xbox or PlayStation to change the prompts without changing assignments.", PadIcons, PAD_ICONS, Now),
+        row("Confirm Button", "Swapped exchanges Confirm and Back, including custom menu assignments. Setup uses A / Cross to confirm by default and B / Circle when swapped.", PadSwap, PAD_CONFIRM, Now),
+        row("Camera Up and Down", "Inverted makes the camera look down when you push the right stick up.", PadInvert, PAD_CAMERA, Now),
         row(
             "Attack With No Target",
-            "What the Attack action does with nothing targeted: engage the nearest enemy, or nothing.",
+            "Require target prevents Attack from engaging a nearby enemy until you select a target.",
             PadEngage,
             PAD_ENGAGE,
             Now,
         ),
         row("Button Guide", "The main buttons in the corner while you use a controller; it fades when you rest.", PadGuide, OFF_ON, Now),
         row(
-            "Mission Tracker",
-            "A small window with the step you are on in your missions: where to go and what to do, marked on the Timeless map when it is near. The arrows switch storylines.",
+            "Journal sidebar",
+            "Show your goal and map directions. Choose Show on the sidebar to include Records of Eminence, an NM, shopping and milestones.",
             MissionTracker,
             OFF_ON,
             Now,
@@ -595,7 +597,7 @@ fn rows(kind: Kind, tab: usize, in_game: bool, modern: bool) -> &'static [SRow] 
     const GENERAL: &[SRow] = &[
         row(
             "Window Mode",
-            "Full screen, a window, or a borderless window at your chosen size or the size of your desktop.",
+            "Full Screen uses a supported monitor mode. Unsupported sizes fall back to Borderless. Desktop fills the screen at its current resolution.",
             Tool("0034"),
             &[(0, "Full Screen"), (1, "Windowed"), (2, "Borderless"), (3, "Desktop")],
             Now,
@@ -644,7 +646,7 @@ fn rows(kind: Kind, tab: usize, in_game: bool, modern: bool) -> &'static [SRow] 
         ),
     ];
     const SCREEN: &[SRow] = &[
-        row("Resolution", "The size of the game window.", Size("0001", "0002", Sizes::Window), &[], Now),
+        row("Resolution", "Sizes for the selected monitor. Desktop always uses its current resolution.", Size("0001", "0002", Sizes::Window), &[], Now),
         row("Monitor", "Which monitor the game opens on (not retail).", Monitor, &[], Now),
         row(
             "GPU",
@@ -1262,7 +1264,7 @@ pub struct SettingsUi {
     pub kind: Kind,
     pub s: Settings,
     /// Monitors as (name, "name  W x H") and GPU names, set by the app after opening.
-    pub monitors: Vec<(String, String)>,
+    pub(super) monitors: Vec<super::display_plan::Monitor>,
     pub gpus: Vec<String>,
     /// The other characters' and jobs' modern UI setups kept (client/uiconf.rs), for UI Setup's From.
     pub profiles: Vec<(String, String)>,
@@ -1463,7 +1465,13 @@ impl SettingsUi {
         let [w, h] = self.window;
         let scaled = |f: f32| [(w as f32 * f).round() as u32, (h as f32 * f).round() as u32];
         match k {
-            Sizes::Window => RESOLUTIONS.to_vec(),
+            Sizes::Window => {
+                if cfg!(windows) && let Some(m) = self.monitors.iter()
+                    .find(|m| m.name == self.s.monitor).or(self.monitors.first()) {
+                    return m.choices(self.tool_get("0034"), &RESOLUTIONS);
+                }
+                RESOLUTIONS.to_vec()
+            }
             // 0 = the window's; then scales of it and the tool's squares.
             Sizes::Background => {
                 let mut v = vec![[0, 0], scaled(0.5), scaled(0.75), scaled(1.5), scaled(2.0)];
@@ -1518,6 +1526,7 @@ impl SettingsUi {
                     self.s.modern_ui as u32
                 }
             }
+            Val::TimelessText => self.s.timeless_text_percent,
             Val::ModernScale => self.s.modern_scale,
             Val::ModernOpacity => self.s.modern_opacity,
             Val::ModScale => self.s.modern_mod_scale,
@@ -1605,6 +1614,7 @@ impl SettingsUi {
                 self.s.modern_ui = x != 0;
                 self.s.timeless_ui = x == 2;
             }
+            Val::TimelessText => self.s.timeless_text_percent = x,
             Val::ModernScale => self.s.modern_scale = x,
             Val::ModernOpacity => self.s.modern_opacity = x,
             Val::ModScale => self.s.modern_mod_scale = x,
@@ -1705,7 +1715,7 @@ impl SettingsUi {
             }
             Val::FrameLimit => (FRAME_LIMITS.len(), pos(&FRAME_LIMITS, self.s.frame_limit)),
             Val::Monitor => {
-                (self.monitors.len().max(1), self.monitors.iter().position(|m| m.0 == self.s.monitor).unwrap_or(0))
+                (self.monitors.len().max(1), self.monitors.iter().position(|m| m.name == self.s.monitor).unwrap_or(0))
             }
             Val::Gpu => (self.gpus.len() + 1, self.gpus.iter().position(|g| *g == self.s.gpu).map_or(0, |i| i + 1)),
             // As Moved, Reset, then From each kept setup (the pick, not done yet).
@@ -1751,7 +1761,7 @@ impl SettingsUi {
             Val::FrameLimit => self.s.frame_limit = FRAME_LIMITS[i.min(FRAME_LIMITS.len() - 1)],
             Val::Monitor => {
                 if let Some(m) = self.monitors.get(i) {
-                    self.s.monitor = m.0.clone();
+                    self.s.monitor = m.name.clone();
                 }
             }
             Val::Gpu => {
@@ -1777,6 +1787,15 @@ impl SettingsUi {
     /// The row's value as a slider shows it.
     fn shown(&self, r: &Row) -> String {
         match r.val {
+            Val::Size(a, b, Sizes::Window) if cfg!(windows) && !self.monitors.is_empty() => {
+                let size = [self.tool_get(a),self.tool_get(b)];
+                let mode = self.tool_get("0034");
+                let sizes = self.sizes(Sizes::Window);
+                if mode == 3 { return format!("{}x{}",sizes[0][0],sizes[0][1]); }
+                if mode == 0 && !sizes.contains(&size) { return "Borderless".into(); }
+                let [x,y] = super::display_plan::fit(mode,size,*sizes.last().unwrap());
+                format!("{x}x{y}")
+            }
             Val::Size(a, b, _) => match [self.tool_get(a), self.tool_get(b)] {
                 [0, _] | [_, 0] => "Window".into(),
                 [x, y] => format!("{x}x{y}"),
@@ -1792,9 +1811,9 @@ impl SettingsUi {
             Val::Monitor => self
                 .monitors
                 .iter()
-                .find(|m| m.0 == self.s.monitor)
+                .find(|m| m.name == self.s.monitor)
                 .or(self.monitors.first())
-                .map_or_else(|| "Default".into(), |m| m.0.clone()),
+                .map_or_else(|| "Default".into(), |m| m.name.clone()),
             // A pick not done yet asks.
             Val::ResetPlaces => match self.ui_pick {
                 0 => "As Moved".into(),

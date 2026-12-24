@@ -322,7 +322,16 @@ fn yes() -> bool {
 }
 
 /// The picker's tabs.
-pub const TABS: [&str; 5] = ["Magic", "Abilities", "Weapon Skills", "Items", "Commands"];
+pub const TABS: [&str; 6] = ["Magic", "Abilities", "Weapon Skills", "Items", "Commands", "Suggested"];
+
+const ARTISAN_LINKS: [(&str, &str); 2] = [
+    ("//artisan storage", "Artisan Storage"),
+    ("//artisan recipes", "Artisan Recipes"),
+];
+
+pub fn artisan_label(line: &str) -> Option<&'static str> {
+    ARTISAN_LINKS.iter().find_map(|&(cmd, label)| (line == cmd).then_some(label))
+}
 
 /// The bars' state: every job's slots and the shared ones, the bars shown now (`bars`, for the main job), and what
 /// the drawing needs between frames.
@@ -870,6 +879,36 @@ impl Hotbar {
         Some(at)
     }
 
+    /// Preview only the visible job pages. Never write into shared or hidden bars.
+    pub fn layout_preview(&self, choices: &[Slot]) -> Vec<(usize, usize, Slot)> {
+        if self.locked || self.job == 0 {
+            return Vec::new();
+        }
+        let mut seen: std::collections::HashSet<_> =
+            self.bars.iter().flatten().flatten().map(Slot::clone_key).collect();
+        let candidates = choices.iter().filter(|s| seen.insert(s.clone_key()));
+        (0..BARS)
+            .filter(|&b| !self.shared_on[b] && self.looks[b].show == 0)
+            .flat_map(|b| (0..SLOTS).map(move |k| (b,k)))
+            .filter(|&(b,k)| self.bars[b][k].is_none())
+            .zip(candidates)
+            .take(8)
+            .map(|((b,k),s)| (b,k,s.clone()))
+            .collect()
+    }
+
+    pub fn add_layout(&mut self, choices: &[Slot]) {
+        let plan = self.layout_preview(choices);
+        if plan.is_empty() { return; }
+        for (b,k,s) in plan {
+            self.store(b)[k] = Some(s);
+            self.recasting[b][k] = false;
+            self.ready_at[b][k] = Some(Instant::now());
+        }
+        self.refresh();
+        self.save();
+    }
+
     /// A slot copied onto another (Shift + drag): the source stays.
     pub fn copy(&mut self, from: (usize, usize), to: (usize, usize)) {
         if from == to || from.0 >= BARS || to.0 >= BARS || from.1 >= SLOTS || to.1 >= SLOTS || self.locked {
@@ -1351,12 +1390,14 @@ fn cross_take(w: &mut World, held: u64, menu: bool) -> u64 {
     if held & (lt | rt) == 0 {
         w.tl_bar.cross_first = None;
     }
-    let blocked = !active(w)
+    let guide=w.tour.page==Some(1) && !w.tour.topics;
+    let blocked = w.padcfg.open || w.config.is_some() || w.settings.is_some() || w.lua.journey_recipe_open() || w.master.is_some() || w.tlmap.book.open || (w.tour.page.is_some() && !guide)
+        || !active(w)
         || !c.on
         || w.tl_bar.job == 0
         || w.typing
         || event::active(w)
-        || (menu && !c.over);
+        || (menu && !c.over && !guide);
     if blocked || held & (lt | rt) == 0 {
         w.tl_bar.cross_set = None;
         return 0;
@@ -1366,7 +1407,8 @@ fn cross_take(w: &mut World, held: u64, menu: bool) -> u64 {
     w.tl_bar.pad_job();
     let back = bit(PAD_BACK);
     let mut taken = lt | rt | back;
-    if c.sets && view < 2 {
+    if guide { taken |= bit(slot::TAB_BACK)|bit(slot::TAB_NEXT); }
+    if !guide && c.sets && view < 2 {
         taken |= bit(slot::TAB_BACK) | bit(slot::TAB_NEXT);
         let step = if new & bit(slot::TAB_NEXT) != 0 {
             1
@@ -1393,10 +1435,27 @@ fn cross_take(w: &mut World, held: u64, menu: bool) -> u64 {
                     w.tl_bar.pad_note = Some(("The bars are locked".into(), now));
                     w.sounds.push(crate::audio::Ui::Cancel as u32);
                 } else {
-                    w.tl_bar.pad_pick = Some(PadPick { view, k, tab: 0, row: 0 });
+                    // Open on the current action, or the first populated category for this job.
+                    let current = slot_at(w, PAD_BAR + view, k);
+                    let mut first = None;
+                    let mut selected = None;
+                    for tab in std::iter::once(5).filter(|_|current.is_none()).chain(0..TABS.len()) {
+                        let rows = choices(w, tab);
+                        if !rows.is_empty() {
+                            first.get_or_insert((tab, 0));
+                            if current.is_none() { break; }
+                        }
+                        if let Some(row) = rows.iter().position(|s| Some(s) == current.as_ref()) {
+                            selected = Some((tab, row));
+                            break;
+                        }
+                    }
+                    let (tab, row) = selected.or(first).unwrap_or_default();
+                    if guide {w.tour.visit(1,now);}
+                    w.tl_bar.pad_pick = Some(PadPick { view, k, tab, row });
                     w.sounds.push(crate::audio::Ui::Select as u32);
                 }
-            } else {
+            } else if !guide {
                 press(w, PAD_BAR + view, k);
             }
         }
@@ -1428,7 +1487,9 @@ fn pick_input(w: &mut World, new: u64, held: u64) -> u64 {
     use super::super::gamepad::{bit, slot};
     use crate::audio::Ui as Se;
     let Some(mut p) = w.tl_bar.pad_pick else { return held };
+    if new == 0 { return held; }
     let rows = choices(w, p.tab).len();
+    p.row = p.row.min(rows.saturating_sub(1));
     let mut keep = true;
     let tab_step = |p: &mut PadPick, d: usize| {
         p.tab = (p.tab + d) % TABS.len();
@@ -1454,8 +1515,10 @@ fn pick_input(w: &mut World, new: u64, held: u64) -> u64 {
         if let Some(s) = choices(w, p.tab).into_iter().nth(p.row) {
             pad_put(w, p.view, p.k, Some(s));
             w.sounds.push(Se::Select as u32);
+            keep = false;
+        } else {
+            w.sounds.push(Se::Cancel as u32);
         }
-        keep = false;
     } else if new & bit(2) != 0 {
         pad_put(w, p.view, p.k, None);
         w.sounds.push(Se::Cancel as u32);
@@ -1473,6 +1536,12 @@ pub fn pad_put(w: &mut World, view: usize, k: usize, s: Option<Slot>) {
     if w.tl_bar.job == 0 {
         return;
     }
+    let note = match &s {
+        Some(Slot::Command { line }) if artisan_label(line).is_none() => "Command assigned".to_owned(),
+        Some(slot) => format!("Assigned {}", name(w, slot)),
+        None => "Slot cleared".to_owned(),
+    };
+    w.tl_bar.pad_note = Some((note, Instant::now()));
     w.tl_bar.pad_job().put(view, k, s);
     w.tl_bar.save();
 }
@@ -1575,12 +1644,21 @@ pub fn item_count(w: &World, id: u16) -> u32 {
 }
 
 /// A slot's name, for its tooltip and the picker.
+pub fn self_only(w:&World,s:&Slot)->bool{
+    let Some(actions)=w.actions.as_ref() else{return false};
+    match s {
+        Slot::Spell{id,..}=>actions.spell(*id).is_some_and(|a|a.targets==1),
+        Slot::Ability{id,..}=>ability_index(w,*id).and_then(|i|actions.abilities.get(i as usize)).is_some_and(|a|a.targets==1),
+        _=>false
+    }
+}
+
 pub fn name(w: &World, s: &Slot) -> String {
     match s {
         Slot::Spell { id, .. } => magic::spell_name(w, *id),
         Slot::Ability { id, .. } => ability_index(w, *id).map(|i| magic::ability_name(w, i)).unwrap_or_default(),
         Slot::Item { id, .. } => item_name(w, *id).unwrap_or_else(|| format!("Item {id}")),
-        Slot::Command { line } => line.clone(),
+        Slot::Command { line } => artisan_label(line).unwrap_or(line).to_owned(),
         Slot::Attack if engaged(w) => "Disengage".into(),
         Slot::Attack => "Attack".into(),
         Slot::Misc { key } => super::book::misc_names().get(key.as_str()).copied().unwrap_or("Action").to_string(),
@@ -2015,6 +2093,29 @@ const COMMANDS: [&str; 9] =
     ["/ra <t>", "/heal", "/check <t>", "/assist <t>", "/lockon", "/follow <t>", "/sit", "/map", "/dismount"];
 
 /// The picker's rows for a tab: what the character can put on a slot now.
+fn suggested(w:&World)->Vec<Slot>{
+    let job=w.tl_bar.job;
+    let mut slots=vec![Slot::Attack];
+    let mut actions=choices(w,1);
+    actions.retain(|s|!two_hour(w,s));
+    let mut spells=choices(w,0);
+    let priority=|s:&Slot|{
+        let lv=match s{
+            Slot::Ability{id,..}=>super::book::data().abilities.iter().find(|a|a.id==*id&&a.job==job).map(|a|a.level),
+            Slot::Spell{id,..}=>super::book::data().spells.iter().find(|a|a.id==*id).and_then(|a|a.levels.iter().find(|e|e.0==job).map(|e|e.1)),
+            _=>None,
+        };
+        (lv.is_none(),std::cmp::Reverse(lv.unwrap_or(0)))
+    };
+    actions.sort_by_cached_key(priority);
+    spells.sort_by_cached_key(priority);
+    // Mix action types so a large spell book cannot crowd out job or weapon skills.
+    let mut groups=[actions.into_iter(),spells.into_iter(),choices(w,2).into_iter()];
+    for _ in 0..6 {
+        slots.extend(groups.iter_mut().filter_map(Iterator::next));
+    }
+    slots
+}
 pub fn choices(w: &World, tab: usize) -> Vec<Slot> {
     let ability = |rows: Vec<u16>| -> Vec<Slot> {
         let Some(a) = w.actions.as_ref() else { return Vec::new() };
@@ -2038,6 +2139,7 @@ pub fn choices(w: &World, tab: usize) -> Vec<Slot> {
             out.retain(|s| seen.insert(s.clone_key()));
             out
         }
+        5 => suggested(w),
         2 => ability(magic::ability_rows(w, 3)),
         3 => {
             let mut seen = std::collections::HashSet::new();
@@ -2049,11 +2151,11 @@ pub fn choices(w: &World, tab: usize) -> Vec<Slot> {
         }
         _ => {
             let mut seen = std::collections::HashSet::new();
-            w.line_hist
-                .recent()
-                .iter()
-                .map(String::as_str)
-                .filter(|l| l.starts_with('/'))
+            let recent = w.line_hist.recent();
+            ARTISAN_LINKS.into_iter()
+                .filter(|_| w.lua.takes("/artisan"))
+                .map(|(line, _)| line)
+                .chain(recent.iter().map(String::as_str).filter(|l| l.starts_with('/')))
                 .chain(COMMANDS)
                 .filter(|l| seen.insert(l.to_string()))
                 .map(|l| Slot::Command { line: l.to_string() })
@@ -2192,6 +2294,26 @@ mod tests {
         h.toggle_shared(0);
         assert_eq!(h.bars[0][0], Some(Slot::Spell { id: 2, to: None }));
         assert_eq!(job_name(1), "WAR");
+    }
+
+    #[test]
+    fn suggested_layout_preserves_targets_shared_hidden_locked_and_other_jobs() {
+        let mut h=Hotbar::default();
+        h.set_job(1);
+        h.shared_on=[false,true,false];
+        h.looks[2].show=2;
+        h.set(0,1,Some(Slot::Spell{id:1,to:Some("<me>".into())}));
+        let choices:Vec<_>=(1..=15).map(|id|Slot::Spell{id,to:None}).collect();
+        let plan=h.layout_preview(&choices);
+        assert_eq!(plan.len(),8);
+        assert_eq!(plan[0],(0,2,choices[1].clone()));
+        h.add_layout(&choices);
+        assert_eq!(h.bars[0][1],Some(Slot::Spell{id:1,to:Some("<me>".into())}));
+        assert_eq!(h.layout_preview(&choices).len(),2);
+        h.locked=true;
+        assert!(h.layout_preview(&choices).is_empty());
+        h.set_job(2);
+        assert!(h.bars[0][2].is_none());
     }
 
     #[test]

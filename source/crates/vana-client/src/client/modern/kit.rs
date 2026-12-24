@@ -107,7 +107,7 @@ pub fn key(stops: &[Stop], at: &mut At, key: Key, shift: bool) -> Act {
         Key::Tab => match stops.iter().position(|s| matches!(s, Stop::Tabs { .. })) {
             Some(t) => {
                 let Stop::Tabs { n, at: open } = stops[t] else { unreachable!() };
-                let d = if shift { n - 1 } else { 1 };
+                let d = if shift { n.saturating_sub(1) } else { 1 };
                 if n > 1 { Act::Set(t, (open + d) % n) } else { Act::None }
             }
             None => Act::None,

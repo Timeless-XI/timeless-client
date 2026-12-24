@@ -5,6 +5,7 @@
 //! Fish / Hide buttons. Owner 2026-11-19 (HUD concepts canvas): the Almanac is an index (skill, time and moon, the
 //! spot's state, the pages) beside the page, and the school banner is the "Ring" School of Fish window.
 
+use super::super::padnav::{PadClick, Panel::Almanac};
 use super::super::World;
 use super::super::timeless::angler::{self, View};
 use crate::inventory::ItemInfo;
@@ -194,6 +195,7 @@ fn step_colour(step: u8) -> Color32 {
 /// What the buttons asked for (done after drawing, with the world mutable).
 #[derive(Default)]
 struct Asks {
+    hud_position: Option<[f32; 2]>,
     end_school: bool,
     fish: bool,
     minimize: bool,
@@ -207,7 +209,7 @@ struct Asks {
     answer: Option<bool>,
 }
 
-const TABS: [&str; 7] = ["Current Zone", "Tracker", "Moon & Time", "Zones", "Fish", "Schools", "Settings"];
+pub(super) const TABS: [&str; 7] = ["Current Zone", "Tracker", "Moon & Time", "Zones", "Fish", "Schools", "Settings"];
 
 /// Each page's icon in Timeless View's index (its Pewter menu rows).
 const PAGE_ICON: [&str; 7] =
@@ -244,6 +246,10 @@ impl super::Modern {
                 // their edge windows, extras.rs angler_tab).
                 self.tl_angler_tab(ctx, &mut asks);
             }
+        }
+        if let Some(pos) = asks.hud_position {
+            w.angler.prefs.hud_position = Some(pos);
+            w.angler.save_prefs();
         }
         // The guide: its state and settings are copied out, drawn against the world, then put back.
         if w.angler.guide.open || asks.guide || asks.page.is_some() {
@@ -309,10 +315,15 @@ impl super::Modern {
         let a = &w.angler;
         let school = a.hole.active;
         let now = angler::now_secs();
-        egui::Area::new(Id::unique("tl angler hud"))
+        let screen = ctx.content_rect();
+        let initial = a.prefs.hud_position
+            .map(|[x, y]| screen.min + vec2(x, y).clamp(egui::Vec2::ZERO, egui::Vec2::splat(1.)) * screen.size())
+            .unwrap_or_else(|| pos2(screen.right() - 360., screen.top() + 120.));
+        let hud = egui::Area::new(Id::unique("tl angler hud").with(&w.name))
             .order(Order::Middle)
             .movable(true)
-            .default_pos(pos2(ctx.content_rect().right() - 360.0, ctx.content_rect().top() + 120.0))
+            .constrain_to(screen)
+            .default_pos(initial)
             .show(ctx, |ui| {
                 let dusk = egui::Frame::new()
                     .fill(K::panel())
@@ -549,36 +560,31 @@ impl super::Modern {
                         // 8. Buttons.
                         ui.separator();
                         ui.horizontal(|ui| {
-                            if ui
-                                .small_button(if v.fishing { "Fishing..." } else { "Fish" })
-                                .on_hover_text("Cast your line (same as typing /fish).")
-                                .clicked()
-                            {
-                                asks.fish = true;
-                            }
-                            if super::super::tool_button::button(ui, super::pewter::active(Some(self),true), super::super::tool_button::Icon::Almanac,
-                                if a.guide.open { "Close Almanac" } else { "Open Almanac" }, "/almanac", None)
-                                .clicked()
-                            {
-                                asks.guide = true;
-                            }
-                            if ui
-                                .small_button("Minimize")
-                                .on_hover_text("Fold the HUD into a Fishing tab on the screen's edge; click the tab to open it.")
-                                .clicked()
-                            {
-                                asks.minimize = true;
-                            }
-                            if ui
-                                .small_button("Close")
-                                .on_hover_text(
-                                    "Close every fishing window (this HUD, the School of Fish window, the Almanac). Fishing notices then \
-                                     show in chat. Restore the HUD from the hourglass under Almanac → Settings.",
-                                )
-                                .clicked()
-                            {
-                                asks.close = true;
-                            }
+                            let action = |ui: &mut egui::Ui, width, label: &str, almanac: bool| {
+                                let mut caption = egui::text::LayoutJob::default();
+                                caption.append(label, if almanac { 24. } else { 0. }, egui::TextFormat {
+                                    font_id: small.clone(), color: K::gold(), ..Default::default()
+                                });
+                                let button = egui::Button::new(caption).corner_radius(2.)
+                                    .fill(if almanac { K::blue().gamma_multiply(0.22) } else { K::panel() })
+                                    .stroke(Stroke::new(1., if almanac { K::blue() } else { K::edge() }));
+                                let r = ui.add_sized([width, 32.], button);
+                                if almanac {
+                                    super::super::tool_button::fish_icon(ui.painter(), r.rect.left_center() + vec2(18., 0.), Stroke::new(1.5, K::blue()));
+                                }
+                                if r.hovered() || r.has_focus() {
+                                    ui.painter().rect_stroke(r.rect, 2., Stroke::new(1.5, K::gold()), egui::StrokeKind::Inside);
+                                }
+                                r
+                            };
+                            asks.fish = action(ui, 72., if v.fishing { "Fishing…" } else { "Fish" }, false)
+                                .on_hover_text("Cast your line.").clicked();
+                            asks.guide |= action(ui, 104., "Almanac", true)
+                                .on_hover_text(if a.guide.open { "Close the Almanac." } else { "Open the Almanac." }).clicked();
+                            asks.minimize = action(ui, 80., "Minimize", false)
+                                .on_hover_text("Fold the HUD into the Fishing tab at the edge of the screen.").clicked();
+                            asks.close |= action(ui, 66., "Close", false)
+                                .on_hover_text("Close all fishing windows. Restore the HUD in Almanac → Settings.").clicked();
                         });
                     });
                 // Timeless XI: a close X on the HUD's top edge, as its Close button (every fishing window closes).
@@ -589,6 +595,10 @@ impl super::Modern {
                     asks.close = true;
                 }
             });
+        if hud.response.drag_stopped() && screen.is_positive() {
+            let pos = (hud.response.rect.min - screen.min) / screen.size();
+            asks.hud_position = Some([pos.x, pos.y]);
+        }
     }
 
     /// The minimized HUD in the Classic interface: a gold-lettered tab on the right edge (the edge windows' look:
@@ -1030,7 +1040,8 @@ impl super::Modern {
                                         ),
                                     )
                                 };
-                                if r.on_hover_text(PAGE_NOTE[k]).clicked() {
+                                let chosen = r.on_hover_text(PAGE_NOTE[k]).pad_option(Almanac,on);
+                                if chosen {
                                     g.tab = k;
                                 }
                             }
@@ -1040,6 +1051,10 @@ impl super::Modern {
                 ui.vertical(|ui| {
                     let k = g.tab.min(TABS.len() - 1);
                     ui.label(RichText::new(TABS[k]).font(title_font(22.0)).strong().color(K::gold()));
+                    if w.timeless && w.padx.used {
+                        let n=super::super::timeless::padx::names(w);
+                        ui.weak(format!("{}/{} Pages    D-pad Move    Confirm Select    Cancel Back",n.lb,n.rb));
+                    }
                     ui.label(RichText::new(PAGE_NOTE[k]).font(FontId::proportional(13.0)).color(K::dim()));
                     if tl {
                         let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 5.0), egui::Sense::hover());
@@ -1105,7 +1120,7 @@ impl super::Modern {
                             .sense(egui::Sense::click()),
                     )
                 });
-                if r.inner.clicked() {
+                if r.inner.pad_click(Almanac) {
                     (g.fish, g.tab) = (Some(id), 4);
                 }
                 num(ui, RichText::new(f.lv.to_string()));
@@ -1156,6 +1171,20 @@ impl super::Modern {
         let fish: f32 = o.fish.values().sum();
         heading(ui, "Current Hook Ratio");
         hook_bar(ui, fish, o.item, o.mob, o.none);
+        let (caught,_)=w.tlmap.book.catches();
+        let targets:std::collections::BTreeSet<_>=sp.fish.iter().map(|e|e.id)
+            .filter(|id|d.fish.get(id).is_some_and(|f|f.it==0)).collect();
+        if !targets.is_empty(){
+            let seen=targets.iter().filter(|id|caught.contains_key(*id)).count();
+            ui.label(format!("With this bait · {seen}/{} species in your records",targets.len()));
+            let odds=|id:&u16|o.fish.get(id).copied().unwrap_or_default();
+            if exhausted {ui.weak("Move 20+ yalms for a fresh spot.");}
+            else if let Some(id)=targets.iter().filter(|id|odds(id)>0.0)
+                .max_by(|a,b|caught.contains_key(*b).cmp(&caught.contains_key(*a)).then(odds(a).total_cmp(&odds(b)))) {
+                let tip=if caught.contains_key(id) {"Best hook chance"} else {"New to your records"};
+                ui.colored_label(K::sand(),format!("{tip} · {} · {} to hook", d.fish[id].n,pct1(odds(id))));
+            }
+        }
         heading(ui, "Available Targets");
         ui.label(RichText::new("Current Gear Targets").color(K::dim()));
         let list: Vec<u16> = sp.fish.iter().map(|e| e.id).collect();
@@ -1193,6 +1222,15 @@ impl super::Modern {
 
     fn tab_tracker(&self, ctx: &Context, ui: &mut egui::Ui, w: &World, asks: &mut Asks) {
         let d = angler::data();
+        let (caught,best)=w.tlmap.book.catches();
+        ui.collapsing(format!("Personal records · {} species · Best session {best} fish",caught.len()), |ui|{
+            ui.weak("Recorded on this PC from now on. Reset session keeps these totals.");
+            let mut records:Vec<_>=caught.iter().filter_map(|(id,n)|Some((std::cmp::Reverse(*n),&d.fish.get(id)?.n))).collect();
+            records.sort();
+            egui::ScrollArea::vertical().id_salt("local_catches").max_height(122.).show(ui,|ui|{
+                for (std::cmp::Reverse(n),name) in records {ui.label(format!("{name}  ×{n}"));}
+            });
+        });
         let s = &w.angler.session;
         let now = angler::now_secs();
         let Some(first) = s.first else {
@@ -1277,7 +1315,7 @@ impl super::Modern {
                     if *z == v.zone {
                         name = name.color(K::gold());
                     }
-                    if ui.selectable_label(sel == *z, name).clicked() {
+                    if ui.selectable_label(sel == *z, name).pad_click(Almanac) {
                         g.zone = Some(*z);
                     }
                 }
@@ -1315,7 +1353,7 @@ impl super::Modern {
                                     .sense(egui::Sense::click()),
                             )
                         });
-                        if r.inner.clicked() {
+                        if r.inner.pad_click(Almanac) {
                             (g.fish, g.tab) = (Some(id), 4);
                         }
                     }
@@ -1389,7 +1427,7 @@ impl super::Modern {
                             .color(c),
                         )
                     });
-                    if r.inner.clicked() {
+                    if r.inner.pad_click(Almanac) {
                         g.fish = Some(*id);
                     }
                 }
@@ -1681,11 +1719,18 @@ fn bullet(ui: &mut egui::Ui, key: &str, rest: &str) {
 
 fn tab_settings(ui: &mut egui::Ui, prefs: &mut angler::Prefs) {
     heading(ui, "Windows");
-    ui.checkbox(&mut prefs.hud, "Show the HUD");
-    ui.checkbox(&mut prefs.hud_auto, "Only when I'm holding a rod")
-        .on_hover_text("The HUD also shows while you are fishing and while a School of Fish is running.");
-    ui.checkbox(&mut prefs.banner, "School of Fish window");
-    ui.checkbox(&mut prefs.ask, "Offer the Almanac on my first cast (again after 5 minutes without fishing)");
+    for (setting, label) in [
+        (&mut prefs.hud, "Show the HUD"),
+        (&mut prefs.hud_auto, "Only when I'm holding a rod"),
+        (&mut prefs.banner, "School of Fish window"),
+        (&mut prefs.ask, "Offer the Almanac on my first cast (again after 5 minutes without fishing)"),
+    ] {
+        let response=ui.checkbox(setting,label);
+        if response.pad_click(Almanac) && !response.clicked() { *setting=!*setting; }
+        if label.starts_with("Only") {
+            response.on_hover_text("The HUD also shows while fishing or during a School of Fish.");
+        }
+    }
     ui.collapsing("Chat shortcuts", |ui| {
     egui::Grid::new("tl angler commands").num_columns(2).striped(true).spacing(vec2(16.0, 3.0)).show(ui, |ui| {
         for (c, what) in [

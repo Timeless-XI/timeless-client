@@ -22,8 +22,31 @@ pub(super) fn button(
     shortcut: &str,
     focus: Option<Color32>,
 ) -> Response {
+    draw_button(ui,skin,icon,label,shortcut,focus,true)
+}
+
+pub(super) fn compact_button(
+    ui: &mut Ui,
+    skin: super::modern::pewter::Skin<'_>,
+    icon: Icon,
+    label: &str,
+    shortcut: &str,
+    focus: Option<Color32>,
+) -> Response {
+    draw_button(ui,skin,icon,label,shortcut,focus,false)
+}
+
+fn draw_button(
+    ui: &mut Ui,
+    skin: super::modern::pewter::Skin<'_>,
+    icon: Icon,
+    label: &str,
+    shortcut: &str,
+    focus: Option<Color32>,
+    tiles: bool,
+) -> Response {
     // Match timeless-menu/lib/menu.lua draw_tools, including its icon geometry below.
-    let tile = skin.is_some() && matches!(icon, Icon::Almanac | Icon::Artisan | Icon::Companions | Icon::Journal);
+    let tile = tiles && skin.is_some() && matches!(icon, Icon::Almanac | Icon::Artisan | Icon::Companions | Icon::Journal);
     let response = if tile {
         let (rect, response) = ui.allocate_exact_size(vec2(126., 49.), egui::Sense::click());
         let fill = if response.hovered() || response.has_focus() {
@@ -88,19 +111,7 @@ pub(super) fn button(
         };
         match icon {
             Icon::Almanac => {
-                path(&[
-                    (-6., 0.),
-                    (-1., -5.),
-                    (5., -5.),
-                    (10., 0.),
-                    (5., 5.),
-                    (-1., 5.),
-                    (-6., 0.),
-                    (-10., -5.),
-                    (-10., 5.),
-                    (-6., 0.),
-                ]);
-                painter.circle_filled(pos(5., -1.), 1., ink.color);
+                fish_icon(&painter, center, ink);
             }
             Icon::Artisan => {
                 path(&[(-4., -9.), (4., -9.)]);
@@ -136,4 +147,22 @@ pub(super) fn button(
         }
     }
     if shortcut.is_empty() { response } else { response.on_hover_text(format!("Shortcut: {shortcut}")) }
+}
+
+pub(super) fn fish_icon(painter: &egui::Painter, center: egui::Pos2, ink: Stroke) {
+    let pos = |x: f32, y: f32| center + vec2(x, y);
+    let points = [
+        (-6., 0.),
+        (-1., -5.),
+        (5., -5.),
+        (10., 0.),
+        (5., 5.),
+        (-1., 5.),
+        (-6., 0.),
+        (-10., -5.),
+        (-10., 5.),
+        (-6., 0.),
+    ];
+    painter.add(egui::Shape::line(points.into_iter().map(|(x, y)| pos(x, y)).collect(), ink));
+    painter.circle_filled(pos(5., -1.), 1., ink.color);
 }

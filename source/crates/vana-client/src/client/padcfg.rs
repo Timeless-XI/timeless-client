@@ -90,7 +90,7 @@ pub const GROUPS: [(&str, &[Row]); 4] = [
                 26,
                 "Each press toggles the directional control device between movement, camera and/or menu controls.",
             ),
-            button("Button Combination", 29, "Held: the other buttons do what Button Combination Settings give them."),
+            button("Shortcut modifier", 29, "Choose the modifier on the Button Shortcuts tab."),
             button("Jump (/jump)", 30, "/jump."),
             button("Map (/map)", 31, "/map."),
         ],
@@ -105,20 +105,45 @@ pub fn rows() -> impl Iterator<Item = (&'static str, &'static Row)> {
     GROUPS.iter().flat_map(|(g, rows)| rows.iter().map(move |r| (*g, r)))
 }
 
-pub fn row(i: usize) -> Option<(&'static str, &'static Row)> {
-    rows().nth(i)
-}
-
-pub fn row_count() -> usize {
-    GROUPS.iter().map(|g| g.1.len()).sum()
-}
-
-/// padsin's button numbers (XInput's virtual ones, table 0x10329810) by name.
 /// The padsin positions of Select / Confirm and Cancel (the Confirm Button setting trades them after the map).
 const CONFIRM_POS: usize = 7;
 const CANCEL_POS: usize = 5;
 /// Button Combination's position: held, the second map's buttons play.
 const COMBO_POS: usize = 29;
+
+// Keep the first 32 retail positions intact. The suffix travels with each
+// device's alternate layout and is ignored by the retail button decoder.
+pub const MODIFIER: usize = 32;
+pub const SHORTCUTS: &[Row] = &[
+    button("Modifier", MODIFIER, "Hold this button first, then press a second button. Try LB or View. Tap it alone for its usual action."),
+    button("Artisan", 33, "Open Artisan to craft or manage storage."),
+    button("Journal", 34, "Resume your Journal."),
+    button("Companions", 35, "Open the Companion Manager."),
+    button("Quick Chat", 36, "Choose a message and channel. Nothing is sent until you confirm."),
+    button("NM Atlas", 37, "Browse notorious monsters and their locations."),
+    button("Fishing Almanac", 38, "Open the Fishing Almanac."),
+    button("Journey", 39, "Open Adventurer’s Journey in the Journal."),
+];
+
+pub fn extended(s:&str)->Vec<i32>{
+    let mut v=parse(s);
+    v.extend(s.split([',',' ']).filter(|t| !t.is_empty()).skip(32).take(SHORTCUTS.len()).map(|s|s.trim().parse().unwrap_or(-1)));
+    v.resize(32+SHORTCUTS.len(),-1);
+    v
+}
+
+pub fn modifier(main:&[i32],alt:&[i32])->i32 {
+    if (0..32).contains(&main[COMBO_POS]) {main[COMBO_POS]} else {alt.get(MODIFIER).copied().unwrap_or(-1)}
+}
+
+fn conflict(map:&[i32],b:i32,skip:usize)->Option<&'static str>{
+    rows().map(|(_,r)|r).chain(SHORTCUTS[1..].iter()).find(|r|r.pos!=skip && map.get(r.pos)==Some(&b)).map(|r|r.label)
+}
+
+pub fn protected(main:&[i32],b:i32)->bool{
+    [1,3,5,6,7,8,10,11,13,14,15,16,17,18,19,20,21,22,23,24].iter().any(|&i| main[i]==b)
+}
+
 
 /// Timeless XI (the live view): whether the pad as it is now does this row's function on `map`. A button row: its
 /// button is down. A direction: its button is down, or its stick axis is pushed that way past the dead zone (`dead`,
@@ -151,16 +176,27 @@ impl PadCfg {
     /// Button Combination map's while that button is held.
     pub fn reads(&self) -> Vec<&'static str> {
         let Some(live) = &self.live else { return Vec::new() };
+        if self.tab == 1 {
+            let map = self.display_map();
+            if !live.buttons.contains(&(map[MODIFIER] as u8)) {return Vec::new();}
+            return self.visible_rows().iter().filter(|(_,r)|row_held(r,&map,live,0.,false)).map(|(_,r)|r.label).collect();
+        }
+        if self.tab == 2 {
+            let map = self.display_map();
+            return MENU.iter().filter(|r| row_held(r, &map, live, self.dead as f32 / 100., false)).map(|r| r.label).collect();
+        }
+        if self.chat_box.is_some_and(|b| live.buttons == [b]) { return vec!["Chat Box"]; }
         let maps = self.maps();
         let dead = self.dead as f32 / 100.0;
-        let combo = rows().any(|(_, r)| r.pos == COMBO_POS && row_held(r, &maps[0], live, dead, false));
+        let combo = live.buttons.contains(&(modifier(&maps[0],&maps[1]) as u8));
         let map = &maps[combo as usize];
         let mut v: Vec<&'static str> = rows()
             .filter(|(_, r)| r.pos != COMBO_POS && row_held(r, map, live, dead, self.swap))
             .map(|(g, r)| if matches!(r.kind, Kind::Dir(..)) { dir_name(g, r.label) } else { r.label })
             .collect();
         if combo {
-            v.insert(0, "Button Combination");
+            v.insert(0, "Shortcut modifier");
+            v.extend(SHORTCUTS[1..].iter().filter(|r|row_held(r,map,live,dead,false)).map(|r|r.label));
         }
         v
     }
@@ -187,6 +223,7 @@ fn dir_name(group: &str, label: &str) -> &'static str {
     NAMES[g][d]
 }
 
+pub const PS_BUTTONS: [&str;16] = ["Circle","Square","Triangle","Cross","D-pad right","D-pad left","D-pad up","D-pad down","L1","L2","L3","R1","R2","R3","Options","Create"];
 pub const BUTTONS: [&str; 16] = [
     "B",
     "X",
@@ -287,19 +324,12 @@ pub fn assign(map: &mut [i32], r: &Row, cap: &Capture, sticks: bool) -> bool {
 /// How far a stick must go to be taken (of 127).
 pub const PUSH: f32 = 90.0;
 
-/// The tool's Copy Assignment: the combination map's unassigned positions take the button settings' buttons; a button
-/// already used there leaves its old position ("duplicate settings will be deleted"). Button Combination itself is
-/// left out.
+/// Fill gaps only. Preserve existing shortcuts, the modifier and hotbar triggers.
 pub fn copy_assignment(main: &[i32], alt: &mut [i32]) {
     for p in 0..main.len().min(alt.len()) {
         let b = main[p];
-        if p == 29 || alt[p] != -1 || !(0..32).contains(&b) {
+        if matches!(p,1|3|29) || alt[p] != -1 || !(0..32).contains(&b) || alt.contains(&b) {
             continue;
-        }
-        for x in alt.iter_mut() {
-            if *x == b {
-                *x = -1;
-            }
         }
         alt[p] = b;
     }
@@ -309,6 +339,15 @@ pub fn copy_assignment(main: &[i32], alt: &mut [i32]) {
 /// takes `save` / `retail` / `reread` back (client/mod.rs).
 #[derive(Default)]
 pub struct PadCfg {
+    pub side: Option<usize>,
+    pub pending_reset: Option<usize>,
+    pub device_row: usize,
+    pub device_col: Option<usize>,
+    pub device_press: bool,
+    pub device_step: i32,
+    pub menu_map: String,
+    pub chat_box: Option<u8>,
+    pub bindings_dirty: bool,
     #[cfg(windows)]
     pub devices: super::devices::Panel,
     pub open: bool,
@@ -350,12 +389,150 @@ pub struct PadCfg {
 /// How long the window waits for a button.
 pub const LISTEN: f32 = 6.0;
 
+const CHAT: Row = button("Chat Box", 32, "Open the chat line and keyboard in the field. This button takes priority over its field action when pressed alone. Unassign to restore it.");
+const MENU: &[Row] = &[
+    button("Confirm", 7, "Select the highlighted control or open its options."),
+    button("Back", 5, "Leave the current layer and return to its parent."),
+    button("Previous tab", 0, "Switch tabs in Items, Journal, Artisan and other tabbed menus."),
+    button("Next tab", 25, "Move to the next tab. In Items, either tab button switches between Inventory and Key Items."),
+    button("Filters / Tools", 6, "Open Inventory filters, map tools or Journey controls."),
+    button("Search / Alternate", 8, "Open Inventory or map search. Other menus use their secondary action."),
+    button("Page up / Zoom out", 1, "Move up a page or zoom out on the map."),
+    button("Page down / Zoom in", 3, "Move down a page or zoom in on the map."),
+    button("Find / Recenter", 9, "Find in searchable Journal chapters or recenter the map."),
+    button("Menu pointer", 2, "Toggle precision pointing in supported windows."),
+    button("Up", 21, "Move up."),
+    button("Down", 22, "Move down."),
+    button("Left", 23, "Move left."),
+    button("Right", 24, "Move right."),
+];
+
 impl PadCfg {
+    pub fn button_name(&self, button:i32) -> String {
+        if self.ps && let Some(label) = PS_BUTTONS.get(button as usize) {return label.to_string();}
+        if button==15 {return "View".into();}
+        name(button)
+    }
+
+    fn actual_slot(&self, pos:usize) -> usize {
+        match pos {
+            CONFIRM_POS if self.swap => CANCEL_POS,
+            CANCEL_POS if self.swap => CONFIRM_POS,
+            _ => pos,
+        }
+    }
+
+    pub fn visible_rows(&self) -> Vec<(&'static str, &'static Row)> {
+        if self.tab == 2 { return MENU.iter().enumerate().map(|(i,r)| (if i<10 {"Menu actions"}else{"Navigation"}, r)).collect(); }
+        if self.tab == 1 {
+            let mut all=vec![("Hold first",&SHORTCUTS[0])];
+            all.extend(SHORTCUTS[1..].iter().map(|r|("Timeless XI",r)));
+            all.extend(rows().filter(|(_,r)|r.pos!=COMBO_POS));
+            return all;
+        }
+        let mut all: Vec<_> = rows().filter(|(_,r)| r.pos!=COMBO_POS).collect();
+        if self.tab == 0 { all.insert(4, ("Buttons", &CHAT)); }
+        all
+    }
+
+    pub fn current_row(&self) -> Option<(&'static str, &'static Row)> {
+        self.visible_rows().get(self.row).copied()
+    }
+
+    pub fn change_tab(&mut self, tab: usize) {
+        self.side = None;
+        self.pending_reset = None;
+        self.tab = tab;
+        self.row = 0;
+        self.listening = None;
+        self.follow.set(true);
+        self.note.clear();
+    }
+
+    pub fn display_map(&self) -> Vec<i32> {
+        let mut map = if self.tab == 2 && !self.menu_map.is_empty() {
+            parse(&self.menu_map)
+        } else {
+            self.maps()[usize::from(self.tab == 1)].clone()
+        };
+        if self.swap { map.swap(CONFIRM_POS, CANCEL_POS); }
+        if self.tab == 1 { map[MODIFIER]=modifier(&self.maps()[0],&map); }
+        if self.tab == 0 { map.push(self.chat_box.map(i32::from).unwrap_or(-1)); }
+        map
+    }
+
+    fn custom_binding(&mut self, r: &Row, value: Option<u8>) -> bool {
+        if self.tab == 1 {
+            let mut maps=self.maps();
+            let b=value.map(i32::from).unwrap_or(-1);
+            let pos=self.actual_slot(r.pos);
+            let hold=modifier(&maps[0],&maps[1]);
+            if b>=0 {
+                if pos==MODIFIER {
+                    if b==hold {self.note="Already selected.".into();return true;}
+                    if protected(&maps[0],b) || matches!(b,0..=7|9|12) || self.chat_box==value {
+                        self.note="Reserved control. Try LB or View.".into();return true;
+                    }
+                } else if [1,3].iter().any(|&pos|maps[0][pos]==b) {
+                    self.note="Reserved for the cross hotbar.".into();return true;
+                } else if hold<0 {
+                    self.note="Choose a modifier at the top first.".into();return true;
+                } else if b==hold {
+                    self.note="Choose a different second button.".into();return true;
+                }
+                if let Some(label)=conflict(&self.display_map(),b,r.pos){
+                    self.note=format!("Already used by {label}. Unassign it first.");return true;
+                }
+            }
+            if pos==MODIFIER { maps[0][COMBO_POS]=-1; }
+            maps[1][pos]=b;
+            self.note=if b<0 {format!("{} cleared.",r.label)} else if pos==MODIFIER {
+                format!("Hold {} for shortcuts.",self.button_name(b))
+            } else {format!("{} + {} · {}",self.button_name(hold),self.button_name(b),r.label)};
+            self.store(maps);
+            return true;
+        }
+        if r.pos == CHAT.pos {
+            if let Some(b) = value {
+                let maps=self.maps();
+                if modifier(&maps[0],&maps[1])==i32::from(b){self.note="That button is the shortcut modifier.".into();return true;}
+                let field = &maps[0];
+                if [CONFIRM_POS,CANCEL_POS,6,21,22,23,24].iter().any(|&i|field[i]==i32::from(b)) {
+                    self.note = "Choose a button other than Confirm, Back, Main Menu or navigation.".into();
+                    return true;
+                }
+            }
+            self.chat_box = value;
+        } else if self.tab == 2 {
+            let mut map = self.display_map();
+            let old = map[r.pos];
+            if let Some(b) = value {
+                for (pos,v) in map.iter_mut().enumerate() {
+                    if *v == i32::from(b) { *v = if MENU.iter().any(|row| row.pos==pos) && (0..32).contains(&old) { old } else { -1 }; }
+                }
+            } else if matches!(r.pos, CONFIRM_POS | CANCEL_POS) {
+                self.note = "Assign another button to keep Confirm and Back available.".into();
+                return true;
+            }
+            map[r.pos] = value.map(i32::from).unwrap_or(-1);
+            if map[CONFIRM_POS] < 0 || map[CANCEL_POS] < 0 {
+                self.note = "Choose a free button or reassign Confirm and Back first.".into();
+                return true;
+            }
+            // Store the same pre-swap slots as the field layout, even when edited while swapped.
+            if self.swap { map.swap(CONFIRM_POS, CANCEL_POS); }
+            self.menu_map = join(&map);
+        } else { return false; }
+        self.bindings_dirty = true;
+        self.note = format!("{} · {}", r.label, self.button_name(value.map(i32::from).unwrap_or(-1)));
+        true
+    }
+
     /// The maps shown: padsin and padexsin.
     pub fn maps(&self) -> [Vec<i32>; 2] {
         match &self.set {
-            Some(s) => [parse(&s.padsin), parse(&s.padexsin)],
-            None => [parse(gamepad::DEFAULT_PADSIN), parse(gamepad::DEFAULT_PADEXSIN)],
+            Some(s) => [parse(&s.padsin), extended(&s.padexsin)],
+            None => [parse(gamepad::DEFAULT_PADSIN), extended(gamepad::DEFAULT_PADEXSIN)],
         }
     }
 
@@ -389,17 +566,62 @@ impl PadCfg {
     /// The pad's input while listening: assigns the cursor's row, or keeps waiting.
     pub fn feed(&mut self, cap: &Capture, dt: f32) -> bool {
         let Some(left) = self.listening else { return false };
-        let Some((_, r)) = row(self.row) else {
+        let Some((_, r)) = self.current_row() else {
             self.listening = None;
             return false;
         };
         let mut maps = self.maps();
         let tab = self.tab.min(1);
-        if assign(&mut maps[tab], r, cap, tab == 0) {
-            self.note = format!("{}: {}.", r.label, name(maps[tab][r.pos]));
+        if self.tab == 1 {
+            let hold=self.display_map()[MODIFIER];
+            if let Some(&b)=cap.pressed.iter().find(|&&b| b<32 && (r.pos==MODIFIER || i32::from(b)!=hold)) {
+                self.custom_binding(r,Some(b));
+                self.listening=None;
+                return true;
+            }
+        } else if self.tab == 2 || r.pos == CHAT.pos {
+            if let Some(&b) = cap.pressed.first().filter(|&&b| b < 32) {
+                self.custom_binding(r, Some(b));
+                self.listening = None;
+                return true;
+            }
+        } else {
+            let r = &Row { pos:self.actual_slot(r.pos), ..*r };
+            if assign(&mut maps[tab], r, cap, tab == 0) {
+            if tab == 0 {
+                let old = self.maps();
+                for pos in [CONFIRM_POS,CANCEL_POS,6,21,22,23,24] {
+                    if old[0][pos] != -1 && maps[0][pos] == -1 && pos != r.pos {
+                        if old[0][r.pos] < 0 || old[0][r.pos] >= 32 || matches!(r.kind,Kind::Dir(..)) && r.pos < 21 {
+                            self.note = "Reassign that navigation button first.".into();
+                            self.listening = None;
+                            return true;
+                        }
+                        maps[0][pos] = old[0][r.pos];
+                    }
+                }
+            }
+            let hold=modifier(&maps[0],&maps[1]);
+            if hold>=0 && [1,3].iter().any(|&pos| maps[0][pos]>=0 && maps[0][pos]!=self.maps()[0][pos] && maps[1].contains(&maps[0][pos])) {
+                self.note="Clear the shortcut on that button first.".into();
+                self.listening=None;
+                return true;
+            }
+            if hold>=0 && (protected(&maps[0],hold) || self.maps()[0][COMBO_POS]==hold && hold==maps[0][r.pos]) {
+                self.note="Change the shortcut modifier first.".into();
+                self.listening=None;
+                return true;
+            }
+            if tab == 0 && self.chat_box.is_some_and(|b| [CONFIRM_POS,CANCEL_POS,6,21,22,23,24].iter().any(|&i|maps[0][i]==i32::from(b))) {
+                self.note = "Unassign Chat Box from that button first.".into();
+                self.listening = None;
+                return true;
+            }
+            self.note = format!("{} · {}", r.label, self.button_name(maps[tab][r.pos]));
             self.listening = None;
             self.store(maps);
             return true;
+            }
         }
         let left = left - dt;
         self.listening = (left > 0.0).then_some(left);
@@ -411,10 +633,15 @@ impl PadCfg {
 
     /// The cursor's row unassigned.
     pub fn clear(&mut self) {
-        let Some((_, r)) = row(self.row) else { return };
+        let Some((_, r)) = self.current_row() else { return };
+        if self.custom_binding(r, None) { return; }
         let mut maps = self.maps();
         let tab = self.tab.min(1);
-        maps[tab][r.pos] = -1;
+        if tab == 0 && matches!(r.pos, CONFIRM_POS | CANCEL_POS | 6 | 21..=24) {
+            self.note = "Assign a replacement to keep navigation available.".into();
+            return;
+        }
+        maps[tab][self.actual_slot(r.pos)] = -1;
         if let Kind::Dir(_, pair) = r.kind
             && maps[tab][pair].abs() >= 32
         {
@@ -433,7 +660,7 @@ impl PadCfg {
     pub fn copy(&mut self) {
         let [main, mut alt] = self.maps();
         copy_assignment(&main, &mut alt);
-        self.note = "Copied the button settings to the unassigned combination settings.".into();
+        self.note = "Filled unused shortcuts. Existing shortcuts kept.".into();
         self.store([main, alt]);
     }
 }
@@ -441,6 +668,83 @@ impl PadCfg {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn editor() -> PadCfg {
+        let mut p=PadCfg{set:Some(gamepad::settings(&Default::default(),None)), ..Default::default()};
+        p.change_tab(1);
+        p
+    }
+
+    #[test]
+    fn shared_modifier_preserves_field_menu_and_hotbar() {
+        let mut p=editor();
+        let base=p.maps()[0].clone();
+        let menu=p.menu_map.clone();
+        for b in [0,1,2,3,4,5,6,7,9,12] {
+            p.custom_binding(&SHORTCUTS[0],Some(b));
+            assert_eq!(p.display_map()[MODIFIER],-1);
+        }
+        p.custom_binding(&SHORTCUTS[0],Some(8));
+        for b in [8,9,12,4,5,6,7] {
+            p.custom_binding(&SHORTCUTS[1],Some(b));
+            assert_eq!(p.display_map()[33],-1);
+        }
+        p.custom_binding(&SHORTCUTS[1],Some(3));
+        p.custom_binding(&SHORTCUTS[2],Some(3));
+        assert!(p.note.contains("Artisan"));
+        assert_eq!(p.display_map()[34],-1);
+        p.copy();
+        assert_eq!(p.display_map()[33],3);
+        assert_eq!(p.maps()[0],base);
+        assert_eq!(p.menu_map,menu);
+        p.change_tab(0);
+        p.custom_binding(&CHAT,Some(8));
+        assert_eq!(p.chat_box,None);
+    }
+
+    #[test]
+    fn shortcut_capture_preview_and_resume() {
+        let mut p=editor();
+        p.custom_binding(&SHORTCUTS[0],Some(15));
+        for (i,b) in [3,0,1,2,8,11,13].into_iter().enumerate() {
+            p.row=i+1;
+            p.listening=Some(LISTEN);
+            assert!(p.feed(&Capture{pressed:vec![15,b],..Default::default()},0.01));
+            p.live=Some(gamepad::Pad{buttons:vec![b],..Default::default()});
+            assert!(p.reads().is_empty());
+            p.live.as_mut().unwrap().buttons.push(15);
+            assert_eq!(p.reads(),vec!["Modifier",SHORTCUTS[i+1].label]);
+        }
+        let (_,alt,_,_,_)=p.save.clone().unwrap();
+        assert_eq!(extended(&alt),p.maps()[1]);
+        p.row=0;
+        p.clear();
+        assert_eq!(p.display_map()[MODIFIER],-1);
+        assert_eq!(p.display_map()[33],3);
+        p.custom_binding(&SHORTCUTS[0],Some(8));
+        assert_eq!(p.display_map()[MODIFIER],-1);
+        p.custom_binding(&SHORTCUTS[0],Some(15));
+        assert_eq!(p.display_map()[MODIFIER],15);
+    }
+
+    #[test]
+    fn legacy_modifier_and_alternate_actions_survive() {
+        let mut p=editor();
+        let mut maps=p.maps();
+        maps[0][9]=-1;
+        maps[0][29]=15;
+        maps[1][31]=3;
+        p.store(maps);
+        assert_eq!(p.display_map()[MODIFIER],15);
+        p.custom_binding(&SHORTCUTS[1],Some(3));
+        assert!(p.note.contains("Map"));
+        p.custom_binding(&SHORTCUTS[1],Some(2));
+        assert_eq!(p.maps()[1][31],3);
+        assert_eq!(p.maps()[0][29],15);
+        p.change_tab(0);
+        assert_eq!(p.display_map()[29],15);
+    }
+
 
     /// Every position but the stick-only ones has a row, once; the default map reads as the tool's XInput layout.
     #[test]
@@ -532,8 +836,8 @@ mod tests {
         let mut alt = parse(gamepad::DEFAULT_PADEXSIN);
         alt[0] = 3; // A on Autorun in the combination map.
         copy_assignment(&main, &mut alt);
-        // Autorun is taken (kept), then A goes to Select / Confirm (7) and leaves Autorun as a duplicate.
-        assert_eq!((alt[7], alt[0], alt[5]), (3, -1, 0));
+        // Filling gaps never displaces an existing shortcut.
+        assert_eq!((alt[7], alt[0], alt[5]), (-1, 3, 0));
         assert_eq!(alt[29], -1);
     }
 
@@ -546,6 +850,63 @@ mod tests {
         assert_eq!((s.padsin.as_str(), s.padexsin.as_str(), s.source, s.saved), ("8", "3", Source::Retail, true));
         let s = gamepad::settings(&cfg, None);
         assert_eq!((s.padexsin.as_str(), s.source), ("3", Source::Default));
+    }
+
+    #[test]
+    fn menu_and_chat_assignments_leave_field_and_combo_intact() {
+        let mut p = PadCfg::default();
+        let field = p.maps();
+        p.change_tab(2);
+        p.row = 2;
+        p.listening = Some(LISTEN);
+        assert!(p.feed(&Capture { pressed: vec![11], ..Default::default() }, 0.1));
+        assert_eq!((p.display_map()[0],p.display_map()[25]),(11,8));
+        p.row = 0;
+        p.clear();
+        assert_eq!(p.display_map()[7], 3);
+        p.change_tab(0);
+        p.row = p.visible_rows().iter().position(|(_,r)| r.label=="Chat Box").unwrap();
+        p.listening = Some(LISTEN);
+        assert!(p.feed(&Capture { pressed: vec![15], ..Default::default() }, 0.1));
+        assert_eq!(p.chat_box, Some(15));
+        assert_eq!(p.maps(),field);
+        p.clear();
+        assert_eq!(p.chat_box,None);
+        p.custom_binding(&CHAT,Some(3));
+        assert_eq!(p.chat_box,None);
+        assert!(p.save.is_none());
+        assert!(p.bindings_dirty);
+    }
+
+    #[test]
+    fn custom_menu_respects_confirm_preference() {
+        let mut p = PadCfg::default();
+        p.change_tab(2);
+        p.custom_binding(&MENU[2], Some(1));
+        p.swap = true;
+        assert_eq!(p.display_map()[7],0);
+        p.custom_binding(&MENU[0], Some(2));
+        assert_eq!(p.display_map()[7],2);
+        assert_eq!(parse(&p.menu_map)[5],2);
+        p.swap = false;
+        assert_eq!(p.display_map()[7],3);
+        assert_eq!(p.display_map()[5],2);
+        p.change_tab(0);
+        p.clear();
+        assert!(p.save.is_none());
+    }
+
+    #[test]
+    fn swapped_field_edits_assign_the_displayed_button() {
+        // Controller receives its active settings before input. Without them maps() returns factory defaults.
+        let mut p = PadCfg { swap:true, ps:true, set:Some(gamepad::settings(&Default::default(),None)), ..Default::default() };
+        assert_eq!(p.button_name(p.display_map()[7]),"Circle");
+        p.listening = Some(LISTEN);
+        assert!(p.feed(&Capture {pressed:vec![3], ..Default::default()},0.01));
+        let saved=parse(&p.save.as_ref().unwrap().0);
+        assert_eq!((saved[5],saved[7]),(3,0));
+        assert_eq!(p.button_name(p.display_map()[7]),"Cross");
+        assert_eq!(p.button_name(p.display_map()[5]),"Circle");
     }
 
     #[test]

@@ -90,7 +90,21 @@ pub fn categories(list: &[(u32, String)]) -> Vec<(String, Vec<(u16, String)>)> {
             None => cur.push((*id as u16, name.clone())),
         }
     }
+    // The custom Talisman occupies a retail temporary slot. Keep its packet ID and read flag.
+    if out.len() >= 2 {
+        if let Some(i) = out[0].1.iter().position(|(_, n)| n.eq_ignore_ascii_case("Celestial Talisman")) {
+            let item = out[0].1.remove(i);
+            out[1].1.push(item);
+        }
+    }
     out
+}
+
+#[test]
+fn talisman_is_permanent() {
+    let cats = categories(&[(7,"Celestial Talisman".into()), (8,"-Temporary".into()), (9,"-Permanent".into())]);
+    assert!(cats[0].1.is_empty());
+    assert_eq!(cats[1].1, vec![(7, "Celestial Talisman".into())]);
 }
 
 pub type Categories = std::sync::Arc<Vec<(String, Vec<(u16, String)>)>>;
@@ -548,11 +562,29 @@ mod tests {
     fn real_sections() {
         let Ok(index) = crate::dat::DatIndex::open(&crate::config::Config::load().ffxi_dir()) else { return };
         let Ok(n) = crate::dat::names::Names::load(&index, crate::dat::items::Lang::En) else { return };
-        let c = categories(&n.key_item_list());
-        let counts: Vec<usize> = c.iter().map(|s| s.1.len()).collect();
+        let list = n.key_item_list();
+        let c = categories(&list);
+        let mut counts: Vec<usize> = c.iter().map(|s| s.1.len()).collect();
+        // Verify the custom display group, then compare the unmodified DAT slot counts below.
+        let talisman = |name: &str| name.eq_ignore_ascii_case("Celestial Talisman");
+        if let Some((id, _)) = list.iter().find(|(_, name)| talisman(name)) {
+            assert!(c[1].1.iter().any(|(k, name)| u32::from(*k) == *id && talisman(name)));
+            assert!(!c[0].1.iter().any(|(_, name)| talisman(name)));
+            if list.iter().take_while(|(_, n)| !n.starts_with('-')).any(|(_, n)| talisman(n)) {
+                counts[0] += 1;
+                counts[1] -= 1;
+            }
+        }
         assert_eq!(c[0].0, "Temporary Key Items");
         // 30261102_0 added one temporary and one permanent key item (30261006_0: 1632, 389)
-        assert!(matches!(counts[..2], [1632, 389] | [1633, 390]), "{counts:?}");
+        // Custom local data also includes 94 extra temporary entries. Preserve every ID
+        // and name across grouping, including the Talisman moved above.
+        assert!(matches!(counts[..2], [1632, 389] | [1633, 390] | [1727, 390]), "{counts:?}");
+        let mut source:Vec<_> = list.iter().filter(|(_,name)| !name.starts_with('-')).cloned().collect();
+        let mut grouped:Vec<_> = c.iter().flat_map(|(_,v)|v.iter().map(|(id,name)|(u32::from(*id),name.clone()))).collect();
+        source.sort();
+        grouped.sort();
+        assert_eq!(grouped,source);
         assert_eq!(counts[2..], [412, 117, 102, 40, 127, 134, 89, 192]);
     }
 

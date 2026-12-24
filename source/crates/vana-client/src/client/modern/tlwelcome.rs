@@ -7,6 +7,7 @@
 //! character logs in again (!tester brings it back). Both in the Modern and Timeless interfaces (Classic prints the
 //! card's lines to chat). The data: client/timeless/welcome.rs.
 
+use super::super::padnav::{PadClick, Panel::Welcome};
 use std::time::Instant;
 
 use super::super::World;
@@ -16,7 +17,7 @@ use super::{Panels, Show, Title};
 use egui::{Align, Color32, FontId, Layout, RichText, Sense, vec2};
 
 /// The tester window's commands: the command, what it does.
-use super::super::tool_button::{Icon, button};
+use super::super::tool_button::{Icon, compact_button as button};
 const COMMANDS: [(&str, &str); 6] = [
     ("!bug", "Report a bug"),
     ("!bug list", "Your reports"),
@@ -44,7 +45,9 @@ fn card(p: &mut Panels, w: &mut World) {
     let active = super::tlguide::mapped(w).filter(|s|!s.text.is_empty());
     let line = active.map(|s|super::tlguide::step_line(p,w,s).0);
     let timeless = p.m.theme.timeless();
-    let close = card_panel(p, &c, &mut action, line.as_deref(), |cmd| {
+    let milestone=w.tlmap.book.last_completed().map(|s|format!("Last completed step · {s}"))
+        .or_else(||w.tlmap.book.familiar_zone().map(|z|format!("A familiar stop · {}",super::tlmap::zone_name(p,w,z))));
+    let close = card_panel(p, &c, &mut action, line.as_deref(), milestone.as_deref(), |cmd| {
         if cmd=="mission_map" {return timeless && active.is_some() && super::tlguide::pin(w).is_some();}
         super::super::getting_started::loaded(w, cmd)
     });
@@ -67,11 +70,13 @@ fn card(p: &mut Panels, w: &mut World) {
 }
 
 /// The card; true when Got it or its X was clicked.
-fn card_panel(p: &mut Panels, c: &welcome::Card, action: &mut Option<&'static str>, goal: Option<&str>, available: impl Fn(&str) -> bool) -> bool {
+fn card_panel(p: &mut Panels, c: &welcome::Card, action: &mut Option<&'static str>, goal: Option<&str>, milestone: Option<&str>, available: impl Fn(&str) -> bool) -> bool {
     let m = p.m;
     let (text, muted, focus, gold) = (m.theme.color("text"), m.theme.color("muted"), m.theme.color("focus"), m.theme.color("tp"));
     let small = m.theme.small;
-    let title = c.title();
+    let title = if !c.name.is_empty() && matches!(c.kind.as_str(),"again"|"quick"|"back") {
+        format!("Welcome back, {}", c.name)
+    } else { c.title() };
     let sub = c.subtitle();
     let mut close = false;
     let show = Show {
@@ -86,23 +91,34 @@ fn card_panel(p: &mut Panels, c: &welcome::Card, action: &mut Option<&'static st
             ui.label(RichText::new(s).size(small).color(muted));
             ui.add_space(6.0);
         }
+        // A sale-only card has no goal section. Always show the total before expanding.
+        if let Some(s) = &c.sales {
+            ui.label(RichText::new(format!("Auction House · {} sold · {} gil", s.count, s.total)).color(gold).strong());
+            ui.add_space(5.);
+        }
         if c.kind == "first" {
             ui.label("The Getting Started guide opens when you close this window. Revisit it from the hourglass.");
         } else if matches!(c.kind.as_str(),"back"|"again"|"quick") {
+            if let Some(line)=milestone {
+                ui.label(RichText::new(line).color(focus).size(m.theme.ui));
+                ui.add_space(5.);
+            }
+            ui.separator();
             let current = goal.or_else(||c.rows.iter().find(|r|r.label=="Mission goal").map(|r|r.text.as_str()));
             ui.label(RichText::new(if current.is_some(){"Continue your last goal"}else{"Choose your next adventure"}).strong().color(m.theme.color("gold")));
             if let Some(goal)=current {ui.label(goal);}
-            if available("mission_map") && (button(ui, Some(m), Icon::Map,"Show on map","",None).clicked()
+            ui.add_space(6.);
+            ui.horizontal_wrapped(|ui|{
+            if available("mission_map") && (button(ui, Some(m), Icon::Map,"Show on map","",None).pad_click(Welcome)
                 || (ui.input(|i|i.key_pressed(egui::Key::Enter)) && ui.ctx().memory(|mem|mem.focused().is_none()) && !ui.ctx().egui_wants_keyboard_input())) {
                 *action=Some("mission_map");
             }
-            ui.horizontal_wrapped(|ui|{
                 for (icon, label, cmd, hint) in [
-                    (Icon::Journal, "Journal · Missions", "//ql missions", "/ql missions"),
+                    (Icon::Journal, "Journal", "/journal", "/journal"),
                     (Icon::Journey, "Adventurer’s Journey", "/journey", "/journey"),
-                    (Icon::Hourglass, "Getting Started", "/gettingstarted", "/gettingstarted"),
+
                 ] {
-                    if available(cmd) && button(ui, super::pewter::active(Some(m),true), icon, label, hint, None).clicked() { *action = Some(cmd); }
+                    if available(cmd) && button(ui, Some(m), icon, label, hint, None).pad_click(Welcome) { *action = Some(cmd); }
                 }
             });
             ui.add_space(8.);
@@ -117,7 +133,8 @@ fn card_panel(p: &mut Panels, c: &welcome::Card, action: &mut Option<&'static st
             ui.add_space(8.0);
         }
         if c.sales.is_some() || c.rows.iter().any(|r|r.label!="Mission goal") {
-        ui.collapsing("Updates and auction sales", |ui| {
+        let label = if c.sales.is_some() { "Updates and auction sales" } else { "Updates" };
+        egui::CollapsingHeader::new(label).default_open(c.kind == "sales").show(ui, |ui| {
         // The Auction House's sales.
         if let Some(s) = &c.sales {
             boxed(ui, gold, |ui| {
@@ -166,7 +183,7 @@ fn card_panel(p: &mut Panels, c: &welcome::Card, action: &mut Option<&'static st
                 if !r.cmd.is_empty() {
                     ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
                         if let Some((icon, label, cmd, hint)) = link {
-                            if button(ui, super::pewter::active(Some(m),true), icon, label, hint, None).clicked() { *action = Some(cmd); }
+                            if button(ui, super::pewter::active(Some(m),true), icon, label, hint, None).pad_click(Welcome) { *action = Some(cmd); }
                         } else if r.cmd.starts_with(['!', '/']) {
                             ui.weak("Shortcut").on_hover_text(&r.cmd);
                         } else {
@@ -187,7 +204,7 @@ fn card_panel(p: &mut Panels, c: &welcome::Card, action: &mut Option<&'static st
             ui.label(RichText::new("Reopen from the hourglass → Server → Welcome").size(small).color(muted))
                 .on_hover_text("Shortcut: !welcome");
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui.add(egui::Button::new(RichText::new("Got it").size(m.theme.ui))).clicked() {
+                if ui.add(egui::Button::new(RichText::new("Got it").size(m.theme.ui))).pad_click(Welcome) {
                     close = true;
                 }
             });
@@ -416,7 +433,7 @@ pub(super) fn sample(p: &mut Panels, dim: bool) {
         }),
         banner: vec![],
     };
-    card_panel(p, &c, &mut None, None, |cmd| cmd!="mission_map");
+    card_panel(p, &c, &mut None, None, None, |cmd| cmd!="mission_map");
     let now = Instant::now();
     let t = welcome::Tester {
         on: true,

@@ -112,9 +112,14 @@ pub struct Device<'a> {
 
 /// What FUN_10005a40's XInput branch makes of a poll: the held pad word and the stick values (-127 ..= 127): camera
 /// X / Y, movement X / Y. `mode` is DAT_10455c3e; `modes` the maps' (dpad, camera) flags; `dead` our round dead zone.
+#[cfg(test)]
 pub fn read(map: &PadMap, alt: &PadMap, dev: &Device, mode: u8, modes: (bool, bool), dead: f32) -> (u64, [f32; 4]) {
+    read_layer(map,alt,dev,mode,modes,dead,false)
+}
+
+fn read_layer(map: &PadMap, alt: &PadMap, dev: &Device, mode: u8, modes: (bool, bool), dead: f32, shortcut:bool) -> (u64, [f32; 4]) {
     // While slot 34 is held the buttons (only) come from the alternate map.
-    let use_alt = dev.buttons.iter().any(|&b| map.buttons.get(b as usize) == Some(&bit(slot::ALT_MAP)));
+    let use_alt = shortcut || dev.buttons.iter().any(|&b| map.buttons.get(b as usize) == Some(&bit(slot::ALT_MAP)));
     let mut held = 0u64;
     for &b in dev.buttons {
         let m = if use_alt && map.buttons[b as usize] != bit(slot::ALT_MAP) { alt } else { map };
@@ -257,6 +262,8 @@ fn nav(k: KeyCode) -> bool {
 /// A frame's worth of pad input for the client.
 #[derive(Default)]
 pub struct Frame {
+    pub chat_box: bool,
+    pub shortcut: Option<usize>,
     /// The pad word for the key functions (`Input::set_pad`).
     pub pad: u64,
     /// Timeless XI: every slot held, before the windows take theirs (the cross hotbar reads it).
@@ -334,14 +341,16 @@ fn settings_of(cfg: &Config, retail: Option<&crate::padreg::Retail>) -> Settings
             saved: true,
         };
     }
+    // Retail often ships with the pad disabled. Timeless has its own explicit
+    // switches, including background input. Keep compatible action mappings.
     if let Some(r) = retail.filter(|r| r.padsin.is_some()) {
         return Settings {
             padsin: r.padsin.clone().unwrap_or_default(),
             // With no padexsin000 retail's alternate map stays empty (FUN_10005320(0, 0)).
             padexsin: r.padexsin.clone().unwrap_or_default(),
-            on: on && r.mode(0) != Some(false),
-            background: background || r.mode(4) == Some(true),
-            rumble: rumble && r.mode(1) != Some(false),
+            on: on && (cfg.timeless_ui || r.mode(0) != Some(false)),
+            background: background || (!cfg.timeless_ui && r.mode(4) == Some(true)),
+            rumble: rumble && (cfg.timeless_ui || r.mode(1) != Some(false)),
             source: Source::Retail,
             saved: false,
         };
@@ -360,6 +369,10 @@ fn settings_of(cfg: &Config, retail: Option<&crate::padreg::Retail>) -> Settings
 /// What has the pad this frame.
 #[derive(Clone, Copy, Default)]
 pub struct Ctx {
+    pub setup: bool,
+    pub preview: bool,
+    pub menu_bindings: bool,
+    pub allow_chat: bool,
     /// A window has the keys.
     pub menu: bool,
     /// A macro palette is up.
@@ -402,8 +415,78 @@ fn gilrs_pad(pad: &gilrs::Gamepad) -> Pad {
     }
 }
 
+// One gesture owns its buttons until release, even if the shortcut opens a
+// different window. A shared modifier emits its ordinary tap only on release.
+#[derive(Default)]
+struct Gesture {
+    active: Option<(u8,bool)>,
+    used: bool,
+}
+
+#[derive(Default, Debug, PartialEq)]
+struct Route {
+    alternate: bool,
+    open: Option<usize>,
+    tap: Option<u8>,
+}
+
+impl Gesture {
+    fn route(&mut self, hold: Option<u8>, preview:bool, layout:&[i32], buttons:&mut Vec<u8>, last:&[u8], mute:&mut Vec<u8>)->Route {
+        let mut out=Route::default();
+        if let Some((prev,was_preview))=self.active {
+            if hold!=Some(prev) || was_preview!=preview || !buttons.contains(&prev) {
+                self.active=None;
+                if hold==Some(prev) && was_preview==preview && !self.used && buttons.is_empty() {
+                    out.tap=Some(prev);
+                }
+                // Don't reinterpret a held second button in the main layout.
+                buttons.retain(|b|{
+                    if last.contains(b){mute.push(*b);false}else{true}
+                });
+                return out;
+            }
+        }
+        let Some(b)=hold.filter(|b|buttons.contains(b)) else{return out};
+        if self.active.is_none() {
+            if last.contains(&b) || buttons.iter().any(|v|last.contains(v)) {
+                // In particular, focus can return with a preview still held.
+                // Neither reinterpret that chord as Confirm nor start listening.
+                if preview || last.contains(&b) {
+                    mute.extend(buttons.drain(..));
+                }
+                return out;
+            }
+            self.active=Some((b,preview));
+            self.used=false;
+        }
+        buttons.retain(|v| *v!=b);
+        self.used |= !buttons.is_empty();
+        out.alternate=true;
+        if preview {
+            buttons.clear();
+        } else if buttons.len()==1 {
+            let key=buttons[0];
+            if let Some(i)=layout.iter().position(|&n|n==i32::from(key)) {
+                if !last.contains(&key) {out.open=Some(i);}
+                mute.extend([b,key]);
+                self.active=None;
+                buttons.clear();
+            }
+        } else if buttons.len()>1 {
+            // Ambiguous chord. Never guess which action to fire.
+            mute.extend(buttons.iter().copied());
+            buttons.clear();
+        }
+        out
+    }
+}
+
 #[derive(Default)]
 pub struct Gamepad {
+    gesture: Gesture,
+    shortcut_layout: Option<(String,String,Option<u8>,Vec<i32>)>,
+    // One-frame input from the existing loopback test drive, before action mapping.
+    pub trial: Option<Vec<u8>>,
     #[cfg(windows)]
     pub devices: super::devices::Runtime,
     gilrs: Option<Gilrs>,
@@ -437,6 +520,9 @@ pub struct Gamepad {
     cap_prev: Vec<u8>,
     capturing: bool,
     mute: Vec<u8>,
+    last_buttons: Vec<u8>,
+    menu_active: bool,
+    setup_active: bool,
     /// The rumble: retail's level and hold (FUN_10007ae0), the ticks not yet a retail frame, the pad's effect
     /// (ours: one constant effect whose gain is the motors' level), the level it plays at, and a pad that refused.
     rumble: Rumble,
@@ -489,7 +575,7 @@ impl Gamepad {
         dt: f32,
         mods: &mut dyn FnMut(&[u8], [f32; 6], bool) -> Vec<u8>,
     ) -> Frame {
-        let Ctx { menu, palette, tabs, field, keyboard, party_cursor, capture } = ctx;
+        let Ctx { setup, preview, menu, palette, tabs, field, keyboard, party_cursor, capture, menu_bindings, allow_chat } = ctx;
         if self.retail_rx.is_none() {
             self.reload_retail(cfg.game_dir.clone());
         }
@@ -503,6 +589,7 @@ impl Gamepad {
         #[allow(unused_mut)]
         let mut set = settings(cfg, self.retail.as_ref());
         if !set.on && !capture {
+            self.gesture=Gesture::default();
             #[cfg(windows)]
             {self.devices.raw=None;self.devices.list.clear();self.devices.detected="Disabled".into();self.devices.effective=None;}
             self.live = None;
@@ -522,15 +609,34 @@ impl Gamepad {
         let dead=self.devices.dead.unwrap_or(cfg.gamepad_deadzone);
         #[cfg(not(windows))]
         let dead=cfg.gamepad_deadzone;
-        let (padsin, padexsin) = (set.padsin.as_str(), set.padexsin.as_str());
+        let custom = menu_bindings && !cfg.gamepad_menu.is_empty();
+        let padsin = if setup { DEFAULT_PADSIN } else if custom { cfg.gamepad_menu.as_str() } else { set.padsin.as_str() };
+        let padexsin = if setup { DEFAULT_PADEXSIN } else { set.padexsin.as_str() };
         if self.maps.as_ref().is_none_or(|m| m.0 != padsin || m.1 != padexsin) {
             self.maps =
                 Some((padsin.to_string(), padexsin.to_string(), PadMap::parse(padsin), PadMap::parse(padexsin)));
         }
+        if self.shortcut_layout.as_ref().is_none_or(|s|s.0!=set.padsin || s.1!=set.padexsin) {
+            let main=super::padcfg::parse(&set.padsin);
+            let alt=super::padcfg::extended(&set.padexsin);
+            let b=super::padcfg::modifier(&main,&alt);
+            let hold=(0..32).contains(&b).then_some(b as u8);
+            self.shortcut_layout=Some((set.padsin.clone(),set.padexsin.clone(),hold,alt));
+        }
+        let trial = self.trial.take();
+        let focused = focused || trial.is_some();
+        let input = trial.map(|buttons| Pad { buttons, axes: [0.; 6] }).or(input);
         let pad = match input {
             Some(p) if focused || set.background => p,
-            _ => {
+            inactive => {
+                // Observe releases while inactive. A chord held across an
+                // app switch must not fire when the game regains focus.
+                if self.gesture.active.is_some() || preview {
+                    self.last_buttons=inactive.map(|p|p.buttons).unwrap_or_default();
+                    self.mute.clone_from(&self.last_buttons);
+                }
                 self.live = None;
+                self.gesture=Gesture::default();
                 mods(&[], [0.0; 6], false);
                 return self.release_all();
             }
@@ -538,6 +644,7 @@ impl Gamepad {
         self.live = Some(pad.clone());
         let Pad { mut buttons, axes } = pad;
         if capture {
+            self.gesture=Gesture::default();
             // Buttons already down when it starts (the A that asked) are not presses.
             if !self.capturing {
                 (self.capturing, self.cap_prev) = (true, buttons.clone());
@@ -554,10 +661,42 @@ impl Gamepad {
         if std::mem::take(&mut self.capturing) {
             self.mute = std::mem::take(&mut self.cap_prev);
         }
+        // A press that closed one layer must never fire its other binding on the next.
+        if self.setup_active != setup || self.menu_active != menu_bindings && !cfg.gamepad_menu.is_empty() {
+            self.mute.extend(self.last_buttons.iter().copied());
+        }
+        self.setup_active = setup;
+        self.menu_active = menu_bindings;
+        let chat = cfg.gamepad_chat_box.filter(|b| allow_chat && buttons.contains(b)
+            && !self.last_buttons.contains(b) && !self.mute.contains(b));
         self.mute.retain(|b| buttons.contains(b));
         buttons.retain(|b| !self.mute.contains(b));
-        let taken = mods(&buttons, axes, true);
+        let (_,_,modifier,layout)=self.shortcut_layout.as_ref().unwrap();
+        // A cross hotbar trigger always wins, regardless of press order.
+        let trigger=buttons.iter().any(|&b| self.maps.as_ref().unwrap().2.buttons.get(b as usize)
+            .is_some_and(|bits|bits & (bit(slot::MACRO_CTRL)|bit(slot::MACRO_ALT))!=0));
+        let hold=modifier.filter(|_|preview || (allow_chat && !trigger));
+        if trigger && !preview && self.gesture.active.is_some_and(|(b,_)|buttons.contains(&b)) {
+            self.gesture.active=None;
+        }
+        let route=self.gesture.route(hold,preview,&layout[33..],&mut buttons,&self.last_buttons,&mut self.mute);
+        self.last_buttons.clone_from(&self.live.as_ref().unwrap().buttons);
+        if let Some(b)=route.tap {buttons.push(b);}
+        let taken = mods(if route.alternate {&[]} else {&buttons}, axes, true);
+        if let Some(index)=route.open {
+            let mut frame=self.release_all();
+            frame.shortcut=Some(index);
+            frame.used=true;
+            return frame;
+        }
         buttons.retain(|b| !taken.contains(b));
+        if let Some(b) = chat.filter(|b| !route.alternate && buttons.contains(b) && buttons.len() == 1) {
+            self.mute.push(b);
+            let mut frame = self.release_all();
+            frame.chat_box = true;
+            frame.used = true;
+            return frame;
+        }
         let axis = |code: u8| match code {
             1 => axes[0] * 127.0,
             2 => axes[1] * 127.0,
@@ -572,7 +711,7 @@ impl Gamepad {
             self.mode = 0;
         }
         let (held, v) =
-            read(map, alt, &Device { buttons: &buttons, axis: &axis }, self.mode, modes, dead);
+            read_layer(map, alt, &Device { buttons: &buttons, axis: &axis }, self.mode, modes, dead,route.alternate);
         // Timeless XI: confirm and cancel traded (the controller settings).
         let held = if cfg.pad_cross.swap { swap_confirm(held) } else { held };
         if held & !self.prev & bit(slot::STICK_MODE) != 0 {
@@ -754,6 +893,9 @@ impl Gamepad {
 
     /// The connected pads' names (gilrs's, else SDL's), the one that plays first.
     /// Timeless XI: the controller in use (its name) and whether it is a PlayStation one (its button icons).
+    pub fn active_menu_map(&self) -> Option<&str> {
+        self.maps.as_ref().map(|m|m.0.as_str()).filter(|s| *s!=DEFAULT_PADSIN)
+    }
     pub fn active_pad(&self) -> Option<(String, bool)> {
         let name = self.pads().into_iter().next()?;
         #[cfg(windows)]
@@ -873,6 +1015,64 @@ impl Gamepad {
 mod tests {
     use super::*;
 
+    #[test]
+    fn field_chords_release_in_either_order_without_confirm() {
+        for key in [3,0,1,2,10,11,13] {
+            for remaining in [vec![key],vec![8],vec![]] {
+                let mut state=Gesture::default();
+                let mut mute=vec![];
+                let mut last=vec![];
+                let mut step=|raw:Vec<u8>|{
+                    let mut input=raw.clone();
+                    mute.retain(|b|raw.contains(b));
+                    input.retain(|b|!mute.contains(b));
+                    let route=state.route(Some(8),false,&[key.into()],&mut input,&last,&mut mute);
+                    assert!(input.is_empty());
+                    last=raw;
+                    route
+                };
+                assert!(step(vec![8]).alternate);
+                assert_eq!(step(vec![8,key]).open,Some(0));
+                assert_eq!(step(vec![8,key]),Route::default());
+                assert_eq!(step(remaining),Route::default());
+                assert_eq!(step(vec![]),Route::default());
+            }
+        }
+    }
+
+    #[test]
+    fn returning_with_held_preview_does_not_rebind() {
+        let mut state=Gesture::default();
+        let mut buttons=vec![8,3];
+        let mut mute=vec![];
+        let route=state.route(Some(8),true,&[3],&mut buttons,&[8,3],&mut mute);
+        assert_eq!(route,Route::default());
+        assert_eq!(mute,[8,3]);
+        assert!(buttons.is_empty());
+    }
+
+    #[test]
+    fn single_taps_preview_and_interrupted_chords() {
+        let mut state=Gesture::default();
+        let mut mute=vec![];
+        let mut press=|hold,preview,raw:&[u8],last:&[u8]|{
+            let mut buttons=raw.to_vec();
+            let result=state.route(hold,preview,&[3],&mut buttons,last,&mut mute);
+            (result,buttons)
+        };
+        let hold=Some(8);
+        assert!(press(hold,false,&[8],&[]).0.alternate);
+        assert_eq!(press(hold,false,&[],&[8]).0.tap,Some(8));
+        assert_eq!(press(hold,false,&[],&[]).0.tap,None);
+        assert_eq!(press(hold,true,&[8,3],&[]),(Route{alternate:true,..Default::default()},vec![]));
+        assert_eq!(press(hold,true,&[3],&[8,3]),(Route::default(),vec![]));
+        assert!(press(hold,false,&[8],&[]).0.alternate);
+        assert_eq!(press(None,false,&[8],&[8]),(Route::default(),vec![]));
+        assert_eq!(press(hold,false,&[3,8],&[3]).0,Route::default());
+        assert_eq!(press(hold,false,&[8,3,1],&[]).0.open,None);
+    }
+
+
     fn dev<'a>(buttons: &'a [u8], axis: &'a dyn Fn(u8) -> f32) -> Device<'a> {
         Device { buttons, axis }
     }
@@ -918,6 +1118,16 @@ mod tests {
             ..Default::default()
         };
         let mut cfg = Config::default();
+        cfg.timeless_ui = true;
+        let disabled = retail("0,0,0,0,1,0");
+        let actual = settings(&cfg, Some(&disabled));
+        assert!(actual.on && !actual.background && actual.rumble);
+        assert_eq!(actual.padsin, DEFAULT_PADSIN);
+        cfg.gamepad = false;
+        assert!(!settings(&cfg, Some(&disabled)).on);
+        cfg.gamepad = true;
+        cfg.timeless_ui = false;
+        assert!(!settings(&cfg, Some(&disabled)).on);
         assert!(settings(&cfg, None).rumble);
         assert!(settings(&cfg, Some(&retail("1,1,0,0,0,1"))).rumble);
         assert!(!settings(&cfg, Some(&retail("1,0,0,0,0,1"))).rumble);

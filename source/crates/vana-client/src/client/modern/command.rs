@@ -140,6 +140,8 @@ fn top(w: &World) -> Vec<&'static Entry> {
         .map(|e| {
             if super::timeless_now() && matches!(e.kind, Kind::Sub(_)) && e.label == "Items" {
                 &MASTER_ENTRY
+            } else if super::timeless_now() && e.label == "Journal" {
+                &BOOK_ENTRY
             } else {
                 e
             }
@@ -149,6 +151,10 @@ fn top(w: &World) -> Vec<&'static Entry> {
         .collect()
 }
 /// Timeless XI: Items in the Timeless interface, the master inventory in place of the bags' submenu.
+const BOOK_ENTRY: Entry = Entry {
+    label: "Journal", icon: "icons/quest_log",
+    kind: Kind::Tool("/journal", "Missions, quests, world atlas, Journey and Records of Eminence."),
+};
 const MASTER_ENTRY: Entry = Entry { label: "Items", icon: "icons/items", kind: Kind::Master };
 const SYSTEM_DEV_ENTRY: Entry = Entry { label: "System", icon: "icons/system", kind: Kind::Sub(SYSTEM_DEV) };
 
@@ -156,6 +162,13 @@ const SYSTEM_DEV_ENTRY: Entry = Entry { label: "System", icon: "icons/system", k
 pub(super) fn sample() -> [Vec<(&'static str, &'static str, bool)>; 2] {
     let rows = |l: &[Entry]| l.iter().map(|e| (e.label, e.icon, matches!(e.kind, Kind::Sub(_)))).collect();
     [rows(TOP), rows(JOURNAL)]
+}
+
+/// Returning from Items resumes the selected row. A fresh menu still starts on Status.
+pub(super) fn resume_items(w: &mut World, parent: usize) {
+    let row = top(w).iter().position(|e| matches!(e.kind, Kind::Master)).unwrap_or(0);
+    w.cmd = CmdMenu { top: row, sub: None, left: w.cmd.left, shown: true };
+    w.menu = Some(parent);
 }
 
 /// The menu's cursor: the top row, and the submenu's row while one is open.
@@ -199,6 +212,7 @@ fn disabled(w: &World, e: &Entry) -> bool {
         Kind::Row(page, id) => menu_disabled_on(w, page).contains(&id),
         // As Quests.
         Kind::Roe => menu_disabled_on(w, 1).contains(&2),
+        Kind::Tool("/journal", _) => false,
         Kind::Tool(cmd, _) => !super::super::getting_started::loaded(w, cmd),
         Kind::Artisan => !artisan_on(w) && menu_disabled_on(w, 0).contains(&10),
         Kind::Bag(c) => !bag_usable(w, c),
@@ -317,8 +331,26 @@ fn pick(w: &mut World, e: &Entry) {
         w.sounds.push(Se::Error as u32);
         return;
     }
+    if w.timeless && let Some(menu) = w.menu && !matches!(e.kind, Kind::Master | Kind::Sub(_) | Kind::Row(1, 11 | 12)) {
+        // A mouse pick can precede the cursor update. Snapshot the actual row.
+        let mut origin = w.cmd;
+        for (i, item) in top(w).iter().enumerate() {
+            if std::ptr::eq(*item, e) { origin.top = i; origin.sub = None; break; }
+            if let Kind::Sub(list) = item.kind && let Some(j) = list.iter().position(|x| std::ptr::eq(x,e)) {
+                origin.top = i;
+                origin.sub = Some(j);
+                break;
+            }
+        }
+        origin.shown = true;
+        w.padx.parent = Some((menu, origin, false, 0));
+    }
     match e.kind {
         Kind::Row(page, id) => w.menu_click = Some((page, id)),
+        Kind::Roe if w.timeless => {
+            w.menu = None;
+            super::field_journal::open_page(w, super::field_journal::Page::Records);
+        }
         Kind::Roe => {
             w.menu_click = Some((1, 2));
             w.journal_roe = Some(0);
@@ -335,8 +367,11 @@ fn pick(w: &mut World, e: &Entry) {
         }
         Kind::Artisan => w.menu_click = Some((0, 10)),
         Kind::Master => {
-            w.menu = None;
+            let parent = w.menu.take();
             super::master::open(w, None, None);
+            if let Some(items) = &mut w.master {
+                items.return_menu = parent;
+            }
         }
         Kind::Gm => {
             w.gm.open = true;
@@ -405,7 +440,30 @@ fn rows(
 const SUB_WIDTH: f32 = 250.0;
 const SUB_GAP: f32 = 12.0;
 
+// Only restore after observing a child. Refused actions must never reopen a menu later.
+fn return_to_parent(w: &mut World) {
+    let Some((menu, cursor, seen, frames)) = w.padx.parent.take() else { return };
+    if !w.timeless || !w.in_scene() || w.ko_open || w.event.is_some() { return; }
+    if w.menu.is_some() {
+        if seen { w.cmd = cursor; }
+        else if frames < 3 { w.padx.parent = Some((menu,cursor,false,frames+1)); }
+        return;
+    }
+    let active = super::super::window_over_actions(w) || w.tlmap.full.is_some()
+        || w.tl_friends.prefs.open || w.uimodes_open || w.tl_bar.book.is_some()
+        || w.padcfg.open || w.angler.guide.open || w.lua.timeless_menu_open()
+        || w.tl_fish.play.is_some() || w.prompt.is_some() || w.gm.open
+        || w.tour.waiting_for_child() || w.tlmap.book.has_child();
+    if active || (!seen && frames < 6) {
+        w.padx.parent = Some((menu,cursor,seen || active,frames.saturating_add(1)));
+    } else if seen {
+        w.menu = Some(menu);
+        w.cmd = cursor;
+    }
+}
+
 pub fn draw(p: &mut Panels, w: &mut World) {
+    return_to_parent(w);
     fresh(w);
     if w.menu.is_none() || w.main_off {
         return;

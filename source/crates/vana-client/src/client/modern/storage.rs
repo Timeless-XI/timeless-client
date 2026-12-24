@@ -419,7 +419,7 @@ pub fn draw(p: &mut Panels, w: &mut World) {
         if bazaar_held {
             ui.label(egui::RichText::new(super::items::BAZAAR_NOTE).size(m.theme.small).color(m.theme.color("gold")));
         }
-        ui.label(egui::RichText::new("Click or drag moves a stack across, right click one; Shift (or Shift+Enter) asks how many. Tab changes the bag, Num+ its sorting. Type to search every bag.").size(m.theme.small).color(m.theme.color("muted")));
+        ui.label(egui::RichText::new("Click or drag moves a stack across, right click one; Shift (or Shift+Enter) asks how many. Tab changes the bag, Num+ its sorting. Search across bags.").size(m.theme.small).color(m.theme.color("muted")));
     });
     if let Some(f) = found {
         f.pick(w, p.gu);

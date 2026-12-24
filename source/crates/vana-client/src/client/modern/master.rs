@@ -16,6 +16,16 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
 /// The panel's id.
+pub(super) const WIDTH: f32 = LEFT_W + MID_W + RIGHT_W + 60.0;
+
+pub(super) fn item_tabs(ui: &mut egui::Ui, m: &super::Modern, keys: bool) -> bool {
+    ui.horizontal(|ui| {
+        let inventory = super::field_journal::chapter(ui, m, "Inventory", "icons/items", !keys);
+        let key_items = super::field_journal::chapter(ui, m, "Key Items", "icons/key", keys);
+        if keys { inventory } else { key_items }
+    }).inner
+}
+
 pub const PANEL: &str = "tl_master";
 /// Artisan's crafting storage as a "bag" (not a container: looked at, never moved).
 pub const ARTISAN: u8 = 200;
@@ -192,11 +202,90 @@ pub enum MenuOn {
     Bag(u8),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Pane { Items, Bags, Filters }
+
+impl Master {
+    pub fn toggle_filters(&mut self) {
+        self.pane = if self.pane == Pane::Filters { Pane::Items } else { Pane::Filters };
+    }
+
+    pub fn begin_pad_search(&mut self) {
+        self.pad_search = Some(self.search.clone());
+        self.pane = Pane::Items;
+        self.finding = true;
+    }
+
+    fn browse(&mut self, key: egui::Key, bags: &[u8]) -> bool {
+        use egui::Key::*;
+        let next = match (self.pane, key) {
+            (Pane::Items, ArrowLeft) if self.column == 0 => Pane::Bags,
+            (Pane::Items, ArrowUp) if self.top_row => Pane::Filters,
+            (Pane::Items, ArrowRight) if !self.grid || self.column + 1 == self.columns => Pane::Items,
+            (Pane::Bags, ArrowUp | ArrowDown | PageUp | PageDown) => {
+                // Same order as the sidebar, including All and the read-only Artisan bag.
+                let choices: Vec<_> = std::iter::once(None).chain(bags.iter().copied().map(Some))
+                    .chain([Some(ARTISAN)]).collect();
+                let at = choices.iter().position(|b| *b == self.bag).unwrap_or(0);
+                let delta = match key { ArrowUp => -1, ArrowDown => 1, PageUp => -6, _ => 6 };
+                self.bag = choices[at.saturating_add_signed(delta).min(choices.len()-1)];
+                self.reset_cursor();
+                Pane::Bags
+            }
+            (Pane::Filters, ArrowLeft | ArrowRight | ArrowDown | ArrowUp) => {
+                let at = CHIPS.iter().position(|(c,_)| *c == self.chip).unwrap_or(0);
+                let here = self.chip_centers[at];
+                // Follow the rendered rows even when a different font or scale moves a chip.
+                let neighbor = self.chip_centers.iter().enumerate().filter_map(|(i, &p)| {
+                    let delta = p - here;
+                    let score = match key {
+                        ArrowLeft if delta.x < 0. && delta.y.abs() < 1. => -delta.x,
+                        ArrowRight if delta.x > 0. && delta.y.abs() < 1. => delta.x,
+                        ArrowUp if delta.y < -1. => -delta.y * MID_W + delta.x.abs(),
+                        ArrowDown if delta.y > 1. => delta.y * MID_W + delta.x.abs(),
+                        _ => return None,
+                    };
+                    Some((i, score))
+                }).min_by(|a,b| a.1.total_cmp(&b.1));
+                if let Some((i,_)) = neighbor {
+                    self.chip = CHIPS[i].0;
+                    self.reset_cursor();
+                    Pane::Filters
+                } else if key == ArrowDown {
+                    Pane::Items
+                } else {
+                    Pane::Filters
+                }
+            }
+            (Pane::Bags, Enter | Escape | ArrowRight) |
+            (Pane::Filters, Enter | Escape) => Pane::Items,
+            (Pane::Bags, ArrowLeft) => Pane::Bags,
+            _ => return false,
+        };
+        self.pane = next;
+        true
+    }
+
+    fn reset_cursor(&mut self) {
+        self.sel = None;
+        self.step = 0;
+        self.scroll_to_top = true;
+    }
+}
+
 /// The window's state while it is open.
 pub struct Master {
     /// The bag shown: None for All.
     pub bag: Option<u8>,
     pub search: String,
+    pub finding: bool,
+    pane: Pane,
+    chip_centers: [Pos2; CHIPS.len()],
+    top_row: bool,
+    column: usize,
+    columns: usize,
+    pub pad_search: Option<String>,
+    step: isize,
     pub chip: Chip,
     pub sort: SortBy,
     pub sort_open: bool,
@@ -207,10 +296,14 @@ pub struct Master {
     pub pending: Option<(Move, u32, Instant)>,
     pub sort_after: BTreeSet<u8>,
     pub menu: Option<Menu>,
+    option_row: usize,
+    option_parent: Option<usize>,
+    option_key: Option<egui::Key>,
     pub plan: Option<Plan>,
     pub homes_open: bool,
     /// Opened over the retail storage view (a moogle, the Mog House): its bag, and Escape closes that view too.
     pub from_store: Option<u8>,
+    pub(super) return_menu: Option<usize>,
     pub note: Option<(String, Instant)>,
     /// When each item id was first seen in the bags this session (Newest), and the totals when the window last closed
     /// (NEW: more now).
@@ -225,6 +318,14 @@ impl Master {
         Self {
             bag,
             search: String::new(),
+            finding: false,
+            pane: Pane::Items,
+            chip_centers: [Pos2::ZERO; CHIPS.len()],
+            top_row: true,
+            column: 0,
+            columns: 1,
+            pad_search: None,
+            step: 0,
             chip: Chip::All,
             sort: SortBy::Type,
             sort_open: false,
@@ -235,9 +336,13 @@ impl Master {
             pending: None,
             sort_after: BTreeSet::new(),
             menu: None,
+            option_row: 0,
+            option_parent: None,
+            option_key: None,
             plan: None,
             homes_open: false,
             from_store,
+            return_menu: None,
             note: None,
             first_seen: HashMap::new(),
             scroll_to_top: true,
@@ -861,6 +966,9 @@ pub fn close(w: &mut World) {
     let Some(m) = w.master.take() else { return };
     w.master_seen = totals(w);
     w.master_first = m.first_seen;
+    if let Some(parent) = m.return_menu && w.menu.is_none() && w.timeless {
+        super::command::resume_items(w, parent);
+    }
     if m.from_store.is_some() {
         for _ in 0..4 {
             if !matches!(w.win, Some(Win::Items { store: Some(_), .. })) {
@@ -912,38 +1020,113 @@ pub fn over_storage(w: &World) -> bool {
 /// The window takes the keys (no chat line, prompt or confirm over it).
 pub fn takes_keys(w: &World) -> bool {
     shown(w)
+        && w.keyitems.is_none()
         && !w.typing
         && w.prompt.is_none()
         && w.confirm.is_none()
         && (over_storage(w) || !super::super::event::active(w))
 }
 
-/// Typed text and keys while it is open: the text is the search. True when it took them.
+/// Browse without capturing chat, hotkeys or movement. Editing starts explicitly.
 pub fn events(w: &mut World, events: &[egui::Event]) -> bool {
-    if !takes_keys(w) {
+    if !takes_keys(w) || w.menu.is_some() || w.lua.focused() || w.tlmap.book.open
+        || w.tlmap.full.is_some() || w.config.is_some() || w.quests.is_some() || w.missions.is_some() {
         return false;
     }
+    use egui::{Event, Key as K};
+    let mut took = false;
+    let bag_order = bags(w);
     for e in events {
-        match e {
-            egui::Event::Text(t) | egui::Event::Paste(t) => {
-                if let Some(m) = w.master.as_mut() {
-                    if t.chars().all(|c| !c.is_control()) {
-                        m.search.push_str(t);
-                        m.scroll_to_top = true;
-                    }
+        let Some(m) = w.master.as_mut() else { break };
+        let popup = m.menu.is_some() || m.plan.is_some() || m.sort_open || m.homes_open;
+        if m.finding {
+            match e {
+                Event::Text(t) | Event::Paste(t) => {
+                    m.search.extend(t.chars().filter(|c| !c.is_control()).take(120usize.saturating_sub(m.search.chars().count())));
+                    m.scroll_to_top = true;
+                    m.sel = None;
                 }
+                Event::Key { key: K::Backspace, pressed: true, modifiers, .. } => {
+                    if modifiers.ctrl { m.search.clear(); } else { m.search.pop(); }
+                    m.scroll_to_top = true;
+                }
+                Event::Key { key: k @ (K::Escape | K::Enter), pressed: true, .. } => {
+                    if let Some(previous) = m.pad_search.take() && *k == K::Escape {
+                        m.search = previous;
+                        m.reset_cursor();
+                    }
+                    m.finding = false;
+                    return true;
+                }
+                _ => {}
             }
-            egui::Event::Key { key, pressed: true, modifiers, .. } => key_press(w, *key, modifiers.ctrl),
+            took = true;
+            continue;
+        }
+        let Event::Key { key, pressed: true, modifiers, repeat, .. } = e else { continue };
+        if let Some(menu) = m.menu.as_mut() {
+            match key {
+                K::Escape | K::ArrowLeft if !repeat => {
+                    m.option_parent = menu.path.pop();
+                    if m.option_parent.is_none() { m.menu = None; }
+                    m.option_row = 0;
+                    m.option_key = None;
+                }
+                K::ArrowDown | K::ArrowUp => m.option_key = Some(*key),
+                K::Enter | K::ArrowRight if !repeat => m.option_key = Some(*key),
+                _ => {}
+            }
+            return true;
+        }
+        if !popup && w.timeless {
+            if m.browse(*key, &bag_order) {
+                return true;
+            }
+            if m.pane != Pane::Items && matches!(key, K::F6 | K::F7 | K::PageUp | K::PageDown) {
+                return true;
+            }
+        }
+        match key {
+            K::F7 if !popup && !repeat => {
+                if let Some(id)=m.sel { pick(w,Pick::Pin(id),&[],""); }
+                return true;
+            }
+            K::F6 if !popup && !repeat => {
+                if let Some(id)=m.sel.filter(|id|can_store(w,*id)){pick(w,Pick::SendArtisan(id),&[],"");}
+                return true;
+            }
+            K::F if modifiers.ctrl && !popup => {
+                m.finding = true;
+                return true;
+            }
+            K::ArrowUp | K::ArrowDown | K::PageUp | K::PageDown if !popup => {
+                m.step += match key {
+                    K::ArrowUp => -(m.columns as isize), K::ArrowDown => m.columns as isize, K::PageUp => -8, _ => 8,
+                };
+                took = true;
+            }
+            K::ArrowLeft | K::ArrowRight if m.grid && !popup => {
+                m.step += if *key == K::ArrowLeft { -1 } else { 1 };
+                took = true;
+            }
+            K::Escape | K::Tab | K::Enter => {
+                if !repeat { key_press(w, *key); }
+                return true;
+            }
             _ => {}
         }
     }
-    true
+    took || w.master.as_ref().is_some_and(|m| m.finding || m.menu.is_some() || m.plan.is_some() || m.sort_open || m.homes_open)
 }
 
-fn key_press(w: &mut World, key: egui::Key, ctrl: bool) {
+fn key_press(w: &mut World, key: egui::Key) {
     use egui::Key as K;
     let Some(m) = w.master.as_mut() else { return };
     match key {
+        K::Tab if m.from_store.is_none() && m.menu.is_none() && m.plan.is_none() && !m.sort_open && !m.homes_open => {
+            w.journal_on_list = false;
+            super::super::keyitems::open(w);
+        }
         K::Escape => {
             if m.menu.is_some() || m.sort_open {
                 (m.menu, m.sort_open) = (None, false);
@@ -957,17 +1140,13 @@ fn key_press(w: &mut World, key: egui::Key, ctrl: bool) {
                 close(w);
             }
         }
-        K::Backspace => {
-            if ctrl {
-                m.search.clear();
-            } else {
-                m.search.pop();
-            }
-            m.scroll_to_top = true;
-        }
         K::Enter => {
             if let Some(plan) = m.plan.take() {
                 run(w, plan);
+            } else if w.timeless && !m.sort_open && !m.homes_open && let Some(id) = m.sel {
+                m.menu = Some(Menu { on: MenuOn::Item(id), at: Pos2::ZERO, path: Vec::new() });
+                m.option_row = 0;
+                m.option_key = None;
             }
         }
         _ => {}
@@ -995,6 +1174,8 @@ pub fn update(w: &mut World) {
 /// What the mouse asked for this frame.
 #[derive(Default)]
 struct Acts {
+    chip_centers: [Pos2; CHIPS.len()],
+    columns: usize,
     bag: Option<Option<u8>>,
     chip: Option<Chip>,
     sort: Option<SortBy>,
@@ -1004,6 +1185,7 @@ struct Acts {
     gather: Option<(u16, Option<u8>)>,
     menu: Option<Menu>,
     menu_close: bool,
+    option_row: Option<usize>,
     menu_path: Option<Vec<usize>>,
     pick: Option<Pick>,
     plan_run: bool,
@@ -1015,6 +1197,8 @@ struct Acts {
     grid: bool,
     pin: Option<u16>,
     clear_search: bool,
+    finding: Option<bool>,
+    reveal: bool,
     skip_equipped: Option<bool>,
     skip_pinned: Option<bool>,
     set_home: Option<(Kind, u8)>,
@@ -1025,6 +1209,7 @@ struct Acts {
 /// A menu item taken.
 #[derive(Clone, Debug)]
 enum Pick {
+    SendArtisan(u16),
     Equip(u16),
     Use(u16),
     MoveTo(u16, u8),
@@ -1078,10 +1263,18 @@ pub(super) fn draw(p: &mut Panels, w: &mut World) {
     shown.sort_by_key(|l| !l.pinned);
     let bag_list = bags(w);
     let inv_note = format!("{}/{}", used(w, 0), room(w, 0));
-    let sel = st.sel.and_then(|id| all.iter().find(|l| l.id == id)).or_else(|| shown.first().copied());
+    // Navigate in the same order as the rendered list, skipping folded groups.
+    let visible: Vec<_> = shown.iter().copied().filter(|l|
+        st.grid || l.pinned || sort_by != SortBy::Type || !st.folded.contains(&l.kind)
+    ).collect();
+    let cursor = visible.iter().position(|l| Some(l.id) == st.sel).unwrap_or(0);
+    let index = cursor.saturating_add_signed(st.step).min(visible.len().saturating_sub(1));
+    let sel = visible.get(index).copied();
     let busy_n = busy(w);
     let home = at_home(w);
     let mut acts = Acts::default();
+    acts.reveal = st.step != 0;
+    if acts.reveal || st.sel != sel.map(|l|l.id) { acts.sel = sel.map(|l| l.id); }
     let icon_of = |id: u16| m.item_icon(p.ctx, &info, id);
     // Icons for what shows (the texture cache keeps them).
     let icons: HashMap<u16, egui::TextureId> =
@@ -1094,19 +1287,50 @@ pub(super) fn draw(p: &mut Panels, w: &mut World) {
     let (folded, grid, sort_open, homes_open) = (st.folded.clone(), st.grid, st.sort_open, st.homes_open);
     let (skip_eq, skip_pin) = (st.skip_equipped, st.skip_pinned);
     let scroll_top = st.scroll_to_top;
-    let rect = p.panel_closable(PANEL, Some(title), LEFT_W + MID_W + RIGHT_W + 60.0, |ui| {
+    let mut keys = false;
+    let rect = p.panel_closable(PANEL, Some(title), WIDTH, |ui| {
+        if st.from_store.is_none() {
+            ui.add_enabled_ui(menu.is_none() && plan.is_none() && !sort_open && !homes_open, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    keys = item_tabs(ui, m, false);
+                    if w.timeless {
+                        let n = super::super::timeless::padx::names(w);
+                        let help = if menu.is_some() {
+                            let (yes,no)=if w.pad_cfg.swap {(n.b,n.a)} else {(n.a,n.b)};
+                            format!("↑ ↓ Choose    → Submenu    {yes} Select    {no} Back")
+                        } else if st.pad_search.is_some() {
+                            format!("{} Delete   {} Apply   Cancel restores", n.x, n.y)
+                        } else { match st.pane {
+                            Pane::Items => format!("{}/{} Tabs   {} Options   ← Bags   {} Filters   {} Search",n.lb,n.rb,if w.pad_cfg.swap {n.b}else{n.a},n.x,n.y),
+                            Pane::Bags => format!("{}/{} Tabs   ↑ ↓ Bags   → Items   {} Filters   {} Search",n.lb,n.rb,n.x,n.y),
+                            Pane::Filters => format!("{}/{} Tabs   D-pad Choose   {} Items   {} Search",n.lb,n.rb,n.x,n.y),
+                        }};
+                        ui.label(egui::RichText::new(help).size(m.theme.small).color(m.theme.color("focus")));
+                    }
+                });
+            });
+        }
         let body = (ui.ctx().content_rect().height() * 0.62).clamp(380.0, 820.0);
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = 18.0;
             ui.vertical(|ui| {
                 ui.set_width(LEFT_W);
                 ui.set_min_height(body);
-                bag_column(ui, m, w, &bag_list, bag, home, &artisan, &mut acts);
+                let bags = egui::ScrollArea::vertical().id_salt("master bags").max_height(body)
+                    .auto_shrink([false,false]).show(ui, |ui| {
+                        bag_column(ui, m, w, &bag_list, bag, home, &artisan, &mut acts);
+                    });
+                if st.pane == Pane::Bags {
+                    ui.painter().rect_stroke(bags.inner_rect, 2., egui::Stroke::new(1., m.theme.color("focus")), egui::StrokeKind::Inside);
+                }
             });
             ui.vertical(|ui| {
                 ui.set_width(MID_W);
-                toolbar(ui, m, &search, sort_by, busy_n, &mut acts);
-                chips(ui, m, chip, &mut acts);
+                toolbar(ui, m, &search, st.finding, sort_by, busy_n, &mut acts);
+                let row = ui.scope(|ui| chips(ui, m, chip, &mut acts));
+                if st.pane == Pane::Filters {
+                    ui.painter().rect_stroke(row.response.rect.expand(2.), 2., egui::Stroke::new(1., m.theme.color("focus")), egui::StrokeKind::Inside);
+                }
                 if let Some(n) = &note {
                     ui.label(egui::RichText::new(n).size(m.theme.small).color(m.theme.color("gold")));
                 }
@@ -1143,7 +1367,10 @@ pub(super) fn draw(p: &mut Panels, w: &mut World) {
                 } else if let Some(pl) = &plan {
                     plan_panel(ui, m, pl, skip_eq, skip_pin, &mut acts);
                 } else if let Some(l) = sel {
-                    detail(ui, m, w, l, sel_icon, &mut acts);
+                    egui::ScrollArea::vertical().id_salt(("item detail",l.id)).max_height(body).show(ui,|ui|{
+                        ui.scroll_with_delta(vec2(0.,w.padx.details_scroll));
+                        detail(ui,m,w,l,sel_icon,&mut acts);
+                    });
                 }
             });
         });
@@ -1158,13 +1385,28 @@ pub(super) fn draw(p: &mut Panels, w: &mut World) {
         sort_menu(p.ctx, m, r, sort_by, &mut acts);
     }
     if m.take_closed(PANEL) {
+        if m.took_header_back(PANEL) {
+            if let Some(st) = w.master.as_mut() && st.finding { st.finding = false; }
+            else { key_press(w, egui::Key::Escape); }
+            return;
+        }
         close(w);
         return;
     }
-    apply(w, acts, &all, &search);
-    if let Some(m) = w.master.as_mut() {
-        m.scroll_to_top = false;
+    if keys {
+        w.journal_on_list = false;
+        super::super::keyitems::open(w);
+        return;
     }
+    if let Some(m) = w.master.as_mut() {
+        m.chip_centers = acts.chip_centers;
+        m.columns = acts.columns.max(1);
+        m.column = index % m.columns;
+        m.top_row = index < m.columns;
+        m.scroll_to_top = false;
+        m.step = 0;
+    }
+    apply(w, acts, &all, &search);
 }
 
 fn bag_column(
@@ -1245,6 +1487,9 @@ fn bag_entry(
 ) -> (bool, Option<Pos2>) {
     let h = if fill.is_some() { 34.0 } else { 26.0 };
     let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::click());
+    if on && ui.input(|i| i.events.iter().any(|e| matches!(e,egui::Event::Key{pressed:true,..}))) {
+        resp.scroll_to_me(None);
+    }
     let p = ui.painter();
     let a = if dim { 0.5 } else { 1.0 };
     if on {
@@ -1319,13 +1564,16 @@ fn button(ui: &mut Ui, m: &super::Modern, label: &str, gold: bool) -> egui::Resp
     resp
 }
 
-fn toolbar(ui: &mut Ui, m: &super::Modern, search: &str, sort_by: SortBy, busy: Option<usize>, acts: &mut Acts) {
+fn toolbar(ui: &mut Ui, m: &super::Modern, search: &str, finding: bool, sort_by: SortBy, busy: Option<usize>, acts: &mut Acts) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
         let w = ui.available_width() - 250.0;
         let (r, resp) = ui.allocate_exact_size(vec2(w.max(120.0), 30.0), Sense::click());
-        let p = ui.painter();
-        let lit = !search.is_empty();
+        let painter = ui.painter().with_clip_rect(r);
+        let p = &painter;
+        if resp.clicked() { acts.finding = Some(true); }
+        else if finding && ui.input(|i| i.pointer.any_pressed()) && !resp.hovered() { acts.finding = Some(false); }
+        let lit = finding;
         p.rect_filled(r, 6.0, Color32::from_rgb(0x0f, 0x12, 0x18));
         p.rect_stroke(
             r,
@@ -1346,12 +1594,12 @@ fn toolbar(ui: &mut Ui, m: &super::Modern, search: &str, sort_by: SortBy, busy: 
             p.text(
                 pos2(r.min.x + 30.0, r.center().y),
                 Align2::LEFT_CENTER,
-                "Type to search",
+                if finding { "Type to search" } else { "Search  Ctrl+F" },
                 FontId::proportional(m.theme.small),
                 m.theme.color("muted").gamma_multiply(0.8),
             );
         } else {
-            let caret = if (t * 2.0) as i64 % 2 == 0 { "|" } else { "" };
+            let caret = if finding && (t * 2.0) as i64 % 2 == 0 { "|" } else { "" };
             p.text(
                 pos2(r.min.x + 30.0, r.center().y),
                 Align2::LEFT_CENTER,
@@ -1400,10 +1648,11 @@ fn chips(ui: &mut Ui, m: &super::Modern, on: Chip, acts: &mut Acts) {
     ui.add_space(6.0);
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
-        for (c, label) in CHIPS {
+        for (i, (c, label)) in CHIPS.into_iter().enumerate() {
             let f = FontId::proportional(m.theme.small - 1.0);
             let g = ui.painter().layout_no_wrap(label.to_string(), f.clone(), Color32::WHITE);
             let (r, resp) = ui.allocate_exact_size(vec2(g.size().x + 20.0, 24.0), Sense::click());
+            acts.chip_centers[i] = r.center();
             let lit = c == on;
             let p = ui.painter();
             if lit {
@@ -1548,6 +1797,7 @@ fn row(
     let dim = l.wearable == Some(false) || (l.total == 0 && l.artisan > 0);
     let a = if dim { 0.42 } else { 1.0 };
     if sel {
+        if acts.reveal { ui.scroll_to_rect(r, None); }
         p.rect_filled(r, 5.0, Color32::from_rgba_unmultiplied(226, 185, 85, 18));
         p.rect_stroke(
             r,
@@ -1718,14 +1968,17 @@ fn grid_view(
     ui.add_space(4.0);
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+        let mut first_y = None;
         for l in shown {
             let sense = if l.kind == Kind::Usable { Sense::click_and_drag() } else { Sense::click() };
             let (r, resp) = ui.allocate_exact_size(vec2(52.0, 52.0), sense);
+            if r.top() == *first_y.get_or_insert(r.top()) { acts.columns += 1; }
             if resp.drag_started() && l.kind == Kind::Usable {
                 acts.carry = Some(l.id);
             }
             let p = ui.painter();
             let a = if l.wearable == Some(false) { 0.42 } else { 1.0 };
+            if acts.reveal && sel == Some(l.id) { ui.scroll_to_rect(r, None); }
             let edge = if sel == Some(l.id) { m.theme.color("gold") } else { l.kind.colour().gamma_multiply(0.45) };
             p.rect_filled(r, 7.0, Color32::from_rgb(0x1c, 0x20, 0x29));
             p.rect_stroke(r, 7.0, egui::Stroke::new(1.0, edge), egui::StrokeKind::Inside);
@@ -1789,6 +2042,10 @@ fn grid_view(
     });
 }
 
+fn can_store(w:&World,id:u16)->bool {
+    w.timeless && w.lua.takes("/journeydeposit") && w.inv.slots.iter().any(|(&(bag,slot),&(item,n))|
+        bag==gitems::INVENTORY && slot!=0 && item==id && n>0) && super::field_journal::material(id)
+}
 fn detail(ui: &mut Ui, m: &super::Modern, w: &World, l: &Line, icon: Option<egui::TextureId>, acts: &mut Acts) {
     ui.horizontal(|ui| {
         let (r, _) = ui.allocate_exact_size(vec2(40.0, 40.0), Sense::hover());
@@ -1883,6 +2140,9 @@ fn detail(ui: &mut Ui, m: &super::Modern, w: &World, l: &Line, icon: Option<egui
             }
             if l.kind == Kind::Usable && button(ui, m, "Use", false).clicked() {
                 acts.pick = Some(Pick::Use(l.id));
+            }
+            if can_store(w,l.id) && button(ui,m,&if w.padx.used {format!("{} · Send to Artisan",super::super::timeless::padx::names(w).x)}else{"Send to Artisan".into()},false).clicked(){
+                acts.pick=Some(Pick::SendArtisan(l.id));
             }
             if button(ui, m, "Move ▸", false).clicked()
                 && let Some(at) = ui.input(|i| i.pointer.interact_pos())
@@ -2075,6 +2335,7 @@ fn entries(w: &World, on: MenuOn, path: &[usize], all: &[Line], search: &str) ->
             } else if l.kind == Kind::Usable {
                 v.push(e("Use", String::new(), Some(Pick::Use(id)), None, l.total == 0));
             }
+            if can_store(w,id){v.push(e("Send to Artisan",String::new(),Some(Pick::SendArtisan(id)),None,false));}
             v.push(e("Move to", "▸".into(), None, Some(MOVE_TO), l.total == 0));
             v.push(e("Move all", "▸".into(), None, Some(MOVE_ALL), l.total == 0));
             v.push(e(if l.pinned { "Unpin" } else { "Pin" }, String::new(), Some(Pick::Pin(id)), None, false));
@@ -2192,6 +2453,25 @@ fn entries(w: &World, on: MenuOn, path: &[usize], all: &[Line], search: &str) ->
     }
 }
 
+// Keep focus on the originating submenu after Back. Inventory updates can
+// disable an action while the menu is open. Never Confirm a replacement row.
+fn option_cursor(list: &[Entry], previous: usize, parent: Option<usize>, key: Option<egui::Key>) -> Option<usize> {
+    use egui::Key::*;
+    if list.is_empty() { return None; }
+    let mut row = parent.and_then(|sub| list.iter().position(|e| e.sub == Some(sub)))
+        .unwrap_or(previous).min(list.len() - 1);
+    if matches!(key, Some(Enter | ArrowRight)) && (row != previous || list[row].off) {
+        return None;
+    }
+    if !matches!(key, Some(ArrowUp | ArrowDown)) && !list[row].off { return Some(row); }
+    let step = if key == Some(ArrowUp) { list.len() - 1 } else { 1 };
+    for _ in list {
+        row = (row + step) % list.len();
+        if !list[row].off { return Some(row); }
+    }
+    None
+}
+
 fn draw_menu(
     ctx: &egui::Context,
     m: &super::Modern,
@@ -2201,7 +2481,10 @@ fn draw_menu(
     search: &str,
     acts: &mut Acts,
 ) {
-    let mut at = menu.at;
+    use egui::Key as K;
+    let keyboard = menu.at == Pos2::ZERO;
+    let mut at = if keyboard { ctx.content_rect().center() - vec2(170., 105.) } else { menu.at };
+    let moved = ctx.input(|i| i.pointer.delta() != egui::Vec2::ZERO);
     let mut inside = false;
     // The root and each open submenu, side by side.
     for depth in 0..=menu.path.len() {
@@ -2210,6 +2493,11 @@ fn draw_menu(
         if list.is_empty() {
             break;
         }
+        let active = depth == menu.path.len();
+        let state = w.master.as_ref().unwrap();
+        let key = if active { state.option_key } else { None };
+        let row = option_cursor(&list, state.option_row, state.option_parent, key);
+        if active { acts.option_row = row; }
         let header = match (menu.on, depth) {
             (MenuOn::Bag(c), 0) => Some(format!("{} · {} free", bag_name(c), free(w, c))),
             _ => None,
@@ -2247,7 +2535,11 @@ fn draw_menu(
                         for (k, en) in list.iter().enumerate() {
                             let (r, resp) = ui.allocate_exact_size(vec2(width, 28.0), Sense::click());
                             let open = menu.path.get(depth).is_some_and(|&s| Some(s) == en.sub);
-                            if !en.off && (resp.hovered() || open) {
+                            let focused = active && row == Some(k);
+                            if focused && !en.off {
+                                ui.painter().rect_stroke(r, 2., egui::Stroke::new(1., m.theme.color("focus")), egui::StrokeKind::Inside);
+                            }
+                            if !en.off && (resp.hovered() || open || focused) {
                                 ui.painter().rect_filled(r, 5.0, Color32::from_rgba_unmultiplied(226, 185, 85, 40));
                             }
                             let c = if en.off {
@@ -2273,12 +2565,13 @@ fn draw_menu(
                                 continue;
                             }
                             if let Some(s) = en.sub
-                                && (resp.hovered() || resp.clicked())
+                                && ((resp.hovered() && moved) || resp.clicked()
+                                    || (focused && matches!(key, Some(K::Enter | K::ArrowRight))))
                                 && menu.path.get(depth) != Some(&s)
                             {
                                 next = Some((s, r.min.y));
                             }
-                            if resp.clicked()
+                            if (resp.clicked() || (focused && key == Some(K::Enter)))
                                 && let Some(p) = &en.pick
                             {
                                 acts.pick = Some(p.clone());
@@ -2371,6 +2664,9 @@ fn equip_slot(bits: u16) -> &'static str {
 
 fn apply(w: &mut World, a: Acts, all: &[Line], search: &str) {
     let Some(m) = w.master.as_mut() else { return };
+    if a.bag.is_some() || a.chip.is_some() || a.finding.is_some() || (a.sel.is_some() && a.sel != m.sel && !a.reveal && m.sel.is_some()) {
+        m.pane = Pane::Items;
+    }
     if let Some(b) = a.bag {
         m.bag = b;
         m.scroll_to_top = true;
@@ -2397,6 +2693,11 @@ fn apply(w: &mut World, a: Acts, all: &[Line], search: &str) {
     }
     if a.clear_search {
         m.search.clear();
+        m.pad_search = None;
+        m.finding = false;
+        m.scroll_to_top = true;
+    } else if let Some(finding) = a.finding {
+        m.finding = finding || m.pad_search.is_some();
     }
     if a.grid {
         m.grid = !m.grid;
@@ -2415,6 +2716,9 @@ fn apply(w: &mut World, a: Acts, all: &[Line], search: &str) {
         }
     }
     let Some(m) = w.master.as_mut() else { return };
+    m.option_key = None;
+    m.option_parent = None;
+    m.option_row = if a.menu.is_some() || a.menu_path.is_some() { 0 } else { a.option_row.unwrap_or(0) };
     if a.menu_close {
         m.menu = None;
     }
@@ -2512,6 +2816,9 @@ fn set_home(w: &mut World, k: Kind, c: u8) {
 fn pick(w: &mut World, p: Pick, all: &[Line], search: &str) {
     let find = |id: u16| all.iter().find(|l| l.id == id);
     match p {
+        Pick::SendArtisan(id) => {
+            if can_store(w,id){w.lua.type_line(&format!("//journeydeposit {id}"));}
+        }
         Pick::Equip(id) => {
             let Some(it) = w.item_info.as_ref().and_then(|i| i.item(id)) else { return };
             let line = format!("/equip {} \"{}\"", equip_slot(it.slots), it.name);
@@ -2627,6 +2934,57 @@ fn pick(w: &mut World, p: Pick, all: &[Line], search: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn options_wrap_skip_disabled_and_restore_parent() {
+        use egui::Key::*;
+        let entry = |off,sub| Entry { label:String::new(), note:String::new(), pick:None, sub, off };
+        let rows = [entry(false,None),entry(true,None),entry(false,Some(MOVE_ALL))];
+        assert_eq!(option_cursor(&rows,0,None,Some(ArrowDown)),Some(2));
+        assert_eq!(option_cursor(&rows,0,None,Some(ArrowUp)),Some(2));
+        assert_eq!(option_cursor(&rows,0,Some(MOVE_ALL),None),Some(2));
+        assert_eq!(option_cursor(&rows,1,None,Some(Enter)),None);
+        assert_eq!(option_cursor(&rows[1..2],0,None,Some(ArrowUp)),None);
+        assert_eq!(option_cursor(&[],0,None,None),None);
+    }
+
+    #[test]
+    fn pad_browse_reaches_every_bag_and_filter_without_moving_items() {
+        use egui::Key::*;
+        let mut m = Master::new(None,None);
+        let bags = [0,5,7];
+        assert!(m.browse(ArrowLeft,&bags));
+        for id in [0,5,7,ARTISAN] {
+            assert!(m.browse(ArrowDown,&bags));
+            assert_eq!(m.bag,Some(id));
+        }
+        m.browse(PageUp,&bags);
+        assert_eq!(m.bag,None);
+        m.browse(ArrowRight,&bags);
+        for i in 0..CHIPS.len() {
+            m.chip_centers[i] = pos2((i % 7) as f32 * 45., (i / 7) as f32 * 30.);
+        }
+        m.browse(ArrowUp,&bags);
+        assert_eq!(m.pane,Pane::Filters);
+        for (c,_) in CHIPS.into_iter().take(7) {
+            assert_eq!(m.chip,c);
+            m.browse(ArrowRight,&bags);
+        }
+        assert_eq!(m.chip,Chip::RareEx);
+        m.browse(ArrowDown,&bags);
+        assert_eq!(m.chip,Chip::Split);
+        m.browse(ArrowUp,&bags);
+        assert_eq!(m.chip,Chip::Gear);
+        m.browse(ArrowDown,&bags);
+        m.browse(ArrowLeft,&bags);
+        assert_eq!(m.chip,Chip::New);
+        m.browse(ArrowUp,&bags);
+        assert_eq!(m.chip,Chip::All);
+        m.browse(ArrowDown,&bags);
+        m.browse(ArrowDown,&bags);
+        assert_eq!(m.pane,Pane::Items);
+        assert!(m.queue.is_empty());
+    }
 
     #[test]
     fn names_and_kinds() {

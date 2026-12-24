@@ -941,11 +941,19 @@ fn handle(w: &mut World, cid: u16, args: &[String], line: &str, mode: Mode) -> D
             Ok(())
         }
         // FUN_1007d240: quest00 in mode 0.
+        id::QUEST if w.timeless && args.len() == 1 => {
+            super::modern::field_journal::launch(w, "/journal quests");
+            Ok(())
+        }
         id::QUEST => {
             super::quests::open(w);
             Ok(())
         }
         // FUN_1007d270: miss00 alone, on the log titled by the one argument, else the nation's.
+        id::MISSION if w.timeless && args.len() == 1 => {
+            super::modern::field_journal::launch(w, "/journal missions");
+            Ok(())
+        }
         id::MISSION => {
             w.mission_cmd = Some(if args.len() == 2 { args.get(1).cloned() } else { None });
             Ok(())

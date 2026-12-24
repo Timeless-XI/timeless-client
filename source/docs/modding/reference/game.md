@@ -1449,3 +1449,7 @@ for id, name in pairs(game.npc_names()) do
   end
 end
 ```
+
+## `game.material_info`
+
+`game.material_info(id)` returns a list of source hints for an item ID from the Journey catalogue. An empty list means no hints are available. Use this during a world event or timer, outside chat filters.

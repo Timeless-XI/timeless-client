@@ -1,5 +1,6 @@
 //! Read-only view over the existing Gathering Expeditions service. No new protocol,
 //! polling, hidden messages or changes to contribution and reward rules.
+use crate::client::padnav::{PadClick,Panel::Details};
 use super::*;
 use std::time::{Duration, Instant};
 
@@ -107,7 +108,7 @@ pub(super) fn draw(ui: &mut Ui, p: &View, w: &World, b: &mut Book, act: &mut Opt
     egui::ScrollArea::vertical().id_salt("crew").max_height((height-56.).max(100.)).auto_shrink([false,false]).show(ui,|ui|{
  ui.horizontal_wrapped(|ui|{
    ui.strong("Gathering Expeditions");
-   if (ui.add_enabled(!busy,egui::Button::new(if busy{"Checking…"}else if c.trip.is_none(){"Check expedition"}else{"Refresh"})).clicked()||b.confirm)&& !busy{
+   if (ui.add_enabled(!busy,egui::Button::new(if busy{"Checking…"}else if c.trip.is_none(){"Check expedition"}else{"Refresh"})).pad_click(Details)||b.confirm)&& !busy{
     c.pending=Some(Instant::now());c.trip=None;c.preview=false;c.notice="";
     *act=Some(Action::Dispatch("/say !expedition".to_string()));
    }
@@ -128,16 +129,16 @@ pub(super) fn draw(ui: &mut Ui, p: &View, w: &World, b: &mut Book, act: &mut Opt
    let players=w.party.party().any(|m|m.id!=0&&m.id!=w.my_id&&m.id<0x01000000);
    ui.weak(format!("{nearby} party members in your zone · {}.",if w.pos_zone==zone{"You’re here"}else{"Check the route before leaving"}));
    ui.horizontal_wrapped(|ui|{
-    if ui.button("Track destination").clicked(){*act=Some(Action::Guide(DEST,t.site));}
-    if players && !c.preview && c.sent.is_none_or(|x|x.elapsed()>Duration::from_secs(15)) && ui.button("Share with party…").clicked(){c.preview=true;}
+    if ui.button("Track destination").pad_click(Details){*act=Some(Action::Guide(DEST,t.site));}
+    if players && !c.preview && c.sent.is_none_or(|x|x.elapsed()>Duration::from_secs(15)) && ui.button("Share with party…").pad_click(Details){c.preview=true;}
    });
    if !players{c.preview=false;ui.weak("Join another player to share a meeting point in party chat.");}
    if c.preview{
     let message=format!("Expedition: Meet in {site} to clear the way. Open Journal > Journey > Together to check in.");
     ui.label(&message);
     ui.horizontal_wrapped(|ui|{
-     if ui.button("Send to party").clicked(){*act=Some(Action::Dispatch(format!("/p {message}")));c.preview=false;c.sent=Some(Instant::now());}
-     if ui.button("Cancel").clicked(){c.preview=false;}
+     if ui.button("Send to party").pad_click(Details){*act=Some(Action::Dispatch(format!("/p {message}")));c.preview=false;c.sent=Some(Instant::now());}
+     if ui.button("Cancel").pad_click(Details){c.preview=false;}
     });
    }
    if c.sent.is_some_and(|x|x.elapsed()<Duration::from_secs(5)){ui.weak("Check party chat for your plan.");}
@@ -151,7 +152,7 @@ pub(super) fn draw(ui: &mut Ui, p: &View, w: &World, b: &mut Book, act: &mut Opt
  ui.strong("Help from town");
  ui.label("Trade gear, meals or gil to a quartermaster to earn Everglass and help the crew succeed.");
  for (i,(npc,z,_)) in SUPPLY.iter().enumerate(){
-  if ui.button(format!("Track {npc} · {}",place_name(p,w,*z))).clicked(){*act=Some(Action::Guide(DEST,SITES.len()+i));}
+  if ui.button(format!("Track {npc} · {}",place_name(p,w,*z))).pad_click(Details){*act=Some(Action::Guide(DEST,SITES.len()+i));}
  }
  });
 }

@@ -147,7 +147,7 @@ impl super::Modern {
                         .default_open(false)
                         .show(ui, |ui| light_ui(ui, w));
                     ui.separator();
-                    let has = shown.map_or(looks::Has { iris: true, lips: true, nose: true, marks: true, race: 7 }, |(r, f)| looks::layers_of(r, f));
+                    let has = shown.map_or(looks::Has { style: 0, iris: true, lips: true, nose: true, marks: true, race: 7 }, |(r, f)| looks::layers_of(r, f));
                     ui.add_enabled_ui(s.on && !s.retail, |ui| body(ui, &mut s, has));
                 });
                 ui.separator();
@@ -271,7 +271,7 @@ fn body(ui: &mut egui::Ui, s: &mut Settings, has: looks::Has) {
     if has.marks {
         s.mark_levels.resize(MARKS.len(), None);
         let names = looks::mark_names(has.race);
-        for (title, list) in looks::skin_groups(has.race) {
+        for (title, list) in looks::skin_groups(has) {
             ui.label(RichText::new(title).strong().color(muted()));
             egui::Grid::new(("tl looks skin", title)).num_columns(3).spacing(vec2(10.0, 4.0)).show(ui, |ui| {
                 for k in list {

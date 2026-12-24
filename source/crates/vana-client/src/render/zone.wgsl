@@ -1635,7 +1635,15 @@ fn lit_zone(in: VertexOut, t: vec4<f32>) -> vec4<f32> {
         glow = to_gamma(t.rgb) * boost(sun_color) * vec3<f32>(1.15, 1.25, 0.7) * toward * leaf * (0.35 + 0.65 * inner) * 0.9;
     }
     lit = lit * (1.0 - 0.2 * cloud);
-    var rgb = clamp(to_gamma(t.rgb) * lit * 2.0 + glow * (1.0 - 0.65 * cloud), vec3<f32>(0.0), vec3<f32>(1.0));
+    var surface_rgb = to_gamma(t.rgb) * lit * 2.0 + glow * (1.0 - 0.65 * cloud);
+    if (tree_on(256u) && n.y < -0.5 && fol_kind(in) == 0u) {
+        // Compress highlights before clipping so bright sand retains its texture and hue.
+        let peak = max(surface_rgb.r, max(surface_rgb.g, surface_rgb.b));
+        let over = max(peak - 0.65, 0.0);
+        let weight = smoothstep(0.5, 0.85, -n.y) * smoothstep(0.22, 0.65, max(sun_color.r, sun_color.g));
+        surface_rgb *= 1.0 - weight * over * over / ((0.35 + over) * max(peak, 0.65));
+    }
+    var rgb = clamp(surface_rgb, vec3<f32>(0.0), vec3<f32>(1.0));
     // Timeless XI (Ronfaure looks): the grassy ground a meadow to the horizon
     if (slot == 0u && n.y < -0.6 && fol_kind(in) == 0u) {
         rgb = meadow(rgb, t, in.world);

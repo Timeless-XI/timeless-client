@@ -75,11 +75,30 @@ pub struct Nm {
     pub id: u32,
     pub x: f32,
     pub z: f32,
-    /// 0 unknown, 1 up, 2 a timer, 3 can pop now, 4 due.
+    /// 0 unknown, 1 up, 2 a timer, 3 retired, 4 due.
     pub state: u8,
-    pub minutes: u32,
+    pub seconds: u32,
+    pub ttl: u64,
     pub name: String,
     pub at: Instant,
+}
+
+impl Nm {
+    fn label(&self) -> (String, Color32) {
+        let age = self.at.elapsed().as_secs();
+        let left = u64::from(self.seconds).saturating_sub(age);
+        match self.state {
+            0 => ("Refreshing".into(), Color32::GRAY),
+            _ if age >= self.ttl => ("Refreshing".into(), Color32::GRAY),
+            1 => ("Available".into(), Color32::from_rgb(0x6f, 0xcf, 0x97)),
+            8 => ("Burrowed".into(), Color32::from_rgb(153, 190, 231)),
+            9 => ("Untargetable".into(), Color32::from_rgb(153, 190, 231)),
+            5 => ("Claimed".into(), Color32::from_rgb(235, 150, 135)),
+            6 => ("Trigger required".into(), GOLD),
+            2 if left > 0 => (format!("Awaiting Respawn · {}:{:02}:{:02}", left / 3600, left / 60 % 60, left % 60), GOLD),
+            _ => ("Awaiting Respawn".into(), GOLD),
+        }
+    }
 }
 
 /// A point from the feed: H Home Point, S Survival Guide, L Logging, M Mining, V Harvesting, X Excavation.
@@ -138,7 +157,7 @@ pub struct Full {
     pub typing: bool,
     /// Looking at a neighbouring zone through an exit: its zone and map.
     pub peek: Option<(u16, Overlay)>,
-    page_move: isize,
+    pub(in crate::client) page_move: isize,
     /// Map pixels per point (zoom) and the map pixel at the view's centre.
     pub zoom: f32,
     pub centre: Option<(f32, f32)>,
@@ -211,6 +230,14 @@ pub fn line(w: &mut World, text: &str) {
     let Some(at) = text.find(MARK) else { return };
     let body: String = text[at + MARK.len()..].chars().filter(|c| !c.is_control()).collect();
     let f: Vec<&str> = body.split('|').collect();
+    if f.first()==Some(&"S") {
+        w.gmtell.update_sand(w.pos_zone,&f);
+        return;
+    }
+    if matches!(f.first(), Some(&"R" | &"P")) {
+        super::field_journal::memory::receive(w,&f);
+        return;
+    }
     let st = &mut w.tlmap;
     match f.first().copied() {
         Some("B") => {
@@ -225,8 +252,9 @@ pub fn line(w: &mut World, text: &str) {
                     x: n(2) as f32,
                     z: n(3) as f32,
                     state: n(4) as u8,
-                    minutes: n(5) as u32,
-                    name: f[6..].join("|").trim().to_string(),
+                    seconds: n(7) as u32,
+                    ttl: n(8) as u64,
+                    name: f[6].trim().to_string(),
                     at: Instant::now(),
                 });
             }
@@ -378,10 +406,10 @@ fn destination(zone: u16, tag: &str) -> Option<u16> {
     t.get(&(zone, tag.chars().take(4).collect())).copied()
 }
 
-/// Asks the server's map feed for the zone (the addon packet: c2s 0x0B5, \x7F"CM|na mapfeed").
+/// Asks the server's map feed for the zone (the addon packet: c2s 0x0B5, \x7F"CM|na mapfeed2").
 fn ask(w: &mut World) {
     let mut body = vec![0u8, 0u8];
-    body.extend_from_slice(b"\x7fCM|na mapfeed");
+    body.extend_from_slice(b"\x7fCM|na mapfeed2");
     body.push(0);
     while body.len() % 4 != 0 {
         body.push(0);
@@ -468,7 +496,7 @@ pub(super) fn update(p: &Panels, w: &mut World) {
     }
     let again = match st.asked {
         None => true,
-        Some((zone, at)) => zone != w.pos_zone || (st.full.is_some() && at.elapsed().as_secs() >= 60),
+        Some((zone, at)) => zone != w.pos_zone || (st.full.is_some() && at.elapsed().as_secs() >= 7),
     };
     if again && w.pos_zone != 0 && w.my_id != 0 {
         ask(w);
@@ -1201,7 +1229,7 @@ pub fn events(w: &mut World, events: &[egui::Event]) -> bool {
         return false;
     }
     if w.tlmap.book.open {
-        return w.tlmap.book.events(events);
+        return super::field_journal::events(w, events);
     }
     let Some(f) = w.tlmap.full.as_mut() else { return false };
     if f.peek.is_some() && w.tlmap.book.return_to_book {
@@ -1294,7 +1322,40 @@ struct FullActs {
     typing: Option<bool>,
 }
 
-/// The full map looking at a neighbouring zone through an exit: its map, moved and zoomed, and the way back.
+use super::super::padnav::{PadClick,Panel::Map as MapPanel, map_input};
+
+fn pad_map(ui:&egui::Ui,w:&World,painter:&egui::Painter,area:Rect,v:&View,zoom:f32,acts:&mut FullActs,peek:bool) {
+    let input=map_input(ui.ctx());
+    if input.pan!=Vec2::ZERO {acts.pan=Some(input.pan/v.zoom);}
+    if input.zoom!=0. {acts.zoom=Some((zoom*input.zoom.exp()).clamp(0.5,6.));}
+    if input.center {acts.recentre=true;}
+    let n=super::super::timeless::padx::names(w);
+    let (a,b)=if w.pad_cfg.swap {(n.b,n.a)}else{(n.a,n.b)};
+    if !input.tools {
+        let c=area.center();
+        for (width,color) in [(3.,Color32::BLACK),(1.4,Color32::WHITE)] {
+            painter.circle_stroke(c,7.,Stroke::new(width,color));
+        }
+        painter.circle_filled(c,1.6,Color32::WHITE);
+    }
+    let help=if input.tools {
+        format!("D-pad Select   {a} Choose   {b} Map")
+    } else {
+        let extra=if peek {format!("{}/{} Floors",n.lb,n.rb)} else {format!("{} Find",n.y)};
+        format!("Pan • D-pad   {}/{} Zoom   {} Layers   {a} Pin   {extra}",n.lt,n.rt,n.x)
+    };
+    help_strip(painter,area,&help);
+}
+
+fn pad_section(ui:&mut egui::Ui,title:&str,body:impl FnOnce(&mut egui::Ui)) {
+    let key=ui.make_persistent_id(("map group",title));
+    let open=ui.data(|d|d.get_temp::<bool>(key).unwrap_or(false));
+    if ui.selectable_label(open,format!("{} {title}",if open {"▾"}else{"▸"})).pad_click(MapPanel) {
+        ui.data_mut(|d|d.insert_temp(key,!open));
+    }
+    if open {body(ui);}
+}
+
 fn draw_peek(p: &mut Panels, w: &mut World) {
     let delta=w.tlmap.full.as_mut().map_or(0,|f|std::mem::take(&mut f.page_move));
     let m = p.m;
@@ -1353,13 +1414,12 @@ fn draw_peek(p: &mut Panels, w: &mut World) {
             }
             // A waypoint here too: click sets it (Shift shares it), right-click clears it.
             let s = scale_of(img.as_ref());
-            if resp.clicked()
-                && img.is_some()
-                && let Some(h) = resp.interact_pointer_pos()
+            if img.is_some()
+                && let Some(h) = if map_input(ui.ctx()).place {Some(area.center())} else {resp.interact_pointer_pos().filter(|_|resp.clicked())}
             {
                 let (mx, my) = v.to_map(h);
                 let (x, z) = world_of(s, mx, my);
-                acts.waypoint = Some((x, z, ui.input(|i| i.modifiers.shift)));
+                acts.waypoint = Some((x, z, !map_input(ui.ctx()).place && ui.input(|i| i.modifiers.shift)));
             }
             if resp.secondary_clicked() {
                 acts.clear_wp = true;
@@ -1391,14 +1451,14 @@ fn draw_peek(p: &mut Panels, w: &mut World) {
                 flag(&painter, q, 20.0, GOLD);
                 painter.text(q + vec2(9.0, -14.0), Align2::LEFT_CENTER, "Waypoint", FontId::proportional(11.0), GOLD);
             }
-            help_strip(&painter, area, "Click: waypoint · Shift-click: share to party · Right-click: clear");
+            if w.padx.used {pad_map(ui,w,&painter,area,&v,zoom,&mut acts,true);} else { help_strip(&painter, area, "Click: waypoint · Shift-click: share to party · Right-click: clear"); }
             ui.vertical(|ui| {
                 ui.set_width(250.0);
                 ui.horizontal_wrapped(|ui| {
-                    if small_button(ui, if w.tlmap.book.return_to_book { "◀ Back to Journal" } else { "Journal" }).clicked() {
+                    if small_button(ui, if w.tlmap.book.return_to_book { "◀ Back to Journal" } else { "Journal" }).pad_click(MapPanel) {
                             book_tab = Some(if w.tlmap.book.return_to_book {w.tlmap.book.saved_tab()} else {0});
                         }
-                    if small_button(ui, "World atlas").clicked() { book_tab = Some(2); }
+                    if small_button(ui, "World Atlas").pad_click(MapPanel) { book_tab = Some(2); }
                 });
                 ui.label(egui::RichText::new("LOOKING AT").size(11.0).color(Color32::from_rgb(0xa9, 0x95, 0x72)));
                 ui.label(egui::RichText::new(&name).size(14.0).color(Color32::WHITE));
@@ -1408,13 +1468,13 @@ fn draw_peek(p: &mut Panels, w: &mut World) {
                         ui.label("Map page");
                         for (i,r) in pages.iter().enumerate(){
                             let selected=img.as_ref().is_some_and(|im|im.region.file_id()==r.file_id());
-                            if ui.selectable_label(selected,(i+1).to_string()).clicked() && !selected { page_request=Some(*r); }
+                            if ui.selectable_label(selected,(i+1).to_string()).pad_click(MapPanel) && !selected { page_request=Some(*r); }
                         }
                     });
                     if w.tlmap.book.return_to_book {ui.weak("← → or LB/RB to change pages.");}
                     ui.weak("Floors can overlap. Check the page before placing a waypoint.");
                 }
-                if small_button(ui, &format!("◀ My location · {here}")).clicked() {
+                if small_button(ui, &format!("◀ My location · {here}")).pad_click(MapPanel) {
                     acts.unpeek = true;
                 }
                 ui.add_space(12.0);
@@ -1422,10 +1482,10 @@ fn draw_peek(p: &mut Panels, w: &mut World) {
                 if wp.is_some() {
                     ui.label(egui::RichText::new(format!("{name} ({wp_grid})")).size(13.0).color(Color32::from_rgb(0xc7, 0xcd, 0xdb)));
                     ui.horizontal(|ui| {
-                        if small_button(ui, "Share").clicked() {
+                        if small_button(ui, "Share").pad_click(MapPanel) {
                             acts.share = true;
                         }
-                        if small_button(ui, "Clear").clicked() {
+                        if small_button(ui, "Clear").pad_click(MapPanel) {
                             acts.clear_wp = true;
                         }
                     });
@@ -1488,8 +1548,8 @@ pub(super) fn draw_full(p: &mut Panels, w: &mut World) {
         let zone = zone_name(p, w, w.pos_zone);
         let title = Title { icon: Some("icons/map"), text: &zone, note: None, name: false };
         p.panel_closable(FULL, Some(title), 320.0, |ui| {
-            if w.tlmap.book.return_to_book && ui.button("◀ Back to Journal").clicked() {book_tab=Some(w.tlmap.book.saved_tab());}
-            if ui.button("World atlas").clicked() { book_tab = Some(2); }
+            if w.tlmap.book.return_to_book && ui.button("◀ Back to Journal").pad_click(MapPanel) {book_tab=Some(w.tlmap.book.saved_tab());}
+            if ui.button("World Atlas").pad_click(MapPanel) { book_tab = Some(2); }
             ui.add_space(6.0);
             ui.label(egui::RichText::new("No map is available here.").size(m.theme.ui).color(Color32::from_rgb(0xc7, 0xcd, 0xdb)));
             ui.add_space(6.0);
@@ -1623,22 +1683,10 @@ pub(super) fn draw_full(p: &mut Panels, w: &mut World) {
                 for n in &nms {
                     let q = at(n.x, n.z);
                     let r = (20.0 * s * v.zoom).max(14.0);
-                    let col = match n.state {
-                        1 => Color32::from_rgb(0x6f, 0xcf, 0x97),
-                        3 | 4 => Color32::from_rgb(0xf2, 0xc9, 0x4c),
-                        _ => Color32::from_rgb(0xe0, 0x5a, 0x5a),
-                    };
+                    let (status, col) = n.label();
                     painter.circle_filled(q, r, col.gamma_multiply(0.14));
                     dashed_circle(&painter, q, r, Color32::from_black_alpha(150), 4.0);
                     dashed_circle(&painter, q, r, col, 2.2);
-                    let left = n.minutes.saturating_sub(n.at.elapsed().as_secs() as u32 / 60);
-                    let status = match n.state {
-                        1 => "Up now".to_string(),
-                        2 if left > 0 => format!("Window opens in {}:{:02}", left / 60, left % 60),
-                        2 | 3 => "Can spawn now".to_string(),
-                        4 => "Due".to_string(),
-                        _ => "Status unknown".to_string(),
-                    };
                     let lit = hit(&n.name);
                     // The name and status on a small dark plate under the circle, readable on the parchment.
                     let g1 = painter.layout_no_wrap(n.name.clone(), strong(12.0), if lit { GOLD } else { col.lerp_to_gamma(Color32::WHITE, 0.35) });
@@ -1708,12 +1756,12 @@ pub(super) fn draw_full(p: &mut Panels, w: &mut World) {
                     if !name.is_empty() && v.zoom > 1.5 {
                         painter.text(q + vec2(10.0, 0.0), Align2::LEFT_CENTER, name, FontId::proportional(11.0), col.gamma_multiply(0.9));
                     }
-                    let near = resp.hover_pos().is_some_and(|h| (h - q).length() < 9.0);
+                    let pad_near=map_input(ui.ctx()).place && (area.center()-q).length()<10.;
+                    let near = pad_near || resp.hover_pos().is_some_and(|h| (h - q).length() < 9.0);
                     if near {
                         found_label(&painter, q, if name.is_empty() { "Zone exit" } else { name }, None);
                     }
-                    if near
-                        && resp.clicked()
+                    if (pad_near || (near && resp.clicked()))
                         && let Some(z) = to
                     {
                         acts.peek = Some(*z);
@@ -1822,7 +1870,7 @@ pub(super) fn draw_full(p: &mut Panels, w: &mut World) {
                 Stroke::new(1.0, Color32::from_rgb(0x3a, 0x32, 0x26)),
                 egui::StrokeKind::Inside,
             );
-            help_strip(&painter, area, "Click: waypoint · Shift-click: share to party · Right-click: clear · Drag: move · Wheel: zoom");
+            if w.padx.used {pad_map(ui,w,&painter,area,&v,zoom,&mut acts,false);} else { help_strip(&painter, area, "Click: waypoint · Shift-click: share to party · Right-click: clear · Drag: move · Wheel: zoom"); }
             // The search, over the map's top.
             // As wide as what it shows (never past the map).
             let wide = ui.fonts_mut(|f| {
@@ -1879,14 +1927,13 @@ pub(super) fn draw_full(p: &mut Panels, w: &mut World) {
             {
                 acts.typing = Some(sr.contains(h));
             }
-            if resp.clicked()
-                && acts.peek.is_none()
-                && let Some(h) = resp.interact_pointer_pos()
+            if acts.peek.is_none()
+                && let Some(h) = if map_input(ui.ctx()).place {Some(area.center())} else {resp.interact_pointer_pos().filter(|_|resp.clicked())}
                 && !sr.contains(h)
             {
                 let (mx, my) = v.to_map(h);
                 let (x, z) = world_of(s, mx, my);
-                let shift = ui.input(|i| i.modifiers.shift);
+                let shift = !map_input(ui.ctx()).place && ui.input(|i| i.modifiers.shift);
                 acts.waypoint = Some((x, z, shift));
             }
             if resp.secondary_clicked() {
@@ -1912,7 +1959,7 @@ pub(super) fn draw_full(p: &mut Panels, w: &mut World) {
                         ui.label(egui::RichText::new(format!("Then {then}")).size(m.theme.small).color(m.theme.color("muted")));
                     }
                     ui.label(egui::RichText::new(end).size(m.theme.small).color(m.theme.color("gold")));
-                    if full.centre.is_some() && small_button(ui, "Show both markers").clicked() {
+                    if full.centre.is_some() && small_button(ui, "Show both markers").pad_click(MapPanel) {
                         acts.recentre = true;
                     }
                     ui.separator();
@@ -1921,27 +1968,32 @@ pub(super) fn draw_full(p: &mut Panels, w: &mut World) {
                     .max_height((side - (ui.next_widget_position().y - area.top())).max(128.0))
                     .auto_shrink([false, true]).show(ui, |ui| {
                     ui.horizontal_wrapped(|ui| {
-                        if small_button(ui, if w.tlmap.book.return_to_book { "◀ Back to Journal" } else { "Journal" }).clicked() {
+                        if small_button(ui, if w.tlmap.book.return_to_book { "◀ Back to Journal" } else { "Journal" }).pad_click(MapPanel) {
                             book_tab = Some(if w.tlmap.book.return_to_book {w.tlmap.book.saved_tab()} else {0});
                         }
-                        if small_button(ui, "World atlas").clicked() { book_tab = Some(2); }
+                        if small_button(ui, "World Atlas").pad_click(MapPanel) { book_tab = Some(2); }
                     });
                     head(ui, "Map layers");
-                    if ui.small_button("Reset layers").clicked() {
+                    if ui.small_button("Reset layers").pad_click(MapPanel) {
                         acts.layer = Some(layers ^ (L_NMS | L_ROE | L_GATHER | L_TRAIL | L_EXITS));
                         layer_values = (false, false);
                     }
                     for (name, group) in [("People and monsters", &LAYERS[..3]), ("Hunting and gathering", &LAYERS[3..6]), ("Travel", &LAYERS[6..])] {
-                        ui.collapsing(name, |ui| {
+                        pad_section(ui, name, |ui| {
                             ui.horizontal_wrapped(|ui| {
                                 for &(bit, label) in group {
                                     let on = if bit & SHOWN_BY_DEFAULT != 0 { layers & bit == 0 } else { layers & bit != 0 };
-                                    if chip(ui, label, on).clicked() { acts.layer = Some(bit); }
+                                    if chip(ui, label, on).pad_click(MapPanel) { acts.layer = Some(bit); }
                                 }
                             });
                         });
                     }
-                    ui.collapsing("Journal pins", |ui| { ui.checkbox(&mut layer_values.0, "Saved missions"); ui.checkbox(&mut layer_values.1, "Saved quests"); });
+                    pad_section(ui,"Journal pins", |ui| {
+                        for (label,value) in [("Saved missions",&mut layer_values.0),("Saved quests",&mut layer_values.1)] {
+                            let response=ui.checkbox(value,label);
+                            if response.pad_click(MapPanel) && !response.clicked() { *value=!*value; }
+                        }
+                    });
                     head(ui, "Party");
                     if party.is_empty() {
                         ui.label(
@@ -1985,15 +2037,7 @@ pub(super) fn draw_full(p: &mut Panels, w: &mut World) {
                         );
                     }
                     for n in nms.iter().take(10) {
-                        let left = n.minutes.saturating_sub(n.at.elapsed().as_secs() as u32 / 60);
-                        let (text, col) = match n.state {
-                            1 => ("up".to_string(), Color32::from_rgb(0x6f, 0xcf, 0x97)),
-                            2 if left > 0 => {
-                                (format!("opens in {}:{:02}", left / 60, left % 60), Color32::from_rgb(0x9a, 0xa3, 0xb5))
-                            }
-                            2 | 3 | 4 => ("can spawn".to_string(), GOLD),
-                            _ => ("unknown".to_string(), Color32::from_rgb(0x8d, 0x95, 0xa6)),
-                        };
+                        let (text, col) = n.label();
                         ui.horizontal(|ui| {
                             ui.label(egui::RichText::new(&n.name).size(13.0).color(Color32::from_rgb(0xff, 0xc8, 0xc8)));
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -2014,10 +2058,10 @@ pub(super) fn draw_full(p: &mut Panels, w: &mut World) {
                                 .color(Color32::from_rgb(0xc7, 0xcd, 0xdb)),
                         );
                         ui.horizontal(|ui| {
-                            if small_button(ui, "Share").clicked() {
+                            if small_button(ui, "Share").pad_click(MapPanel) {
                                 acts.share = true;
                             }
-                            if small_button(ui, "Clear").clicked() {
+                            if small_button(ui, "Clear").pad_click(MapPanel) {
                                 acts.clear_wp = true;
                             }
                         });

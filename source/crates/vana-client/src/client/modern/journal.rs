@@ -1,4 +1,5 @@
-//! The modern Journal in the command window: Missions, Quests and Key Items as tabs of one window over
+//! Native list contents. Timeless embeds logs and Records under the field Journal header,
+//! and key items under Items. The Modern layout keeps its original tabs over
 //! client/missions.rs, quests.rs and keyitems.rs (their state and rules). Each lists its logs, areas or categories on
 //! the left and the chosen one's rows on the right, with the cursor row's description under them at once (retail asks
 //! for Enter, and for new key items a question). A mission log's current and completed missions, an area's current and
@@ -58,6 +59,20 @@ pub(super) fn area_title(gu: &GameUi, area: usize) -> String {
 
 pub(super) fn log_title(gu: &GameUi, log: usize) -> String {
     gu.title_msg(journal::MISSION_TITLES[log]).unwrap_or_default()
+}
+
+pub(super) fn leave_logs(w: &mut World) {
+    if w.quests.is_some() || w.missions.is_some() {
+        w.missions = None;
+        w.quests = None;
+        w.journal_roe = None;
+        w.journal_on_list = false;
+    }
+}
+
+pub(in crate::client) fn inventory(w: &mut World) {
+    close(w);
+    if w.master.is_none() { super::master::open(w, None, None); }
 }
 
 fn close(w: &mut World) {
@@ -161,6 +176,13 @@ pub fn key(w: &mut World, gu: &GameUi, key: egui::Key, page: bool) -> bool {
             close(w);
         }
         // Tab / Shift+Tab (the pad's RB / LB): the next / previous tab.
+        (Tab::KeyItems, K::Tab) if w.timeless => {
+            if !w.keyitems.as_ref().is_some_and(|k| k.event) { inventory(w); }
+        }
+        (_, K::Tab) if w.timeless => {
+            let i = if w.key_shift { 3 } else { super::field_journal::HOME };
+            super::field_journal::open_page(w, super::field_journal::Page::Chapter(i));
+        }
         (_, K::Tab) => {
             let (k, n) = (TABS.iter().position(|x| x.0 == t).unwrap_or(0), TABS.len());
             switch(w, TABS[if w.key_shift { (k + n - 1) % n } else { (k + 1) % n }].0);
@@ -258,11 +280,11 @@ fn nav_row(ui: &mut Ui, m: &super::Modern, text: &str, count: &str, on: bool, ke
 }
 
 /// The rows, the cursor's kept in view as it moves (lit while the rows have the keys); a click takes the row.
-fn list(ui: &mut Ui, m: &super::Modern, lines: &[Line], cursor: usize, keys: bool, follow: bool, mouse: &mut Mouse) {
+fn list(ui: &mut Ui, m: &super::Modern, list_height:f32, lines: &[Line], cursor: usize, keys: bool, follow: bool, mouse: &mut Mouse) {
     egui::ScrollArea::vertical()
         .id_salt("journal list")
-        .max_height(ROWS as f32 * ROW)
-        .min_scrolled_height(ROWS as f32 * ROW)
+        .max_height(list_height)
+        .min_scrolled_height(list_height)
         .auto_shrink([false, false])
         .show(ui, |ui| {
             ui.set_width(LIST_W);
@@ -359,10 +381,11 @@ fn desc_box(ui: &mut Ui, m: &super::Modern, name: &str, colour: Color32, add: im
 
 /// An objective's description in retail's colours (FUN_102323d0 / FUN_10232090): the name's as its row's, the count's
 /// when complete or at its goal, the once-only note's.
-fn roe_description(ui: &mut Ui, m: &super::Modern, d: &roe::DescView) {
+fn roe_description(ui: &mut Ui, m: &super::Modern, d: &roe::DescView, quote: Option<&super::field_journal::memory::Quote>) {
     let tint = |c: u32| super::chat::colour(c.to_le_bytes());
     desc_box(ui, m, &d.name, tint(d.tint), |ui| {
         let (text, size) = (m.theme.color("text"), m.theme.small);
+        if let Some(q) = quote { q.draw(ui,m); }
         super::gametext::label(ui, m, &d.text, size, text);
         ui.add_space(6.0);
         let part = |ui: &mut Ui, s: &str, c: Color32| ui.label(egui::RichText::new(s).size(size).color(c));
@@ -374,6 +397,7 @@ fn roe_description(ui: &mut Ui, m: &super::Modern, d: &roe::DescView) {
                 part(ui, &format!("   {o}"), tint(roe::ONCE));
             }
         });
+        if quote.is_some() {return;}
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
             part(ui, &format!("{} {}", d.rewards_label, d.rewards), text);
@@ -487,11 +511,11 @@ pub fn draw(p: &mut Panels, w: &mut World) {
                     }
                     desc = Some((journal::indent(&e.name).0.to_string(), text));
                 }
-                // Timeless XI: moving onto a storyline's current mission makes the tracker follow it (the controller's
-                // way to switch storylines: the d-pad and LB / RB move through the log).
+                // Do not replace an explicitly tracked storyline while browsing other logs.
+                // The sidebar arrows and Track actions still switch it deliberately.
                 let current = matches!(l.rows.get(l.cursor), Some(Row::Current(_)));
                 let g = super::super::timeless::mguide::server_log(l.log).filter(|_| current);
-                if w.mguide.log_cursor((l.log, l.cursor), g) {
+                if (!w.timeless || w.mguide.tracked.is_none()) && w.mguide.log_cursor((l.log, l.cursor), g) {
                     w.mguide_save = true;
                 }
                 w.mguide.soon();
@@ -605,7 +629,20 @@ pub fn draw(p: &mut Panels, w: &mut World) {
                 });
             }
             cursor = usize::MAX;
-            desc = Some((nav[sel].0.clone(), "Enter or a click on an entry at the left opens it.".into()));
+            desc = if w.timeless && sel == 0 {
+                Some(roe::first_active_summary(w).map_or_else(
+                    || (nav[0].0.clone(), if r.taken() == 0 {
+                        "Choose an objective from the Objective List to get started.".into()
+                    } else {
+                        "Open Current Objectives to review progress.".into()
+                    }),
+                    |(name, progress)| (format!("Active objective · {progress}"), name),
+                ))
+            } else if w.timeless && sel == 1 {
+                Some((nav[1].0.clone(), "Browse by category and choose an objective to begin.".into()))
+            } else {
+                Some((nav[sel].0.clone(), "Enter or a click on an entry at the left opens it.".into()))
+            };
         }
         Tab::KeyItems => {
             let Some(k) = w.keyitems.as_ref() else { return };
@@ -637,23 +674,52 @@ pub fn draw(p: &mut Panels, w: &mut World) {
     let on_list = w.journal_on_list && t != Tab::Roe;
     // An open Records of Eminence list: its description in its colours, the sibling arrows by the heading.
     let roe_desc = roe_list.as_ref().and_then(|v| v.desc.as_ref());
+    let quote = if w.timeless && t == Tab::Roe {
+        let selected = roe_desc.map(|d| d.record).or_else(|| {
+            (roe_list.is_none() && w.journal_roe == Some(0)).then(||roe::mod_active(w).first().map(|x| x.1)).flatten()
+        });
+        selected.and_then(|id| super::field_journal::memory::quote(w,id))
+    } else {None};
     let siblings = roe_list.as_ref().is_some_and(|v| v.siblings);
     let follow = m.journal_seen.get() != (t as u8, cursor);
     m.journal_seen.set((t as u8, cursor));
 
-    p.panel(
-        "window",
-        Some(Title { icon: Some("icons/quest_log"), text: "Journal", note: None, name: false }),
-        NAV_W + 18.0 + LIST_W,
-        |ui| {
-            tabs(ui, m, t, &mut mouse);
+    use super::field_journal::{self, Page};
+    let keys = w.timeless && t == Tab::KeyItems;
+    let event = keys && w.keyitems.as_ref().is_some_and(|k| k.event);
+    let mut next = None;
+    let mut bags = false;
+    let render = |ui: &mut egui::Ui| {
+            if !w.timeless {
+                tabs(ui, m, t, &mut mouse);
+            } else if keys {
+                if !event {
+                    ui.horizontal_wrapped(|ui| {
+                        bags = super::master::item_tabs(ui, m, true);
+                        let n = super::super::timeless::padx::names(w);
+                        ui.weak(format!("{}/{} Tabs",n.lb,n.rb));
+                    });
+                }
+            } else {
+                let active = match t {
+                    Tab::Missions => Page::MissionLog,
+                    Tab::Quests => Page::QuestLog,
+                    _ => Page::Records,
+                };
+                next = field_journal::header(ui, m, active);
+                if active==Page::Records {field_journal::memory::banner(ui,&w.tlmap.book,7);}
+                if active != Page::Records {
+                    ui.strong(if active == Page::MissionLog { "Mission log" } else { "Quest log" });
+                }
+            }
             ui.horizontal_top(|ui| {
                 ui.vertical(|ui| {
                     ui.set_width(NAV_W);
+                    let nav_height=if w.timeless && t==Tab::Roe {(ui.ctx().content_rect().height()-225.).clamp(220.,468.)}else{ROWS as f32*ROW+DESC_H+40.};
                     egui::ScrollArea::vertical()
                         .id_salt("journal nav")
-                        .max_height(ROWS as f32 * ROW + DESC_H + 40.0)
-                        .min_scrolled_height(ROWS as f32 * ROW + DESC_H + 40.0)
+                        .max_height(nav_height)
+                        .min_scrolled_height(nav_height)
                         .auto_shrink([false, true])
                         .show(ui, |ui| {
                             let follow = m.moved("journal nav", chosen);
@@ -664,6 +730,22 @@ pub fn draw(p: &mut Panels, w: &mut World) {
                                 }
                                 if resp.clicked() {
                                     mouse.nav = Some(k);
+                                }
+                            }
+                            if w.timeless && t == Tab::Roe {
+                                ui.add_space(10.0);
+                                ui.separator();
+                                ui.add_space(5.0);
+                                if let Some((name, label, text)) = field_journal::tracked_quest(w) {
+                                    ui.label(egui::RichText::new(label).size(m.theme.small).color(m.theme.color("focus")));
+                                    ui.label(egui::RichText::new(name).size(m.theme.title).family(FontFamily::Name(super::SERIF.into())).color(gold));
+                                    ui.label(egui::RichText::new(text).size(m.theme.small).color(white));
+                                } else {
+                                    ui.label(egui::RichText::new("No quest tracked").color(gold));
+                                    ui.label(egui::RichText::new("Select Track in Quests to see the next step here.").size(m.theme.small).color(muted));
+                                }
+                                if ui.button("Open Quests").clicked() {
+                                    next = Some(Page::Chapter(1));
                                 }
                             }
                         });
@@ -695,19 +777,51 @@ pub fn draw(p: &mut Panels, w: &mut World) {
                         ui.label(egui::RichText::new("Preparing data...").size(m.theme.small).color(muted));
                         return;
                     }
-                    list(ui, m, &lines, cursor, on_list, follow, &mut mouse);
-                    match (roe_desc, &desc) {
-                        (Some(d), _) => roe_description(ui, m, d),
-                        (None, Some((name, text))) => description(ui, m, name, text),
+                    let budget=(ui.ctx().content_rect().height()-225.).clamp(220.,550.);
+                    let expanded=w.timeless && t==Tab::Roe;
+                    let list_height=if expanded {(budget-218.).clamp(3.*ROW,ROWS as f32*ROW)}else{ROWS as f32*ROW};
+                    list(ui, m, list_height, &lines, cursor, on_list, follow, &mut mouse);
+                    let details=|ui:&mut Ui| match (roe_desc, &desc) {
+                        (Some(d), _) => roe_description(ui, m, d, quote.as_ref()),
+                        (None, Some((name, text))) => {
+                            description(ui, m, name, text);
+                            if let Some(q)=&quote {q.draw(ui,m);}
+                        },
                         (None, None) => {
                             ui.add_space(8.0 + DESC_H);
                         }
-                    }
-                    ui.label(egui::RichText::new("Type to search every list.").size(m.theme.small - 2.0).color(muted));
+                    };
+                    if expanded {
+                        egui::ScrollArea::vertical().id_salt(("roe_detail",cursor,chosen))
+                            .max_height(budget-list_height).show(ui,details);
+                    } else {details(ui);}
+                    ui.label(egui::RichText::new(if w.timeless && t == Tab::Roe { "Enter to select · Esc to go back" } else if w.timeless { "Ctrl+F to search every list." } else { "Type to search every list." }).size(m.theme.small - 2.0).color(muted));
                 });
             });
-        },
-    );
+    };
+    let title = Some(Title {
+        icon: (!w.timeless).then_some("icons/quest_log"),
+        text: if keys { "Items" } else { "Journal" }, note: None, name: false,
+    });
+    let width = NAV_W + 18.0 + LIST_W;
+    if w.timeless && !event {
+        let id = if keys { super::master::PANEL } else { field_journal::PANEL };
+        let width = if keys { width } else { (p.ctx.content_rect().width()-48.).clamp(width, 920.) };
+        p.panel_closable(id, title, width, render);
+        if m.take_closed(id) {
+            if m.took_header_back(id) {
+                key(w, gu, egui::Key::Escape, false);
+            } else {
+                close(w);
+                if keys { super::master::close(w); } else { w.tlmap.book.cancel_children(); }
+            }
+            return;
+        }
+        if bags { inventory(w); return; }
+        if let Some(page) = next { field_journal::open_page(w, page); return; }
+    } else {
+        p.panel("window", title, width, render);
+    }
 
     if let (Some(f), Some((_, _, hits, _))) = (found, &search) {
         lists::search_mouse(w, p.gu, &f, hits);

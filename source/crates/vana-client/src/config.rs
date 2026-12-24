@@ -535,6 +535,7 @@ pub struct Config {
     pub timeless_ready_chime: bool,
     /// The modern layer's size in percent of its 1080-line design.
     pub modern_scale: u32,
+    pub timeless_text_percent: u32,
     /// How opaque the modern windows' backgrounds are (0.1 ..= 1).
     pub modern_opacity: f32,
     /// TimelessXI: how big mods' canvases are drawn in the modern windows, in percent (100 as the mod drew them), so
@@ -542,6 +543,8 @@ pub struct Config {
     pub modern_mod_scale: u32,
     #[serde(default, skip_serializing_if="std::collections::BTreeMap::is_empty")]
     pub timeless_hud_profiles: std::collections::BTreeMap<String,ModernLayout>,
+    #[serde(default, skip_serializing_if="std::collections::BTreeMap::is_empty")]
+    pub timeless_chat_profiles: std::collections::BTreeMap<String,(f32,bool,bool,Vec<String>)>,
     pub modern_places: std::collections::BTreeMap<String, ModernLayout>,
     pub modern_chat_font: f32,
     /// The modern edge windows folded to their tabs, by panel (the minimap, Wide Scan).
@@ -580,6 +583,10 @@ pub struct Config {
     pub controller_devices: serde_json::Value,
     /// padexsin000, the map used while slot 34 is held; empty = gamepad::DEFAULT_PADEXSIN.
     pub gamepad_padexsin: String,
+    #[serde(default)]
+    pub gamepad_menu: String,
+    #[serde(default)]
+    pub gamepad_chat_box: Option<u8>,
     /// Timeless XI: the controller's cross hotbar and its page of settings (owner 2026-12-11).
     pub pad_cross: PadCross,
     /// Timeless XI: the mission tracker (modern/tlguide.rs) shown, and the storyline it follows by character.
@@ -899,9 +906,11 @@ impl Default for Config {
             window_maximized: false,
             timeless_ready_chime: true,
             modern_scale: 60,
+            timeless_text_percent: 100,
             modern_opacity: 0.85,
             modern_mod_scale: 100,
             timeless_hud_profiles: Default::default(),
+            timeless_chat_profiles: Default::default(),
             modern_places: Default::default(),
             modern_chat_font: 15.0,
             modern_folded: Default::default(),
@@ -926,6 +935,8 @@ impl Default for Config {
             controller_devices: serde_json::Value::Null,
             gamepad_padsin: String::new(),
             gamepad_padexsin: String::new(),
+            gamepad_menu: String::new(),
+            gamepad_chat_box: None,
             voice: Default::default(),
             unknown: Default::default(),
             tool: Default::default(),
@@ -965,6 +976,10 @@ impl Config {
                 Self::default()
             }
         };
+        // Keep the historical absent-key default for existing windowed installations.
+        if cfg!(windows) && c.first_start {
+            c.set_tool("0034", 2);
+        }
         // A config from before the lists: its one login starts them.
         if c.logins.is_empty() && !c.server.trim().is_empty() && !c.username.trim().is_empty() {
             c.remember_login();

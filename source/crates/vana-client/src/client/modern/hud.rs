@@ -1552,6 +1552,23 @@ pub fn draw(p: &mut Panels, w: &mut World) {
         let f = if total > 0.0 { ((total - left) / total).clamp(0.0, 1.0) } else { 1.0 };
         cast_panel(p, "event timer", "Time", f, &super::super::magic::bar_clock(left));
     }
+    let sand=w.gmtell.sand_label(w.pos_zone);
+    if w.timeless && !super::super::event::active(w) && !w.gmtell.sand_open()
+        && let Some((phase @ (1 | 2),label))=&sand {
+        let mut reopen=false;
+        p.panel("sand_clock",None,236.,|ui|{
+            ui.strong("Eternal Sand");
+            ui.label(label.as_str());
+            if *phase==1 {
+                reopen=ui.add_enabled(w.gmtell.open.is_none(),egui::Button::new("Review offer")).clicked();
+            } else {
+                ui.weak("Stay close to the finder.");
+            }
+        });
+        if reopen {
+            super::super::textcmd::run(w,"/say !sand offer",super::super::textcmd::Mode::Internal);
+        }
+    }
     // The 0x075 countdown (cnttime; ours: a gauge of the time gone, the time in retail's colour and pulse).
     if let Some((f, text, _, argb)) = objective::countdown(w) {
         let m = p.m;
@@ -1564,7 +1581,7 @@ pub fn draw(p: &mut Panels, w: &mut World) {
                 "cast",
                 Rect::from_min_max(pos2(r.min.x, r.max.y - BAR), r.max),
                 f,
-                ("Time Left", m.theme.color("text")),
+                (if matches!(sand,Some((3,_))) {"Time Remaining"}else{"Time Left"}, m.theme.color("text")),
                 (&text, c),
             );
         });

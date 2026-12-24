@@ -92,6 +92,7 @@ pub fn draw(p: &mut Panels, w: &mut World) {
         Gear::Worn(s) => worn[*s].map(|(id, _)| id),
     });
     let mono = |size: f32| FontId::monospace(size);
+    let mut save_set=None;
     let mut mouse = Mouse::default();
     let mut found = super::lists::found(p, w, "equip");
     let title = Title { icon: None, text: "Equipment", note: Some(&gil), name: false };
@@ -258,7 +259,31 @@ pub fn draw(p: &mut Panels, w: &mut World) {
                 mouse.drop = Some(((*g).clone(), None));
             }
         });
+        if w.timeless && found.is_none() {
+            if v.focus==equipwin::Focus::List && let Some(slot)=v.list_slot
+                && let Some((old,_))=worn[slot] && let Some(candidate)=v.rows.get(v.scroll+v.cursor) {
+                super::field_journal::equipment_compare(ui,old,candidate.slot.id);
+            }
+            use super::super::timeless::hotbar;
+            if hotbar::active(w) && w.tl_bar.job!=0 {
+                ui.menu_button("Save equipped set",|ui|{
+                    let pieces=hotbar::current_gear(w);
+                    ui.weak(format!("{} pieces · Empty slots stay unchanged when used.",pieces.len()));
+                    let free=w.tl_bar.bars.iter().enumerate().filter(|(i,_)| !w.tl_bar.shared_on[*i] && w.tl_bar.looks[*i].show==0)
+                        .find_map(|(i,row)|Some((i,row.iter().position(Option::is_none)?)));
+                    if w.tl_bar.locked {ui.label("Unlock hotbars to save.");}
+                    else if v.pending {ui.label("Waiting for equipment changes.");}
+                    else if let Some((bar,k))=free {
+                        let name=format!("{} B{}-{}",hotbar::job_name(w.tl_bar.job),bar+1,k+1);
+                        if ui.add_enabled(!pieces.is_empty(),egui::Button::new(format!("Save to empty slot · {name}"))).clicked(){
+                            save_set=Some((bar,k,hotbar::Slot::Gear{name,pieces}));ui.close();
+                        }
+                    }else{ui.label("Free a slot on a visible job-specific bar first.");}
+                });
+            }
+        }
     });
+    if let Some((bar,k,s))=save_set {w.tl_bar.set(bar,k,Some(s));}
     // The piece under the pointer while dragged.
     if let (Some(id), Some(at)) = (held_id, ctx.pointer_hover_pos())
         && let Some(t) = m.item_icon(ctx, &info, id)

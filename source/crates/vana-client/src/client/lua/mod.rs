@@ -24,6 +24,7 @@ pub(super) mod skin;
 mod sock;
 mod state;
 mod vm;
+pub(super) mod canvas_nav;
 pub(super) mod window;
 
 pub(in crate::client) use input::combo_label;
@@ -1538,7 +1539,7 @@ pub(super) fn frame(w: &mut World, gu: Option<&super::game_ui::GameUi>) {
         // Only a launch from the hourglass carries a return path. Slash commands don't.
         if w.timeless && vm.manifest.id=="timeless-menu"
             && !vm.st.borrow().windows.iter().any(|win|win.id=="timeless_menu" && win.open)
-            && vm_ops.iter().any(|op| matches!(op,Op::Run(line,_,_) if matches!(line.as_str(),"/almanac"|"//artisan"|"//cmgr"|"//ql"|"/journey"|"/gettingstarted"|"/bugreport"))) {
+            && vm_ops.iter().any(|op| matches!(op,Op::Run(line,_,_) if matches!(line.split_whitespace().next(),Some("/almanac"|"//artisan"|"//cmgr"|"//cv"|"//ql"|"/journey"|"/gettingstarted"|"/bugreport"|"//nmatlas"|"//reputation"|"//deck"|"//worldmap")))) {
             w.tour.from_menu(w.pos_zone);
         }
         ops.extend(vm_ops);
@@ -2496,7 +2497,7 @@ mod tests {
         assert!(!slot.focused());
         host.vms[0].st.borrow_mut().windows[0].focus = true;
         host.all_hidden.set(true);
-        assert!(!slot.focused() && !slot.typing());
+        assert!(!slot.focused() && !slot.typing(true) && !slot.typing(false));
         host.all_hidden.set(false);
         host.vms[0].st.borrow_mut().windows[0].modal = true;
         assert_eq!(slot.modal(), Some((0, "w".to_string())));
@@ -4187,11 +4188,24 @@ impl Host {
         self.running().any(|s|s.windows.iter().any(|win|win.open && win.id=="timeless_menu"))
     }
 
-    pub(super) fn journey_recipe_open(&self) -> bool {
-        self.running().any(|s| s.windows.iter().any(|w| w.open && matches!(w.id.as_str(),
-            "artisan_recipe" | "artisan_amount" | "artisan")))
+    pub(super) fn atlas_focus(&self) -> bool {
+        !self.all_hidden.get() && self.running().any(|s| s.windows.iter().any(|win|
+            win.open && win.focus && win.id == "atlas"))
     }
 
+    pub(super) fn artisan_focus(&self) -> bool {
+        !self.all_hidden.get() && self.running().any(|s| s.windows.iter().any(|w|
+            w.open && w.focus && matches!(w.id.as_str(),"artisan"|"artisan_recipe") && !w.typing()))
+    }
+
+    pub(super) fn journey_recipe_open(&self) -> bool {
+        self.running().any(|s| s.windows.iter().any(|w| w.open && matches!(w.id.as_str(),
+            "artisan_recipe" | "artisan_amount" | "artisan_send" | "artisan")))
+    }
+
+    pub(super) fn nm_window_open(&self)->bool {
+        !self.all_hidden.get() && self.running().any(|s|s.windows.iter().any(|w|w.open && w.id=="atlas"))
+    }
     pub(super) fn guide_tool_open(&self) -> bool {
         !self.all_hidden.get() && self.running().any(|s| s.windows.iter().any(|w| {
             w.open && (w.focus || matches!(w.id.as_str(),
@@ -4346,8 +4360,38 @@ impl Host {
     }
 
     /// Whether a mod window's line is being typed (it takes the text and the keys).
-    pub(super) fn typing(&self) -> bool {
-        !self.all_hidden.get() && self.running().any(|s| s.windows.iter().any(|w| w.open && w.focus && w.takes_text()))
+    pub(super) fn typing(&self, timeless: bool) -> bool {
+        !self.all_hidden.get() && self.running().any(|s| s.windows.iter().any(|w| {
+            w.open && w.focus && if timeless && matches!(w.id.as_str(), "artisan" | "atlas") {
+                w.typing()
+            } else { w.takes_text() }
+        }))
+    }
+
+    pub(super) fn journal_child(&self) -> bool {
+        !self.all_hidden.get() && self.running().any(|s| s.windows.iter().any(|w| w.open && w.id == "journal"))
+    }
+
+    // Activate the filter as an ordinary text field, with the same undo and
+    // commit behavior as clicking it. Never move focus away from another editor.
+    pub(super) fn focus_filter(&mut self) -> bool {
+        if self.all_hidden.get() { return false; }
+        let focused = self.focused();
+        for vm in self.vms.iter().filter(|v| v.suspended.is_none()) {
+            let mut st = vm.st.borrow_mut();
+            if let Some(win) = st.windows.iter_mut().find(|x| x.open && !x.edit && (!focused || x.focus)
+                && matches!(x.id.as_str(), "artisan" | "atlas"))
+                && let Some(i) = win.filter_input()
+                && !win.hidden()[i]
+            {
+                win.focus = true;
+                win.at = i;
+                win.col = 0;
+                let _ = win.key(egui::Key::Enter);
+                return true;
+            }
+        }
+        false
     }
 
     /// The focused window's title and the help under its cursor, for the classic help bar.
@@ -4536,7 +4580,7 @@ pub(super) fn window_click(w: &mut World, mod_id: &str, win_id: &str, click: sup
         let hud = mine && st.windows.iter().any(|w| w.id == win_id && w.hud);
         for win in st.windows.iter_mut() {
             let this = mine && win.id == win_id && win.open;
-            if !hud {
+            if !hud && !matches!(click, super::modern::ModClick::CanvasHover(..)) {
                 // A window losing the focus ends its edit.
                 if win.focus && !this {
                     ended.extend(win.end_edit().into_iter().map(|e| (vm.manifest.id.clone(), win.id.clone(), e)));

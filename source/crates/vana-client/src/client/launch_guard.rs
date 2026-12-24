@@ -224,15 +224,26 @@ pub(super) fn requested() -> bool {
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_F8};
     unsafe { GetAsyncKeyState(VK_F8 as i32) < 0 }
 }
-pub(super) fn begin(manual: bool, cfg: &crate::config::Config) -> bool {
+pub(super) fn begin(manual: bool, cfg: &mut crate::config::Config) -> bool {
     let path = crate::config::config_path().with_extension("startup");
     let mut state = Session::open(&path);
     let failed = state.as_ref().is_some_and(|s| s.1);
     let explicit = std::env::var_os("WGPU_BACKEND").is_some();
+    // A driver can terminate the process before wgpu returns a validation error.
+    // Recover the display before switching APIs. Never override an explicit F8 choice.
+    let borderless = failed && !manual && state.as_ref().is_some_and(|(s, _)| {
+        s.compatible == 0 && s.last.as_ref().is_some_and(|r|
+            super::display_plan::retry(cfg.window_mode(), r.step, r.mode == 0))
+    });
+    if borderless {
+        log::warn!("Interrupted Full Screen launch. Retrying Borderless at normal quality.");
+        cfg.set_tool("0034", 2);
+        if let Err(e) = cfg.save() { log::warn!("Saving recovered display: {e}"); }
+    }
     let alternate =
-        state.as_ref().and_then(|(s, failed)| if *failed && !manual && !explicit { s.alternate() } else { None });
+        state.as_ref().and_then(|(s, failed)| if *failed && !manual && !explicit && !borderless { s.alternate() } else { None });
     let mut compatible = state.as_ref().map_or(0, |(s, _)| s.compatible);
-    if manual || (failed && alternate.is_none()) {
+    if manual || (failed && !borderless && alternate.is_none()) {
         let last = state.as_ref().and_then(|(s, _)| s.last.as_ref());
         match dialog(last, !failed, 0, cfg, if state.is_none() { -1 } else { compatible.into() }) {
             1 => {

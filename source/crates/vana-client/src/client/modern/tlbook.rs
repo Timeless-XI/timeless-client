@@ -4,6 +4,7 @@
 //! level), the Item Book (usable items are dragged from the Items list), the Misc Book (Wide Scan, Map, Region Info
 //! ...) and Commands. Every tile drags onto a hotbar slot (modern/tlbar.rs `carry` lands it).
 
+use super::super::padnav::{PadClick, Panel::Actions};
 use super::super::World;
 use super::super::timeless::book::{self, ABILITY_PAGES, BOOKS, BookState, JOBS, MAGIC, WEAPONS};
 use super::super::timeless::hotbar::{self, Slot};
@@ -70,9 +71,29 @@ pub fn draw(p: &mut Panels, w: &mut World) {
         (Some(a), _) if !a.is_empty() => a.to_string(),
         _ => String::new(),
     };
+    let mut place=None;
+    let mut apply_layout=None;
     let mut mouse = Mouse::default();
     // Timeless XI: the macro editor's text is changed in place while the window draws.
     let mut edit = w.tl_bar.macro_edit.take();
+    let mut learned = Vec::new();
+    if st.book == 5 && edit.is_some() {
+        for a in &book::data().abilities {
+            if (a.job == main || a.job == sub) && book::has_ability(w,a.id) {
+                let name = hotbar::name(w,&Slot::Ability{id:a.id,to:None});
+                if !name.is_empty() { let self_only=hotbar::self_only(w,&Slot::Ability{id:a.id,to:None});
+                    learned.push(("ja",name,self_only)); }
+            }
+        }
+        for sp in &book::data().spells {
+            if sp.levels.iter().any(|(j,_)| *j==main || *j==sub) && book::has_spell(w,sp.id) {
+                let name = hotbar::name(w,&Slot::Spell{id:sp.id,to:None});
+                if !name.is_empty() { learned.push(("ma",name,hotbar::self_only(w,&Slot::Spell{id:sp.id,to:None}))); }
+            }
+        }
+        learned.sort_unstable();
+        learned.dedup();
+    }
     let choices: Vec<(&'static str, Option<(egui::TextureId, Rect)>)> = if st.book == 5 && edit.is_some() {
         super::super::timeless::icons::macro_choices().into_iter().map(|n| (n, m.timeless_icon(&ctx, n))).collect()
     } else {
@@ -90,24 +111,72 @@ pub fn draw(p: &mut Panels, w: &mut World) {
         |ui| {
             ui.horizontal_wrapped(|ui| {
                 for (k, b) in BOOKS.iter().enumerate() {
-                    if ui.selectable_label(k == st.book, RichText::new(*b).size(m.theme.ui)).clicked() {
+                    if ui.selectable_label(k == st.book, RichText::new(*b).size(m.theme.ui)).pad_option(Actions,k == st.book) {
                         mouse.book = Some(k);
                     }
                 }
             });
+            if w.padx.used && edit.is_none() {
+                let n=super::super::timeless::padx::names(w);
+                ui.weak(format!("{}/{} Books    D-pad Move    Confirm Select    Cancel Back",n.lb,n.rb));
+            }
+            if main!=0 && main==w.tl_bar.job && edit.is_none() {
+                ui.horizontal_wrapped(|ui|{
+                    ui.menu_button(format!("Suggested for {}",hotbar::job_name(main)),|ui|{
+                        ui.weak("Add one action to the next empty slot.");
+                        let pad=w.tl_bar.pad.get(&main).cloned().unwrap_or_else(||hotbar::PadJob::from_bars(&w.tl_bar.bars));
+                        let free=(0..16).find(|i|pad.get(i/8,i%8).is_none());
+                        let suggestions=hotbar::choices(w,5);
+                        let plan=w.tl_bar.layout_preview(&suggestions);
+                        if !plan.is_empty(){
+                            ui.menu_button("Preview starter layout",|ui|{
+                                ui.weak("Only empty slots on visible, job-specific bars.");
+                                for (bar,k,s) in &plan{
+                                    ui.label(format!("Bar {} · Slot {}   {}",bar+1,k+1,hotbar::name(w,s)));
+                                }
+                                if ui.button(format!("Add {} actions",plan.len())).pad_click(Actions){
+                                    apply_layout=Some(suggestions.clone());
+                                    ui.close();
+                                }
+                            });
+                        }
+                        let keyboard=w.tl_bar.bars.iter().enumerate().any(|(i,row)|!w.tl_bar.shared_on[i] && w.tl_bar.looks[i].show==0 && row.iter().any(Option::is_none));
+                        if w.tl_bar.locked {ui.label("Unlock your hotbars to add actions.");}
+                        egui::ScrollArea::vertical().max_height(260.).show(ui,|ui|{
+                            for s in suggestions {
+                                ui.push_id(format!("{s:?}"),|ui|ui.horizontal(|ui|{
+                                    let kb=keyboard && w.tl_bar.layout_preview(std::slice::from_ref(&s)).is_empty();
+                                    let bound=(0..16).any(|i|pad.get(i/8,i%8)==Some(&s));
+                                    if ui.add_enabled(!w.tl_bar.locked && !kb && keyboard,egui::Button::new(if kb{"On bar"}else if keyboard{"+ Bar"}else{"Bar full"})).pad_click(Actions){
+                                        place=Some((s.clone(),None));ui.close();
+                                    }
+                                    if ui.add_enabled(w.tl_bar.cross && !w.tl_bar.locked && !bound && free.is_some(),egui::Button::new(if !w.tl_bar.cross{"Pad off"}else if bound{"On pad"}else if free.is_some(){"+ Pad"}else{"Pad full"})).pad_click(Actions){
+                                        place=Some((s.clone(),free));ui.close();
+                                    }
+                                    ui.label(hotbar::name(w,&s));
+                                }));
+                            }
+                        });
+                    });
+                    if w.tl_bar.cross {
+                        let keys=super::super::timeless::padx::names(w);
+                        ui.weak(format!("Hold {} or {}, then hold {} and press a slot to assign.",keys.lt,keys.rt,keys.view));
+                    }
+                });
+            }
             if st.book == 0 {
                 ui.add_space(2.0);
                 ui.horizontal(|ui| {
                     for (k, pg) in ABILITY_PAGES.iter().enumerate() {
                         let t = RichText::new(*pg).size(m.theme.small).color(m.theme.color("gold"));
-                        if ui.selectable_label(k == st.page, t).clicked() {
+                        if ui.selectable_label(k == st.page, t).pad_click(Actions) {
                             mouse.page = Some(k);
                         }
                     }
                 });
             }
             ui.separator();
-            if !chips.is_empty() {
+            if !chips.is_empty() && !(st.book==5 && edit.is_some()) {
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
                     for (k, c) in chips.iter().enumerate() {
@@ -115,7 +184,7 @@ pub fn draw(p: &mut Panels, w: &mut World) {
                         if c.mark {
                             t = t.color(m.theme.color("tp"));
                         }
-                        if ui.selectable_label(c.on, t).clicked() {
+                        if ui.selectable_label(c.on, t).pad_click(Actions) {
                             mouse.chip = Some(k);
                         }
                     }
@@ -124,7 +193,7 @@ pub fn draw(p: &mut Panels, w: &mut World) {
             }
             match st.book {
                 2 => item_book(ui, m, &mut mouse),
-                5 => macro_book(ui, m, &st, &tiles, &mut edit, &choices, &mut mouse),
+                5 => macro_book(ui, m, &st, &tiles, &mut edit, &choices, &learned, &mut mouse),
                 _ => {
                     egui::ScrollArea::vertical()
                         .id_salt(("tl book", st.book, st.page, st.job, st.weapon, st.magic))
@@ -147,7 +216,7 @@ pub fn draw(p: &mut Panels, w: &mut World) {
                                     if resp.drag_started() {
                                         mouse.drag = Some(k);
                                     }
-                                    if resp.clicked() {
+                                    if resp.pad_click(Actions) {
                                         mouse.add = Some(k);
                                     }
                                     if resp.hovered() {
@@ -158,6 +227,7 @@ pub fn draw(p: &mut Panels, w: &mut World) {
                         });
                 }
             }
+            if st.book == 5 && edit.is_some() { return; }
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 ui.label(
@@ -166,13 +236,18 @@ pub fn draw(p: &mut Panels, w: &mut World) {
                         .color(m.theme.color("muted")),
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button("Close").clicked() {
+                    if ui.button("Close").pad_click(Actions) {
                         mouse.close = true;
                     }
                 });
             });
         },
     );
+    if let Some(layout)=apply_layout {w.tl_bar.add_layout(&layout);}
+    if let Some((s,at))=place {
+        if let Some(i)=at {hotbar::pad_put(w,i/8,i%8,Some(s));}
+        else {w.tl_bar.add_layout(&[s]);}
+    }
     if let Some(k) = mouse.book {
         st.book = k;
         w.sounds.push(crate::audio::Ui::Cursor as u32);
@@ -213,6 +288,10 @@ pub fn draw(p: &mut Panels, w: &mut World) {
     }
     // Timeless XI: the Macros book's editor.
     if mouse.new_macro {
+        ctx.data_mut(|d| {
+            d.insert_temp(egui::Id::unique("start macro"),true);
+            d.remove::<String>(egui::Id::unique("macro builder").with("filter"));
+        });
         edit = Some(hotbar::MacroEdit {
             def: hotbar::MacroDef { lines: vec![String::new()], ..Default::default() },
             ..Default::default()
@@ -293,7 +372,7 @@ fn item_book(ui: &mut egui::Ui, m: &super::Modern, mouse: &mut Mouse) {
         .color(m.theme.color("muted")),
     );
     ui.add_space(8.0);
-    if ui.button("Open Items").clicked() {
+    if ui.button("Open Items").pad_click(Actions) {
         mouse.items = true;
     }
     ui.add_space(8.0);
@@ -527,8 +606,51 @@ fn page(p: &Panels, w: &World, st: &BookState, main: u8, sub: u8, jobs: &[u8]) -
     (chips, tiles)
 }
 
-/// Timeless XI: the Macros book. Tiles of the player's macros (or the game's set now) as the other books', a New
-/// Macro button, and the editor: a name, six lines (the game's macro syntax: /wait n, <wait n>, // notes), an icon.
+// Timeless XI: the Macros book. Tiles of the player's macros (or the game's set now) as the other books', a New
+// Macro button, and the editor: a name, six lines (the game's macro syntax: /wait n, <wait n>, // notes), an icon.
+// Validate the entire paste before writing anything. Never truncate commands
+// or replace an existing line when pasting a macro from the clipboard.
+fn paste_macro(lines: &mut [String], start: usize, text: &str) -> Result<usize, &'static str> {
+    let text = text.replace("\r\n", "\n").replace('\r', "\n");
+    let block: Vec<_> = text.trim_end_matches('\n').lines().collect();
+    if block.is_empty() || block.len() > lines.len().saturating_sub(start) {
+        return Err("Paste into enough blank lines. A macro holds six lines.");
+    }
+    if block.iter().any(|line| line.chars().count() > hotbar::MACRO_LINE) {
+        return Err("A pasted line exceeds 60 characters. Nothing changed.");
+    }
+    let dst = &mut lines[start..start + block.len()];
+    if dst.iter().any(|line| !line.trim().is_empty()) {
+        return Err("Paste into blank lines to keep the existing commands.");
+    }
+    for (line, value) in dst.iter_mut().zip(block) {
+        *line = value.to_owned();
+    }
+    Ok(start + dst.len() - 1)
+}
+
+#[cfg(test)]
+mod macro_paste_tests {
+    use super::paste_macro;
+    #[test]
+    fn windows_paste_preserves_internal_spaces_and_blank_lines() {
+        let mut rows = vec![String::new(); 6];
+        assert_eq!(paste_macro(&mut rows, 2, "/echo One\r\n\r\n/wait 3\r\n"), Ok(4));
+        assert_eq!(&rows[2..5], ["/echo One", "", "/wait 3"]);
+    }
+    #[test]
+    fn never_partially_replaces_a_macro() {
+        let mut rows = vec![String::new(); 6];
+        rows[2] = "/echo Keep".into();
+        let before = rows.clone();
+        let long = format!("a\n{}", "x".repeat(61));
+        for (i, block) in [(1, "a\nb"), (5, "a\nb"), (0, "\n"), (0, long.as_str())] {
+            assert!(paste_macro(&mut rows, i, block).is_err());
+            assert_eq!(rows, before);
+        }
+    }
+}
+
 fn macro_book(
     ui: &mut egui::Ui,
     m: &super::Modern,
@@ -536,87 +658,238 @@ fn macro_book(
     tiles: &[Tile],
     edit: &mut Option<hotbar::MacroEdit>,
     choices: &[(&'static str, Option<(egui::TextureId, Rect)>)],
+    learned: &[(&str, String, bool)],
     mouse: &mut Mouse,
 ) {
-    ui.horizontal(|ui| {
-        if ui.button("New Macro").clicked() {
-            mouse.new_macro = true;
-        }
-        ui.label(
-            RichText::new(if st.macros == 0 {
-                "Right-click a macro to change it."
-            } else {
-                "The game's macros (Macro palette). Right-click one to make it a macro of yours."
-            })
-            .size(m.theme.small)
-            .color(m.theme.color("muted")),
-        );
-    });
-    ui.add_space(4.0);
-    egui::ScrollArea::vertical()
-        .id_salt(("tl macros", st.macros))
-        .max_height(CELL.y * if edit.is_some() { 2.0 } else { 5.0 })
-        .auto_shrink([false, true])
-        .show(ui, |ui| {
-            if tiles.is_empty() {
-                let empty =
-                    if st.macros == 0 { "No macros yet: press New Macro to write one." } else { "This set is empty." };
-                ui.label(RichText::new(empty).color(m.theme.color("muted")));
+    if edit.is_none() {
+        ui.horizontal(|ui| {
+            if ui.button("New Macro").pad_click(Actions) {
+                mouse.new_macro = true;
             }
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = vec2(2.0, 4.0);
-                for (k, t) in tiles.iter().enumerate() {
-                    let (r, resp) = ui.allocate_exact_size(CELL, Sense::click_and_drag());
-                    tile(ui.painter(), m, r, t, resp.hovered());
-                    if resp.drag_started() {
-                        mouse.drag = Some(k);
-                    }
-                    if resp.clicked() {
-                        mouse.add = Some(k);
-                    }
-                    if resp.secondary_clicked() {
-                        mouse.edit = Some(k);
-                    }
-                    if resp.hovered() {
-                        mouse.hover = Some((k, r.center_top()));
-                    }
-                }
-            });
+            ui.label(
+                RichText::new(if st.macros == 0 {
+                    "Right-click a macro to change it."
+                } else {
+                    "The game's macros (Macro palette). Right-click one to make it a macro of yours."
+                })
+                .size(m.theme.small)
+                .color(m.theme.color("muted")),
+            );
         });
+        ui.add_space(4.0);
+        egui::ScrollArea::vertical()
+            .id_salt(("tl macros", st.macros))
+            .max_height(CELL.y * if edit.is_some() { 2.0 } else { 5.0 })
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                if tiles.is_empty() {
+                    let empty = if st.macros == 0 {
+                        "No macros yet: press New Macro to write one."
+                    } else {
+                        "This set is empty."
+                    };
+                    ui.label(RichText::new(empty).color(m.theme.color("muted")));
+                }
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = vec2(2.0, 4.0);
+                    for (k, t) in tiles.iter().enumerate() {
+                        let (r, resp) = ui.allocate_exact_size(CELL, Sense::click_and_drag());
+                        tile(ui.painter(), m, r, t, resp.hovered());
+                        if resp.drag_started() {
+                            mouse.drag = Some(k);
+                        }
+                        if resp.pad_click(Actions) {
+                            mouse.add = Some(k);
+                        }
+                        if resp.secondary_clicked() {
+                            mouse.edit = Some(k);
+                        }
+                        if resp.hovered() {
+                            mouse.hover = Some((k, r.center_top()));
+                        }
+                    }
+                });
+            });
+    }
     let Some(e) = edit.as_mut() else { return };
     ui.separator();
     let title = if e.was.is_some() { "Change Macro" } else { "New Macro" };
-    ui.label(RichText::new(title).size(m.theme.ui).color(m.theme.color("gold")));
-    egui::Grid::new("tl macro edit").num_columns(2).spacing(vec2(8.0, 4.0)).show(ui, |ui| {
-        ui.label(RichText::new("Name").size(m.theme.small));
-        ui.add(egui::TextEdit::singleline(&mut e.def.name).char_limit(hotbar::MACRO_NAME).desired_width(160.0));
-        ui.end_row();
-        while e.def.lines.len() < hotbar::MACRO_LINES {
-            e.def.lines.push(String::new());
+    let silver = m.theme.color("gold");
+    let blue = m.theme.color("focus");
+    let muted = m.theme.color("muted");
+    e.def.lines.resize(hotbar::MACRO_LINES, String::new());
+    let used = e.def.lines.iter().filter(|l| !l.trim().is_empty()).count();
+    let name_id = egui::Id::unique("actions macro name");
+    let line_id = |i: usize| egui::Id::unique(("actions macro line", i));
+    let shortcut = ui.input(|i| i.modifiers.command && i.key_pressed(egui::Key::Enter));
+    // A single-line TextEdit consumes Enter and drops focus. Handle it once
+    // before drawing any rows so the same event cannot skip the next line.
+    let focus = ui.memory(|m| m.focused());
+    let current = (0..hotbar::MACRO_LINES).find(|&k| focus == Some(line_id(k)));
+    if let Some(k) = current {
+        let paste = ui.input_mut(|i| {
+            let pos = i
+                .events
+                .iter()
+                .position(|ev| matches!(ev, egui::Event::Paste(s) if s.contains(['\r','\n'])))?;
+            match i.events.remove(pos) {
+                egui::Event::Paste(text) => Some(text),
+                _ => None,
+            }
+        });
+        if let Some(text) = paste {
+            match paste_macro(&mut e.def.lines, k, &text) {
+                Ok(last) => {
+                    e.note = None;
+                    ui.memory_mut(|m| m.request_focus(line_id(last)));
+                }
+                Err(message) => e.note = Some(message.to_owned()),
+            }
         }
-        for (k, l) in e.def.lines.iter_mut().enumerate().take(hotbar::MACRO_LINES) {
-            ui.label(RichText::new(format!("Line {}", k + 1)).size(m.theme.small));
-            ui.add(
-                egui::TextEdit::singleline(l)
-                    .char_limit(hotbar::MACRO_LINE)
-                    .hint_text(if k == 0 {
-                        "/ma \"Cure\" <stpc>"
-                    } else if k == 1 {
-                        "/wait 3"
-                    } else {
-                        ""
-                    })
-                    .desired_width(CELL.x * 10.0 - 90.0),
+    }
+    let next =
+        if focus == Some(name_id) { Some(0) } else { current.map(|k| (k + 1).min(hotbar::MACRO_LINES - 1)) };
+    if let Some(k) = next {
+        if !shortcut && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter)) {
+            ui.memory_mut(|m| m.request_focus(line_id(k)));
+        }
+    }
+    if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+        mouse.cancel_macro = true;
+    }
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(title).size(m.theme.ui + 3.).color(silver));
+        ui.add_space(8.);
+        ui.label(RichText::new(format!("{used} / 6 lines")).color(blue));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let r = ui.add(
+                egui::TextEdit::singleline(&mut e.def.name)
+                    .id(name_id)
+                    .char_limit(hotbar::MACRO_NAME)
+                    .hint_text("Name your macro")
+                    .desired_width(215.),
             );
-            ui.end_row();
+            if ui.data_mut(|d| d.remove_temp::<bool>(egui::Id::unique("start macro"))).is_some() {
+                r.request_focus();
+            }
+            if r.changed() {
+                e.note = None;
+            }
+        });
+    });
+    let mut active = None;
+    for (k, l) in e.def.lines.iter_mut().enumerate() {
+        ui.horizontal(|ui| {
+            ui.colored_label(blue, format!("{:02}", k + 1));
+            let r = ui.add(
+                egui::TextEdit::singleline(l)
+                    .id(line_id(k))
+                    .char_limit(hotbar::MACRO_LINE)
+                    .hint_text(if k == 0 { "Type a command or choose an action below" } else { "" })
+                    .desired_width(CELL.x * 10. - 110.),
+            );
+            if r.changed() {
+                e.note = None;
+            }
+            if r.has_focus() {
+                active = Some(k);
+            }
+            ui.colored_label(
+                if l.chars().count() == hotbar::MACRO_LINE { m.theme.color("tp") } else { muted },
+                format!("{}/60", l.chars().count()),
+            );
+        });
+    }
+    let id = egui::Id::unique("macro builder");
+    let mut target = ui.data(|d| d.get_temp::<usize>(id)).unwrap_or(0).min(3);
+    let mut query = ui.data(|d| d.get_temp::<String>(id.with("filter"))).unwrap_or_default();
+    let mut insert = None;
+    let targets = ["<t>", "<me>", "<stpc>", "<stnpc>"];
+    ui.separator();
+    ui.horizontal_wrapped(|ui| {
+        ui.colored_label(blue, "Add a line");
+        for (i, t) in ["Target", "Self", "Pick player", "Pick NPC"].iter().enumerate() {
+            ui.selectable_value(&mut target, i, *t);
+        }
+        if ui.button("Wait 3s").clicked() {
+            insert = Some("/wait 3".to_owned());
+        }
+        if ui.button("Attack").clicked() {
+            insert = Some("/attack <t>".to_owned());
         }
     });
-    ui.label(
-        RichText::new("Lines run one after another, as the game's macros: /wait n pauses, <wait n> at a line's end waits after it, // is a note.")
-            .size(m.theme.small)
-            .color(m.theme.color("muted")),
-    );
-    ui.add_space(4.0);
+    ui.horizontal(|ui| {
+        let search = id.with("action");
+        let accept = focus == Some(search)
+            && !shortcut
+            && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
+        ui.add(
+            egui::TextEdit::singleline(&mut query)
+                .id(search)
+                .hint_text("Find learned action")
+                .char_limit(40)
+                .desired_width(153.),
+        );
+        let q = query.trim().to_lowercase();
+        let hits: Vec<_> = learned.iter().filter(|(_, n, _)| n.to_lowercase().contains(&q)).collect();
+        let exact = hits.iter().position(|(_, n, _)| n.to_lowercase() == q);
+        let pick = exact.filter(|_| hits.iter().filter(|(_,n,_)|n.to_lowercase()==q).count()==1).or_else(|| (hits.len() == 1).then_some(0));
+        if accept && (q.is_empty() || pick.is_none()) {
+            e.note = Some(
+                if hits.is_empty() { "No learned action matches." } else { "Type more or select an action." }
+                    .into(),
+            );
+        }
+        egui::ScrollArea::horizontal().id_salt("macro actions").max_width(420.).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                let mut any = false;
+                for (index, (cmd, n, self_only)) in hits.into_iter().enumerate() {
+                    any = true;
+                    let line =
+                        format!("/{} \"{}\" {}", cmd, n, if *self_only { "<me>" } else { targets[target] });
+                    if ui.button(n.as_str()).on_hover_text(&line).clicked()
+                        || (accept && !q.is_empty() && pick == Some(index))
+                    {
+                        insert = Some(line);
+                    }
+                }
+                if !any {
+                    ui.weak("No match for these jobs");
+                }
+            });
+        });
+    });
+    if insert.is_some() && e.def.lines.iter().any(|l| l.trim().is_empty()) {
+        query.clear();
+    }
+    ui.data_mut(|d| {
+        d.insert_temp(id, target);
+        d.insert_temp(id.with("filter"), query);
+    });
+    if let Some(line) = insert {
+        if let Some(k) = e.def.lines.iter().position(|l| l.trim().is_empty()) {
+            e.def.lines[k] = line;
+            e.note = None;
+            ui.memory_mut(|m| m.request_focus(line_id(k)));
+        } else {
+            e.note = Some("All six lines are in use.".to_owned());
+        }
+    }
+    let hint = active.map(|k| e.def.lines[k].trim()).unwrap_or("");
+    let tip = if focus == Some(id.with("action")) {
+        "Enter adds a unique match to the first blank line."
+    } else if hint.matches('"').count() % 2 == 1 {
+        "Check the closing quote around the action name."
+    } else if hint.starts_with("//") {
+        "This line is a note. It won’t run."
+    } else if !hint.is_empty() && !hint.starts_with('/') {
+        "Start a command with / or a note with //."
+    } else if hint.starts_with("/wait") {
+        "Use /wait 3 for a three-second pause."
+    } else {
+        "Enter moves down. Paste several commands into blank lines."
+    };
+    ui.colored_label(muted, tip);
     ui.label(RichText::new("Icon").size(m.theme.small));
     egui::ScrollArea::vertical().id_salt("tl macro icons").max_height(70.0).show(ui, |ui| {
         ui.horizontal_wrapped(|ui| {
@@ -643,11 +916,23 @@ fn macro_book(
     });
     ui.add_space(4.0);
     ui.horizontal(|ui| {
-        if ui.button("Save").clicked() {
+        if ui.button("Save macro").on_hover_text("Ctrl+Enter").clicked() || shortcut {
             mouse.save_macro = true;
         }
-        if e.was.is_some() && ui.button("Delete").clicked() {
-            mouse.delete_macro = true;
+        if e.was.is_some()
+            && ui
+                .button(if e.note.as_deref() == Some("Delete this macro?") {
+                    "Confirm delete"
+                } else {
+                    "Delete"
+                })
+                .clicked()
+        {
+            if e.note.as_deref() == Some("Delete this macro?") {
+                mouse.delete_macro = true;
+            } else {
+                e.note = Some("Delete this macro?".into());
+            }
         }
         if ui.button("Cancel").clicked() {
             mouse.cancel_macro = true;

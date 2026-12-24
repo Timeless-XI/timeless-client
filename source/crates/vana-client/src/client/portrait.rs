@@ -61,6 +61,11 @@ pub(super) fn camera(w: &World, places: &HashMap<u32, Place>, id: u32, oval: boo
     Some(Camera { eye: centre + f * dist, target: centre, up: Vec3::NEG_Y, fov_y })
 }
 
+pub(super) fn preview_dir() -> Vec3 {
+    let (s, c) = 35f32.to_radians().sin_cos();
+    Vec3::new(c, -0.045, s).normalize()
+}
+
 /// The camera on a whole actor (a mod's `body` portrait, a model preview): its full height in view, from a little to
 /// its right and slightly above, so a monster shows its shape (TimelessXI).
 pub(super) fn camera_body(w: &World, places: &HashMap<u32, Place>, id: u32, oval: bool) -> Option<Camera> {
@@ -71,7 +76,14 @@ pub(super) fn camera_body(w: &World, places: &HashMap<u32, Place>, id: u32, oval
     let centre = Vec3::new(p.pos.x, p.pos.y - span * 0.5, p.pos.z);
     let fov_y = 30f32.to_radians();
     let dist = span * if oval { 0.78 } else { 0.68 } / (fov_y / 2.0).tan();
-    let f = Vec3::new(p.forward.x, 0.0, p.forward.z).normalize_or(Vec3::X);
+    if let Some((_, offset, distance)) = a.preview_frame {
+        let target = p.pos + offset;
+        return Some(Camera { eye: target + preview_dir() * distance, target, up: Vec3::NEG_Y, fov_y });
+    }
+    // Preview actors already turn on their own axis. A following camera cancels that turn.
+    let f = if super::preview::is(id) { Vec3::X } else {
+        Vec3::new(p.forward.x, 0.0, p.forward.z).normalize_or(Vec3::X)
+    };
     // A three-quarter view: 35 degrees round from straight in front, the eye a tenth of its height above centre.
     let side = Vec3::new(-f.z, 0.0, f.x);
     let (s, c) = 35f32.to_radians().sin_cos();

@@ -301,6 +301,7 @@ pub enum Elem {
         w: f32,
         h: f32,
         cmds: Vec<Cmd>,
+        nav: super::canvas_nav::Nav,
     },
     /// The zone's map around us in the minimap panel's window (the client's map, our marker, Wide Scan's marks; the
     /// zoom is the client option minimap_span): the mod's dots; the wheel over it sends `wheel`.
@@ -378,8 +379,10 @@ pub enum Cmd {
         bold: bool,
     },
     /// Not drawn: the tooltip shown while the pointer rests inside `r`.
+    Clip([f32;4]),
     Tip {
         r: [f32; 4],
+        item: Option<u16>,
         title: String,
         text: String,
     },
@@ -414,6 +417,9 @@ pub struct Meta {
 
 impl Elem {
     pub fn stop(&self) -> bool {
+        if let Elem::Canvas { nav, .. } = self {
+            return nav.current().is_some();
+        }
         !matches!(
             self,
             Elem::Text { .. }
@@ -820,6 +826,11 @@ impl Window {
 
     /// The help under the cursor: a list row's tip, else its element's, else the window's.
     pub fn help_now(&self) -> &str {
+        if let Some(Elem::Canvas { nav, .. }) = self.elems.get(self.at)
+            && let Some(t) = nav.current().filter(|t| !t.tip.is_empty())
+        {
+            return &t.tip;
+        }
         if let Some(Elem::List { rows, at, .. }) = self.elems.get(self.at)
             && let Some(r) = rows.get(*at).filter(|r| !r.tip.is_empty())
         {
@@ -1021,9 +1032,19 @@ impl Window {
         Vec::new()
     }
 
-    /// A key with Shift's state: Tab moves as Down, Shift+Tab as Up.
+    /// Bumpers emit Tab / Shift+Tab. Artisan has long lists, so let players leave
+    /// them directly. Other mods keep their sequential keyboard navigation.
     pub fn key_mod(&mut self, key: egui::Key, shift: bool) -> (Vec<Event>, Vec<Se>) {
         match key {
+            egui::Key::Tab if !self.edit && self.elems.iter().any(|el| matches!(el, Elem::Tabs { .. })) => {
+                self.settle();
+                if let Some(i) = self.stops().into_iter().find(|&i| matches!(self.elems[i], Elem::Tabs { .. })) {
+                    self.at = i;
+                    self.col = 0;
+                    return self.turn(i, if shift { -1 } else { 1 });
+                }
+                self.key(if shift { egui::Key::ArrowUp } else { egui::Key::ArrowDown })
+            }
             egui::Key::Tab if !self.edit => self.key(if shift { egui::Key::ArrowUp } else { egui::Key::ArrowDown }),
             _ => self.key(key),
         }
@@ -1114,8 +1135,59 @@ impl Window {
             }
             return (ev, se);
         }
+        if self.id == "atlas" {
+            let action = match key {
+                K::ArrowUp => Some("row_prev"),
+                K::ArrowDown => Some("row_next"),
+                K::PageUp => Some("list_prev"),
+                K::PageDown => Some("list_next"),
+                K::F6 => Some("favorite_nm"),
+                K::F7 => Some("track_nm"),
+                K::ArrowLeft => Some("turn_left"),
+                K::ArrowRight => Some("turn_right"),
+                K::Home => Some("list_first"),
+                K::End => Some("list_last"),
+                _ => None,
+            };
+            if let Some(id) = action {
+                return (vec![Event::Press { id: id.into(), index: 0 }], vec![Se::Cursor]);
+            }
+        }
+        if self.id=="artisan" && key==K::Escape && self.elems.iter().any(|el|
+            matches!(el,Elem::Canvas{nav,..} if nav.has_action("return"))) {
+            return (vec![Event::Press{id:"back_material".into(),index:0}],vec![Se::Cancel]);
+        }
+        if self.id=="artisan" && matches!(key,K::PageDown|K::PageUp) {
+            ev.push(Event::Press{id:if key==K::PageDown {"page_next"}else{"page_prev"}.into(),index:0});
+            return (ev,se);
+        }
         let stops = self.stops();
         let pos = stops.iter().position(|s| *s == self.at);
+        if let Some(Elem::Canvas { nav, id, .. }) = self.elems.get_mut(self.at) {
+            match key {
+                K::F6 | K::F7 if self.id=="artisan" => {
+                    if let Some(t)=nav.current(){
+                        ev.push(Event::Fold{id:if key==K::F6 {"details"} else {"pin"}.into(),key:t.key.clone()});
+                    }
+                    return (ev,se);
+                }
+                K::Enter => {
+                    if let Some(t) = nav.current() {
+                        let (x, y) = t.center();
+                        ev.push(Event::Click { id: id.clone(), x, y, right: false });
+                        se.push(Se::Select);
+                    }
+                    return (ev, se);
+                }
+                K::ArrowUp | K::ArrowDown | K::ArrowLeft | K::ArrowRight => {
+                    if nav.step(matches!(key, K::ArrowUp | K::ArrowDown), matches!(key, K::ArrowDown | K::ArrowRight)) {
+                        se.push(Se::Cursor);
+                        return (ev, se);
+                    }
+                }
+                _ => {}
+            }
+        }
         match key {
             K::ArrowUp | K::ArrowDown => {
                 let down = key == K::ArrowDown;
@@ -1135,6 +1207,9 @@ impl Window {
                     let n = stops.len();
                     self.at = stops[if down { (p + 1) % n } else { (p + n - 1) % n }];
                     self.col = self.marked_col();
+                    if let Some(Elem::Canvas { nav, .. }) = self.elems.get_mut(self.at) {
+                        nav.enter(down);
+                    }
                     if let Some(Elem::List { rows, at, top, height, .. }) = self.elems.get_mut(self.at) {
                         *at = if down { 0 } else { rows.len().saturating_sub(1) };
                         *top = (*top).min(*at).max((*at + 1).saturating_sub(*height));
@@ -1976,7 +2051,10 @@ impl Window {
                         }
                     }
                 }
-                Elem::Canvas { w: cw, h: ch, cmds, .. } => {
+                Elem::Canvas { w: cw, h: ch, cmds, nav, .. } => {
+                    if here && let Some(t) = nav.current() {
+                        hand = Some((x + 20.0 + t.rect[0], ey + t.rect[1]));
+                    }
                     draw_canvas(gu, world, cmds, x + 20.0, ey, *cw, *ch);
                 }
                 Elem::Section { label, open, .. } => {
@@ -2079,7 +2157,7 @@ fn draw_canvas(gu: &mut GameUi, world: Option<&super::World>, cmds: &[Cmd], x: f
                 }
                 gu.text_fit(text, tx, ty, x + w - tx + 16.0, tint(*colour));
             }
-            Cmd::Tip { .. } => {}
+            Cmd::Tip { .. } | Cmd::Clip(_) => {}
             Cmd::Icon { at: p, size, icon: i, tint: t } => {
                 let [ix, iy] = at(*p);
                 icon(gu, world, *i, ix, iy, *size, *t);
@@ -2356,6 +2434,31 @@ mod tests {
         assert_eq!(ev, vec![Event::Text { id: "name".into(), text: "bcd".into(), done: false }]);
         let Elem::Input { text, .. } = &w.elems[1] else { panic!() };
         assert_eq!(text, "bcd");
+    }
+
+    #[test]
+    fn bumpers_turn_tabs_from_another_control() {
+        for name in ["journal", "companion_manager", "artisan"] {
+            let mut w = Window::new(name);
+            w.elems = vec![Elem::Tabs { id:"tabs".into(), items:vec!["One".into(),"Two".into(),"Three".into()], at:0 },
+                Elem::Input { id:"q".into(), label:"Find".into(), text:String::new(), max:64, filter:true, key:false }];
+            w.at = 1;
+            for (shift, want) in [(true,2),(false,0),(false,1)] {
+                assert!(matches!(&w.key_mod(egui::Key::Tab,shift).0[..], [Event::Set {index,..}] if *index==want));
+            }
+        }
+    }
+    #[test]
+    fn atlas_list_owns_arrows_outside_search() {
+        let mut w = Window::new("atlas");
+        w.elems = vec![Elem::Input {
+            id: "q".into(), label: "Find".into(), text: String::new(),
+            max: 64, filter: true, key: false,
+        }];
+        let (ev, _) = w.key(egui::Key::ArrowDown);
+        assert!(matches!(&ev[..], [Event::Press {id,..}] if id=="row_next"));
+        w.edit = true;
+        assert!(w.key(egui::Key::ArrowDown).0.is_empty());
     }
 
     #[test]

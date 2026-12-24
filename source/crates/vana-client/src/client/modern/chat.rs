@@ -309,7 +309,9 @@ fn tabs(ui: &mut Ui, m: &Modern, alpha: f32, unread: &[u32; 11], hidden: &[Strin
 
 /// The settings by the button (`at`, on the screen): the font size, - and +, the battle lines on All, their condensing,
 /// the tabs shown (All always). Closed by the button or a click elsewhere; true when one changed.
+pub(super) type Profiles=std::collections::BTreeMap<String,(f32,bool,bool,Vec<String>)>;
 fn settings(
+    profiles: &mut Profiles,
     ctx: &egui::Context,
     m: &Modern,
     at: Rect,
@@ -422,6 +424,30 @@ fn settings(
                     }
                 });
                 ui.add_space(6.0);
+                if m.theme.timeless() {
+                    ui.horizontal(|ui|{
+                        ui.label("Layouts");
+                        for slot in ["A","B"] {
+                            ui.push_id(slot,|ui|{
+                                if let Some(snapshot)=profiles.get(slot).cloned() {
+                                    if ui.button(format!("Load {slot}")).clicked(){
+                                        (*size,*battle_in_all,*condense,*hidden)=snapshot;
+                                        changed=true;
+                                    }
+                                }
+                                ui.menu_button(format!("Save {slot}"),|ui|{
+                                    ui.weak("Font, battle lines, repeats and visible tabs");
+                                    if ui.button(if profiles.contains_key(slot){"Replace saved layout"}else{"Save current layout"}).clicked(){
+                                        profiles.insert(slot.into(),(*size,*battle_in_all,*condense,hidden.clone()));
+                                        changed=true;
+                                        ui.close();
+                                    }
+                                });
+                            });
+                        }
+                    });
+                    ui.weak("Ctrl+F searches history. Condense groups repeated system lines.");
+                }
                 // The tabs (not retail): each lit while it shows; a hidden tab's lines still show on All.
                 ui.horizontal_top(|ui| {
                     ui.spacing_mut().item_spacing.x = 8.0;
@@ -462,7 +488,7 @@ fn settings(
     let away = ctx.input(|i| {
         i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|p| !r.contains(p) && !at.contains(p))
     });
-    if away {
+    if away && !egui::Popup::is_any_open(ctx) {
         m.chat_settings.set(false);
     }
     changed
@@ -627,7 +653,7 @@ fn view_of(w: &World, ks: impl IntoIterator<Item = usize>) -> ChatView<'_> {
         preedit: w.ime_preedit.clone(),
         cmds: super::super::cmdhint::hint(w),
     });
-    let hint = (input.is_none() && !super::super::listsearch::letters_search(w) && !w.ui_hidden).then(|| {
+    let hint = (input.is_none() && w.game.get(0x42) != 0 && !w.ui_hidden).then(|| {
         if w.list_search.is_none() && super::super::listsearch::can_run(w) {
             "Space to chat · Ctrl+F to search"
         } else {
@@ -1441,7 +1467,7 @@ fn full(p: &mut Panels, w: &mut World) {
     *p.chat_hidden = hidden;
     if r.is_some()
         && m.chat_settings.get()
-        && settings(p.ctx, m, button.0, p.chat_font, p.battle_in_all, p.condense, p.chat_hidden)
+        && settings(p.chat_profiles, p.ctx, m, button.0, p.chat_font, p.battle_in_all, p.condense, p.chat_hidden)
     {
         *p.changed = true;
     }
@@ -1685,7 +1711,7 @@ pub fn draw(p: &mut Panels, v: &ChatView, s: Shown, lift: bool) {
     *p.chat_hidden = hidden;
     if r.is_some()
         && m.chat_settings.get()
-        && settings(p.ctx, m, button.0, p.chat_font, p.battle_in_all, p.condense, p.chat_hidden)
+        && settings(p.chat_profiles, p.ctx, m, button.0, p.chat_font, p.battle_in_all, p.condense, p.chat_hidden)
     {
         *p.changed = true;
     }

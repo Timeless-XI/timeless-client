@@ -261,6 +261,12 @@ pub(super) fn install(
     me.set("job_icons", true)?;
     // Timeless fork: portraits of a model by its id (hud.portrait / a canvas's portrait with model = ...).
     me.set("model_portraits", true)?;
+    me.set("canvas_clip", true)?;
+    me.set("hunt_region", lua.create_function(|_, zone:u16| Ok(super::super::zonetitle::region(zone)))?)?;
+    me.set("artisan_projects",true)?;
+    me.set("journal_sidebar", lua.create_function(|lua, ()| {
+        Ok(world(lua).is_ok_and(|w| w.timeless))
+    })?)?;
     me.set("path", vm.dir.to_string_lossy().as_ref())?;
     g.set("mod", me)?;
 
@@ -1062,6 +1068,16 @@ pub(super) fn install(
             Ok(out)
         })?,
     )?;
+    // Read-only source hints for the same item shown in Journey.
+    game.set("material_info",lua.create_function(|lua,id:u16|{
+        use crate::dat::names::NameSource;
+        let w=world(lua)?;
+        Ok(super::super::modern::field_journal::material_info(w,id,|z|{
+            let z=u32::from(z);
+            w.names.as_ref().and_then(|n|n.place(z)).or_else(||area_name(lua,z))
+                .unwrap_or_else(||format!("Zone {z}"))
+        }))
+    })?)?;
     // Every quest area's quests in the journal's order, with ours current or completed (s2c 0x056).
     game.set(
         "quests",
@@ -2262,7 +2278,9 @@ fn cmds(v: Option<Table>) -> mlua::Result<Vec<super::window::Cmd>> {
                     outline: super::hud::colour(c.get("outline")?)?,
                     bold: c.get::<Option<String>>("font")?.as_deref() == Some("bold"),
                 },
+                "clip" => Cmd::Clip([n("x")?,n("y")?,n("w")?,n("h")?]),
                 "tip" => Cmd::Tip {
+                    item: c.get::<Option<u16>>("item")?,
                     r: [n("x")?, n("y")?, n("w")?, n("h")?],
                     title: c.get::<Option<String>>("title")?.unwrap_or_default(),
                     text: c.get::<Option<String>>("text")?.unwrap_or_default(),
@@ -2522,6 +2540,7 @@ fn elem_only(t: &Table) -> mlua::Result<super::window::Elem> {
             w: t.get::<Option<f32>>("w")?.unwrap_or(200.0).max(1.0),
             h: t.get::<Option<f32>>("h")?.unwrap_or(100.0).max(1.0),
             cmds: cmds(t.get("draw")?)?,
+            nav: Default::default(),
         },
         "buttons" => Elem::Buttons {
             id: id()?,
@@ -2669,7 +2688,22 @@ fn update(e: &mut super::window::Elem, t: &Table) -> mlua::Result<()> {
                 *colour = super::hud::colour(t.get("colour")?)?;
             }
         }
-        Elem::Canvas { w, h, cmds: c, .. } => {
+        Elem::Canvas { w, h, cmds: c, nav, .. } => {
+            if let Some(rows) = t.get::<Option<Table>>("nav")? {
+                let mut targets = Vec::new();
+                for row in rows.sequence_values::<Table>().take(1024) {
+                    let row = row?;
+                    let rect: [f32; 4] = [row.get("x")?, row.get("y")?, row.get("w")?, row.get("h")?];
+                    if rect.iter().all(|v| v.is_finite()) && rect[2] > 0.0 && rect[3] > 0.0 {
+                        targets.push(super::canvas_nav::Target {
+                            key: row.get("key")?, rect, tip: row.get::<Option<String>>("tip")?.unwrap_or_default(),
+                        });
+                    }
+                }
+                nav.replace(targets);
+            } else if t.contains_key("draw")? {
+                nav.replace(Vec::new());
+            }
             if let Some(v) = t.get::<Option<f32>>("w")? {
                 *w = v.max(1.0);
             }

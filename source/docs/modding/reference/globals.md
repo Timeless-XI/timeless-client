@@ -256,3 +256,13 @@ The `fs` functions take paths relative to the mod's data folder; they do not nee
   so a pattern that backtracks for too long is stopped the same way.
 - `setmetatable` refuses a metatable with a `__gc` field ("setmetatable: __gc finalizers are not allowed (they would
   run outside the time budget)"): Lua runs finalizers where no budget can stop them.
+
+## `mod.hunt_region`
+
+`mod.hunt_region(zone)` returns the display name of the region for a zone ID, or nil if it has no matching region.
+
+## `mod.journal_sidebar`
+
+`mod.journal_sidebar()` returns true when the current character is using Timeless View and its Journal tracking sidebar. Call from a world event or timer.
+
+The boolean flags `mod.canvas_clip` and `mod.artisan_projects` advertise support for clipping canvas commands and linking Artisan projects.

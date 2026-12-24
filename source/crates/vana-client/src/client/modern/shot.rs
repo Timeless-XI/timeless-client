@@ -570,6 +570,7 @@ fn sample(m: &Modern, ctx: &egui::Context, layout: &mut Layout, opts: &Opts) {
         chat_font: &mut chat_font,
         battle_in_all: &mut true,
         condense: &mut true,
+        chat_profiles: &mut Default::default(),
         chat_hidden: &mut Vec::new(),
         folded: &mut Default::default(),
         scan_kinds: &mut 7,

@@ -246,6 +246,7 @@ pub fn open_hook(w: &mut World) {
 
 /// LAB_1022f370 on s2c 0x111: modes 2 / 4 build again (a description waits for the list).
 pub fn active_changed(w: &mut World) {
+    super::modern::field_journal::refresh_awards(w);
     if let Some(l) = w.quests.as_mut().and_then(|q| q.roe.as_mut())
         && l.mode != 3
     {
@@ -402,6 +403,20 @@ pub(super) fn mod_active(w: &World) -> Vec<(usize, u16, u32)> {
         .filter(|(_, r)| *r & 0xfff != 0)
         .map(|(k, r)| (k + 1, (r & 0xfff) as u16, r >> 12))
         .collect()
+}
+
+/// The first set objective in the same slot order as Current Objectives.
+pub(super) fn first_active_summary(w: &World) -> Option<(String, String)> {
+    let (_, n, _) = mod_active(w).into_iter().next()?;
+    let id = 0xe000 + n;
+    let o = objective(w, id)?;
+    let (have, _) = count(w, id, &o);
+    let progress = if w.roe.claimable(id, Some(&o)) {
+        "Reward ready".to_owned()
+    } else {
+        format!("{have}/{}", o.goal)
+    };
+    Some((o.name.clone(), progress))
 }
 
 pub fn ask_text(gu: &GameUi, a: Ask) -> String {
@@ -625,6 +640,7 @@ pub struct RowView {
 /// An objective's description there: its name and tint, both pages' text, the progress and its tint, the once-only
 /// note and the rewards, with their labels.
 pub struct DescView {
+    pub record: u16,
     pub name: String,
     pub tint: u32,
     pub text: String,
@@ -695,6 +711,7 @@ pub fn view(w: &World, gu: &GameUi) -> Option<View> {
         rewards.extend([extra(o.cap, 0x7d), extra(o.acc, 0x7e)].into_iter().flatten());
         let text = if o.pages[1].is_empty() { o.pages[0].clone() } else { format!("{} {}", o.pages[0], o.pages[1]) };
         Some(DescView {
+            record: num(id) as u16,
             name: o.name.clone(),
             tint: colour(w, l.mode, id, Some(&o), false),
             text,

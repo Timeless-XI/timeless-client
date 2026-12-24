@@ -1,4 +1,5 @@
 //! Suggested goals are optional. No commands to accept, warp or craft.
+use crate::client::padnav::{PadClick,Panel::Details};
 use super::*;
 pub(super) type Recipe = (usize, u16, String, Vec<(u16, u32, String)>, u32);
 pub(super) const CAMP: u32 = 1 << 29;
@@ -78,6 +79,7 @@ fn milestone_at_exact_cap_is_still_relevant() {
 pub(super) fn visit(b: &mut Book, e: &Entry) {
     let tab = usize::from(!e.mission());
     b.tab(tab);
+    b.filter=0; b.query.clear(); b.reveal_selected=true; b.live.restore_detail=false;
     b.saved.selected[tab] = Some(e.key());
     b.saved.hidden.remove(&format!("{tab}-{}", e.group));
     b.reset_scroll = true;
@@ -103,7 +105,7 @@ fn goal(ui: &mut Ui, p: &View, w: &World, b: &mut Book, e: &Entry, enter: bool) 
     if selected && b.pick != 0 {
         row.scroll_to_me(Some(egui::Align::Center));
     }
-    if row.clicked() || (selected && enter) {
+    if row.pad_click(Details) || (selected && enter) {
         visit(b, e);
     }
     ui.label(hint);
@@ -117,15 +119,14 @@ pub(super) fn draw(ui: &mut Ui, p: &View, w: &World, b: &mut Book, act: &mut Opt
     let (job, lv) = w.stats.as_ref().map_or((0, 0), |st| st.main);
     let main = JOBS.get(job as usize).unwrap_or(&"");
     let size = w.party.party().filter(|m| m.away == 0).count().max(1);
-    let tabs =
-        ["For you", "RoE", "Craft", "Support job", "Rank", "New jobs", "Artifact gear", "Limit breaks", "Loadout", "Together"];
+    let tabs = TOPICS;
     b.topic = b.topic.saturating_add_signed(b.move_by).min(tabs.len() - 1);
     b.choice = b.choice.saturating_add_signed(b.pick).min(b.choice_count.saturating_sub(1));
     b.choice_count = 0;
     ui.horizontal_wrapped(|ui| {
         ui.label(egui::RichText::new("Adventurer’s Journey").font(egui::FontId::new(p.m.theme.ui*1.24,super::super::menu_family())).color(p.m.theme.color("gold")));
         label(ui, &format!("{main}  Lv. {lv}   ·   {}   ·   {size} here", place_name(p, w, w.pos_zone)), accent);
-        if b.saved.route.is_some() && ui.button("Stop tracking").clicked() {
+        if b.saved.route.is_some() && ui.button("Stop tracking").pad_click(Details) {
             b.stop()
         }
     });
@@ -133,7 +134,9 @@ pub(super) fn draw(ui: &mut Ui, p: &View, w: &World, b: &mut Book, act: &mut Opt
         for (i,name) in tabs.iter().enumerate(){
             if i==3 {
                 let selected=(3..=7).contains(&b.topic);
-                let title=if selected{tabs[b.topic]}else{"Milestones"};
+                let title = if selected && w.padx.used {
+                    format!("{} · {}/5", tabs[b.topic], b.topic - 2)
+                } else if selected { tabs[b.topic].to_owned() } else { "Milestones".to_owned() };
                 ui.menu_button(egui::RichText::new(title).color(if selected{accent}else{p.m.theme.color("text")}),|ui|{
                     for n in 3..=7 {if ui.selectable_value(&mut b.topic,n,tabs[n]).clicked(){ui.close();}}
                 });
@@ -151,6 +154,7 @@ pub(super) fn draw(ui: &mut Ui, p: &View, w: &World, b: &mut Book, act: &mut Opt
         b.last_topic = topic;
         b.typing = false;
         b.query.clear();
+        b.restore_section();
     }
     if topic == 9 {
         expedition::draw(ui,p,w,b,act,height);
@@ -176,9 +180,9 @@ pub(super) fn draw(ui: &mut Ui, p: &View, w: &World, b: &mut Book, act: &mut Opt
  ui.horizontal_wrapped(|ui|{
  let enter=pick_action(ui,b);
  if (s.zone==w.pos_zone&&s.at.is_some())||tlmap::exit_toward(w,s.zone).is_some(){
- if button(ui,Some(p.m),Icon::Map,"Show on map","",None).clicked()||enter{*act=Some(Action::Resume);}
+ if button(ui,Some(p.m),Icon::Map,"Show on map","",None).pad_click(Details)||enter{*act=Some(Action::Resume);}
  }else if let Some(r)=p.gu.and_then(|g|pages(g.map_regions(),s.zone).into_iter().next()){
- if ui.button("Preview destination").clicked()||enter{*act=Some(Action::Preview(r,None));}
+ if ui.button("Preview destination").pad_click(Details)||enter{*act=Some(Action::Preview(r,None));}
  }else{approach(ui,p,w,s.zone,act);}
  });
  }
@@ -191,7 +195,7 @@ pub(super) fn draw(ui: &mut Ui, p: &View, w: &World, b: &mut Book, act: &mut Opt
  if topic==1 {
  label(ui,"Records of Eminence",accent);
  ui.label("Choose a record for the area you’re exploring. Check its targets before you head out.");
- if button(ui,Some(p.m),Icon::Records,"Open Records of Eminence","",None).clicked()||enter {
+ if button(ui,Some(p.m),Icon::Records,"Open Records of Eminence","",None).pad_click(Details)||enter {
      *act=Some(Action::Records);
  }
  }
@@ -204,9 +208,9 @@ pub(super) fn draw(ui: &mut Ui, p: &View, w: &World, b: &mut Book, act: &mut Opt
  if let Some(st)=w.stats.as_ref(){label(ui,&format!("Nation rank {}",st.rank),accent);}
  if let Some(s)=w.mguide.of(w.journal.nation){
  if let Some(e)=index().entries.iter().find(|e|e.mission()&&e.log==s.log&&e.id==s.mission){goal(ui,p,w,b,e,enter);}
- else {ui.label(super::super::tlguide::objective(w,s));if s.zone!=0&&(ui.button("Track nation guard").clicked()||enter){*act=Some(Action::Nation(s.log));}}
+ else {ui.label(super::super::tlguide::objective(w,s));if s.zone!=0&&(ui.button("Track nation guard").pad_click(Details)||enter){*act=Some(Action::Nation(s.log));}}
  }
- if ui.button("Browse missions").clicked(){b.tab(0)}
+ if ui.button("Browse missions").pad_click(Details){b.tab(0)}
  }
  5=>{
  ui.label("Explore job paths. Some begin before level 30.");
@@ -234,7 +238,7 @@ pub(super) fn draw(ui: &mut Ui, p: &View, w: &World, b: &mut Book, act: &mut Opt
  if cleared_cap(highest,70) {
  label(ui,"Level 75 cap unlocked",accent);
  ui.label("You’ve passed all five limit breaks. You can level other jobs without repeating them.");
- if ui.button("Explore artifact gear").clicked() || enter {b.topic=6;}
+ if ui.button("Explore artifact gear").pad_click(Details) || enter {b.topic=6;}
  return;
  }
  ui.label("Upcoming limit breaks · Check your current cap with the quest giver.");
@@ -250,3 +254,5 @@ pub(super) fn draw(ui: &mut Ui, p: &View, w: &World, b: &mut Book, act: &mut Opt
  }
  });
 }
+
+pub(super) const TOPICS: [&str; 10] = ["For you", "RoE", "Craft", "Support job", "Rank", "New jobs", "Artifact gear", "Limit breaks", "Loadout", "Together"];
