@@ -4,6 +4,7 @@
 //! level), the Item Book (usable items are dragged from the Items list), the Misc Book (Wide Scan, Map, Region Info
 //! ...) and Commands. Every tile drags onto a hotbar slot (modern/tlbar.rs `carry` lands it).
 
+use super::super::padnav::{PadClick, Panel::Actions};
 use super::super::World;
 use super::super::timeless::book::{self, ABILITY_PAGES, BOOKS, BookState, JOBS, MAGIC, WEAPONS};
 use super::super::timeless::hotbar::{self, Slot};
@@ -110,11 +111,15 @@ pub fn draw(p: &mut Panels, w: &mut World) {
         |ui| {
             ui.horizontal_wrapped(|ui| {
                 for (k, b) in BOOKS.iter().enumerate() {
-                    if ui.selectable_label(k == st.book, RichText::new(*b).size(m.theme.ui)).clicked() {
+                    if ui.selectable_label(k == st.book, RichText::new(*b).size(m.theme.ui)).pad_option(Actions,k == st.book) {
                         mouse.book = Some(k);
                     }
                 }
             });
+            if w.padx.used && edit.is_none() {
+                let n=super::super::timeless::padx::names(w);
+                ui.weak(format!("{}/{} Books    D-pad Move    Confirm Select    Cancel Back",n.lb,n.rb));
+            }
             if main!=0 && main==w.tl_bar.job && edit.is_none() {
                 ui.horizontal_wrapped(|ui|{
                     ui.menu_button(format!("Suggested for {}",hotbar::job_name(main)),|ui|{
@@ -129,7 +134,7 @@ pub fn draw(p: &mut Panels, w: &mut World) {
                                 for (bar,k,s) in &plan{
                                     ui.label(format!("Bar {} · Slot {}   {}",bar+1,k+1,hotbar::name(w,s)));
                                 }
-                                if ui.button(format!("Add {} actions",plan.len())).clicked(){
+                                if ui.button(format!("Add {} actions",plan.len())).pad_click(Actions){
                                     apply_layout=Some(suggestions.clone());
                                     ui.close();
                                 }
@@ -142,10 +147,10 @@ pub fn draw(p: &mut Panels, w: &mut World) {
                                 ui.push_id(format!("{s:?}"),|ui|ui.horizontal(|ui|{
                                     let kb=keyboard && w.tl_bar.layout_preview(std::slice::from_ref(&s)).is_empty();
                                     let bound=(0..16).any(|i|pad.get(i/8,i%8)==Some(&s));
-                                    if ui.add_enabled(!w.tl_bar.locked && !kb && keyboard,egui::Button::new(if kb{"On bar"}else if keyboard{"+ Bar"}else{"Bar full"})).clicked(){
+                                    if ui.add_enabled(!w.tl_bar.locked && !kb && keyboard,egui::Button::new(if kb{"On bar"}else if keyboard{"+ Bar"}else{"Bar full"})).pad_click(Actions){
                                         place=Some((s.clone(),None));ui.close();
                                     }
-                                    if ui.add_enabled(w.tl_bar.cross && !w.tl_bar.locked && !bound && free.is_some(),egui::Button::new(if !w.tl_bar.cross{"Pad off"}else if bound{"On pad"}else if free.is_some(){"+ Pad"}else{"Pad full"})).clicked(){
+                                    if ui.add_enabled(w.tl_bar.cross && !w.tl_bar.locked && !bound && free.is_some(),egui::Button::new(if !w.tl_bar.cross{"Pad off"}else if bound{"On pad"}else if free.is_some(){"+ Pad"}else{"Pad full"})).pad_click(Actions){
                                         place=Some((s.clone(),free));ui.close();
                                     }
                                     ui.label(hotbar::name(w,&s));
@@ -164,7 +169,7 @@ pub fn draw(p: &mut Panels, w: &mut World) {
                 ui.horizontal(|ui| {
                     for (k, pg) in ABILITY_PAGES.iter().enumerate() {
                         let t = RichText::new(*pg).size(m.theme.small).color(m.theme.color("gold"));
-                        if ui.selectable_label(k == st.page, t).clicked() {
+                        if ui.selectable_label(k == st.page, t).pad_click(Actions) {
                             mouse.page = Some(k);
                         }
                     }
@@ -179,7 +184,7 @@ pub fn draw(p: &mut Panels, w: &mut World) {
                         if c.mark {
                             t = t.color(m.theme.color("tp"));
                         }
-                        if ui.selectable_label(c.on, t).clicked() {
+                        if ui.selectable_label(c.on, t).pad_click(Actions) {
                             mouse.chip = Some(k);
                         }
                     }
@@ -211,7 +216,7 @@ pub fn draw(p: &mut Panels, w: &mut World) {
                                     if resp.drag_started() {
                                         mouse.drag = Some(k);
                                     }
-                                    if resp.clicked() {
+                                    if resp.pad_click(Actions) {
                                         mouse.add = Some(k);
                                     }
                                     if resp.hovered() {
@@ -231,7 +236,7 @@ pub fn draw(p: &mut Panels, w: &mut World) {
                         .color(m.theme.color("muted")),
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button("Close").clicked() {
+                    if ui.button("Close").pad_click(Actions) {
                         mouse.close = true;
                     }
                 });
@@ -367,7 +372,7 @@ fn item_book(ui: &mut egui::Ui, m: &super::Modern, mouse: &mut Mouse) {
         .color(m.theme.color("muted")),
     );
     ui.add_space(8.0);
-    if ui.button("Open Items").clicked() {
+    if ui.button("Open Items").pad_click(Actions) {
         mouse.items = true;
     }
     ui.add_space(8.0);
@@ -658,7 +663,7 @@ fn macro_book(
 ) {
     if edit.is_none() {
         ui.horizontal(|ui| {
-            if ui.button("New Macro").clicked() {
+            if ui.button("New Macro").pad_click(Actions) {
                 mouse.new_macro = true;
             }
             ui.label(
@@ -693,7 +698,7 @@ fn macro_book(
                         if resp.drag_started() {
                             mouse.drag = Some(k);
                         }
-                        if resp.clicked() {
+                        if resp.pad_click(Actions) {
                             mouse.add = Some(k);
                         }
                         if resp.secondary_clicked() {

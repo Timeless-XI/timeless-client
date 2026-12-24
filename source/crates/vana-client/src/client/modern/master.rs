@@ -296,10 +296,14 @@ pub struct Master {
     pub pending: Option<(Move, u32, Instant)>,
     pub sort_after: BTreeSet<u8>,
     pub menu: Option<Menu>,
+    option_row: usize,
+    option_parent: Option<usize>,
+    option_key: Option<egui::Key>,
     pub plan: Option<Plan>,
     pub homes_open: bool,
     /// Opened over the retail storage view (a moogle, the Mog House): its bag, and Escape closes that view too.
     pub from_store: Option<u8>,
+    pub(super) return_menu: Option<usize>,
     pub note: Option<(String, Instant)>,
     /// When each item id was first seen in the bags this session (Newest), and the totals when the window last closed
     /// (NEW: more now).
@@ -332,9 +336,13 @@ impl Master {
             pending: None,
             sort_after: BTreeSet::new(),
             menu: None,
+            option_row: 0,
+            option_parent: None,
+            option_key: None,
             plan: None,
             homes_open: false,
             from_store,
+            return_menu: None,
             note: None,
             first_seen: HashMap::new(),
             scroll_to_top: true,
@@ -958,6 +966,9 @@ pub fn close(w: &mut World) {
     let Some(m) = w.master.take() else { return };
     w.master_seen = totals(w);
     w.master_first = m.first_seen;
+    if let Some(parent) = m.return_menu && w.menu.is_none() && w.timeless {
+        super::command::resume_items(w, parent);
+    }
     if m.from_store.is_some() {
         for _ in 0..4 {
             if !matches!(w.win, Some(Win::Items { store: Some(_), .. })) {
@@ -1053,6 +1064,20 @@ pub fn events(w: &mut World, events: &[egui::Event]) -> bool {
             continue;
         }
         let Event::Key { key, pressed: true, modifiers, repeat, .. } = e else { continue };
+        if let Some(menu) = m.menu.as_mut() {
+            match key {
+                K::Escape | K::ArrowLeft if !repeat => {
+                    m.option_parent = menu.path.pop();
+                    if m.option_parent.is_none() { m.menu = None; }
+                    m.option_row = 0;
+                    m.option_key = None;
+                }
+                K::ArrowDown | K::ArrowUp => m.option_key = Some(*key),
+                K::Enter | K::ArrowRight if !repeat => m.option_key = Some(*key),
+                _ => {}
+            }
+            return true;
+        }
         if !popup && w.timeless {
             if m.browse(*key, &bag_order) {
                 return true;
@@ -1118,6 +1143,10 @@ fn key_press(w: &mut World, key: egui::Key) {
         K::Enter => {
             if let Some(plan) = m.plan.take() {
                 run(w, plan);
+            } else if w.timeless && !m.sort_open && !m.homes_open && let Some(id) = m.sel {
+                m.menu = Some(Menu { on: MenuOn::Item(id), at: Pos2::ZERO, path: Vec::new() });
+                m.option_row = 0;
+                m.option_key = None;
             }
         }
         _ => {}
@@ -1156,6 +1185,7 @@ struct Acts {
     gather: Option<(u16, Option<u8>)>,
     menu: Option<Menu>,
     menu_close: bool,
+    option_row: Option<usize>,
     menu_path: Option<Vec<usize>>,
     pick: Option<Pick>,
     plan_run: bool,
@@ -1265,10 +1295,13 @@ pub(super) fn draw(p: &mut Panels, w: &mut World) {
                     keys = item_tabs(ui, m, false);
                     if w.timeless {
                         let n = super::super::timeless::padx::names(w);
-                        let help = if st.pad_search.is_some() {
+                        let help = if menu.is_some() {
+                            let (yes,no)=if w.pad_cfg.swap {(n.b,n.a)} else {(n.a,n.b)};
+                            format!("↑ ↓ Choose    → Submenu    {yes} Select    {no} Back")
+                        } else if st.pad_search.is_some() {
                             format!("{} Delete   {} Clear   {} Apply   Cancel restores", n.x, n.y, n.rb)
                         } else { match st.pane {
-                            Pane::Items => format!("← Bags    {} Filters    {} Search    {} Key Items",n.lb,n.rb,n.view),
+                            Pane::Items => format!("{} Options    ← Bags    {} Filters    {} Search    {} Key Items",if w.pad_cfg.swap {n.b}else{n.a},n.lb,n.rb,n.view),
                             Pane::Bags => format!("Bags   ↑ ↓ Choose    → Items    {} Filters    {} Search",n.lb,n.rb),
                             Pane::Filters => format!("Filters   D-pad Choose    {} Items    {} Search",n.lb,n.rb),
                         }};
@@ -2420,6 +2453,25 @@ fn entries(w: &World, on: MenuOn, path: &[usize], all: &[Line], search: &str) ->
     }
 }
 
+// Keep focus on the originating submenu after Back. Inventory updates can
+// disable an action while the menu is open. Never Confirm a replacement row.
+fn option_cursor(list: &[Entry], previous: usize, parent: Option<usize>, key: Option<egui::Key>) -> Option<usize> {
+    use egui::Key::*;
+    if list.is_empty() { return None; }
+    let mut row = parent.and_then(|sub| list.iter().position(|e| e.sub == Some(sub)))
+        .unwrap_or(previous).min(list.len() - 1);
+    if matches!(key, Some(Enter | ArrowRight)) && (row != previous || list[row].off) {
+        return None;
+    }
+    if !matches!(key, Some(ArrowUp | ArrowDown)) && !list[row].off { return Some(row); }
+    let step = if key == Some(ArrowUp) { list.len() - 1 } else { 1 };
+    for _ in list {
+        row = (row + step) % list.len();
+        if !list[row].off { return Some(row); }
+    }
+    None
+}
+
 fn draw_menu(
     ctx: &egui::Context,
     m: &super::Modern,
@@ -2429,7 +2481,10 @@ fn draw_menu(
     search: &str,
     acts: &mut Acts,
 ) {
-    let mut at = menu.at;
+    use egui::Key as K;
+    let keyboard = menu.at == Pos2::ZERO;
+    let mut at = if keyboard { ctx.content_rect().center() - vec2(170., 105.) } else { menu.at };
+    let moved = ctx.input(|i| i.pointer.delta() != egui::Vec2::ZERO);
     let mut inside = false;
     // The root and each open submenu, side by side.
     for depth in 0..=menu.path.len() {
@@ -2438,6 +2493,11 @@ fn draw_menu(
         if list.is_empty() {
             break;
         }
+        let active = depth == menu.path.len();
+        let state = w.master.as_ref().unwrap();
+        let key = if active { state.option_key } else { None };
+        let row = option_cursor(&list, state.option_row, state.option_parent, key);
+        if active { acts.option_row = row; }
         let header = match (menu.on, depth) {
             (MenuOn::Bag(c), 0) => Some(format!("{} · {} free", bag_name(c), free(w, c))),
             _ => None,
@@ -2475,7 +2535,11 @@ fn draw_menu(
                         for (k, en) in list.iter().enumerate() {
                             let (r, resp) = ui.allocate_exact_size(vec2(width, 28.0), Sense::click());
                             let open = menu.path.get(depth).is_some_and(|&s| Some(s) == en.sub);
-                            if !en.off && (resp.hovered() || open) {
+                            let focused = active && row == Some(k);
+                            if focused && !en.off {
+                                ui.painter().rect_stroke(r, 2., egui::Stroke::new(1., m.theme.color("focus")), egui::StrokeKind::Inside);
+                            }
+                            if !en.off && (resp.hovered() || open || focused) {
                                 ui.painter().rect_filled(r, 5.0, Color32::from_rgba_unmultiplied(226, 185, 85, 40));
                             }
                             let c = if en.off {
@@ -2501,12 +2565,13 @@ fn draw_menu(
                                 continue;
                             }
                             if let Some(s) = en.sub
-                                && (resp.hovered() || resp.clicked())
+                                && ((resp.hovered() && moved) || resp.clicked()
+                                    || (focused && matches!(key, Some(K::Enter | K::ArrowRight))))
                                 && menu.path.get(depth) != Some(&s)
                             {
                                 next = Some((s, r.min.y));
                             }
-                            if resp.clicked()
+                            if (resp.clicked() || (focused && key == Some(K::Enter)))
                                 && let Some(p) = &en.pick
                             {
                                 acts.pick = Some(p.clone());
@@ -2651,6 +2716,9 @@ fn apply(w: &mut World, a: Acts, all: &[Line], search: &str) {
         }
     }
     let Some(m) = w.master.as_mut() else { return };
+    m.option_key = None;
+    m.option_parent = None;
+    m.option_row = if a.menu.is_some() || a.menu_path.is_some() { 0 } else { a.option_row.unwrap_or(0) };
     if a.menu_close {
         m.menu = None;
     }
@@ -2866,6 +2934,19 @@ fn pick(w: &mut World, p: Pick, all: &[Line], search: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn options_wrap_skip_disabled_and_restore_parent() {
+        use egui::Key::*;
+        let entry = |off,sub| Entry { label:String::new(), note:String::new(), pick:None, sub, off };
+        let rows = [entry(false,None),entry(true,None),entry(false,Some(MOVE_ALL))];
+        assert_eq!(option_cursor(&rows,0,None,Some(ArrowDown)),Some(2));
+        assert_eq!(option_cursor(&rows,0,None,Some(ArrowUp)),Some(2));
+        assert_eq!(option_cursor(&rows,0,Some(MOVE_ALL),None),Some(2));
+        assert_eq!(option_cursor(&rows,1,None,Some(Enter)),None);
+        assert_eq!(option_cursor(&rows[1..2],0,None,Some(ArrowUp)),None);
+        assert_eq!(option_cursor(&[],0,None,None),None);
+    }
 
     #[test]
     fn pad_browse_reaches_every_bag_and_filter_without_moving_items() {

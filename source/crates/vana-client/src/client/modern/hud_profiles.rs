@@ -1,5 +1,6 @@
 //! Timeless View-only local HUD snapshots. They never capture the open menu,
 //! panel content, button binds, chat text, player identity or other displays.
+use super::super::padnav::{PadClick,Panel::Modes};
 use super::modes::PANELS;
 use crate::config::{ModernLayout as Layout, ModernPlace};
 use std::collections::BTreeMap;
@@ -65,18 +66,18 @@ pub(super) fn controls(ui: &mut egui::Ui, scope: &str, profiles: &Profiles) -> O
             ("Ultrawide","Bring the map and skillchains inward"),
             ("TV","Inset the map and raise casting above the lower HUD"),
             ("Controller","Leave extra space for the cross hotbar")] {
-            if ui.button(kind).on_hover_text(tip).clicked() {
+            if ui.button(kind).on_hover_text(tip).pad_click(Modes) {
                 op=Some(Edit::Apply(screen_preset(kind)));
             }
         }
-        if ui.button("Battle").on_hover_text("Target and casting nearer the center").clicked() {
+        if ui.button("Battle").on_hover_text("Target and casting nearer the center").pad_click(Modes) {
             op = Some(Edit::Apply(preset(true)));
         }
-        if ui.button("Original").on_hover_text("Restore standard HUD positions and sizes").clicked() {
+        if ui.button("Original").on_hover_text("Restore standard HUD positions and sizes").pad_click(Modes) {
             op = Some(Edit::Apply(Layout::new()));
         }
         let last = profiles.get(&format!("{scope}/undo"));
-        if ui.add_enabled(last.is_some(), egui::Button::new("Undo")).clicked()
+        if ui.add_enabled(last.is_some(), egui::Button::new("Undo")).pad_click(Modes)
             && let Some(saved) = last
         {
             op = Some(Edit::Apply(saved.clone()));
@@ -88,19 +89,19 @@ pub(super) fn controls(ui: &mut egui::Ui, scope: &str, profiles: &Profiles) -> O
             let k = format!("{scope}/{slot}");
             let saved = profiles.get(&k);
             ui.push_id(&k, |ui| {
-                if ui.add_enabled(saved.is_some(), egui::Button::new(format!("Load {slot}"))).clicked()
+                if ui.add_enabled(saved.is_some(), egui::Button::new(format!("Load {slot}"))).pad_click(Modes)
                     && let Some(s) = saved
                 {
                     op = Some(Edit::Apply(s.clone()));
                 }
                 if saved.is_some() {
                     ui.menu_button(format!("Replace {slot}"), |ui| {
-                        if ui.button("Save current layout over this slot").clicked() {
+                        if ui.button("Save current layout over this slot").pad_click(Modes) {
                             op = Some(Edit::Save(k.clone()));
                             ui.close();
                         }
                     });
-                } else if ui.button(format!("Save {slot}")).clicked() {
+                } else if ui.button(format!("Save {slot}")).pad_click(Modes) {
                     op = Some(Edit::Save(k.clone()));
                 }
             });

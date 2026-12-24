@@ -90,6 +90,7 @@ pub use tlwater::ELDER_ITEM;
 mod tlfriends;
 // Timeless XI: Timeless Angler's HUD and school banner (every interface).
 mod tlangler;
+pub(super) const ANGLER_PAGES: usize = tlangler::TABS.len();
 mod tllooks;
 mod tlmirror;
 // Timeless XI: the Director window (timeless/director.rs).
@@ -645,6 +646,7 @@ impl Modern {
             || self.chat_menu.borrow().is_some()
             || w.tl_friends.menu.is_some();
         keyboard::draw(&mut p, w);
+        super::padnav::paint_pointer(ctx,w);
         let this = std::mem::take(&mut p.this);
         // Where each panel is, for mods (ui.native.rect, HUD anchors), in window pixels.
         let ppp = ctx.pixels_per_point();

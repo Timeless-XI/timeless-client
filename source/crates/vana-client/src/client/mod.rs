@@ -9,6 +9,7 @@ mod chaticons;
 mod stuckkeys;
 mod report_ui;
 mod getting_started;
+mod padnav;
 mod tool_button;
 mod zone_entry;
 mod login_links;
@@ -495,7 +496,7 @@ fn macro_gate(w: &World) -> bool {
 /// The open windows but the action menu (playermo), which stays up while engaged: macros run while it is the only one
 /// (FUN_101a33e0 lets the focus be playermo, mp_pmode or a palette).
 fn window_over_actions(w: &World) -> bool {
-    w.master.is_some() || w.report.open || w.tlmap.book.open || w.tour.page.is_some() ||
+    w.master.is_some() || w.report.open || w.tlmap.full.is_some() || w.tlmap.book.open || w.tour.page.is_some() ||
     w.swkbd.is_some()
         || w.lua.focused()
         || w.voice.focused()
@@ -20734,7 +20735,9 @@ impl App {
                 gamepad::drop_taken(&mut pad.events, consumed);
             }
             swkbd::quick_input(w, &mut pad);
-            timeless::padx::menu_input(w,&mut pad,dt);
+            if !padnav::pointer(w,&gfx.egui_ctx,&mut pad,dt) && !padnav::route(w, &gfx.egui_ctx, &mut pad, dt) {
+                timeless::padx::menu_input(w,&mut pad,dt);
+            }
             let taken = timeless::hotbar::cross(w, pad.raw, menu);
             if taken != 0 {
                 pad.pad &= !taken;

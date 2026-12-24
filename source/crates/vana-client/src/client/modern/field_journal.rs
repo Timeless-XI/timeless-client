@@ -342,7 +342,7 @@ pub(crate) struct Book {
     query: String,
     reveal: Option<u32>,
     pub(super) route: Option<Step>,
-    pub(super) return_to_book: bool,
+    pub(in crate::client) return_to_book: bool,
     // Zone, opening deadline and whether the requested Artisan preview actually appeared.
     records_return: bool,
     legacy_return: Option<(u16,std::time::Instant,bool)>,
@@ -2255,9 +2255,22 @@ pub(super) fn draw(p: &mut Panels, w: &mut World) {
         } else if w.padx.used && b.saved.tab<2 {
             let n=super::super::timeless::padx::names(w);
             let (yes,no)=if w.pad_cfg.swap {(n.b,n.a)}else{(n.a,n.b)};
-            ui.weak(format!("{yes} Select   {no} Back   {} Actions   {} Bookmark   {}/{} Tabs   {}/{} Filters   Right stick · Scroll",n.x,n.y,n.lb,n.rb,n.lt,n.rt));
+            ui.weak(format!("{yes} Select   {no} Back   {} Actions   {} Bookmark   {}/{} Tabs   {}/{} Filters   {} Find   R stick Scroll",n.x,n.y,n.lb,n.rb,n.lt,n.rt,n.view));
+        } else if b.saved.tab == 3 && w.padx.used {
+            let n=super::super::timeless::padx::names(w);
+            let (yes,no)=if w.pad_cfg.swap {(n.b,n.a)}else{(n.a,n.b)};
+            if w.padx.journey_tools {
+                ui.weak(format!("D-pad · Move between controls    {yes} Select    {no} Return to list    {}/{} Chapters",n.lb,n.rb));
+            } else {
+                let find = if matches!(b.topic,2|8) { format!("   {} Find",n.view) } else { String::new() };
+                ui.weak(format!("{}/{} Chapters   ← → Topics   ↑ ↓ Choose   {} Controls{find}   {yes} Open   {no} Back",n.lb,n.rb,n.x));
+            }
         } else if b.saved.tab == 3 {
             ui.weak("← → / LB/RB Tabs    ↑ ↓ Topics    PgUp/Dn or trigger + ↑ ↓ Pick    Enter Open    Esc Back");
+        } else if b.saved.tab==2 && w.padx.used {
+            let n=super::super::timeless::padx::names(w);
+            let (yes,no)=if w.pad_cfg.swap {(n.b,n.a)}else{(n.a,n.b)};
+            ui.weak(format!("{}/{} Tabs   ↑ ↓ Zones   {}/{} Filters   {} Find   {yes} Open   {no} Back",n.lb,n.rb,n.lt,n.rt,n.view));
         } else if b.saved.tab==2 {
             ui.weak("LB/RB Tabs    ↑ ↓ Zones    PgUp/Dn Filters    Enter Map or approach    Ctrl+Enter Favorite    Ctrl+F Find");
         } else {
@@ -2426,6 +2439,18 @@ pub(super) fn pins(w: &World, z: u16) -> Vec<(f32, f32, String)> {
     pins
 }
 impl Book {
+    pub(in crate::client) fn current_topic(&self)->usize { self.topic }
+    pub(in crate::client) fn controller_find(&mut self) -> bool {
+        if !self.open || self.home || self.context.is_some() || self.price_open()
+            || (self.saved.tab==3 && !matches!(self.topic,2|8)) {return false;}
+        self.typing=true;
+        self.replace_query=true;
+        true
+    }
+
+    pub(in crate::client) fn in_journey(&self) -> bool {
+        self.open && !self.home && self.saved.tab == 3 && !self.typing && !self.price_open()
+    }
     pub(super) fn saved_tab(&self) -> usize {
         if self.home { HOME } else { self.saved.tab }
     }

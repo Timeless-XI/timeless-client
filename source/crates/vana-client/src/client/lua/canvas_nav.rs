@@ -75,14 +75,20 @@ impl Nav {
             let (tx, ty) = t.center();
             // Inset icons and their enclosing recipe share a row.
             let same = (ty - y).abs() < start.rect[3].min(t.rect[3]) * 0.5;
-            if same == vertical {
+            // Section buttons can be shorter than their neighboring cards.
+            // Cross columns when the rows overlap, without jumping diagonally
+            // into controls in the same column.
+            let overlap = (ty-y).abs() < (start.rect[3]+t.rect[3])*0.5
+                && (tx-x).abs() >= (start.rect[2]+t.rect[2])*0.5;
+            if (vertical && same) || (!vertical && !(same || overlap)) {
                 continue;
             }
             let delta = if vertical { ty - y } else { tx - x };
             if delta == 0.0 || (delta > 0.0) != positive {
                 continue;
             }
-            let distance = (delta.abs(), (tx - x).abs());
+            let gap = ((tx-x).abs() - (start.rect[2]+t.rect[2])*0.5).max(0.);
+            let distance = (delta.abs() + if vertical { 1.5*gap } else { (ty-y).abs() }, (tx - x).abs());
             if best.is_none()
                 || (vertical && (distance.0 - score.0).abs() <= 6.0 && distance.1 < score.1)
                 || distance.0 + if vertical { 6.0 } else { 0.0 } < score.0
@@ -103,6 +109,22 @@ impl Nav {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn shorter_sidebar_reaches_the_adjacent_card() {
+        let mut nav=Nav::default();
+        nav.replace(vec![target("section",0.,30.,80.,24.),target("upper",90.,0.,90.,44.),target("lower",90.,48.,90.,44.)]);
+        assert!(nav.step(false,true));
+        assert_eq!(nav.current().unwrap().key,"upper");
+        assert!(nav.step(false,false));
+        assert_eq!(nav.current().unwrap().key,"section");
+    }
+    #[test]
+    fn staggered_columns_keep_vertical_focus() {
+        let mut nav=Nav::default();
+        nav.replace(vec![target("a",0.,0.,60.,20.),target("b",135.,24.,60.,20.),target("c",0.,40.,60.,20.)]);
+        assert!(nav.step(true,true));
+        assert_eq!(nav.current().unwrap().key,"c");
+    }
     fn target(key: &str, x: f32, y: f32, w: f32, h: f32) -> Target {
         Target { key: key.into(), rect: [x, y, w, h], tip: String::new() }
     }

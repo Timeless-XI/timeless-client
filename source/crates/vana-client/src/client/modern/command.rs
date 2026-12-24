@@ -164,6 +164,13 @@ pub(super) fn sample() -> [Vec<(&'static str, &'static str, bool)>; 2] {
     [rows(TOP), rows(JOURNAL)]
 }
 
+/// Returning from Items resumes the selected row. A fresh menu still starts on Status.
+pub(super) fn resume_items(w: &mut World, parent: usize) {
+    let row = top(w).iter().position(|e| matches!(e.kind, Kind::Master)).unwrap_or(0);
+    w.cmd = CmdMenu { top: row, sub: None, left: w.cmd.left, shown: true };
+    w.menu = Some(parent);
+}
+
 /// The menu's cursor: the top row, and the submenu's row while one is open.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct CmdMenu {
@@ -324,6 +331,20 @@ fn pick(w: &mut World, e: &Entry) {
         w.sounds.push(Se::Error as u32);
         return;
     }
+    if w.timeless && let Some(menu) = w.menu && !matches!(e.kind, Kind::Master | Kind::Sub(_) | Kind::Row(1, 11 | 12)) {
+        // A mouse pick can precede the cursor update. Snapshot the actual row.
+        let mut origin = w.cmd;
+        for (i, item) in top(w).iter().enumerate() {
+            if std::ptr::eq(*item, e) { origin.top = i; origin.sub = None; break; }
+            if let Kind::Sub(list) = item.kind && let Some(j) = list.iter().position(|x| std::ptr::eq(x,e)) {
+                origin.top = i;
+                origin.sub = Some(j);
+                break;
+            }
+        }
+        origin.shown = true;
+        w.padx.parent = Some((menu, origin, false, 0));
+    }
     match e.kind {
         Kind::Row(page, id) => w.menu_click = Some((page, id)),
         Kind::Roe if w.timeless => {
@@ -346,8 +367,11 @@ fn pick(w: &mut World, e: &Entry) {
         }
         Kind::Artisan => w.menu_click = Some((0, 10)),
         Kind::Master => {
-            w.menu = None;
+            let parent = w.menu.take();
             super::master::open(w, None, None);
+            if let Some(items) = &mut w.master {
+                items.return_menu = parent;
+            }
         }
         Kind::Gm => {
             w.gm.open = true;
@@ -416,7 +440,30 @@ fn rows(
 const SUB_WIDTH: f32 = 250.0;
 const SUB_GAP: f32 = 12.0;
 
+// Only restore after observing a child. Refused actions must never reopen a menu later.
+fn return_to_parent(w: &mut World) {
+    let Some((menu, cursor, seen, frames)) = w.padx.parent.take() else { return };
+    if !w.timeless || !w.in_scene() || w.ko_open || w.event.is_some() { return; }
+    if w.menu.is_some() {
+        if seen { w.cmd = cursor; }
+        else if frames < 3 { w.padx.parent = Some((menu,cursor,false,frames+1)); }
+        return;
+    }
+    let active = super::super::window_over_actions(w) || w.tlmap.full.is_some()
+        || w.tl_friends.prefs.open || w.uimodes_open || w.tl_bar.book.is_some()
+        || w.padcfg.open || w.angler.guide.open || w.lua.timeless_menu_open()
+        || w.tl_fish.play.is_some() || w.prompt.is_some() || w.gm.open
+        || w.tour.waiting_for_child() || w.tlmap.book.has_child();
+    if active || (!seen && frames < 6) {
+        w.padx.parent = Some((menu,cursor,seen || active,frames.saturating_add(1)));
+    } else if seen {
+        w.menu = Some(menu);
+        w.cmd = cursor;
+    }
+}
+
 pub fn draw(p: &mut Panels, w: &mut World) {
+    return_to_parent(w);
     fresh(w);
     if w.menu.is_none() || w.main_off {
         return;

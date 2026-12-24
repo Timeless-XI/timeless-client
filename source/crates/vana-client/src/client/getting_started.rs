@@ -1,4 +1,5 @@
 //! An optional, replayable tour. Opening a page never changes a player setting.
+use super::padnav::{PadClick, Panel::Guide};
 use super::{
     World, textcmd,
     tool_button::{Icon, button},
@@ -28,6 +29,7 @@ struct Visit {
 }
 
 impl Tour {
+    pub(super) fn waiting_for_child(&self) -> bool { self.visit.is_some() || self.menu.is_some() }
     pub(super) fn cancel_return(&mut self) { self.visit=None; self.menu=None; }
     pub(super) fn from_menu(&mut self,zone:u16) {
         self.menu=Some((zone,Instant::now()+Duration::from_secs(2),false));
@@ -94,7 +96,7 @@ const PAGES: [(&str, &str, &str); 8] = [
     ),
     (
         "Timeless Fishing",
-        "Select the fish marked Almanac in the hourglass menu or Open Almanac on your fishing HUD. Check local catches, moon, bite time and spot fatigue.",
+        "Select the fish marked Almanac in the hourglass menu or Almanac on your fishing HUD. Check local catches, moon, bite time and spot fatigue.",
         "Practice below without using bait. For a real catch, equip a rod and bait and cast by the water.",
     ),
     (
@@ -258,7 +260,7 @@ pub(super) fn draw(w: &mut World, ctx: &egui::Context, skin: super::modern::pewt
             || w.tlmap.book.open || w.tlmap.book.has_child()
             || w.quests.is_some()
             || w.lua.guide_tool_open()
-            || ctx.input(|i| i.pointer.primary_down() || i.key_down(Key::Escape) || i.key_down(Key::Enter));
+            || ctx.input(|i| i.pointer.primary_down() || i.key_pressed(Key::Escape) || i.key_pressed(Key::Enter));
         w.tour.resume_visit(busy, Instant::now());
     }
     let Some(page) = w.tour.page else { return };
@@ -352,7 +354,11 @@ pub(super) fn draw(w: &mut World, ctx: &egui::Context, skin: super::modern::pewt
  if skin.is_none(){ui.label(RichText::new("✦  GETTING STARTED").color(gold).strong());}
  else if page<8 && !w.tour.topics {ui.colored_label(blue,format!("{} of 8",page+1));}
  ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
- if ui.button(if w.tour.topics{"Resume"}else{"All topics"}).on_hover_text("Up or down to browse. Confirm to choose.").clicked(){w.tour.topics=!w.tour.topics;w.tour.selected=page;}
+ if w.padx.used && !w.tour.standalone && !w.tour.topics {
+    let n=super::timeless::padx::names(w);
+    ui.weak(format!("{}/{} Pages    D-pad Move    Confirm Select",n.lb,n.rb));
+ }
+ if ui.button(if w.tour.topics{"Resume"}else{"All topics"}).on_hover_text("Up or down to browse. Confirm to choose.").pad_click(Guide){w.tour.topics=!w.tour.topics;w.tour.selected=page;}
  });
  });
  ui.add_space(7.);}
@@ -398,7 +404,7 @@ pub(super) fn draw(w: &mut World, ctx: &egui::Context, skin: super::modern::pewt
              };
              ui.label(RichText::new(guide).size(15.).color(blue));
          }
-         if button(ui,skin,Icon::Actions,"Actions","",None).clicked(){open_actions=true;}
+         if button(ui,skin,Icon::Actions,"Actions","",None).pad_click(Guide){open_actions=true;}
      } else {
          ui.colored_label(blue,"Actions is available with Timeless Hotbars enabled in Timeless View.");
      }
@@ -420,7 +426,7 @@ pub(super) fn draw(w: &mut World, ctx: &egui::Context, skin: super::modern::pewt
  }
  let shortcut=cmd.strip_prefix("//").map(|s|format!("/{s}")).unwrap_or_else(||cmd.to_owned());
  ui.spacing_mut().item_spacing.y=8.;
- if ui.add_enabled_ui(available,|ui|button(ui,skin,icon,text,&shortcut,highlight.then_some(sand))).inner.clicked(){
+ if ui.add_enabled_ui(available,|ui|button(ui,skin,icon,text,&shortcut,highlight.then_some(sand))).inner.pad_click(Guide){
  if page==4{open_roe=true;next=None;}else{command=Some(cmd);}
  }
  let secondary = match page {
@@ -431,7 +437,7 @@ pub(super) fn draw(w: &mut World, ctx: &egui::Context, skin: super::modern::pewt
  };
  if let Some(label) = secondary {
      let opt = ui.add(egui::Button::new(RichText::new(label).color(blue)).min_size(egui::vec2(0.,30.)));
-     if opt.clicked() {
+     if opt.pad_click(Guide) {
          match page {
              3 => command=Some("/tfish practice"),
              6 => next=Some(8),
@@ -463,7 +469,7 @@ pub(super) fn draw(w: &mut World, ctx: &egui::Context, skin: super::modern::pewt
  if let Some(goal)=super::modern::pewter::goal(w).as_deref().or(w.tour.goal.as_deref()){
  ui.colored_label(gold,goal);
  }
- if skin.is_some() && super::modern::pewter::pin_available(w) && button(ui,skin,Icon::Map,"Show on map","",None).clicked(){
+ if skin.is_some() && super::modern::pewter::pin_available(w) && button(ui,skin,Icon::Map,"Show on map","",None).pad_click(Guide){
  open_map=true;
  next=None;
  }
@@ -479,7 +485,7 @@ pub(super) fn draw(w: &mut World, ctx: &egui::Context, skin: super::modern::pewt
  ui.label("Search Recipes for Bronze Ingot. Check your chances and Storage first. One recipe uses a Fire Crystal, three Copper Ore and one Tin Ore.");
  ui.horizontal_wrapped(|ui|{
  for (icon,label,cmd,hint) in [(Icon::Journal,"Journal · Missions","//ql missions","/ql missions"),(Icon::Artisan,"Artisan · Recipes","//artisan recipes","/artisan recipes")]{
- if ui.add_enabled_ui(loaded(w,cmd),|ui|button(ui,skin,icon,label,hint,None)).inner.clicked(){command=Some(cmd);}
+ if ui.add_enabled_ui(loaded(w,cmd),|ui|button(ui,skin,icon,label,hint,None)).inner.pad_click(Guide){command=Some(cmd);}
  }
  });
  }
@@ -488,14 +494,14 @@ pub(super) fn draw(w: &mut World, ctx: &egui::Context, skin: super::modern::pewt
  ui.add_space(10.);ui.separator();ui.add_space(6.);
  ui.horizontal(|ui|{
      let width = ((ui.available_width()-2.*ui.spacing().item_spacing.x)/3.).clamp(54.,90.);
-     if ui.add_sized([width,34.],egui::Button::new("Close")).clicked(){w.tour.cancel_return();next=None;}
+     if ui.add_sized([width,34.],egui::Button::new("Close")).pad_click(Guide){w.tour.cancel_return();next=None;}
      if !w.tour.standalone && !w.tour.topics {
          ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{
              let label=if page<7{"Next  →"}else if page==7{"Finish"}else{"Return"};
              let action=egui::Button::new(RichText::new(label).strong().color(gold))
                  .fill(blue.gamma_multiply(0.22)).stroke(egui::Stroke::new(1.,blue));
-             forward|=ui.add_sized([width,34.],action).clicked();
-             if page>0 && page<8 {back|=ui.add_sized([width.min(68.),32.],egui::Button::new("Back")).clicked();}
+             forward|=ui.add_sized([width,34.],action).pad_click(Guide);
+             if page>0 && page<8 {back|=ui.add_sized([width.min(68.),32.],egui::Button::new("Back")).pad_click(Guide);}
          });
      }
  });

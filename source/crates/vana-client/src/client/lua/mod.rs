@@ -1539,7 +1539,7 @@ pub(super) fn frame(w: &mut World, gu: Option<&super::game_ui::GameUi>) {
         // Only a launch from the hourglass carries a return path. Slash commands don't.
         if w.timeless && vm.manifest.id=="timeless-menu"
             && !vm.st.borrow().windows.iter().any(|win|win.id=="timeless_menu" && win.open)
-            && vm_ops.iter().any(|op| matches!(op,Op::Run(line,_,_) if matches!(line.as_str(),"/almanac"|"//artisan"|"//cmgr"|"//ql"|"/journey"|"/gettingstarted"|"/bugreport"))) {
+            && vm_ops.iter().any(|op| matches!(op,Op::Run(line,_,_) if matches!(line.split_whitespace().next(),Some("/almanac"|"//artisan"|"//cmgr"|"//cv"|"//ql"|"/journey"|"/gettingstarted"|"/bugreport"|"//nmatlas"|"//reputation"|"//deck"|"//worldmap")))) {
             w.tour.from_menu(w.pos_zone);
         }
         ops.extend(vm_ops);

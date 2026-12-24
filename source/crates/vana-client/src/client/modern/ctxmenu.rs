@@ -74,12 +74,25 @@ pub fn popup(
     title: Option<&str>,
     rows: &[(&str, bool)],
 ) -> (Option<usize>, bool) {
+    popup_input(ctx, m, at, title, rows, None)
+}
+
+pub(super) fn popup_input(
+    ctx: &egui::Context,
+    m: &Modern,
+    at: Pos2,
+    title: Option<&str>,
+    rows: &[(&str, bool)],
+    pad: Option<egui::Key>,
+) -> (Option<usize>, bool) {
     let mut picked = None;
     let sel_id = Id::unique("modern context menu sel").with((title, at.x as i32, at.y as i32));
     let usable: Vec<usize> = rows.iter().enumerate().filter(|(_, r)| r.1).map(|(k, _)| k).collect();
     let mut sel = ctx.data(|d| d.get_temp::<usize>(sel_id)).filter(|k| usable.contains(k)).or(usable.first().copied());
     let (down, up, enter) = ctx.input(|i| {
-        (i.key_pressed(egui::Key::ArrowDown), i.key_pressed(egui::Key::ArrowUp), i.key_pressed(egui::Key::Enter))
+        (i.key_pressed(egui::Key::ArrowDown) || pad == Some(egui::Key::ArrowDown),
+         i.key_pressed(egui::Key::ArrowUp) || pad == Some(egui::Key::ArrowUp),
+         i.key_pressed(egui::Key::Enter) || pad == Some(egui::Key::Enter))
     });
     if let Some(at) = sel.and_then(|s| usable.iter().position(|&k| k == s)) {
         if down {

@@ -121,6 +121,10 @@ fn rows(mods: &[(String, String)]) -> Vec<(String, String)> {
 
 /// The editor (/uimodes): per panel a toggle for each mode (lit: shown) and a pin; fades on or off; Reset; Close.
 /// True when the config changed.
+fn mode_click(r:&egui::Response, style:kit::Btn)->bool {
+    use super::super::padnav::{PadClick,Panel};
+    !style.off && r.pad_click(Panel::Modes)
+}
 pub fn editor(
     p: &mut Panels,
     open: &mut bool,
@@ -177,7 +181,7 @@ pub fn editor(
                         for (k, _) in MODES.iter().enumerate() {
                             let on = !cfg.hidden[k].iter().any(|p| p == id);
                             let s = kit::Btn { lit: on && !pinned, cursor: false, off: pinned };
-                            if kit::clicked(
+                            if mode_click(
                                 &kit::button(ui, m, if on || pinned { "Shown" } else { "Hidden" }, 84.0, s),
                                 s,
                             ) {
@@ -190,7 +194,7 @@ pub fn editor(
                             }
                         }
                         let s = kit::Btn { lit: pinned, cursor: false, off: false };
-                        if kit::clicked(&kit::button(ui, m, if pinned { "Pinned" } else { "Pin" }, 84.0, s), s) {
+                        if mode_click(&kit::button(ui, m, if pinned { "Pinned" } else { "Pin" }, 84.0, s), s) {
                             if pinned {
                                 cfg.pinned.retain(|p| p != id);
                             } else {
@@ -206,16 +210,16 @@ pub fn editor(
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
                 let s = kit::Btn { lit: cfg.fades, cursor: false, off: false };
-                if kit::clicked(&kit::button(ui, m, if cfg.fades { "Fades: On" } else { "Fades: Off" }, 0.0, s), s) {
+                if mode_click(&kit::button(ui, m, if cfg.fades { "Fades: On" } else { "Fades: Off" }, 0.0, s), s) {
                     cfg.fades = !cfg.fades;
                     changed = true;
                 }
                 let plain = kit::Btn { lit: false, cursor: false, off: false };
-                if kit::clicked(&kit::button(ui, m, "Reset", 0.0, plain), plain) {
+                if mode_click(&kit::button(ui, m, "Reset", 0.0, plain), plain) {
                     *cfg = ModernModes::default();
                     changed = true;
                 }
-                if kit::clicked(&kit::button(ui, m, "Close", 0.0, plain), plain) {
+                if mode_click(&kit::button(ui, m, "Close", 0.0, plain), plain) {
                     close = true;
                 }
             });

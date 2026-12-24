@@ -2,6 +2,7 @@
 //! keys: who's online (job, zone, map square), who's off and since when, friend requests. A click on a friend opens
 //! the menu. In Modern and Timeless it is one of the panels (it keeps its place); in Classic a window of its own.
 
+use super::super::padnav::{PadClick, Panel::Friends as FriendsPanel};
 use super::super::World;
 use super::super::timeless::friends::{self, Friend, Friends};
 use super::{Modern, Panels, Title, kit};
@@ -77,7 +78,7 @@ fn heading(ui: &mut Ui, m: &Modern, text: &str, open: Option<bool>) -> bool {
         };
         p.add(egui::Shape::convex_polygon(pts, c, Stroke::NONE));
     }
-    resp.clicked()
+    open.is_some() && resp.pad_click(FriendsPanel)
 }
 
 /// The name, after a star when pinned; where it ends.
@@ -154,7 +155,7 @@ fn online(ui: &mut Ui, m: &Modern, w: &World, f: &Friends, x: &Friend) -> Option
     ui.painter().text(pos2(r.min.x + 20.0, r.min.y + 28.0), Align2::LEFT_CENTER, text, small, c);
     let note = f.prefs.notes.get(&x.name).map(|n| format!("\n{n}")).unwrap_or_default();
     m.tip(ui, r, &x.name, &format!("{}{note}\nClick for tell, invite and more.", jobs_text(x.jobs)));
-    resp.clicked().then(|| Ask::Friend(x.name.clone(), at(ui, r)))
+    resp.pad_click(FriendsPanel).then(|| Ask::Friend(x.name.clone(), at(ui, r)))
 }
 
 fn offline(ui: &mut Ui, m: &Modern, f: &Friends, x: &Friend) -> Option<Ask> {
@@ -166,7 +167,7 @@ fn offline(ui: &mut Ui, m: &Modern, f: &Friends, x: &Friend) -> Option<Ask> {
     if let Some(n) = f.prefs.notes.get(&x.name) {
         m.tip(ui, r, &x.name, n);
     }
-    resp.clicked().then(|| Ask::Friend(x.name.clone(), at(ui, r)))
+    resp.pad_click(FriendsPanel).then(|| Ask::Friend(x.name.clone(), at(ui, r)))
 }
 
 fn right(ui: &Ui, m: &Modern, r: Rect, s: &str) {
@@ -204,7 +205,7 @@ fn body(ui: &mut Ui, m: &Modern, w: &World, f: &mut Friends) -> Vec<Ask> {
                     p.text(at, Align2::LEFT_CENTER, s, strong(small * 0.9), m.theme.color("tp"));
                 }
                 m.tip(ui, r, "", if f.prefs.folded { "Click to show the list." } else { "Click to fold the list away." });
-                if resp.clicked() {
+                if resp.pad_click(FriendsPanel) {
                     asks.push(Ask::Fold);
                 }
             }
@@ -217,12 +218,12 @@ fn body(ui: &mut Ui, m: &Modern, w: &World, f: &mut Friends) -> Vec<Ask> {
         let s = kit::Btn { lit: true, off: list.is_none(), ..Default::default() };
         let b = kit::button(ui, m, "Add", 64.0, s);
         m.tip(ui, b.rect, "", "Add a friend: your target, your party, or by name.");
-        if kit::clicked(&b, s) {
+        if !s.off && b.pad_click(FriendsPanel) {
             asks.push(Ask::Add(b.rect.left_bottom()));
         }
         let b = kit::button(ui, m, "...", 34.0, kit::Btn::default());
         m.tip(ui, b.rect, "", "Your status, privacy and notices.");
-        if b.clicked() {
+        if b.pad_click(FriendsPanel) {
             asks.push(Ask::Options(b.rect.left_bottom()));
         }
     });
@@ -285,11 +286,11 @@ fn body(ui: &mut Ui, m: &Modern, w: &World, f: &mut Friends) -> Vec<Ask> {
                     let at = pos2(r.min.x + 8.0, r.center().y);
                     let s = kit::elide(ui, n, &name_font(m), r.width() - 8.0);
                     ui.painter().text(at, Align2::LEFT_CENTER, s, name_font(m), m.theme.color("text"));
-                    if kit::button(ui, m, "Accept", 74.0, kit::Btn { lit: true, ..Default::default() }).clicked() {
+                    if kit::button(ui, m, "Accept", 74.0, kit::Btn { lit: true, ..Default::default() }).pad_click(FriendsPanel) {
                         asks.push(Ask::Accept(n.clone()));
                     }
                     let b = kit::button(ui, m, "Decline", 74.0, kit::Btn::default());
-                    if b.clicked() {
+                    if b.pad_click(FriendsPanel) {
                         asks.push(Ask::Decline(n.clone(), b.rect.left_bottom()));
                     }
                 });
@@ -316,7 +317,7 @@ fn body(ui: &mut Ui, m: &Modern, w: &World, f: &mut Friends) -> Vec<Ask> {
                     let c = m.theme.color("muted");
                     ui.painter().text(pos2(r.min.x + 20.0, r.center().y), Align2::LEFT_CENTER, n, name_font(m), c);
                     right(ui, m, r, "request sent");
-                    if resp.clicked() {
+                    if resp.pad_click(FriendsPanel) {
                         asks.push(Ask::Sent(n.clone(), at(ui, r)));
                     }
                 }
@@ -353,7 +354,7 @@ fn after(m: &Modern, ctx: &Context, w: &mut World, asks: Vec<Ask>) {
     // A menu opened this frame shows from the next, so the click that opened it can't close it.
     let Some(menu) = w.tl_friends.menu.clone().filter(|_| was) else { return };
     let rows: Vec<(&str, bool)> = menu.rows.iter().map(|r| (r.0.as_str(), true)).collect();
-    let (picked, gone) = super::ctxmenu::popup(ctx, m, menu.at, menu.title.as_deref(), &rows);
+    let (picked, gone) = super::ctxmenu::popup_input(ctx, m, menu.at, menu.title.as_deref(), &rows, super::super::padnav::popup_key(ctx));
     if gone {
         w.tl_friends.menu = None;
     }

@@ -7,6 +7,7 @@
 //! character logs in again (!tester brings it back). Both in the Modern and Timeless interfaces (Classic prints the
 //! card's lines to chat). The data: client/timeless/welcome.rs.
 
+use super::super::padnav::{PadClick, Panel::Welcome};
 use std::time::Instant;
 
 use super::super::World;
@@ -108,7 +109,7 @@ fn card_panel(p: &mut Panels, c: &welcome::Card, action: &mut Option<&'static st
             if let Some(goal)=current {ui.label(goal);}
             ui.add_space(6.);
             ui.horizontal_wrapped(|ui|{
-            if available("mission_map") && (button(ui, Some(m), Icon::Map,"Show on map","",None).clicked()
+            if available("mission_map") && (button(ui, Some(m), Icon::Map,"Show on map","",None).pad_click(Welcome)
                 || (ui.input(|i|i.key_pressed(egui::Key::Enter)) && ui.ctx().memory(|mem|mem.focused().is_none()) && !ui.ctx().egui_wants_keyboard_input())) {
                 *action=Some("mission_map");
             }
@@ -117,7 +118,7 @@ fn card_panel(p: &mut Panels, c: &welcome::Card, action: &mut Option<&'static st
                     (Icon::Journey, "Adventurer’s Journey", "/journey", "/journey"),
 
                 ] {
-                    if available(cmd) && button(ui, Some(m), icon, label, hint, None).clicked() { *action = Some(cmd); }
+                    if available(cmd) && button(ui, Some(m), icon, label, hint, None).pad_click(Welcome) { *action = Some(cmd); }
                 }
             });
             ui.add_space(8.);
@@ -182,7 +183,7 @@ fn card_panel(p: &mut Panels, c: &welcome::Card, action: &mut Option<&'static st
                 if !r.cmd.is_empty() {
                     ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
                         if let Some((icon, label, cmd, hint)) = link {
-                            if button(ui, super::pewter::active(Some(m),true), icon, label, hint, None).clicked() { *action = Some(cmd); }
+                            if button(ui, super::pewter::active(Some(m),true), icon, label, hint, None).pad_click(Welcome) { *action = Some(cmd); }
                         } else if r.cmd.starts_with(['!', '/']) {
                             ui.weak("Shortcut").on_hover_text(&r.cmd);
                         } else {
@@ -203,7 +204,7 @@ fn card_panel(p: &mut Panels, c: &welcome::Card, action: &mut Option<&'static st
             ui.label(RichText::new("Reopen from the hourglass → Server → Welcome").size(small).color(muted))
                 .on_hover_text("Shortcut: !welcome");
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui.add(egui::Button::new(RichText::new("Got it").size(m.theme.ui))).clicked() {
+                if ui.add(egui::Button::new(RichText::new("Got it").size(m.theme.ui))).pad_click(Welcome) {
                     close = true;
                 }
             });

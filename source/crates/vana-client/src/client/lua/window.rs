@@ -1036,7 +1036,7 @@ impl Window {
     /// them directly. Other mods keep their sequential keyboard navigation.
     pub fn key_mod(&mut self, key: egui::Key, shift: bool) -> (Vec<Event>, Vec<Se>) {
         match key {
-            egui::Key::Tab if !self.edit && self.id == "artisan" => {
+            egui::Key::Tab if !self.edit && self.elems.iter().any(|el| matches!(el, Elem::Tabs { .. })) => {
                 self.settle();
                 if let Some(i) = self.stops().into_iter().find(|&i| matches!(self.elems[i], Elem::Tabs { .. })) {
                     self.at = i;
@@ -2436,6 +2436,18 @@ mod tests {
         assert_eq!(text, "bcd");
     }
 
+    #[test]
+    fn bumpers_turn_tabs_from_another_control() {
+        for name in ["journal", "companion_manager", "artisan"] {
+            let mut w = Window::new(name);
+            w.elems = vec![Elem::Tabs { id:"tabs".into(), items:vec!["One".into(),"Two".into(),"Three".into()], at:0 },
+                Elem::Input { id:"q".into(), label:"Find".into(), text:String::new(), max:64, filter:true, key:false }];
+            w.at = 1;
+            for (shift, want) in [(true,2),(false,0),(false,1)] {
+                assert!(matches!(&w.key_mod(egui::Key::Tab,shift).0[..], [Event::Set {index,..}] if *index==want));
+            }
+        }
+    }
     #[test]
     fn atlas_list_owns_arrows_outside_search() {
         let mut w = Window::new("atlas");

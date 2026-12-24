@@ -1,4 +1,5 @@
 //! Read-only planning. Prices are estimates. A saved purchase never equips, buys or sells.
+use crate::client::padnav::{PadClick,Panel::Details};
 use super::super::master::bag_name;
 use super::adventure::{CRAFTS, JOBS, Recipe};
 use super::*;
@@ -276,14 +277,14 @@ fn source(ui: &mut Ui, p: &View, w: &World, b: &mut Book, act: &mut Option<Actio
     }
     for &qid in &src.quests {
         if let Some(q) = entry(qid)
-            && ui.button(format!("Quest · {}  ›", q.name)).clicked()
+            && ui.button(format!("Quest · {}  ›", q.name)).pad_click(Details)
         {
             adventure::visit(b, q);
         }
     }
     if let Some(&(rid, hq)) = src.crafts.iter().min_by_key(|(id, hq)| (*hq, !catalog().yields.contains_key(id), *id)) {
         ui.horizontal_wrapped(|ui| {
-            if index().recipes.iter().any(|r| r.4 == rid) && ui.button("Plan this recipe").clicked() {
+            if index().recipes.iter().any(|r| r.4 == rid) && ui.button("Plan this recipe").pad_click(Details) {
                 b.saved.plan.recipe = Some(rid);
                 b.planning.reveal = true;
                 b.craft = 0;
@@ -293,7 +294,7 @@ fn source(ui: &mut Ui, p: &View, w: &World, b: &mut Book, act: &mut Option<Actio
                 b.planning.material = None;
             }
             if w.lua.takes("/journeyrecipe")
-                && button(ui, Some(p.m), Icon::Artisan, "Artisan · Recipe", "", None).clicked()
+                && button(ui, Some(p.m), Icon::Artisan, "Artisan · Recipe", "", None).pad_click(Details)
             {
                 *act = Some(Action::Recipe(rid));
             }
@@ -314,7 +315,7 @@ fn source(ui: &mut Ui, p: &View, w: &World, b: &mut Book, act: &mut Option<Actio
                     else {b.saved.plan.preferred.remove(&id);}
                 }
             }
-            if ui.button(format!("Track {name} · {} · {price} gil{}", place_name(p, w, *z), condition(*rank))).clicked()
+            if ui.button(format!("Track {name} · {} · {price} gil{}", place_name(p, w, *z), condition(*rank))).pad_click(Details)
             {
                 *act = Some(Action::Guide(SHOP | id as u32, n));
             }
@@ -328,11 +329,11 @@ fn source(ui: &mut Ui, p: &View, w: &World, b: &mut Book, act: &mut Option<Actio
             let (zone, mob, nm, pin, _) = &src.drops[n];
             let title = format!("{}{} · {}", mob, if *nm { " (NM)" } else { "" }, place_name(p, w, *zone));
             if pin.is_some() {
-                if ui.button(format!("Track area · {title}")).clicked() {
+                if ui.button(format!("Track area · {title}")).pad_click(Details) {
                     *act = Some(Action::Guide(SHOP | HUNT | id as u32, n));
                 }
             } else if let Some(r) = p.gu.and_then(|g| pages(g.map_regions(), *zone).into_iter().next()) {
-                if ui.button(format!("Zone map · {title}")).clicked() {
+                if ui.button(format!("Zone map · {title}")).pad_click(Details) {
                     *act = Some(Action::Preview(r, None));
                 }
             } else {
@@ -371,7 +372,7 @@ fn search(ui: &mut Ui, b: &mut Book, hint: &str) {
             b.typing = false;
             b.replace_query = false;
         }
-        if ui.button("Clear").clicked() {
+        if ui.button("Clear").pad_click(Details) {
             b.query.clear();
             b.typing = false;
         }
@@ -385,7 +386,7 @@ fn pick(ui: &mut Ui, b: &mut Book, label: String, chosen: bool) -> bool {
     if hot && b.pick != 0 {
         row.scroll_to_me(Some(egui::Align::Center));
     }
-    row.clicked() || hot && b.confirm
+    row.pad_click(Details) || hot && b.confirm
 }
 fn outfit_conflicts(db: &Catalog, outfit: &[u16; 16], target: usize, g: &Gear) -> Vec<usize> {
     outfit
@@ -431,7 +432,7 @@ fn outfit_page(ui: &mut Ui, p: &View, w: &World, b: &mut Book, job: usize, level
     ui.horizontal_wrapped(|ui| {
         label(ui, &format!("{} outfit", JOBS[job]), p.m.theme.color("focus"));
         ui.label(format!("{ready} owned · {need} missing · {locked} locked"));
-        if ui.button("Browse gear").clicked() {
+        if ui.button("Browse gear").pad_click(Details) {
             b.planning.outfit = false;
         }
     });
@@ -447,7 +448,7 @@ fn outfit_page(ui: &mut Ui, p: &View, w: &World, b: &mut Book, job: usize, level
                         sources = Some((slot, item.id));
                     }
                     label(ui, status, p.m.theme.color(if status == "Owned" { "focus" } else { "tp" }));
-                    if ui.small_button("Remove").clicked() {
+                    if ui.small_button("Remove").pad_click(Details) {
                         b.saved.plan.outfits.entry(job).or_default()[slot] = 0;
                     }
                 });
@@ -493,21 +494,25 @@ pub(super) fn loadout(ui: &mut Ui, p: &View, w: &World, b: &mut Book, act: &mut 
         if ui.add(egui::Slider::new(&mut v, 1..=75)).changed() {
             b.planning.level = v;
         }
-        if ui.button("My job & level").clicked() {
+        if ui.button("My job & level").pad_click(Details) {
             b.planning.job = 0;
             b.planning.level = 0;
         }
-        if selected != 0 && ui.selectable_label(b.planning.outfit, "Outfit").clicked() {
+        if selected != 0 && ui.selectable_label(b.planning.outfit, "Outfit").pad_click(Details) {
             b.planning.outfit = !b.planning.outfit;
             b.planning.reveal = !b.planning.outfit;
             b.choice = 0;
             b.typing = false;
         }
         if !b.planning.outfit {
-            if ui.checkbox(&mut b.planning.only_owned, "Owned").changed() {
+            let resp=ui.checkbox(&mut b.planning.only_owned, "Owned");
+            if resp.pad_click(Details) {
+                if !resp.clicked() { b.planning.only_owned=!b.planning.only_owned; }
                 b.choice = 0;
             }
-            if ui.checkbox(&mut b.planning.wishlist, "Wish list").changed() {
+            let resp=ui.checkbox(&mut b.planning.wishlist, "Wish list");
+            if resp.pad_click(Details) {
+                if !resp.clicked() { b.planning.wishlist=!b.planning.wishlist; }
                 b.choice = 0;
             }
         }
@@ -522,14 +527,14 @@ pub(super) fn loadout(ui: &mut Ui, p: &View, w: &World, b: &mut Book, act: &mut 
     ui.horizontal_wrapped(|ui| {
         ui.weak("Slot");
         let mut next=slot;
-        if ui.button("◀").on_hover_text("Previous slot").clicked(){next=(slot+15)%16;}
+        if ui.button("◀").on_hover_text("Previous slot").pad_click(Details){next=(slot+15)%16;}
         egui::ComboBox::from_id_salt("loadout slot").selected_text(SLOTS[slot]).width(135.).show_ui(ui,|ui|{
             for (i,name) in SLOTS.iter().enumerate(){
                 if i>0 && i%4==0 {ui.separator();}
                 ui.selectable_value(&mut next,i,*name);
             }
         });
-        if ui.button("▶").on_hover_text("Next slot").clicked(){next=(slot+1)%16;}
+        if ui.button("▶").on_hover_text("Next slot").pad_click(Details){next=(slot+1)%16;}
         if slot!=next {
             b.saved.plan.slot=next;
             b.choice=0;
@@ -647,7 +652,7 @@ pub(super) fn loadout(ui: &mut Ui, p: &View, w: &World, b: &mut Book, act: &mut 
                     } else {
                         "Add to wish list"
                     })
-                    .clicked()
+                    .pad_click(Details)
                 {
                     toggle(&mut b.saved.plan.wish, g.id);
                 }
@@ -655,7 +660,7 @@ pub(super) fn loadout(ui: &mut Ui, p: &View, w: &World, b: &mut Book, act: &mut 
                     let outfit = b.saved.plan.outfits.get(&selected).copied().unwrap_or_default();
                     let conflicts = outfit_conflicts(db, &outfit, slot, g);
                     if outfit[slot] == g.id {
-                        if ui.button("Remove from outfit").clicked() {
+                        if ui.button("Remove from outfit").pad_click(Details) {
                             b.saved.plan.outfits.entry(selected).or_default()[slot] = 0;
                         }
                     } else if conflicts.is_empty() {
@@ -664,7 +669,7 @@ pub(super) fn loadout(ui: &mut Ui, p: &View, w: &World, b: &mut Book, act: &mut 
                         } else {
                             format!("Replace {} in outfit", SLOTS[slot])
                         };
-                        if ui.button(title).clicked() {
+                        if ui.button(title).pad_click(Details) {
                             b.saved.plan.outfits.entry(selected).or_default()[slot] = g.id;
                         }
                     } else {
@@ -727,7 +732,7 @@ fn supplier(ui: &mut Ui, p: &View, w: &World, id: u16, act: &mut Option<Action>,
     let src = &catalog().sources[&id];
     if let Some((n, Shop(zone, name, _, gil, rank))) = offer {
         ui.horizontal_wrapped(|ui| {
-            if ui.small_button(format!("Track {name}")).clicked() {
+            if ui.small_button(format!("Track {name}")).pad_click(Details) {
                 *act = Some(Action::Guide(SHOP | id as u32, n));
             }
             ui.weak(format!("{} · {gil} gil each{}", place_name(p, w, *zone), condition(*rank)));
@@ -747,11 +752,11 @@ fn price(ui: &mut Ui, b: &mut Book, id: u16, default: u32, sale: bool) -> u32 {
             return;
         }
         if amount == 0 {
-            if ui.small_button("Set price").clicked() {
+            if ui.small_button("Set price").pad_click(Details) {
                 b.typing=false;
                 b.planning.editing=Some(Quote{id,sale,digits:String::new()});
             }
-            if quotes.contains_key(&id) && ui.small_button("Reset").clicked() {
+            if quotes.contains_key(&id) && ui.small_button("Reset").pad_click(Details) {
                 quotes.remove(&id);
                 amount=default;
             }
@@ -767,7 +772,7 @@ fn price(ui: &mut Ui, b: &mut Book, id: u16, default: u32, sale: bool) -> u32 {
         if r.changed() {
             quotes.insert(id, amount);
         }
-        if quotes.contains_key(&id) && ui.small_button("Reset").clicked() {
+        if quotes.contains_key(&id) && ui.small_button("Reset").pad_click(Details) {
             quotes.remove(&id);
             amount = default;
         }
@@ -915,7 +920,7 @@ fn basket(
                     }
                     if let Some((ids,reuse))=stored {
                         ui.menu_button("Load",|ui|{
-                            if ui.button(format!("Replace current list with {summary}")).clicked(){
+                            if ui.button(format!("Replace current list with {summary}")).pad_click(Details){
                                 plan.batches=ids.clone(); plan.reuse_outputs=*reuse;
                                 b.planning.material=None; b.choice=0; ui.close();
                             }
@@ -923,7 +928,7 @@ fn basket(
                     }
                     if !plan.batches.is_empty(){
                         ui.menu_button("Save",|ui|{
-                            if ui.button(format!("Save {} {} to project {k}",plan.batches.len(),if plan.batches.len()==1 {"recipe"} else {"recipes"})).clicked(){
+                            if ui.button(format!("Save {} {} to project {k}",plan.batches.len(),if plan.batches.len()==1 {"recipe"} else {"recipes"})).pad_click(Details){
                                 plan.projects.insert(k,(plan.batches.clone(),plan.reuse_outputs)); ui.close();
                             }
                         });
@@ -931,7 +936,7 @@ fn basket(
                 }));
             }
         });
-        if ui.button("Back to recipes").clicked() {
+        if ui.button("Back to recipes").pad_click(Details) {
             b.planning.basket = false;
         }
     });
@@ -946,7 +951,7 @@ fn basket(
                 ui.push_id(id, |ui| {
                     ui.horizontal_wrapped(|ui| {
                         if let Some(r) = index().recipes.iter().find(|r| r.4 == id) {
-                            if ui.button(format!("Edit · {} ×{count}", r.2)).clicked() {
+                            if ui.button(format!("Edit · {} ×{count}", r.2)).pad_click(Details) {
                                 b.saved.plan.recipe = Some(id);
                                 b.saved.plan.batch = count.clamp(1, 99);
                                 b.planning.ready_only=false;
@@ -959,7 +964,7 @@ fn basket(
                         } else {
                             ui.weak("Recipe no longer listed");
                         }
-                        if ui.small_button("Remove").clicked() {
+                        if ui.small_button("Remove").pad_click(Details) {
                             remove = Some(id);
                         }
                     });
@@ -975,7 +980,7 @@ fn basket(
             if let Some((id,_,_,_,_,_,_))=rows.iter().find(|r|r.4>0 && store(r.0).is_some())
                 && let Some((n,shop))=vendors[id] {
                 ui.weak(format!("{} vendor {} · Local first",stops.len(),if stops.len()==1 {"stop"} else {"stops"}));
-                if ui.button(format!("Track next · {}",shop.1)).clicked(){*act=Some(Action::Guide(SHOP | *id as u32,n));}
+                if ui.button(format!("Track next · {}",shop.1)).pad_click(Details){*act=Some(Action::Guide(SHOP | *id as u32,n));}
             }
             ui.weak("Select a material for sources.");
             let mut last=None;
@@ -1029,7 +1034,7 @@ pub(super) fn craft(ui: &mut Ui, p: &View, w: &World, b: &mut Book, act: &mut Op
     let accent = p.m.theme.color("focus");
     ui.horizontal_wrapped(|ui| {
         for (i, t) in CRAFTS.iter().enumerate() {
-            if ui.selectable_label(b.craft == i, *t).clicked() {
+            if ui.selectable_label(b.craft == i, *t).pad_click(Details) {
                 b.craft = i;
                 b.planning.basket = false;
                 b.saved.plan.recipe = None;
@@ -1043,10 +1048,10 @@ pub(super) fn craft(ui: &mut Ui, p: &View, w: &World, b: &mut Book, act: &mut Op
     ui.horizontal_wrapped(|ui| {
         if !b.planning.basket {
             search(ui, b, "Search · Ctrl+F");
-            ui.selectable_value(&mut b.planning.ingredient, false, "Makes");
-            ui.selectable_value(&mut b.planning.ingredient, true, "Uses ingredient");
-            ui.toggle_value(&mut b.planning.ready_only,"Materials ready");
-            if ui.button(format!("Shopping list ({})", b.saved.plan.batches.len())).clicked() {
+            if ui.selectable_label(!b.planning.ingredient, "Makes").pad_click(Details) { b.planning.ingredient=false; }
+            if ui.selectable_label(b.planning.ingredient, "Uses ingredient").pad_click(Details) { b.planning.ingredient=true; }
+            if ui.selectable_label(b.planning.ready_only,"Materials ready").pad_click(Details) { b.planning.ready_only=!b.planning.ready_only; }
+            if ui.button(format!("Shopping list ({})", b.saved.plan.batches.len())).pad_click(Details) {
                 b.planning.basket = true;
                 b.planning.material = None;
                 b.choice = 0;
@@ -1118,7 +1123,7 @@ pub(super) fn craft(ui: &mut Ui, p: &View, w: &World, b: &mut Book, act: &mut Op
                     let route = itinerary(&opts, lv, *target);
                     ui.weak("Try");
                     for r in route.iter().take(3) {
-                        if ui.button(format!("{} · {}", r.2, r.1)).clicked() {
+                        if ui.button(format!("{} · {}", r.2, r.1)).pad_click(Details) {
                             b.saved.plan.recipe = Some(r.4);
                             b.planning.material = None;
                             b.planning.reveal = true;
@@ -1164,7 +1169,7 @@ pub(super) fn craft(ui: &mut Ui, p: &View, w: &World, b: &mut Book, act: &mut Op
     for n in rows{
      let r=opts[n];
      let text=format!("{}{} · {}{}",if current==n{"▸ "}else{""},r.1,r.2,if b.craft==0{format!(" · {}",CRAFTS[r.0-48])}else{String::new()});
-     if ui.add_sized([ui.available_width(),row_h],egui::Button::new(&text).selected(selected.is_some_and(|s|s.4==r.4)).truncate()).on_hover_text(text).clicked(){b.saved.plan.recipe=Some(r.4);b.planning.material=None;b.choice=n;}
+     if ui.add_sized([ui.available_width(),row_h],egui::Button::new(&text).selected(selected.is_some_and(|s|s.4==r.4)).truncate()).on_hover_text(text).pad_click(Details){b.saved.plan.recipe=Some(r.4);b.planning.material=None;b.choice=n;}
     }
   });
   if let Some(r)=selected{
@@ -1173,11 +1178,11 @@ pub(super) fn craft(ui: &mut Ui, p: &View, w: &World, b: &mut Book, act: &mut Op
     label(ui,&format!("{} · {} cap {}",r.2,CRAFTS[r.0-48],r.1),accent);
     ui.horizontal_wrapped(|ui|{
      ui.label("Attempts");
-     if ui.small_button("−").clicked(){b.saved.plan.batch=b.saved.plan.batch.saturating_sub(1);}
+     if ui.small_button("−").pad_click(Details){b.saved.plan.batch=b.saved.plan.batch.saturating_sub(1);}
      b.saved.plan.batch=b.saved.plan.batch.clamp(1,99);
      ui.add(egui::DragValue::new(&mut b.saved.plan.batch).range(1..=99));
-     if ui.small_button("+").clicked(){b.saved.plan.batch=(b.saved.plan.batch+1).min(99);}
-     if w.lua.takes("/journeyrecipe") && button(ui,Some(p.m),Icon::Artisan,"View in Artisan","",None).clicked(){*act=Some(Action::Recipe(r.4));}
+     if ui.small_button("+").pad_click(Details){b.saved.plan.batch=(b.saved.plan.batch+1).min(99);}
+     if w.lua.takes("/journeyrecipe") && button(ui,Some(p.m),Icon::Artisan,"View in Artisan","",None).pad_click(Details){*act=Some(Action::Recipe(r.4));}
     });
     let yield_each=(yield_n as u32).max(1);
     ui.horizontal_wrapped(|ui|{
@@ -1185,7 +1190,7 @@ pub(super) fn craft(ui: &mut Ui, p: &View, w: &World, b: &mut Book, act: &mut Op
         b.planning.goal=b.planning.goal.clamp(1,99*yield_each);
         ui.add(egui::DragValue::new(&mut b.planning.goal).range(1..=99*yield_each));
         let count=b.planning.goal.div_ceil(yield_each);
-        if ui.button(format!("Set attempts to {count}")).clicked(){b.saved.plan.batch=count as _;}
+        if ui.button(format!("Set attempts to {count}")).pad_click(Details){b.saved.plan.batch=count as _;}
     });
     let batch=b.saved.plan.batch as u32;
     ui.weak(format!("Normal yield · {} total before breaks or HQ",batch*yield_each));
@@ -1195,7 +1200,7 @@ pub(super) fn craft(ui: &mut Ui, p: &View, w: &World, b: &mut Book, act: &mut Op
         Some(_) => "Update saved batch",
         None => "Add to shopping list",
       };
-      if ui.button(save).clicked(){
+      if ui.button(save).pad_click(Details){
         b.saved.plan.batches.insert(r.4,b.saved.plan.batch);
         b.planning.basket=true;
         b.planning.material=None;
@@ -1215,7 +1220,7 @@ pub(super) fn craft(ui: &mut Ui, p: &View, w: &World, b: &mut Book, act: &mut Op
      let counts=bag_counts(w,*id);
      let base=db.sources[id].buy_estimate();
      ui.horizontal_wrapped(|ui|{
-      if ui.selectable_label(b.planning.material==Some(*id),format!("{name} · {count}/{need}")).clicked(){
+      if ui.selectable_label(b.planning.material==Some(*id),format!("{name} · {count}/{need}")).pad_click(Details){
        b.planning.material=if b.planning.material==Some(*id){None}else{Some(*id)};
       }
       if missing>0{label(ui,&format!("Need {missing}"),p.m.theme.color("tp"));}else{label(ui,"Ready",accent);}

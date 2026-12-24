@@ -5,6 +5,7 @@
 //! Fish / Hide buttons. Owner 2026-11-19 (HUD concepts canvas): the Almanac is an index (skill, time and moon, the
 //! spot's state, the pages) beside the page, and the school banner is the "Ring" School of Fish window.
 
+use super::super::padnav::{PadClick, Panel::Almanac};
 use super::super::World;
 use super::super::timeless::angler::{self, View};
 use crate::inventory::ItemInfo;
@@ -208,7 +209,7 @@ struct Asks {
     answer: Option<bool>,
 }
 
-const TABS: [&str; 7] = ["Current Zone", "Tracker", "Moon & Time", "Zones", "Fish", "Schools", "Settings"];
+pub(super) const TABS: [&str; 7] = ["Current Zone", "Tracker", "Moon & Time", "Zones", "Fish", "Schools", "Settings"];
 
 /// Each page's icon in Timeless View's index (its Pewter menu rows).
 const PAGE_ICON: [&str; 7] =
@@ -1039,7 +1040,8 @@ impl super::Modern {
                                         ),
                                     )
                                 };
-                                if r.on_hover_text(PAGE_NOTE[k]).clicked() {
+                                let chosen = r.on_hover_text(PAGE_NOTE[k]).pad_option(Almanac,on);
+                                if chosen {
                                     g.tab = k;
                                 }
                             }
@@ -1049,6 +1051,10 @@ impl super::Modern {
                 ui.vertical(|ui| {
                     let k = g.tab.min(TABS.len() - 1);
                     ui.label(RichText::new(TABS[k]).font(title_font(22.0)).strong().color(K::gold()));
+                    if w.timeless && w.padx.used {
+                        let n=super::super::timeless::padx::names(w);
+                        ui.weak(format!("{}/{} Pages    D-pad Move    Confirm Select    Cancel Back",n.lb,n.rb));
+                    }
                     ui.label(RichText::new(PAGE_NOTE[k]).font(FontId::proportional(13.0)).color(K::dim()));
                     if tl {
                         let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 5.0), egui::Sense::hover());
@@ -1114,7 +1120,7 @@ impl super::Modern {
                             .sense(egui::Sense::click()),
                     )
                 });
-                if r.inner.clicked() {
+                if r.inner.pad_click(Almanac) {
                     (g.fish, g.tab) = (Some(id), 4);
                 }
                 num(ui, RichText::new(f.lv.to_string()));
@@ -1309,7 +1315,7 @@ impl super::Modern {
                     if *z == v.zone {
                         name = name.color(K::gold());
                     }
-                    if ui.selectable_label(sel == *z, name).clicked() {
+                    if ui.selectable_label(sel == *z, name).pad_click(Almanac) {
                         g.zone = Some(*z);
                     }
                 }
@@ -1347,7 +1353,7 @@ impl super::Modern {
                                     .sense(egui::Sense::click()),
                             )
                         });
-                        if r.inner.clicked() {
+                        if r.inner.pad_click(Almanac) {
                             (g.fish, g.tab) = (Some(id), 4);
                         }
                     }
@@ -1421,7 +1427,7 @@ impl super::Modern {
                             .color(c),
                         )
                     });
-                    if r.inner.clicked() {
+                    if r.inner.pad_click(Almanac) {
                         g.fish = Some(*id);
                     }
                 }
@@ -1713,11 +1719,18 @@ fn bullet(ui: &mut egui::Ui, key: &str, rest: &str) {
 
 fn tab_settings(ui: &mut egui::Ui, prefs: &mut angler::Prefs) {
     heading(ui, "Windows");
-    ui.checkbox(&mut prefs.hud, "Show the HUD");
-    ui.checkbox(&mut prefs.hud_auto, "Only when I'm holding a rod")
-        .on_hover_text("The HUD also shows while you are fishing and while a School of Fish is running.");
-    ui.checkbox(&mut prefs.banner, "School of Fish window");
-    ui.checkbox(&mut prefs.ask, "Offer the Almanac on my first cast (again after 5 minutes without fishing)");
+    for (setting, label) in [
+        (&mut prefs.hud, "Show the HUD"),
+        (&mut prefs.hud_auto, "Only when I'm holding a rod"),
+        (&mut prefs.banner, "School of Fish window"),
+        (&mut prefs.ask, "Offer the Almanac on my first cast (again after 5 minutes without fishing)"),
+    ] {
+        let response=ui.checkbox(setting,label);
+        if response.pad_click(Almanac) && !response.clicked() { *setting=!*setting; }
+        if label.starts_with("Only") {
+            response.on_hover_text("The HUD also shows while fishing or during a School of Fish.");
+        }
+    }
     ui.collapsing("Chat shortcuts", |ui| {
     egui::Grid::new("tl angler commands").num_columns(2).striped(true).spacing(vec2(16.0, 3.0)).show(ui, |ui| {
         for (c, what) in [
