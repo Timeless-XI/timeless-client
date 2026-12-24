@@ -26,6 +26,7 @@ pub struct PadX {
     pub done_save: bool,
     pub artisan_tv:bool,
     menu_prev:u64,
+    pub consumed_until_release:u64,
     pub details_scroll:f32,
     held_since:Option<Instant>,
     direction:u64,
@@ -102,6 +103,13 @@ pub fn frame(w: &mut World, used: bool, pressed: bool, pad: Option<(String, bool
     }
 }
 
+impl PadX {
+    pub fn horizontal(&self) -> bool {
+        use super::super::gamepad::{bit, slot};
+        self.menu_prev & (bit(slot::LEFT) | bit(slot::RIGHT)) != 0
+    }
+}
+
 // Confirm and Back stay with the native mapper.
 pub(in crate::client) fn menu_input(w:&mut World, pad:&mut super::super::gamepad::Frame, dt:f32) {
     use super::super::gamepad::{bit,slot};
@@ -123,7 +131,8 @@ pub(in crate::client) fn menu_input(w:&mut World, pad:&mut super::super::gamepad
         return;
     }
     let artisan=w.lua.artisan_focus();
-    let items=w.master.is_some() && !w.lua.focused() && !w.tlmap.book.open && w.menu.is_none();
+    let items=super::super::modern::master::takes_keys(w) && !w.lua.focused() && !w.tlmap.book.open
+        && w.menu.is_none() && w.tlmap.full.is_none() && w.missions.is_none() && w.quests.is_none();
     if !w.timeless || w.padx.intro!=0 || w.typing || w.tl_bar.pad_pick.is_some() || w.config.is_some() || w.report.open || w.prompt.is_some() || !(artisan||items||journal){
         w.padx.held_since=None;
         return;
@@ -134,6 +143,35 @@ pub(in crate::client) fn menu_input(w:&mut World, pad:&mut super::super::gamepad
     let lt=bit(slot::MACRO_CTRL);
     let rt=bit(slot::MACRO_ALT);
     pad.pad &= !(context|lt|rt|pin);
+    if items {
+        let view = bit(super::hotbar::PAD_BACK);
+        pad.pad &= !view;
+        let m = w.master.as_mut().unwrap();
+        if m.pad_search.is_some() {
+            let cancel = bit(slot::CANCEL);
+            if fresh & (view | cancel) != 0 {
+                if fresh & cancel != 0 { m.search = m.pad_search.take().unwrap(); }
+                m.pad_search = None;
+                m.finding = false;
+                m.sel = None;
+                m.scroll_to_top = true;
+                w.swkbd = None;
+                w.padx.consumed_until_release |= fresh & (view | cancel);
+                *pad = Default::default();
+            } else if fresh & (context | pin) != 0 {
+                if fresh & pin != 0 { m.search.clear(); } else { m.search.pop(); }
+                m.sel = None;
+                m.scroll_to_top = true;
+            }
+            return;
+        }
+        if fresh & view != 0 && m.menu.is_none() && m.plan.is_none() && !m.sort_open && !m.homes_open {
+            m.begin_pad_search();
+            super::super::swkbd::rb(w);
+            *pad = Default::default();
+            return;
+        }
+    }
     if artisan {
         let view=bit(super::hotbar::PAD_BACK);
         pad.pad &= !view;

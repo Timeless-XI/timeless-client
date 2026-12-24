@@ -484,6 +484,7 @@ pub fn quick_input(w:&mut World, pad:&mut super::gamepad::Frame) {
     let Some(k)=w.swkbd.as_mut() else{return};
     let Some(q)=k.quick.as_mut() else{return};
     let fresh=pad.raw & !q.held;
+    w.padx.consumed_until_release |= fresh & (bit(CONFIRM) | bit(CANCEL));
     q.held=pad.raw;
     *pad=Default::default();
     if fresh==0 {return}
@@ -495,10 +496,10 @@ pub fn quick_input(w:&mut World, pad:&mut super::gamepad::Frame) {
     } else if fresh & bit(CONFIRM)!=0 {
         if q.review {
             if w.chat_input.is_empty() && w.typing {
-                w.chat_input=q.draft();
-                w.chat_caret=None;
-                w.swkbd=None;
-                send_key(w,egui::Key::Enter);
+                let draft = q.draft();
+                w.chat_caret = None;
+                close(w);
+                super::textcmd::run(w, &draft, super::textcmd::Mode::Typed);
             }
         } else {q.review=true;}
     } else if !q.review {q.navigate(fresh.trailing_zeros() as u8);}

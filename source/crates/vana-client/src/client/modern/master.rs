@@ -202,12 +202,62 @@ pub enum MenuOn {
     Bag(u8),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Pane { Items, Bags, Filters }
+
+impl Master {
+    pub fn begin_pad_search(&mut self) {
+        self.pad_search = Some(self.search.clone());
+        self.pane = Pane::Items;
+        self.finding = true;
+    }
+
+    fn browse(&mut self, key: egui::Key, bags: &[u8]) -> bool {
+        use egui::Key::*;
+        let next = match (self.pane, key) {
+            (Pane::Items, ArrowLeft) => Pane::Bags,
+            (Pane::Items, ArrowRight) => Pane::Filters,
+            (Pane::Bags, ArrowUp | ArrowDown | PageUp | PageDown) => {
+                // Same order as the sidebar, including All and the read-only Artisan bag.
+                let choices: Vec<_> = std::iter::once(None).chain(bags.iter().copied().map(Some))
+                    .chain([Some(ARTISAN)]).collect();
+                let at = choices.iter().position(|b| *b == self.bag).unwrap_or(0);
+                let delta = match key { ArrowUp => -1, ArrowDown => 1, PageUp => -6, _ => 6 };
+                self.bag = choices[at.saturating_add_signed(delta).min(choices.len()-1)];
+                self.reset_cursor();
+                Pane::Bags
+            }
+            (Pane::Filters, ArrowLeft | ArrowRight) => {
+                let at = CHIPS.iter().position(|(c,_)| *c == self.chip).unwrap_or(0);
+                let delta = if key == ArrowLeft { CHIPS.len()-1 } else { 1 };
+                self.chip = CHIPS[(at + delta) % CHIPS.len()].0;
+                self.reset_cursor();
+                Pane::Filters
+            }
+            (Pane::Bags, Enter | Escape | ArrowRight) |
+            (Pane::Filters, Enter | Escape | ArrowDown) => Pane::Items,
+            (Pane::Bags, ArrowLeft) => Pane::Bags,
+            _ => return false,
+        };
+        self.pane = next;
+        true
+    }
+
+    fn reset_cursor(&mut self) {
+        self.sel = None;
+        self.step = 0;
+        self.scroll_to_top = true;
+    }
+}
+
 /// The window's state while it is open.
 pub struct Master {
     /// The bag shown: None for All.
     pub bag: Option<u8>,
     pub search: String,
     pub finding: bool,
+    pane: Pane,
+    pub pad_search: Option<String>,
     step: isize,
     pub chip: Chip,
     pub sort: SortBy,
@@ -238,6 +288,8 @@ impl Master {
             bag,
             search: String::new(),
             finding: false,
+            pane: Pane::Items,
+            pad_search: None,
             step: 0,
             chip: Chip::All,
             sort: SortBy::Type,
@@ -941,6 +993,7 @@ pub fn events(w: &mut World, events: &[egui::Event]) -> bool {
     }
     use egui::{Event, Key as K};
     let mut took = false;
+    let bag_order = bags(w);
     for e in events {
         let Some(m) = w.master.as_mut() else { break };
         let popup = m.menu.is_some() || m.plan.is_some() || m.sort_open || m.homes_open;
@@ -955,7 +1008,11 @@ pub fn events(w: &mut World, events: &[egui::Event]) -> bool {
                     if modifiers.ctrl { m.search.clear(); } else { m.search.pop(); }
                     m.scroll_to_top = true;
                 }
-                Event::Key { key: K::Escape | K::Enter, pressed: true, .. } => {
+                Event::Key { key: k @ (K::Escape | K::Enter), pressed: true, .. } => {
+                    if let Some(previous) = m.pad_search.take() && *k == K::Escape {
+                        m.search = previous;
+                        m.reset_cursor();
+                    }
                     m.finding = false;
                     return true;
                 }
@@ -965,6 +1022,19 @@ pub fn events(w: &mut World, events: &[egui::Event]) -> bool {
             continue;
         }
         let Event::Key { key, pressed: true, modifiers, repeat, .. } = e else { continue };
+        if !popup && w.timeless {
+            if m.pane == Pane::Filters && *key == K::ArrowUp {
+                m.begin_pad_search();
+                super::super::swkbd::rb(w);
+                return true;
+            }
+            if (!m.grid || m.pane != Pane::Items || w.padx.horizontal()) && m.browse(*key, &bag_order) {
+                return true;
+            }
+            if m.pane != Pane::Items && matches!(key, K::F6 | K::F7 | K::PageUp | K::PageDown) {
+                return true;
+            }
+        }
         match key {
             K::F7 if !popup && !repeat => {
                 if let Some(id)=m.sel { pick(w,Pick::Pin(id),&[],""); }
@@ -1163,7 +1233,20 @@ pub(super) fn draw(p: &mut Panels, w: &mut World) {
     let rect = p.panel_closable(PANEL, Some(title), WIDTH, |ui| {
         if st.from_store.is_none() {
             ui.add_enabled_ui(menu.is_none() && plan.is_none() && !sort_open && !homes_open, |ui| {
-                keys = item_tabs(ui, m, false);
+                ui.horizontal_wrapped(|ui| {
+                    keys = item_tabs(ui, m, false);
+                    if w.timeless {
+                        let n = super::super::timeless::padx::names(w);
+                        let help = if st.pad_search.is_some() {
+                            format!("{} Delete   {} Clear   {} Apply   Cancel restores", n.x, n.y, n.view)
+                        } else { match st.pane {
+                            Pane::Items => format!("← Bags    → Filters    {} Search    {} / {} Key Items",n.view,n.lb,n.rb),
+                            Pane::Bags => format!("Bags   ↑ ↓ Choose    → Items    {} Search",n.view),
+                            Pane::Filters => "Filters   ← → Choose    ↑ Search    ↓ Items".into(),
+                        }};
+                        ui.label(egui::RichText::new(help).size(m.theme.small).color(m.theme.color("focus")));
+                    }
+                });
             });
         }
         let body = (ui.ctx().content_rect().height() * 0.62).clamp(380.0, 820.0);
@@ -1172,12 +1255,21 @@ pub(super) fn draw(p: &mut Panels, w: &mut World) {
             ui.vertical(|ui| {
                 ui.set_width(LEFT_W);
                 ui.set_min_height(body);
-                bag_column(ui, m, w, &bag_list, bag, home, &artisan, &mut acts);
+                let bags = egui::ScrollArea::vertical().id_salt("master bags").max_height(body)
+                    .auto_shrink([false,false]).show(ui, |ui| {
+                        bag_column(ui, m, w, &bag_list, bag, home, &artisan, &mut acts);
+                    });
+                if st.pane == Pane::Bags {
+                    ui.painter().rect_stroke(bags.inner_rect, 2., egui::Stroke::new(1., m.theme.color("focus")), egui::StrokeKind::Inside);
+                }
             });
             ui.vertical(|ui| {
                 ui.set_width(MID_W);
                 toolbar(ui, m, &search, st.finding, sort_by, busy_n, &mut acts);
-                chips(ui, m, chip, &mut acts);
+                let row = ui.scope(|ui| chips(ui, m, chip, &mut acts));
+                if st.pane == Pane::Filters {
+                    ui.painter().rect_stroke(row.response.rect.expand(2.), 2., egui::Stroke::new(1., m.theme.color("focus")), egui::StrokeKind::Inside);
+                }
                 if let Some(n) = &note {
                     ui.label(egui::RichText::new(n).size(m.theme.small).color(m.theme.color("gold")));
                 }
@@ -1330,6 +1422,9 @@ fn bag_entry(
 ) -> (bool, Option<Pos2>) {
     let h = if fill.is_some() { 34.0 } else { 26.0 };
     let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::click());
+    if on && ui.input(|i| i.events.iter().any(|e| matches!(e,egui::Event::Key{pressed:true,..}))) {
+        resp.scroll_to_me(None);
+    }
     let p = ui.painter();
     let a = if dim { 0.5 } else { 1.0 };
     if on {
@@ -2469,6 +2564,9 @@ fn equip_slot(bits: u16) -> &'static str {
 
 fn apply(w: &mut World, a: Acts, all: &[Line], search: &str) {
     let Some(m) = w.master.as_mut() else { return };
+    if a.bag.is_some() || a.chip.is_some() || a.finding.is_some() || (a.sel.is_some() && a.sel != m.sel && !a.reveal && m.sel.is_some()) {
+        m.pane = Pane::Items;
+    }
     if let Some(b) = a.bag {
         m.bag = b;
         m.scroll_to_top = true;
@@ -2495,10 +2593,11 @@ fn apply(w: &mut World, a: Acts, all: &[Line], search: &str) {
     }
     if a.clear_search {
         m.search.clear();
+        m.pad_search = None;
         m.finding = false;
         m.scroll_to_top = true;
     } else if let Some(finding) = a.finding {
-        m.finding = finding;
+        m.finding = finding || m.pad_search.is_some();
     }
     if a.grid {
         m.grid = !m.grid;
@@ -2732,6 +2831,30 @@ fn pick(w: &mut World, p: Pick, all: &[Line], search: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pad_browse_reaches_every_bag_and_filter_without_moving_items() {
+        use egui::Key::*;
+        let mut m = Master::new(None,None);
+        let bags = [0,5,7];
+        assert!(m.browse(ArrowLeft,&bags));
+        for id in [0,5,7,ARTISAN] {
+            assert!(m.browse(ArrowDown,&bags));
+            assert_eq!(m.bag,Some(id));
+        }
+        m.browse(PageUp,&bags);
+        assert_eq!(m.bag,None);
+        m.browse(ArrowRight,&bags);
+        m.browse(ArrowRight,&bags);
+        for (c,_) in CHIPS {
+            assert_eq!(m.chip,c);
+            assert!(m.browse(ArrowRight,&bags));
+        }
+        assert_eq!(m.chip,Chip::All);
+        m.browse(Escape,&bags);
+        assert_eq!(m.pane,Pane::Items);
+        assert!(m.queue.is_empty());
+    }
 
     #[test]
     fn names_and_kinds() {

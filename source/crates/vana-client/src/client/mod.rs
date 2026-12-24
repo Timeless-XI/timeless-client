@@ -20723,7 +20723,16 @@ impl App {
             let who = pad.pressed.then(|| self.gamepad.active_pad()).flatten();
             // Opening chat must not also open the first-use controller tour.
             let chat_button = pad.raw & gamepad::bit(gamepad::slot::TAB_NEXT) != 0;
-            timeless::padx::frame(w, pad.used, pad.pressed && !chat_button, who);
+            let carried = pad.raw & w.padx.consumed_until_release != 0;
+            timeless::padx::frame(w, pad.used, pad.pressed && !chat_button && !carried, who);
+            // A held button can become a new Enter when the on-screen keyboard closes.
+            w.padx.consumed_until_release &= pad.raw;
+            let consumed = w.padx.consumed_until_release;
+            if consumed != 0 {
+                pad.raw &= !consumed;
+                pad.pad &= !consumed;
+                gamepad::drop_taken(&mut pad.events, consumed);
+            }
             swkbd::quick_input(w, &mut pad);
             timeless::padx::menu_input(w,&mut pad,dt);
             let taken = timeless::hotbar::cross(w, pad.raw, menu);
