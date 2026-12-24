@@ -48,6 +48,14 @@ local function region(key)
   end
   error("Missing " .. key)
 end
+local stops = {}
+for _, t in ipairs(H.windows.timeless_menu.el.cards.nav) do
+  local r = region(t.key)
+  assert(r.on and r.enabled and t.x == r.x and t.y == r.y and t.w == r.w and t.h == r.h)
+  stops[t.key] = true
+end
+ok(stops.tool4 and stops.cat3, "controller can reach tools and categories")
+ok(not stops.tool2, "controller skips disabled Artisan")
 local function press(key)
   local r = region(key)
   H.event("timeless_menu", { kind="click", id="cards", x=r.x+r.w/2, y=r.y+r.h/2, button="left" })

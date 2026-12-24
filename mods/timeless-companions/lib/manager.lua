@@ -820,7 +820,7 @@ function M.open(tab)
     state.tab = tab
     if model().loaded then pcall(ui.update, M.WIN, "tabs", { at = tab }) end
   end
-  ui.show(M.WIN)
+  ui.open(M.WIN)
   link.ask("cm")
   M.render_all()
 end

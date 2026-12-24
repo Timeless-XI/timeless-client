@@ -355,7 +355,7 @@ function J.open(tab)
     if J.model.loaded then pcall(ui.update, J.WIN, "tabs", { at = tab }) end
   end
   if not ui.is_open(J.WIN) then
-    ui.show(J.WIN)
+    ui.open(J.WIN)
     J.ask()
   end
   if J.TABS[J.state.tab] == "stories" then J.ask_stories() end

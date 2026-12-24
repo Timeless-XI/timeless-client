@@ -1,5 +1,5 @@
 name = "Timeless Journal"
-version = "1.1.5"
+version = "1.1.6"
 authors = ["Timeless XI"]
 description = "Browse missions, quests and Companion stories. In Timeless View, use the Journal sidebar for goals, Records of Eminence and tracked NMs."
 permissions = ["packets.write"]

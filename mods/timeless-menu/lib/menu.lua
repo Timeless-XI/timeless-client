@@ -430,13 +430,14 @@ function M.draw(c)
     if k.key == "Server" or #list > 0 then
       local lit = k.key == cur
       c:button(0, y, SIDE, 30, k.key, { style = lit and "on" or "off", key = "cat" .. i, tip = k.tip,
-        sub = nil, on = (not lit) and function()
+        sub = nil, on = function()
+          if lit then return end
           M.state.category = k.key
           local p = prefs()
           p.category = k.key
           pcall(storage.save)
           M.render()
-        end or nil })
+        end })
       if k.key ~= "Server" then
         c:text(SIDE - 10, y + 7, tostring(#list), { size = 0.78, colour = lit and S.TEXT or S.FAINT, align = "right" })
       end
@@ -506,7 +507,7 @@ end
 function M.is_open() return ui.is_open(M.WIN) end
 
 function M.open()
-  ui.show(M.WIN)
+  ui.open(M.WIN)
   M.render()
 end
 
