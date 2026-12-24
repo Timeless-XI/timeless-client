@@ -127,7 +127,7 @@ end
 function Builder:region(x, y, w, h, o)
   o = o or {}
   local k = o.key or (#self.regions + 1)
-  self.regions[#self.regions + 1] = { x = x, y = y, w = w, h = h, on = o.on, enabled = o.enabled ~= false, key = k }
+  self.regions[#self.regions + 1] = { x = x, y = y, w = w, h = h, on = o.on, enabled = o.enabled ~= false, key = k, tip = o.tip }
   if o.tip or o.title then self:tip(x, y, w, h, o.title, o.tip) end
   return o.enabled ~= false and self:over(x, y, w, h)
 end
@@ -221,7 +221,29 @@ function M.render(win, id)
   e.regions = c.regions
   e.hot = M.hot_key(e)
   local h = math.max(1, math.ceil(c.h + 2))
-  pcall(ui.update, win, id, { w = e.w, h = h, draw = c.draw })
+  -- Only the interactive window participates. Keep passive HUDs out of focus.
+  local nav = {}
+  if win == "timeless_menu" then
+    for i, r in ipairs(c.regions) do
+      if r.enabled and r.on then
+        -- Confirm is a click at the center. Skip controls under another action.
+        local x, y = r.x + r.w / 2, r.y + r.h / 2
+        local covered = false
+        for j = i + 1, #c.regions do
+          local t = c.regions[j]
+          if t.on and x >= t.x and x < t.x + t.w and y >= t.y and y < t.y + t.h then
+            covered = true
+            break
+          end
+        end
+        if not covered then
+          nav[#nav + 1] = { key = tostring(r.key), x = r.x, y = r.y, w = r.w, h = r.h,
+            tip = type(r.tip) == "string" and r.tip or "" }
+        end
+      end
+    end
+  end
+  pcall(ui.update, win, id, { w = e.w, h = h, draw = c.draw, nav = nav })
   return h
 end
 

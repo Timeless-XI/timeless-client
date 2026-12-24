@@ -51,6 +51,11 @@ local function in_world()
 end
 
 local world = false
+local index_after = 0
+-- Let zone entry and the first inventory scan finish before reading material names.
+timer.every(0.10, function()
+  if world and C.now() >= index_after then W.prepare_search() end
+end)
 local drawn = 0
 local function redraw()
   if drawn == C.rev then return end
@@ -66,6 +71,7 @@ timer.every(0.25, function()
     return
   end
   if not world then
+    index_after = C.now() + 3
     world = true
     C.hello()
     H.sync()
@@ -79,6 +85,7 @@ timer.every(0.25, function()
   C.auto_tick()
   -- the Withdraw all confirmation runs out
   if C.wa_confirm and C.now() >= C.wa_confirm then C.wa_confirm = nil C.changed() end
+  if W.deposit_until and C.now() >= W.deposit_until then W.deposit_until = nil C.changed() end
   if C.waiting_too_long() and not C.net.told then C.net.told = true C.changed() end
   redraw()
 end)
@@ -91,7 +98,13 @@ timer.every(5, function()
 end)
 
 events.on("login", function() world = false end)
-events.on("zone_change", function() C.net.ki = nil end)
+local pending
+events.on("zone_change", function()
+  pending = nil
+  if ui.is_open("artisan_send") then ui.close("artisan_send") end
+  index_after = C.now() + 3
+  C.net.ki = nil
+end)
 events.on("synth_result", function() C.request("md") end)
 
 local function artisan(sub)
@@ -118,6 +131,44 @@ local function artisan(sub)
 end
 commands.register("artisan", artisan)
 commands.register("timelessartisan", artisan)
+
+-- The Journal only prepares a withdrawal. Items confirms a single inventory material.
+commands.register("journeywithdraw", function(arg)
+  local id, qty = tostring(arg):match("^(%d+):(%d+)$")
+  id, qty = tonumber(id), tonumber(qty)
+  if not id or qty < 1 or C.ST.queue.run or C.stored(id) < 1 then
+    C.note("Check your supply in Storage once synthesis finishes.")
+    C.request("st")
+    return
+  end
+  P.open(id, qty)
+end)
+ui.window("artisan_send", { title = "Send to Artisan", width = 450, modal = true,
+  elements = { { type = "text", id = "item", text = "" },
+    { type = "buttons", id = "send", items = { "Cancel", "Send" } } } })
+ui.on("artisan_send", function(_, e)
+  if e.kind ~= "close" and e.id ~= "send" then return end
+  local id, count = pending and pending.id, pending and pending.count
+  pending = nil
+  ui.close("artisan_send")
+  if not id or e.kind ~= "press" or e.index ~= 2 then return end
+  C.scan()
+  if C.ST.queue.run or C.have(id) ~= count or not C.ST.ready then C.note("Inventory changed. Check Storage and try again.") return end
+  C.kept_release(id)
+  C.request(("dp 1 %d:0"):format(id))
+end)
+commands.register("journeydeposit", function(arg)
+  if pending then return end
+  local id = tonumber(arg)
+  C.scan()
+  if not id or not C.IDX.materials[id] or C.is_gear(id) or C.have(id) < 1 or C.ST.queue.run or not C.ST.ready then
+    C.note("Check your inventory and wait for synthesis to finish.")
+    return
+  end
+  pending = { id = id, count = C.have(id) }
+  ui.update("artisan_send", "item", {text = ("Store all %s from inventory? (%d)"):format(C.name(id), C.have(id))})
+  ui.open("artisan_send")
+end)
 
 -- A Journey selection is a preview only. Never enqueue or change quantity.
 commands.register("journeyrecipe", function(id)

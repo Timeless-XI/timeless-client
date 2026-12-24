@@ -765,6 +765,10 @@ function M.define()
 end
 
 local function on_event(win, e)
+  if e.kind == "close" and ui.is_open("companion_view") then
+    ui.open("companion_view")
+    return
+  end
   if Canvas.event(win, e) then return end
   if e.kind == "set" and e.id == "tabs" then
     state.tab = e.index
@@ -820,7 +824,7 @@ function M.open(tab)
     state.tab = tab
     if model().loaded then pcall(ui.update, M.WIN, "tabs", { at = tab }) end
   end
-  ui.show(M.WIN)
+  ui.open(M.WIN)
   link.ask("cm")
   M.render_all()
 end

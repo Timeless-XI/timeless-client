@@ -48,6 +48,14 @@ local function region(key)
   end
   error("Missing " .. key)
 end
+local stops = {}
+for _, t in ipairs(H.windows.timeless_menu.el.cards.nav) do
+  local r = region(t.key)
+  assert(r.on and r.enabled and t.x == r.x and t.y == r.y and t.w == r.w and t.h == r.h)
+  stops[t.key] = true
+end
+ok(stops.tool4 and stops.cat3, "controller can reach tools and categories")
+ok(not stops.tool2, "controller skips disabled Artisan")
 local function press(key)
   local r = region(key)
   H.event("timeless_menu", { kind="click", id="cards", x=r.x+r.w/2, y=r.y+r.h/2, button="left" })
@@ -116,8 +124,12 @@ end
 H.ran = {}
 ok(click_label("Missions"), "Missions button there")
 ok(H.ran[1] == "//ql missions", "runs //ql missions: " .. tostring(H.ran[1]))
+ok(not M.is_open(), "Journal tab transfers focus")
+M.open()
 category("Companions")
 ok(click_label("Settings") and H.ran[2] == "//cmgr settings", "companions' known tabs work without its card")
+ok(not M.is_open(), "Companion tab transfers focus")
+M.open()
 category("Combat")
 ok(click_label("Load") and H.ran[3] == "/lua load timeless-gauges", "Load starts the mod")
 category("Server")
@@ -189,4 +201,37 @@ ok(ui.is_open("timeless_menu"), "/timeless opens")
 H.command("/tm reset")
 ok(storage.account.menu.x == nil, "reset")
 
+for _, title in ipairs({"Journal","Artisan","Job Gauges","Companion Manager","Journal"}) do M.remember(title) end
+ok(#M.prefs().recent == 4 and M.prefs().recent[1]=="Journal","recent order and unique titles")
+M.remember("Other")
+ok(#M.prefs().recent==4 and M.prefs().recent[4]=="Job Gauges","recents stay bounded")
+local recent=M.grouped().Recent
+ok(#recent>=1 and recent[1].card.title=="Companion Manager","unavailable cards skipped")
+category("Recent")
+H.check_draws("timeless_menu")
+M.remember("Angler's Almanac")
+M.render()
+ok(M.grouped().Recent[1].card.open=="/almanac", "native tools can be found in Recent")
+press("pin1")
+ok(M.grouped().Pinned[1].card.title=="Angler's Almanac", "native tools can be pinned")
+ok(click_label("Open") and not M.is_open() and H.ran[#H.ran]=="/almanac","a recent tool takes focus")
+M.open()
+M.remember("Getting Started")
+M.render()
+category("Recent")
+press("pin1")
+category("Pinned")
+local original_mod=mod
+mod={journal_sidebar=function() return true end}
+M.render()
+H.check_draws("timeless_menu")
+mod=original_mod
+press("up2")
+ok(M.grouped().Pinned[1].card.title=="Getting Started","player can reorder favorites")
+category("Recent")
+press("clear_recent")
+ok(#M.grouped().Recent==0 and #M.grouped().Pinned==2, "clearing history preserves favorites")
+press("pin1")
+ok(M.grouped().Pinned[1].card.title=="Angler's Almanac", "unpin after reordering")
+H.check_draws("timeless_menu")
 io.stdout:write(("ok: %d checks\n"):format(n))

@@ -113,7 +113,7 @@ function R.setup()
     title = "Time Rift",
     heading = "Time Rift",
     edge = true,
-    help = "The rift you're in: its twist and what it does, the echoes left and the time left. /riftpanel hides it.",
+    help = "Track echoes and time remaining.",
     elements = { { type = "canvas", id = "panel", w = R.W, h = 40, draw = {} } },
   })
   Canvas.add(R.WIN, "panel", R.W, R.draw)

@@ -1,7 +1,7 @@
 name = "Timeless Menu"
-version = "1.1.7"
+version = "1.1.10"
 authors = ["Timeless XI"]
-description = "Every Timeless XI mod in one menu (/tm or the hourglass button), sorted into categories (Companions, World, Combat, Crafting & Shops, Games) with your pinned mods first: open them, jump to their tabs, start a mod that isn't running, and say the server's commands."
+description = "Open the hourglass for your favorite tools. Reorder pins, revisit recent tools, browse categories or load an installed mod."
 permissions = ["actions", "mods"]
 
 [settings.key_menu]

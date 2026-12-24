@@ -8,7 +8,7 @@
 --        (types has "timed" for a former lottery NM the server spawns on a timer; the timer field is newer: may be absent)
 --   NA1|P|<???>|<item ids>   NA1|X|<state>|<minutes>|<minutes since defeated>
 --   NA1|G|<rate>|<item>   NA1|O|<rate>|<item>:<w>,...   NA1|T|<item>   NA1|Z
--- States: 0 unknown, 1 up, 2 a timer (minutes to go), 3 can pop now. No game or UI code here.
+-- States: 0 unknown, 1 up, 2 a timer (minutes to go), 3 retired. No game or UI code here.
 
 local P = {}
 
@@ -50,11 +50,20 @@ function P.feed(m, line, now)
   local kind, rest = line:match("^NA1|(%u)|?(.*)$")
   if not kind then return false end
   local f = split(rest, "|")
-  if kind == "H" then
+  if kind == "U" then
+    local i = m.info
+    if i and i.id == tonumber(f[1]) and tonumber(f[6]) then
+      i.state, i.mins, i.seconds, i.ttl, i.since, i.at = tonumber(f[2]), tonumber(f[3]), tonumber(f[4]), tonumber(f[5]), tonumber(f[6]), now
+      if i.state == 3 then i.state = 4 end
+      return "info"
+    end
+    return true
+  elseif kind == "H" then
     m.pending_list = { page = tonumber(f[1]) or 1, pages = tonumber(f[2]) or 1, total = tonumber(f[3]) or 0, rows = {} }
   elseif kind == "R" and m.pending_list then
     local r = { id = tonumber(f[1]), zone = tonumber(f[2]), lv = { tonumber(f[3]), tonumber(f[4]) },
-      state = tonumber(f[5]) or 0, mins = tonumber(f[6]) or 0, name = table.concat(f, "|", 7) }
+      state = tonumber(f[5]) or 0, mins = tonumber(f[6]) or 0, name = f[7], seconds = tonumber(f[8]), ttl = tonumber(f[9]) }
+    if r.state == 3 then r.state = 4 end
     m.pending_list.rows[#m.pending_list.rows + 1] = r
   elseif kind == "E" and m.pending_list then
     m.list = m.pending_list
@@ -86,6 +95,7 @@ function P.feed(m, line, now)
     elseif kind == "P" then
       i.pops[#i.pops + 1] = { npc = f[1], items = ids(f[2]) }
     elseif kind == "X" then
+      i.seconds, i.ttl = tonumber(f[4]), tonumber(f[5])
       i.state, i.mins, i.since = tonumber(f[1]) or 0, tonumber(f[2]) or 0, tonumber(f[3]) or -1
     elseif kind == "G" then
       i.drops[#i.drops + 1] = { rate = tonumber(f[1]) or 0, item = tonumber(f[2]) }
@@ -96,6 +106,7 @@ function P.feed(m, line, now)
     elseif kind == "T" then
       i.steal[#i.steal + 1] = tonumber(f[1])
     elseif kind == "Z" then
+      if i.state == 3 then i.state = 4 end
       i.at = now or 0
       m.info = i
       m.pending_info = nil

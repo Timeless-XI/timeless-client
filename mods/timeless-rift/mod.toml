@@ -1,5 +1,5 @@
 name = "Timeless Rift"
-version = "1.0.0"
+version = "1.0.1"
 authors = ["Timeless XI"]
 description = "Inside a Time Rift, a panel with its twist and what it does, the echoes left and the time left (/riftpanel)."
 permissions = ["packets.write"]

@@ -29,6 +29,9 @@ function C.prefs()
   local p = storage.character.artisan
   p.favorites = p.favorites or {}
   p.kept = p.kept or {}
+  p.pins = p.pins or {}
+  p.recent = p.recent or {}
+  p.history = p.history or {}
   p.auto_items = p.auto_items or {}
   p.auto_mode = tonumber(p.auto_mode) or 0
   p.count = tonumber(p.count) or 1
@@ -189,6 +192,25 @@ C.plural = plural
 ----------------------------------------------------------------------------------------------------------------------
 -- Favorites, kept items
 ----------------------------------------------------------------------------------------------------------------------
+function C.pin(id)
+  local p = C.prefs().pins
+  p[tostring(id)] = not p[tostring(id)] or nil
+  save()
+  changed()
+end
+function C.recent(id)
+  local list = C.prefs().recent
+  for i = #list, 1, -1 do if list[i] == id then table.remove(list, i) end end
+  table.insert(list, 1, id)
+  while #list > 10 do table.remove(list) end
+  save()
+end
+local function record(text)
+  local list = C.prefs().history
+  table.insert(list, 1, os.date("%m/%d %H:%M") .. "   " .. text)
+  while #list > 30 do table.remove(list) end
+  save()
+end
 function C.is_fav(id)
   for _, f in ipairs(C.prefs().favorites) do if f == id then return true end end
   return false
@@ -287,13 +309,14 @@ function C.check(r)
 end
 
 -- Why a recipe can't be crafted right now (nil: it can)
-function C.block(r)
+function C.block(r, filter_only)
   if C.net.denied then return "Open Mods, select Timeless Artisan and review Permissions. You can plan in Journey without access." end
   if not C.ST.ready then return "Waiting for the server's Timeless Artisan module." end
   local o, c = C.odds(r), C.check(r)
   if o.too_hard then return "Too difficult: more than 15 levels above your skill." end
   if c.no_ki then return "Needs a key item you don't have (sold by the guild)." end
   if not c.ok then
+    if filter_only then return "Missing materials" end
     local parts = {}
     for _, m in ipairs(c.missing) do
       local what = L.is_crystal(m.id) and (L.ELEMENTS[L.CRYSTAL_ELEMENT[m.id]] .. " crystal") or C.name(m.id)
@@ -461,6 +484,7 @@ function C.on_line(line)
     C.request("st")
     local r = C.IDX.by_id[info.recipe]
     local name = r and r.name or C.name(info.item)
+    record(info.res == 0 and (name .. " · Break") or (C.name(info.item) .. " ×" .. info.qty .. (info.res >= 2 and " · HQ" .. (info.res - 1) or " · Success")))
     if info.res == 0 then
       C.session.broke = C.session.broke + 1
       C.log(("%s: the synthesis broke."):format(name), S.BAD)
@@ -478,6 +502,7 @@ function C.on_line(line)
       if info.why ~= "" then C.log(("Withdraw all stopped: %s."):format(info.why), S.WARN) end
       for id, n in pairs(C.keep.pending) do if n == 0 then C.keep.pending[id], C.keep.asked[id] = nil, nil end end
     elseif info.q > 0 then
+      C.recent(info.i)
       C.log(("%s %s x%d"):format(info.act == "wd" and "Withdrew" or "Stored", C.name(info.i), info.q), S.GOOD)
       if info.act == "wd" then
         -- a hand withdrawal: auto-deposit leaves these alone
@@ -508,6 +533,7 @@ function C.on_chat(text)
   for _, c in ipairs(L.CRAFTS) do
     if c.name == craft then
       C.session.skill[c.name] = (C.session.skill[c.name] or 0) + (tonumber(up) or 0)
+      record(craft .. " skill +" .. up)
       C.log(("%s skill +%s"):format(c.name, up), S.GOLD)
       C.request("md")
     end

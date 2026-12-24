@@ -86,6 +86,9 @@ function K.draw(c)
     end
   end
   y = y + 6
+  -- Plan from normal yield. A break or an HQ result can change the actual total.
+  local max = math.max(1, math.min(C.queue_room(), chk.max > 0 and chk.max or 1, L.MAX_QUEUE))
+  K.n = math.max(1, math.min(K.n, max))
   -- materials
   y = c:heading(0, y, K.CW, "Materials", "bags · storage")
   local crystal_have = 0
@@ -97,6 +100,7 @@ function K.draw(c)
     note = cl > 0 and ("(%d cluster%s)"):format(cl, cl == 1 and "" or "s") or nil } }
   for _, g in ipairs(r.ing) do lines[#lines + 1] = { id = g.id, need = g.qty, bags = C.have(g.id), stored = C.stored(g.id) } end
   for _, m in ipairs(lines) do
+    m.need = m.need * K.n
     local enough = m.bags + m.stored >= m.need
     c:icon(12, y, 18, "item", m.id)
     c:text(36, y + 1, ("%s%s"):format(m.need > 1 and (m.need .. "x ") or "", C.name(m.id)), { size = 0.85, w = 200, colour = enough and S.TEXT or S.BAD })
@@ -111,11 +115,10 @@ function K.draw(c)
   end
   y = y + 8
   -- craft
-  local room = C.queue_room()
-  local max = math.max(1, math.min(room, chk.max > 0 and chk.max or 1, L.MAX_QUEUE))
-  K.n = math.max(1, math.min(K.n, max))
+  c:text(0, y, ("Normal yield · %s → %s before breaks or HQ"):format(C.plural(K.n,"attempt"), C.plural(K.n * r.qty,"item")), { size = 0.85, colour = S.FOCUS })
+  y = y + 21
   c:card(0, y, K.CW, 48)
-  c:text(12, y + 6, "How many", { size = 0.75, colour = S.MUTED })
+  c:text(12, y + 6, "Attempts", { size = 0.75, colour = S.MUTED })
   c:button(12, y + 20, 24, 22, "-", { key = "minus", enabled = K.n > 1, on = function() K.n = K.n - 1 K.render() end })
   c:text(62, y + 22, tostring(K.n), { align = "center", bold = true })
   c:button(88, y + 20, 24, 22, "+", { key = "plus", enabled = K.n < max, on = function() K.n = K.n + 1 K.render() end })
@@ -145,7 +148,10 @@ function K.setup()
   })
   Canvas.add(K.WIN, "card", K.CW, K.draw)
   ui.on(K.WIN, function(win, e)
-    if e.kind == "close" then return end
+    if e.kind == "close" then
+      if ui.is_open("artisan") then ui.open("artisan") end
+      return
+    end
     Canvas.event(win, e)
   end)
 end
