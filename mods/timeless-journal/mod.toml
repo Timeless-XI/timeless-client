@@ -1,7 +1,7 @@
 name = "Timeless Journal"
-version = "1.1.4"
+version = "1.1.5"
 authors = ["Timeless XI"]
-description = "Timeless XI's Journal (/ql): your missions and quests and what to do next, without spoilers unless you want them, and a tracker with your current missions on the screen's edge, and your companions' stories as a book."
+description = "Browse missions, quests and Companion stories. In Timeless View, use the Journal sidebar for goals, Records of Eminence and tracked NMs."
 permissions = ["packets.write"]
 
 [settings.key_journal]

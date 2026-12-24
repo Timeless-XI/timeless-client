@@ -47,7 +47,12 @@ end
 
 -- A typed withdraw amount: digits only, 1..stored (nil = not a number)
 function L.parse_amount(text, max)
-    local n = tonumber((tostring(text or ''):gsub('[^%d]', '')));
+    local raw = tostring(text or ''):match('^%s*(.-)%s*$')
+    if not raw:match('^%d+$') then
+        local head, rest = raw:match('^(%d%d?%d?)(,.*)$')
+        if not head or rest:gsub(',%d%d%d', '') ~= '' then return nil end
+    end
+    local n = tonumber((raw:gsub(',', '')))
     if (n == nil or n < 1 or max < 1) then return nil; end
     return math.min(n, max);
 end

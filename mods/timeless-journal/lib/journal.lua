@@ -38,7 +38,8 @@ local function prefs()
   return storage.character.journal
 end
 function J.spoilers() return prefs().spoilers == true end
-function J.tracker_on() return prefs().tracker == true end
+function J.native_sidebar() return mod and mod.journal_sidebar and mod.journal_sidebar() end
+function J.tracker_on() return not J.native_sidebar() and prefs().tracker == true end
 
 local COLOUR = {
   done = S.GOOD,
@@ -79,15 +80,16 @@ function J.draw_head(c)
   c:button(100, 0, 132, 28, "Show full steps", { style = J.spoilers() and "on" or "off", key = "spoilers",
     tip = "Off: missions only say where to go next, so the story isn't spoiled. \"Show step\" reveals one.",
     on = function() J.set_spoilers(not J.spoilers()) end })
-  c:button(240, 0, 92, 28, "Overview", { style = J.tracker_on() and "on" or "off", key = "tracker",
-    tip = "Show all storylines together. Use Mission Tracker for one objective and map directions.",
+  c:button(240, 0, 92, 28, J.native_sidebar() and "Sidebar" or "Overview", { style = J.tracker_on() and "on" or "off", key = "tracker",
+    tip = J.native_sidebar() and "Show or hide the Journal sidebar." or "Show all storylines together. Use Mission Tracker for one objective and map directions.",
     on = function() J.set_tracker(not J.tracker_on()) end })
   c:text(CW, 7, status_text(), { size = 0.85, colour = S.FAINT, align = "right", w = CW - 344 })
 end
 
 local function waiting_draw(c)
   c:para(0, 4, CW, J.state.waiting and "Asking the server..."
-    or "No answer from the server yet. Press Refresh (the server needs the questlog module).", { colour = S.MUTED })
+    or J.state.request_failed and "Could not request progress. Check Timeless Journal permissions in Mods, then select Refresh."
+    or "No answer from the server yet. Select Refresh to try again.", { colour = S.MUTED })
 end
 
 ----------------------------------------------------------------------------------------------------------------------
@@ -303,6 +305,7 @@ function J.define_tracker()
 end
 
 function J.render_all()
+  if J.native_sidebar() and ui.is_open(J.TRACKER) then ui.close(J.TRACKER) end
   if ui.is_open(J.WIN) then
     Canvas.render(J.WIN, "head")
     if J.model.loaded then
@@ -360,7 +363,9 @@ function J.open(tab)
 end
 
 function J.toggle()
-  if ui.is_open(J.WIN) then ui.close(J.WIN) else J.open() end
+  if ui.is_open(J.WIN) then ui.close(J.WIN)
+  elseif J.native_sidebar() then commands.run("//ql")
+  else J.open() end
 end
 
 function J.set_spoilers(on)
@@ -370,6 +375,7 @@ function J.set_spoilers(on)
 end
 
 function J.set_tracker(on)
+  if J.native_sidebar() then commands.run("//ql tracker") return end
   prefs().tracker = on
   storage.save()
   if on then

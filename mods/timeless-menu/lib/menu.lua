@@ -124,7 +124,8 @@ end
 -- and it's also under Pinned, which opens first. The window keeps one height: its tallest category's.
 -----------------------------------
 M.CATEGORIES = {
-  { key = "Pinned", tip = "The mods you've pinned (the star on a row)." },
+  { key = "Pinned", tip = "Use Pin on a tool, then Move up to reorder favorites." },
+  { key = "Recent", tip = "The last four tools opened here. Pin one to keep it." },
   { key = "Companions", tip = "Your companions." },
   { key = "World", tip = "The world around you: maps, towns, notorious monsters, your quests and fame." },
   { key = "Combat", tip = "In a fight: your gauges, enmity, monsters' moves and casts, Champions." },
@@ -153,15 +154,29 @@ local BH = 24 -- button height
 local function prefs()
   storage.account.menu = storage.account.menu or {}
   local p = storage.account.menu
+  p.recent = p.recent or {}
+  p.order = p.order or {}
   p.pinned = p.pinned or {}
   return p
 end
 M.prefs = prefs
 
+local function remember(title)
+  if not title then return end
+  local recent = prefs().recent
+  for i = #recent, 1, -1 do
+    if recent[i] == title then table.remove(recent, i) end
+  end
+  table.insert(recent, 1, title)
+  while #recent > 4 do table.remove(recent) end
+  pcall(storage.save)
+end
+M.remember = remember
+
 local function category(card)
   local c = card.category or M.CATEGORY_OF[card.title]
   for _, k in ipairs(M.CATEGORIES) do
-    if k.key == c and c ~= "Pinned" and c ~= "Server" then return c end
+    if k.key == c and c ~= "Recent" and c ~= "Pinned" and c ~= "Server" then return c end
   end
   return "Other"
 end
@@ -171,12 +186,35 @@ M.category = category
 function M.grouped()
   local out = {}
   for _, k in ipairs(M.CATEGORIES) do out[k.key] = {} end
+  local by_title = {}
   local pinned = prefs().pinned
+  -- Native tools have no Lua entry. Keep the same launch path in Recent and Pinned.
+  for _,card in ipairs({
+    {title="Angler's Almanac", open="/almanac", desc="Local waters, fishing conditions and your catch records."},
+    {title="Adventurer's Journey", open="/journey", desc="Plan your next goal, equipment or craft."},
+    {title="Getting Started", open="/gettingstarted", desc="Revisit the guided tour."},
+  }) do
+    by_title[card.title]={card=card,entry={state="running",id="native"}}
+    if pinned[card.title] then table.insert(out.Pinned,by_title[card.title]) end
+  end
   for _, entry in ipairs(M.entries()) do
     for _, card in ipairs(entry.cards) do
       table.insert(out[category(card)], { card = card, entry = entry })
+      if entry.state == "running" then by_title[card.title] = { card = card, entry = entry } end
       if pinned[card.title] then table.insert(out.Pinned, { card = card, entry = entry }) end
     end
+  end
+  for _, title in ipairs(prefs().recent) do
+    if by_title[title] then table.insert(out.Recent, by_title[title]) end
+  end
+  -- Keep the default order stable until a player moves a pin.
+  if #prefs().order > 0 then
+    local rank = {}
+    for i, name in ipairs(prefs().order) do rank[name] = i end
+    for i, it in ipairs(out.Pinned) do
+      it.position = rank[it.card.title] or (#prefs().order + i)
+    end
+    table.sort(out.Pinned, function(a,b) return a.position < b.position end)
   end
   return out
 end
@@ -196,7 +234,8 @@ local function rows(items, w)
 end
 
 -- A row of buttons from x, wrapping onto new rows. Returns the y below.
-local function button_row(c, x, y, w, items, enabled, key)
+local launch
+local function button_row(c, x, y, w, items, enabled, key, title)
   local cx, cy = x, y
   for i, it in ipairs(items) do
     local bw = button_w(it)
@@ -205,7 +244,11 @@ local function button_row(c, x, y, w, items, enabled, key)
     end
     c:button(cx, cy, bw, BH, it.label, { style = it.primary and "primary" or "plain", enabled = enabled, tip = it.tip,
       bold = it.primary, size = 0.85, key = key .. i, on = function()
-        M.run(it.command)
+        if title and it.primary then
+          launch(it.command,title)()
+        elseif M.run(it.command) ~= false then
+          remember(title)
+        end
         if it.after then it.after() end
       end })
     cx = cx + bw + 5
@@ -233,22 +276,43 @@ local function row_height(card, entry)
   return h + PAD
 end
 
-local function draw_row(c, y, card, entry, n)
+local function draw_row(c, y, card, entry, n, favorites)
   local h = row_height(card, entry)
-  c:card(RX, y, RW, h)
+  local pewter = mod and mod.journal_sidebar and mod.journal_sidebar()
+  c:card(RX, y, RW, h, pewter and {round=2,edge={107,120,146,145}} or nil)
+  if pewter and favorites then
+    c:line(RX+3,y+6,RX+3,y+h-6,{143,178,230,175},1)
+  end
   local x, inner = RX + PAD, RW - PAD * 2
   local ty = y + PAD
   local p = prefs()
   local pinned = p.pinned[card.title]
   -- The pin: a small button at the right
   c:button(RX + RW - PAD - 46, ty - 2, 46, 20, pinned and "Pinned" or "Pin", { style = pinned and "primary" or "plain", size = 0.72,
-    key = "pin" .. n, tip = pinned and "Take it out of Pinned." or "Also show it under Pinned, which opens first.",
+    key = "pin" .. n, tip = pinned and "Take it out of Pinned." or "Keep this tool in Pinned.",
     on = function()
       p.pinned[card.title] = not pinned or nil
+      if pinned then
+        for i=#p.order,1,-1 do
+          if p.order[i] == card.title then table.remove(p.order,i) end
+        end
+      end
       pcall(storage.save)
       M.render()
     end })
-  local tw = c:text(x, ty, card.title, { bold = true, colour = entry.state == "running" and S.GOLD or S.MUTED, w = inner - 120 })
+  local move = favorites and n > 1 and entry.state == "running"
+  if move then
+    c:button(RX+RW-PAD-122,ty-2,70,20,"Move up",{style="plain",size=0.72,key="up"..n,
+      tip="Move this favorite one place higher.",on=function()
+        local order={}
+        for i,it in ipairs(favorites) do order[i]=it.card.title end
+        order[n-1],order[n]=order[n],order[n-1]
+        p.order=order
+        pcall(storage.save)
+        M.render()
+      end})
+  end
+  local tw = c:text(x, ty, card.title, { bold = true, colour = entry.state == "running" and (pewter and {214,225,240,255} or S.GOLD) or S.MUTED, w = inner - (move and 130 or 120) })
   local right = ""
   if entry.state == "off" then right = "installed, not running"
   elseif entry.state == "missing" then right = "not installed yet" end
@@ -259,7 +323,7 @@ local function draw_row(c, y, card, entry, n)
   c:region(x, ty + 18, inner, 16, { key = "desc" .. n, title = card.title, tip = line ~= desc and desc or nil })
   c:text(x, ty + 18, line, { size = 0.85, colour = S.MUTED, w = inner })
   local items = card_items(card, entry)
-  if #items > 0 then button_row(c, x, ty + 40, inner, items, true, "c" .. n .. "_") end
+  if #items > 0 then button_row(c, x, ty + 40, inner, items, true, "c" .. n .. "_", entry.state == "running" and card.title) end
   return y + h + 6
 end
 
@@ -319,12 +383,13 @@ local function symbol(c, x, y, name, ink)
   end
 end
 
-local function launch(line)
+launch = function(line, title)
   return function()
     -- Transfer focus once. A late click on the old canvas cannot reopen it.
     if not ui.is_open(M.WIN) then return end
     ui.close(M.WIN)
     local ok, err = M.run(line)
+    if ok ~= false then remember(title) end
     if ok == false then
       local denied = tostring(err):find("permission", 1, true)
       M.state.note = denied and "Allow Actions for Timeless Menu in Settings > Mods."
@@ -348,7 +413,7 @@ local function draw_tools(c, groups)
     local tip = enabled and (title .. "\nShortcut: " .. cmd:gsub("^//", "/"))
       or (states[id] == "off" and ("Choose Load on the " .. title .. " card.") or (title .. " isn't installed."))
     c:button(x, 0, w, 49, "", { key = "tool" .. i, style = "primary", enabled = enabled,
-      tip = tip, on = enabled and launch(cmd) or nil })
+      tip = tip, on = enabled and launch(cmd, label == "Artisan" and label or title) or nil })
     symbol(c, x+w/2, 15, label, enabled and S.GOLD or S.FAINT)
     c:text(x+w/2, 28, label, { align = "center", size = 0.86, bold = true, colour = enabled and S.TEXT or S.FAINT, w = w-4 })
   end
@@ -385,7 +450,7 @@ function M.draw(c)
     { "Report a bug", "/bugreport", "report" },
   }) do
     c:button(0, y, SIDE, 30, link[1], { style = "plain", key = link[3],
-      tip = "Shortcut: " .. (link[3] == "report" and "!bug" or link[2]), on = launch(link[2]) })
+      tip = "Shortcut: " .. (link[3] == "report" and "!bug" or link[2]), on = launch(link[2], link[3] ~= "report" and link[1]) })
     y = y + 34
   end
   if prefs().hidden then
@@ -399,22 +464,35 @@ function M.draw(c)
     ry = c:heading(RX, ry, RW, "Server", "answers come in chat")
     ry = button_row(c, RX, ry, RW, M.SERVER, true, "srv")
   else
+    if cur == "Recent" then
+      c:button(RX+RW-94,ry-1,94,19,"Clear recent",{style="plain",size=0.76,key="clear_recent",
+        tip="Clear this account’s recent tools. Keep your pins.",on=function()
+          prefs().recent={}
+          M.state.category=nil
+          prefs().category=nil
+          pcall(storage.save)
+          M.render()
+        end})
+      ry = c:heading(RX, ry, RW-102, cur, "last opened first")
+    elseif cur == "Pinned" then
+      ry = c:heading(RX, ry, RW, cur, "your favorites")
+    end
     for n, it in ipairs(groups[cur] or {}) do
-      ry = draw_row(c, ry, it.card, it.entry, n)
+      ry = draw_row(c, ry, it.card, it.entry, n, cur == "Pinned" and groups.Pinned or nil)
     end
   end
   if M.state.note and os.clock() - M.state.note_at < 8 then
     c:text(RX, ry + 8, M.state.note, { size = 1, colour = S.TEXT, w = RW })
   end
   -- One height for every category, so the window doesn't jump about
-  c:grow(math.max(tallest + 56, y + 60))
+  c:grow(math.max(tallest + 86, y + 60))
 end
 
 function M.setup()
   ui.window(M.WIN, {
     title = "Timeless Menu",
     width = M.WIDTH,
-    help = "Select a tool icon to open it. Browse categories for more tools or pin a favorite. Hover over Open for its chat shortcut.",
+    help = "Select an icon or browse by category. Pin a favorite, use Move up to reorder it or revisit your last four tools in Recent.",
     elements = { { type = "canvas", id = "cards", w = CW, h = 200, draw = {} } },
   })
   Canvas.add(M.WIN, "cards", CW, M.draw)

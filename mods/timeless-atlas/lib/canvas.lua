@@ -87,7 +87,7 @@ function Builder:text(x, y, text, o)
   o = o or {}
   local size = o.size or 1
   text = tostring(text or "")
-  if o.w then text = M.fit(text, o.w, size, o.bold) end
+  if o.w then size = math.min(size, o.w / math.max(1, M.measure(text, 1, o.bold))) end
   self.draw[#self.draw + 1] = { type = "text", x = x, y = y, text = text, size = size, align = o.align,
     font = o.bold and "bold" or nil, colour = o.colour or S.TEXT, outline = o.outline }
   self:grow(y + 16 * size)
@@ -100,9 +100,9 @@ function Builder:icon(x, y, size, kind, id, colour)
   self:grow(y + size)
 end
 
-function Builder:tip(x, y, w, h, title, text)
+function Builder:tip(x, y, w, h, title, text, item)
   if (title or "") == "" and (text or "") == "" then return end
-  self.draw[#self.draw + 1] = { type = "tip", x = x, y = y, w = w, h = h, title = title or "", text = text or "" }
+  self.draw[#self.draw + 1] = { type = "tip", item = item, x = x, y = y, w = w, h = h, title = title or "", text = text or "" }
 end
 
 -- A live portrait of a model (Timeless XI client with mod.model_portraits): o = { model, spin, turn, bg, frame, shape }.

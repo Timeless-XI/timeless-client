@@ -24,6 +24,7 @@ local function now() return os.clock() end
 local function ask()
   if journal.state.waiting and now() - ql.asked_at < TIMEOUT then return end
   ql.asked_at = now()
+  journal.state.request_failed = false
   journal.state.waiting = true
   ql.queued = true
   journal.render_all()
@@ -89,7 +90,7 @@ local function ql_command(sub)
     journal.open(tab)
   elseif sub == "tracker" then
     journal.set_tracker(not journal.tracker_on())
-    print(journal.tracker_on() and "Story overview on." or "Story overview off.")
+    if not journal.native_sidebar() then print(journal.tracker_on() and "Story overview on." or "Story overview off.") end
   elseif sub == "spoilers" then
     journal.set_spoilers(not journal.spoilers())
     print(journal.spoilers() and "Journal: full mission steps shown." or "Journal: missions only say where to go next.")
@@ -117,14 +118,14 @@ events.on("settings_changed", apply_key)
 mods.provide("timeless_menu", function()
   return {
     title = "Journal",
-    desc = "Your missions and quests, and what to do next. Missions only say where to go unless you show full steps.",
+    desc = journal.native_sidebar() and "Resume a goal, browse the world atlas or plan your next adventure." or "Your missions and quests, and what to do next. Missions only say where to go unless you show full steps.",
     order = 20,
     open = "//ql",
     buttons = {
       { label = "Missions", command = "//ql missions" },
       { label = "Quests", command = "//ql quests" },
-      { label = "Retail", command = "//ql retail" },
-      { label = "Overview", command = "//ql tracker", tip = "Show or hide the story overview. Mission Tracker handles map directions." },
+      journal.native_sidebar() and { label = "Journey", command = "//journey" } or { label = "Retail", command = "//ql retail" },
+      { label = journal.native_sidebar() and "Sidebar" or "Overview", command = "//ql tracker", tip = journal.native_sidebar() and "Toggle the Journal sidebar." or "Show or hide the story overview. Mission Tracker handles map directions." },
     },
   }
 end)
@@ -141,7 +142,11 @@ timer.every(0.1, function()
   if ql.queued then
     ql.queued = false
     local ok = pcall(action.send, "ql data")
-    if not ok then journal.state.waiting = false end
+    if not ok then
+      journal.state.waiting = false
+      journal.state.request_failed = true
+      journal.refresh()
+    end
   end
   if ql.ask_at and t >= ql.ask_at then
     ql.ask_at = nil

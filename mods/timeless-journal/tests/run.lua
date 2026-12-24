@@ -226,5 +226,10 @@ do
   ok(stexts():find("No stories yet", 1, true), "no companions: how to start")
 end
 
+mod = mod or {}
+mod.journal_sidebar = function() return true end
+H.command("//ql tracker")
+ok(not ui.is_open("journal_tracker"), "native sidebar replaces the legacy tracker")
+ok(H.ran[#H.ran] == "//ql tracker", "native sidebar toggle")
 print(("ok: %d checks"):format(n))
 io.stdout:write(("ok: %d checks\n"):format(n))

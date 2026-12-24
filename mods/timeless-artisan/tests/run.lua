@@ -57,6 +57,9 @@ do
   ok(kept[641] == 7 and kept[640] == nil, "kept: none carried = released")
   local plan = L.auto_plan({ 641, 656 }, { [641] = 4 }, function(id) return id == 641 and 9 or 2 end, function(id) return id == 641 and 6 or 2 end)
   ok(#plan == 2 and plan[1].qty == 5 and plan[2].qty == 2, "auto plan: extras only")
+  for _, bad in ipairs({"-3","1.5","2x3","2,5",",100","1234,000"}) do
+    ok(L.parse_amount(bad, 10000)==nil, "reject malformed quantity "..bad)
+  end
   ok(L.parse_amount("7", 20) == 7 and L.parse_amount("999", 20) == 20 and L.parse_amount("", 20) == nil
     and L.parse_amount("1,000", 5000) == 1000, "typed amounts")
   ok(IDX.materials[1997] and L.group_of(IDX, 1997) == 4, "Sailcloth is a Clothcraft material")
@@ -221,9 +224,46 @@ ok(wds == 1 and find_sent(sent, "^wd") == "wd 641 1", "1 + Withdraw takes 1, onc
 -- Typing 3 then clicking Cancel takes nothing
 H.click("artisan", "main", "wd641")
 H.handlers.artisan_amount("artisan_amount", { kind = "change", id = "n", text = "3" })
-H.handlers.artisan_amount("artisan_amount", { kind = "press", id = "go", index = 3 })
+H.handlers.artisan_amount("artisan_amount", { kind = "press", id = "go", index = 2 })
 H.run(0.5)
 ok(find_sent(H.take_sent(), "^wd") == nil, "typed + Cancel takes nothing")
+-- Max and Stack only preview amounts. Canceling leaves the inventory untouched.
+H.click("artisan", "main", "wd641")
+local function adjust(index)
+  H.handlers.artisan_amount("artisan_amount", { kind = "press", id = "adjust", index = index })
+  return tonumber(ui.get("artisan_amount", "n").text)
+end
+ok(adjust(5) == math.min(C.stack(641), 20), "stack preset respects stored amount")
+ok(adjust(6) == 20 and adjust(2) == 20, "maximum clamps to stock")
+ok(H.windows.artisan_amount.el.preview.text:find("0 stored",1,true),"preview shows remaining stock")
+ok(adjust(4) == 10 and adjust(4) == 1, "steps cannot go below one")
+H.handlers.artisan_amount("artisan_amount", { kind = "press", id = "go", index = 2 })
+H.run(0.5)
+ok(not find_sent(H.take_sent(), "^wd"), "presets do not withdraw before confirmation")
+H.click("artisan","main","wd641")
+H.handlers.artisan_amount("artisan_amount",{kind="change",id="n",text="1.5"})
+H.run(0.5)
+ok(ui.is_open("artisan_amount") and not find_sent(H.take_sent(),"^wd"),"invalid entry cannot submit")
+ok(H.windows.artisan_amount.el.preview.text:find("whole number",1,true),"invalid input has guidance")
+H.handlers.artisan_amount("artisan_amount",{kind="close"})
+H.click("artisan","main","wd641")
+local stock = C.ST.store[641]
+C.ST.store[641] = stock - 1
+H.handlers.artisan_amount("artisan_amount",{kind="press",id="go",index=1})
+H.run(0.5)
+ok(not find_sent(H.take_sent(),"^wd"),"withdraw cannot submit after stock changes")
+ok(H.windows.artisan_amount.el.preview.text:find("Stock changed",1,true),"stock change explains how to recover")
+C.ST.store[641] = stock
+H.handlers.artisan_amount("artisan_amount",{kind="close"})
+H.click("artisan","main","wd641")
+H.handlers.artisan_amount("artisan_amount",{kind="change",id="n",text="3"})
+H.run(0.14)
+H.handlers.artisan_amount("artisan_amount",{kind="change",id="n",text="4"})
+H.run(0.1)
+ok(ui.is_open("artisan_amount"),"old timer cannot confirm a more recent edit")
+H.handlers.artisan_amount("artisan_amount",{kind="close"})
+H.run(0.5)
+ok(not find_sent(H.take_sent(),"^wd"),"Cancel cancels the newer edit too")
 -- auto-deposit everything; the withdrawn 5 land and stay
 C.set_auto_mode(1)
 server("D|act=wd,i=641,q=5,why=")
@@ -236,6 +276,10 @@ for _, s in ipairs(sent) do if s:find("^dp") then dp = s end end
 ok(dp ~= nil and not dp:find("641:", 1, true) and dp:find("640:17", 1, true) and dp:find("4096:3", 1, true), "auto-deposit skips kept tin ore: " .. tostring(dp))
 ok(not dp:find("12345", 1, true), "gear stays")
 ok(C.kept_of(641) == 5, "5 kept")
+H.click("artisan","main","stock6")
+local kept = W.storage_rows()
+ok(#kept==1 and kept[1].id==641,"Kept isolates only the protected material")
+H.click("artisan","main","stock1")
 -- picking up 3 more tin ore: only those 3 go
 H.bags[0][#H.bags[0] + 1] = { id = 641, count = 3 }
 H.run(6)
@@ -287,6 +331,142 @@ H.run(0.3)
 sent = H.take_sent()
 ok(find_sent(sent, "^cq %d+ 12 1$"), "guild craft: " .. table.concat(sent, ";"))
 
+-- Storage filtering, navigation and per-tab search.
+W.go(1)
+H.handlers.artisan("artisan", { kind = "edit", id = "q", text = "tin ore" })
+W.go(4)
+ok(W.query() == "", "recipe search leaves storage unfiltered")
+local function stop(key)
+  for _, t in ipairs(H.windows.artisan.el.main.nav) do if t.key == key then return t end end
+end
+H.click("artisan", "main", "view1")
+ok(stop("stock2") and stop("stock3"), "storage filters can be reached on the pad")
+H.click("artisan", "main", "stock2")
+ok(not stop("da") and not stop("wa"), "filtered lists do not offer a bulk transfer")
+local function contains(id)
+  for _, row in ipairs(W.storage_rows()) do if row.id == id then return true end end
+end
+W.state.open[L.group_of(C.IDX, 656)] = true
+ok(contains(656), "bag-only material is reachable without typing")
+H.click("artisan", "main", "stock3")
+ok(not contains(656) and contains(641), "stored filter removes bag-only materials")
+local short = W.storage_rows()
+ok(#short > 0 and short[1].id and not short[1].head,"short stored lists jump directly to materials")
+W.go(1)
+ok(W.query() == "tin ore", "recipe query recovered after switching tabs")
+H.click("artisan", "main", "clear")
+ok(W.query() == "", "controller can clear the query")
+do
+  local previous=mod
+  mod={artisan_projects=true,journal_sidebar=function() return true end}
+  W.render()
+  ok(stop("projects"),"Projects is reachable on the pad")
+  local sent=#H.sent
+  H.click("artisan","main","projects")
+  ok(H.ran[#H.ran]=="//journey projects" and #H.sent==sent,"Projects only opens the planner")
+  mod.journal_sidebar=function() return false end
+  W.render()
+  ok(not stop("projects"),"only Timeless receives the planner link")
+  mod=previous
+  W.render()
+end
+local all = W.recipe_list()
+H.click("artisan","main","ready")
+local eligible = {}
+for _,recipe in ipairs(W.recipe_list()) do eligible[recipe.id] = true end
+local matches = true
+for _,recipe in ipairs(all) do
+  if (eligible[recipe.id] or false) ~= (not C.block(recipe)) then matches = false end
+end
+ok(W.state.ready and #all > 0 and matches,"ready filter agrees with the recipe card")
+H.click("artisan","main","ready")
+ok(not W.state.ready and #W.recipe_list()==#all,"all recipes return when the filter is cleared")
+W.go(4)
+C.ST.acct_at = 1
+local many = {}
+for id = 1, 45 do many[id] = 2 end
+C.ST.acct = { { name = "Test", items = many } }
+W.state.sto_view = 2
+W.render()
+ok(stop("next") and not stop("da"), "long accounts support paging without transfer buttons")
+H.click("artisan", "main", "next")
+ok(stop("prev") and not stop("next") and W.state.page == 2, "account last page returns to previous")
+H.run(1.5)
+H.take_sent()
+-- Gamepad requests must not move items merely by browsing.
+local function control(id, key)
+  H.handlers.artisan("artisan", {kind=key and "fold" or "press", id=id, key=key})
+end
+control("page_prev")
+ok(W.state.page==1,"trigger returns to first page")
+control("page_next")
+ok(W.state.page==2,"trigger advances")
+W.state.sto_view=1
+W.state.stock_filter=1
+W.state.page=1
+W.render()
+control("pin","wd641")
+ok(C.prefs().pins["641"],"pin a material")
+H.click("artisan","main","stock4")
+ok(contains(641) and not stop("da"),"pins include material but never bulk")
+control("details","mat641")
+ok(stop("return") and stop("take0") and stop("take146"),"material quick actions")
+ok(not canvas_texts("artisan","main"):find("Error:",1,true),"material info renders")
+H.click("artisan","main","take0")
+ok(ui.is_open("artisan_amount") and ui.get("artisan_amount","n").text=="1","one previews before moving")
+H.handlers.artisan_amount("artisan_amount",{kind="close"})
+H.click("artisan","main","return")
+ok(W.material==nil,"return to list")
+local before = W.state.page
+game.material_info = function(id)
+  if id == 4098 then return { "Windurst Woods - Test shop", "Tracked - Test quest" } end
+end
+control("details","wd4098")
+local detail = canvas_texts("artisan","main")
+ok(detail:find("Test shop",1,true) and detail:find("Test quest",1,true),"material sources and tracked quest appear")
+ok(#W.uses>8 and W.uses[1].element==L.CRYSTAL_ELEMENT[4098],"crystal lists synths of the correct element")
+control("page_next")
+ok(W.material_page==2 and W.state.page==before,"material pages do not move storage")
+control("page_prev")
+control("page_prev")
+ok(W.material_page==1,"material page clamps at first recipe")
+control("back_material")
+ok(not W.material and W.state.page==before and W.state.stock_filter==4,"Back retains filter and page")
+game.material_info = nil
+H.click("artisan","main","stock6")
+ok(not contains(641) and not contains(656) and not stop("da"),"manual deposit clears Kept and bulk stays unavailable")
+H.click("artisan","main","stock5")
+ok(contains(641),"recent server transfer")
+H.command("/journeywithdraw 641:3")
+ok(ui.get("artisan_amount","n").text=="3","Journal prefills only the missing amount")
+H.handlers.artisan_amount("artisan_amount",{kind="close"})
+H.run(0.5)
+ok(not find_sent(H.take_sent(),"^wd"),"browsing and cancel take nothing")
+H.command("/journeydeposit 656")
+ok(ui.is_open("artisan_send"),"inventory asks before storing")
+H.handlers.artisan_send("artisan_send",{kind="press",id="send",index=1})
+H.run(0.5)
+ok(not find_sent(H.take_sent(),"^dp"),"deposit cancels")
+H.command("/journeydeposit 656")
+table.insert(H.bags[0],{id=656,count=1})
+H.handlers.artisan_send("artisan_send",{kind="press",id="send",index=2})
+H.run(0.5)
+ok(not find_sent(H.take_sent(),"^dp"),"confirm cancels if the inventory changed")
+table.remove(H.bags[0])
+H.command("/journeydeposit 656")
+H.fire("zone_change")
+ok(not ui.is_open("artisan_send"),"zone change closes old transfer")
+H.handlers.artisan_send("artisan_send",{kind="press",id="send",index=2})
+H.run(0.5)
+ok(not find_sent(H.take_sent(),"^dp"),"stale confirmation cannot transfer after zoning")
+H.command("/journeydeposit 656")
+H.handlers.artisan_send("artisan_send",{kind="press",id="send",index=2})
+H.run(0.5)
+ok(find_sent(H.take_sent(),"^dp")=="dp 1 656:0","inventory action limits bag mask")
+ok(#C.prefs().history>0,"craft history persists")
+for i=1,15 do C.recent(i) end
+C.recent(11)
+ok(#C.prefs().recent==10 and C.prefs().recent[1]==11,"recent limited and unique")
 -- Settings: HUD off hides it
 H.settings.hud = false
 H.fire("settings_changed", "hud", false)

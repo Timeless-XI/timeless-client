@@ -21,15 +21,18 @@ for b = 0, 10 do
 end
 
 W.state = {
-  tab = 1, query = "", craft = 1, band = 1, page = 1, reach = false, ready = false,
-  open = {}, sto_view = 1, drawn_rev = 0,
+  tab = 1, query = "", visits = {}, craft = 1, band = 1, page = 1, reach = false, ready = false,
+  open = {}, sto_view = 1, stock_filter = 1, drawn_rev = 0,
 }
 
 -- Set by init.lua
 W.open_card = function() end    -- (recipe)
 W.ask_amount = function() end   -- (item id)
 
-local function set_page(p) W.state.page = math.max(1, p) W.render() end
+local function set_page(p)
+  if W.material then W.material_page=math.max(1,p) else W.state.page = math.max(1,p) end
+  W.render()
+end
 
 ----------------------------------------------------------------------------------------------------------------------
 -- Finding recipes
@@ -46,6 +49,18 @@ local function ingredient_text(r)
   return t
 end
 
+-- Warm material names in small batches, never on the first Find keystroke.
+local next_recipe = 1
+function W.prepare_search()
+  local recipes = C.IDX.list
+  if next_recipe > #recipes then return end
+  for i = next_recipe, math.min(next_recipe + 31, #recipes) do
+    ingredient_text(recipes[i])
+    next_recipe = i + 1
+  end
+  if next_recipe > #recipes and W.state.tab == 1 and #W.query() >= 3 then W.render() end
+end
+
 -- A recipe matches the Find text by its name, or (3+ letters) by one of its materials
 function W.matches(r, q)
   if q == "" then return true end
@@ -58,21 +73,19 @@ function W.query() return (W.state.query or ""):lower():gsub("^%s+", ""):gsub("%
 function W.recipe_list()
   local st, q = W.state, W.query()
   local band = W.BANDS[st.band] or W.BANDS[1]
-  local src = q ~= "" and C.IDX.list or C.IDX.by_craft[st.craft]
+  -- Craft buckets are already ordered by level and name.
   local out = {}
-  for _, r in ipairs(src) do
-    if (q ~= "" or (r.level >= band[2] and r.level <= band[3])) and W.matches(r, q) then
-      if not st.reach or not C.odds(r).too_hard then
-        if not st.ready or C.check(r).ok then out[#out + 1] = r end
+  local first, last = 1, #C.IDX.by_craft
+  if q == "" then first, last = st.craft, st.craft end
+  for craft = first, last do
+    local src = C.IDX.by_craft[craft]
+    for _, r in ipairs(src) do
+      if (q ~= "" or (r.level >= band[2] and r.level <= band[3])) and W.matches(r, q) then
+        if not st.reach or not C.odds(r).too_hard then
+          if not st.ready or not C.block(r, true) then out[#out + 1] = r end
+        end
       end
     end
-  end
-  if q ~= "" then
-    table.sort(out, function(a, b)
-      if a.craft ~= b.craft then return a.craft < b.craft end
-      if a.level ~= b.level then return a.level < b.level end
-      return a.name < b.name
-    end)
   end
   return out
 end
@@ -88,13 +101,14 @@ end
 local function star(c, x, y, on, r)
   local s = 16
   local hot = c:region(x, y, s, s, { on = function() C.toggle_fav(r.id) end, key = "fav" .. r.id,
-    tip = on and "In your Favorites: click to take it out." or "Add to Favorites." })
+    tip = on and "Remove from Favorites." or "Add to Favorites." })
   c:text(x + s / 2, y - 1, "★", { align = "center", colour = (on or hot) and S.GOLD or S.FAINT, size = 1.05 })
 end
 W.star = star
 
 -- Pager under a list: "Page 2 of 5" with arrows
 local function pager(c, y, page, pages)
+  W.pages = pages
   if pages <= 1 then return y end
   c:button(W.CW / 2 - 110, y, 60, 22, "‹ Prev", { enabled = page > 1, on = function() set_page(page - 1) end, key = "prev" })
   c:text(W.CW / 2, y + 4, ("Page %d of %d"):format(page, pages), { align = "center", colour = S.MUTED, size = 0.85 })
@@ -106,7 +120,9 @@ end
 function W.recipe_row(c, x, y, w, r, show_craft)
   local o, chk = C.odds(r), C.check(r)
   c:tip(x + 270, y, 140, W.ROW - 2, r.name, W.odds_tip(o))
-  local hot = c:region(x, y, w - 84, W.ROW - 2, { on = function() W.open_card(r) end, key = "row" .. r.id })
+  local hot = c:region(x, y, w - 84, W.ROW - 2, { on = function() W.open_card(r) end, key = "row" .. r.id,
+    focus = { x = x + 25, y = y, w = 184, h = W.ROW - 2 },
+    tip = "Confirm opens the recipe. Left selects the favorite star. Right selects Craft when available." })
   c:rect(x, y, w, W.ROW - 2, hot and S.CARD_HI or S.CARD, { round = 5 })
   star(c, x + 6, y + 6, C.is_fav(r.id), r)
   c:icon(x + 26, y + 3, 22, "item", r.result)
@@ -216,13 +232,25 @@ function W.draw_recipes(c, y)
   c:button(0, y, 150, 22, (st.reach and "✓ " or "") .. "Within my skill", { style = st.reach and "on" or "off", size = 0.8, key = "reach",
     tip = "Hides recipes more than 15 levels above your skill (they'd almost always break).",
     on = function() st.reach, st.page = not st.reach, 1 W.render() end })
-  c:button(156, y, 150, 22, (st.ready and "✓ " or "") .. "Have the materials", { style = st.ready and "on" or "off", size = 0.8, key = "ready",
-    tip = "Shows only recipes you have every material for, counting your inventory and storage.",
+  c:button(156, y, 150, 22, (st.ready and "✓ " or "") .. "Craftable now", { style = st.ready and "on" or "off", size = 0.8, key = "ready",
+    tip = "Checks skill, key items, queue space and materials in inventory and storage.",
     on = function() st.ready, st.page = not st.ready, 1 W.render() end })
+  if mod and mod.artisan_projects and mod.journal_sidebar() then
+    c:button(312,y,140,22,"Projects", {size=0.8, key="projects",
+      tip="Open the Journal shopping list to save batches and track suppliers.",
+      on=function() W.run("//journey projects") end})
+  end
+  if #q >= 3 and next_recipe <= #C.IDX.list then
+    return empty(c, y, "Preparing ingredient names...")
+  end
   local list = W.recipe_list()
   c:text(W.CW, y + 4, C.plural(#list, "recipe"), { align = "right", colour = S.MUTED, size = 0.8 })
   y = y + 28
   y = waiting(c, y)
+  if #list == 0 and st.ready and C.ST.ready then
+    return empty(c, y, C.queue_room() <= 0 and "The queue is full. Turn off Craftable now to browse."
+      or "Nothing ready here. Turn off Craftable now to see what you need.")
+  end
   if #list == 0 then return empty(c, y, q ~= "" and "No recipe matches that. Try part of a name: 'bronze', 'sole', 'ink'."
     or "No recipes here with these filters.") end
   local pages = math.max(1, math.ceil(#list / W.PER_PAGE))
@@ -243,7 +271,7 @@ function W.draw_favorites(c, y)
   local list = {}
   for _, r in ipairs(C.favorites()) do if W.matches(r, q) then list[#list + 1] = r end end
   if #C.favorites() == 0 then
-    return empty(c, y, "No favorites yet. Click the star by a recipe (here, in Recipes or on its recipe card) to keep it at hand; your favorites also show in the HUD with a Craft button.")
+    return empty(c, y, "On a recipe, move left to the star and confirm. Your favorites appear here and on the Artisan HUD.")
   end
   if #list == 0 then return empty(c, y, "None of your favorites match that.") end
   local pages = math.max(1, math.ceil(#list / W.PER_PAGE))
@@ -318,19 +346,59 @@ end
 ----------------------------------------------------------------------------------------------------------------------
 W.STORE_PER_PAGE = 14
 
-function W.storage_rows()
+function W.storage_rows(eligible)
   local q = W.query()
+  local filter = W.state.stock_filter
   local ids, seen = {}, {}
   for _, t in ipairs({ C.ST.store, C.ST.store_own }) do
     for id, n in pairs(t) do if n > 0 and not seen[id] then seen[id] = true ids[#ids + 1] = id end end
   end
-  -- items in your bags that could go in, so Deposit is at hand (only when you ask for them with Find)
-  if q ~= "" then
-    for _, id in ipairs(C.bag_materials(false)) do if not seen[id] then seen[id] = true ids[#ids + 1] = id end end
+  -- Controller users should be able to make the first deposit without typing.
+  eligible = eligible or {}
+  for _, id in ipairs(C.bag_materials(false)) do
+    eligible[id] = true
+    if not seen[id] then seen[id] = true ids[#ids + 1] = id end
+  end
+  if filter == 4 or filter == 5 or filter == 6 then
+    local list = {}
+    local prefs = C.prefs()
+    if filter == 6 then
+      for id, count in pairs(C.kept_map()) do
+        if count > 0 and C.carried(id) > 0 then list[#list+1] = id end
+      end
+      table.sort(list, function(a,b) return C.name(a) < C.name(b) end)
+    elseif filter == 4 then
+      for key in pairs(prefs.pins) do list[#list+1] = tonumber(key) end
+      table.sort(list, function(a,b) return C.name(a) < C.name(b) end)
+    else
+      list = prefs.recent
+    end
+    local rows = {}
+    for _, id in ipairs(list) do
+      if q == "" or C.name(id):lower():find(q, 1, true) then rows[#rows+1] = {id=id} end
+    end
+    return rows
+  end
+  -- Short filtered lists fit on one screen. Don't make controller players
+  -- expand every craft category just to reach a handful of materials.
+  if filter == 2 or filter == 3 then
+    local matches = {}
+    for _, id in ipairs(ids) do
+      local present = (filter == 2 and eligible[id]) or (filter == 3 and C.stored(id) > 0)
+      if present and (q == "" or C.name(id):lower():find(q, 1, true)) then
+        matches[#matches + 1] = { id = id }
+        if #matches > W.STORE_PER_PAGE then break end
+      end
+    end
+    if #matches <= W.STORE_PER_PAGE then
+      table.sort(matches, function(a, b) return C.name(a.id) < C.name(b.id) end)
+      return matches
+    end
   end
   local groups = {}
   for _, id in ipairs(ids) do
-    if q == "" or C.name(id):lower():find(q, 1, true) then
+    local visible = filter == 1 or (filter == 2 and eligible[id]) or (filter == 3 and C.stored(id) > 0)
+    if visible and (q == "" or C.name(id):lower():find(q, 1, true)) then
       local g = L.group_of(C.IDX, id)
       groups[g] = groups[g] or {}
       table.insert(groups[g], id)
@@ -340,9 +408,12 @@ function W.storage_rows()
   for g = 0, 9 do
     if groups[g] then
       table.sort(groups[g], function(a, b) return C.name(a) < C.name(b) end)
-      local total = 0
-      for _, id in ipairs(groups[g]) do total = total + C.stored(id) end
-      rows[#rows + 1] = { head = g, n = #groups[g], total = total }
+      local total, carried = 0, 0
+      for _, id in ipairs(groups[g]) do
+        total = total + C.stored(id)
+        carried = carried + C.in_bags(id)
+      end
+      rows[#rows + 1] = { head = g, n = #groups[g], total = total, carried = carried }
       if W.state.open[g] or q ~= "" then
         for _, id in ipairs(groups[g]) do rows[#rows + 1] = { id = id } end
       end
@@ -360,23 +431,26 @@ local function storage_totals()
 end
 W.storage_totals = storage_totals
 
-function W.draw_storage_row(c, y, id)
+function W.draw_storage_row(c, y, id, eligible)
   local s, inv, bags = C.stored(id), C.have(id), C.in_bags(id, true)
+  local own = (C.ST.store_own[id] or 0) > 0
   local kept = C.kept_of(id)
   c:rect(16, y, W.CW - 16, 26, S.CARD, { round = 4 })
   c:icon(22, y + 3, 20, "item", id)
-  c:text(48, y + 5, C.name(id), { w = 200, size = 0.85 })
-  local own = (C.ST.store_own[id] or 0) > 0
-  if own then c:text(250, y + 6, "this character", { size = 0.7, colour = S.FOCUS }) end
-  c:region(250, y, 70, 26, own and { tip = "Rare or Ex: only this character can take these out." } or {})
+  local pinned = C.prefs().pins[tostring(id)]
+  c:text(48, y + 5, (pinned and "★ " or "") .. C.name(id), { w = own and 164 or 210, size = 0.85, colour = pinned and S.GOLD or S.TEXT })
+  c:region(18,y,194,26,{key="mat"..id,tip="Material details, pin, recipes and quick withdrawal.",
+    on=function() W.show_material(id) end})
+  if own then c:text(216, y + 6, "Personal", { size = 0.7, colour = S.FOCUS }) end
+  c:region(216, y, 48, 26, own and { tip = "Rare or Ex: only this character can take these out." } or {})
   c:text(330, y + 5, C.commas(s), { bold = true, size = 0.85, colour = s > 0 and S.TEXT or S.FAINT, align = "right", w = 60 })
   c:text(334, y + 7, "stored", { size = 0.7, colour = S.FAINT })
   c:text(410, y + 5, C.commas(inv + bags), { size = 0.85, colour = inv + bags > 0 and S.TEXT or S.FAINT, align = "right", w = 50 })
   c:text(414, y + 7, "in bags", { size = 0.7, colour = S.FAINT })
   c:region(372, y, 92, 26, { tip = ("%d in your inventory, %d in your other bags."):format(inv, bags) })
   if kept > 0 then
-    c:text(470, y + 7, ("keeping %d"):format(kept), { size = 0.7, colour = S.FOCUS })
-    c:region(466, y, 60, 26, { tip = ("You withdrew these: auto-deposit leaves %d alone. Deposit stores them anyway."):format(kept) })
+    c:text(265, y + 7, ("kept %d"):format(kept), { size = 0.7, colour = S.FOCUS })
+    c:region(265, y, 50, 26, { tip = ("You withdrew these: auto-deposit leaves %d alone. Deposit stores them anyway."):format(kept) })
   end
   if C.auto_mode() == 2 then
     local on = C.auto_has(id)
@@ -384,12 +458,12 @@ function W.draw_storage_row(c, y, id)
       tip = on and "Auto-deposit stores this one: click to stop." or "Auto-deposit this item.",
       on = function() C.auto_toggle(id) end })
   end
-  c:button(W.CW - 160, y + 3, 76, 20, "Withdraw", { size = 0.75, enabled = s > 0, key = "wd" .. id,
-    tip = s > 0 and "Take some out: you type how many." or "None stored.",
+  c:button(W.CW - 160, y + 3, 76, 20, "Withdraw", { size = 0.75, enabled = s > 0 and not C.ST.queue.run, key = "wd" .. id,
+    tip = s > 0 and "Choose how many to take out with the amount buttons or type a number." or "None stored.",
     on = function() W.ask_amount(id) end })
-  local can = inv + bags > 0 and not C.is_gear(id) and C.IDX.materials[id]
+  local can = not C.ST.queue.run and eligible
   c:button(W.CW - 80, y + 3, 76, 20, "Deposit", { size = 0.75, enabled = can and true or false, key = "dp" .. id,
-    tip = can and "Store every one in your bags (as Settings > Mods > Timeless Artisan says which bags)." or "None in your bags.",
+    tip = can and "Deposit this material from your enabled bags." or "No eligible materials in enabled bags.",
     on = function() C.deposit(id) end })
 end
 
@@ -397,20 +471,44 @@ function W.draw_storage(c, y)
   local st = W.state
   local kinds, total = storage_totals()
   c:text(0, y, ("%s stored · %s"):format(C.plural(total, "item"), C.plural(kinds, "material type")), { bold = true, colour = S.GOLD, size = 0.9 })
-  c:text(0, y + 18, "Shared by every character on your account. Crafting takes from here as well as your inventory.", { size = 0.75, colour = S.MUTED })
+  local running = C.ST.queue.run
+  c:text(0, y + 18, st.sto_view == 2 and "Browse other characters’ materials here. Switch back to transfer." or running and "Deposits and withdrawals resume when synthesis finishes."
+    or st.stock_filter == 6 and "Auto-deposit skips kept items. Deposit returns them to storage."
+    or st.stock_filter == 2 and "Deposit moves this material from your enabled bags."
+    or st.stock_filter >= 3 and "Select a material for recipes and withdrawal options."
+    or "Expand a group to deposit from bags or withdraw to inventory.", { size = 0.75, colour = running and S.GOLD or S.MUTED })
   c:switch(W.CW - 236, y, 22, { { label = "This character", w = 116 }, { label = "All characters", w = 116 } }, st.sto_view,
     { key = "view", on = function(i) st.sto_view, st.page = i, 1 if i == 2 then C.request("ac") end W.render() end })
   y = y + 40
+  if st.sto_view == 2 then
+    W.deposit_until, C.wa_confirm = nil, nil
+    return W.draw_account(c, waiting(c, y))
+  end
+  local eligible = {}
+  local rows = W.storage_rows(eligible)
   -- actions
-  c:button(0, y, 150, 26, "Deposit all", { style = "primary", size = 0.85, key = "da", enabled = C.ST.ready,
+  local unfiltered = st.stock_filter == 1 and W.query() == ""
+  if running or not unfiltered then W.deposit_until, C.wa_confirm = nil, nil end
+  local deposit_confirm = W.deposit_until and C.now() < W.deposit_until
+  c:button(0, y, 150, 26, deposit_confirm and "Confirm deposit" or "Deposit all", { style = "primary", size = 0.85, key = "da", enabled = unfiltered and C.ST.ready and not running and next(eligible) ~= nil,
     tip = "Stores every crafting material in your bags (not gear). Items you withdrew go back too.",
-    on = function() C.deposit_all() end })
-  local confirming = C.wa_confirm and C.now() < C.wa_confirm
-  c:button(156, y, 190, 26, confirming and "Click again to withdraw all" or "Withdraw all materials", { style = confirming and "danger" or "plain",
-    size = 0.85, key = "wa", enabled = C.ST.ready and total > 0,
-    tip = "Takes every stored material out into your inventory, as far as it has room. Asks for a second click.",
     on = function()
-      if confirming then C.wa_confirm = nil C.withdraw_all() else C.wa_confirm = C.now() + 4 end
+      C.wa_confirm = nil
+      if deposit_confirm and W.deposit_until and C.now() < W.deposit_until then
+        W.deposit_until = nil
+        C.deposit_all()
+      else
+        W.deposit_until = C.now() + 4
+      end
+      W.render()
+    end })
+  local confirming = C.wa_confirm and C.now() < C.wa_confirm
+  c:button(156, y, 190, 26, confirming and "Confirm withdrawal" or "Withdraw all materials", { style = confirming and "danger" or "plain",
+    size = 0.85, key = "wa", enabled = unfiltered and C.ST.ready and total > 0 and not running,
+    tip = "Takes every stored material out into your inventory, as far as it has room. Asks for confirmation.",
+    on = function()
+      W.deposit_until = nil
+      if confirming and C.wa_confirm and C.now() < C.wa_confirm then C.wa_confirm = nil C.withdraw_all() else C.wa_confirm = C.now() + 4 end
       W.render()
     end })
   c:text(W.CW - 296, y + 6, "Auto-deposit", { size = 0.8, colour = S.MUTED })
@@ -420,11 +518,29 @@ function W.draw_storage(c, y)
     { key = "am", on = function(i) C.set_auto_mode(i - 1) end })
   y = y + 34
   y = waiting(c, y)
-  if st.sto_view == 2 then return W.draw_account(c, y) end
-  local rows = W.storage_rows()
+  c:switch(0, y, 25, {
+    { label = "All", w = 55, tip = "Browse storage and eligible materials together." },
+    { label = "In bags", w = 86, tip = "Only materials you can deposit from enabled bags." },
+    { label = "Stored", w = 86, tip = "Only materials you can withdraw." },
+    { label = "Pinned", w = 78, tip = "Materials you marked, even if out of stock." },
+    { label = "Recent", w = 78, tip = "Last ten individual transfers." },
+    { label = "Kept", w = 65, tip = "Withdrawn items protected from auto-deposit." },
+  }, st.stock_filter, { key = "stock", on = function(i)
+    st.stock_filter, st.page = i, 1
+    W.deposit_until, C.wa_confirm = nil, nil
+    W.render()
+  end })
+  local hint = unfiltered and "Select a name" or "All for bulk"
+  c:text(W.CW - 6, y + 5, hint, { align = "right", size = 0.85, colour = S.FOCUS })
+  y = y + 31
   if #rows == 0 then
-    return empty(c, y, W.query() ~= "" and "Nothing stored or in your bags matches that."
-      or "Storage is empty. Deposit all stores the crafting materials in your bags; crystals and clusters go in too.")
+    return empty(c, y, W.query() ~= "" and "Nothing matches. Clear search or change the filter."
+      or st.stock_filter == 2 and "No materials to deposit from your enabled bags."
+      or st.stock_filter == 3 and "Nothing stored yet. Choose In bags to find materials to deposit."
+      or st.stock_filter == 4 and "Open a material and select Pin to keep it here."
+      or st.stock_filter == 5 and "Individual transfers appear here after the server confirms them."
+      or st.stock_filter == 6 and "Items you withdraw stay out of auto-deposit. You have none in your bags right now."
+      or "No materials in storage or your enabled bags.")
   end
   local pages = math.max(1, math.ceil(#rows / W.STORE_PER_PAGE))
   st.page = math.min(st.page, pages)
@@ -434,13 +550,13 @@ function W.draw_storage(c, y)
       local g = row.head
       local open = st.open[g] or W.query() ~= ""
       local hot = c:region(0, y, W.CW, 26, { key = "grp" .. g, on = function() st.open[g] = not st.open[g] W.render() end,
-        tip = open and "Click to fold." or "Click to see these." })
+        tip = open and "Collapse this group." or "Expand this group to deposit or withdraw materials." })
       c:rect(0, y, W.CW, 26, hot and S.CARD_HI or { 255, 255, 255, 8 }, { round = 4 })
       W.chevron(c, 12, y + 13, open, S.GOLD)
       c:text(24, y + 5, L.GROUP_NAMES[g], { bold = true, size = 0.85, colour = S.GOLD })
-      c:text(W.CW - 10, y + 6, ("%s · %s"):format(C.plural(row.n, "type"), C.plural(row.total, "item")), { align = "right", size = 0.75, colour = S.MUTED })
+      c:text(W.CW - 10, y + 6, ("%s · %s stored · %s in bags"):format(C.plural(row.n, "type"), C.commas(row.total), C.commas(row.carried)), { align = "right", size = 0.75, colour = S.MUTED })
     else
-      W.draw_storage_row(c, y, row.id)
+      W.draw_storage_row(c, y, row.id, eligible[row.id])
     end
     y = y + 28
   end
@@ -452,6 +568,8 @@ function W.draw_account(c, y)
   local q = W.query()
   if not C.ST.acct_at then return empty(c, y, "Asking the server about your other characters…") end
   if #C.ST.acct == 0 then return empty(c, y, "No characters on this account carry crafting materials.") end
+  -- Page long accounts instead of truncating at the bottom and requiring Find.
+  local sections, count = {}, 0
   for _, ch in ipairs(C.ST.acct) do
     local ids = {}
     for id, n in pairs(ch.items) do
@@ -459,24 +577,31 @@ function W.draw_account(c, y)
     end
     if #ids > 0 then
       table.sort(ids, function(a, b) return C.name(a) < C.name(b) end)
-      y = c:heading(0, y, W.CW, ch.name, C.plural(#ids, "material type"))
-      local col = 0
-      for _, id in ipairs(ids) do
-        local x = col * (W.CW / 3)
-        c:icon(x, y, 18, "item", id)
-        c:text(x + 22, y + 1, ("%s  x%s"):format(C.name(id), C.commas(ch.items[id])), { size = 0.8, w = W.CW / 3 - 28 })
-        col = col + 1
-        if col == 3 then col = 0 y = y + 22 end
-      end
-      if col > 0 then y = y + 22 end
-      y = y + 6
-      if y > 640 then
-        c:text(0, y, "More characters: use Find to narrow it down.", { colour = S.MUTED, size = 0.8 })
-        return y + 20
-      end
+      sections[#sections + 1] = { name = ch.name, ids = ids, items = ch.items, start = count }
+      count = count + #ids
     end
   end
-  return y
+  if count == 0 then return empty(c, y, "No matching materials. Clear search to see all characters.") end
+  local size = 36
+  local pages = math.ceil(count / size)
+  local page = math.min(W.state.page, pages)
+  W.state.page = page
+  for _, section in ipairs(sections) do
+    local first = math.max(1, (page - 1) * size + 1 - section.start)
+    local last = math.min(#section.ids, page * size - section.start)
+    if first <= last then
+      y = c:heading(0, y, W.CW, section.name, C.plural(#section.ids, "material type"))
+      for i = first, last do
+        local id = section.ids[i]
+        local x = ((i - first) % 3) * (W.CW / 3)
+        c:icon(x, y, 18, "item", id)
+        c:text(x + 22, y + 1, ("%s  x%s"):format(C.name(id), C.commas(section.items[id])), { size = 0.8, w = W.CW / 3 - 28 })
+        if (i - first) % 3 == 2 or i == last then y = y + 22 end
+      end
+      y = y + 6
+    end
+  end
+  return pager(c, y, page, pages)
 end
 
 ----------------------------------------------------------------------------------------------------------------------
@@ -527,6 +652,19 @@ function W.draw_queue(c, y)
     c:text(0, y, "Skill: " .. table.concat(gains, ", "), { size = 0.8, colour = S.GOLD, w = W.CW })
     y = y + 20
   end
+  c:button(0,y,175,25,W.history and "Show session" or "Craft history", {key="history", on=function() W.history=not W.history W.render() end})
+  y=y+31
+  if W.history then
+    local list=C.prefs().history
+    y=c:heading(0,y,W.CW,"Latest results","Last 30 crafts and skill gains")
+    for _,line in ipairs(list) do
+      if W.query()=="" or line:lower():find(W.query(),1,true) then
+        c:text(0,y,line,{size=0.9,w=W.CW}) y=y+20
+      end
+    end
+    if #list==0 then c:text(0,y,"Complete a synthesis to start your history.") y=y+20 end
+    return y
+  end
   local shown = 0
   for _, e in ipairs(s.log) do
     if W.query() == "" or e.text:lower():find(W.query(), 1, true) then
@@ -549,9 +687,72 @@ end
 W.run = function(line) commands.run(line) end
 
 ----------------------------------------------------------------------------------------------------------------------
+-- Keep material details in the Storage canvas so selecting a recipe can return here.
+function W.show_material(id)
+  W.material=id
+  W.material_page=1
+  W.material_info=game.material_info and game.material_info(id) or {}
+  W.uses={}
+  local element=L.CRYSTAL_ELEMENT[id]
+  for _,r in ipairs(C.IDX.list) do
+    local used=element and element>0 and r.element==element
+    if not used then
+      for _,g in ipairs(r.ing) do if g.id==id then used=true break end end
+    end
+    if used then W.uses[#W.uses+1]=r end
+  end
+  table.sort(W.uses,function(a,b) return a.level < b.level or a.level==b.level and a.name<b.name end)
+  W.render()
+end
+
+local function material(c,id)
+  local n=C.stored(id)
+  local pinned=C.prefs().pins[tostring(id)]
+  c:button(0,0,110,28,"‹ Storage",{key="return",on=function() W.material=nil W.render() end})
+  c:icon(121,1,26,"item",id)
+  c:text(155,4,C.name(id),{w=380,bold=true,colour=S.GOLD,size=1.1})
+  c:button(550,0,108,28,pinned and "Unpin" or "Pin",{key="pin"..id,on=function() C.pin(id) W.render() end})
+  c:text(0,38,("%d in inventory   ·   %d stored"):format(C.have(id),n),{colour=S.FOCUS})
+  local kept = C.kept_of(id)
+  if kept > 0 then
+    c:text(W.CW,38,C.commas(kept) .. " kept from auto-deposit",{align="right",colour=S.GOLD})
+  end
+  local y=65
+  for _,choice in ipairs({{0,140,"Take one",1},{146,180,"Stack",math.min(C.stack(id),n)},{332,140,"Max",n},{478,180,"Choose amount"}}) do
+    local q=choice[4]
+    local title=choice[3] .. (q and q>0 and q~=1 and " ("..q..")" or "")
+    c:button(choice[1],y,choice[2],28,title,{key="take"..choice[1],enabled=n>0 and not C.ST.queue.run,
+      tip="Review the quantity before withdrawing.",on=function() W.ask_amount(id,q) end})
+  end
+  y=y+38
+  for _,line in ipairs(W.material_info) do
+    y=c:para(0,y,W.CW,line,{size=0.9,colour=S.TEXT})+3
+  end
+  for _,r in ipairs(C.IDX.by_result[id] or {}) do
+    c:text(0,y,("Made by %s · cap %d"):format(L.CRAFTS[r.craft].name,r.level),{colour=S.FOCUS})
+    y=y+20
+  end
+  local pages=math.max(1,math.ceil(#W.uses/8))
+  y=c:heading(0,y,W.CW,"Used in",C.plural(#W.uses,"recipe"))
+  for i=(W.material_page-1)*8+1,math.min(W.material_page*8,#W.uses) do
+    W.recipe_row(c,0,y,W.CW,W.uses[i],true)
+    y=y+W.ROW
+  end
+  return pager(c,y+5,W.material_page,pages)
+end
+
 function W.draw(c)
+  W.pages=1
+  if W.material then c:grow(material(c,W.material)) return end
   local y = 0
   local t = W.state.tab
+  if W.state.query ~= "" then
+    c:button(0, y, 130, 22, "Clear search", { key = "clear", on = function()
+      W.clear_query()
+      set_page(1)
+    end })
+    y = y + 26
+  end
   if t == 1 then y = W.draw_recipes(c, y)
   elseif t == 2 then y = W.draw_favorites(c, y)
   elseif t == 3 then y = W.draw_guilds(c, y)
@@ -577,35 +778,75 @@ function W.ask_for_tab(t)
   elseif t == 5 then C.request("qs") end
 end
 
-function W.go(tab)
-  W.state.tab, W.state.page = tab, 1
-  pcall(ui.update, W.WIN, "tabs", { at = tab })
+-- A recipe search should never hide unrelated storage or queue entries.
+local function visit(tab)
+  W.deposit_until, C.wa_confirm = nil, nil
+  local st = W.state
+  if st.tab ~= tab then
+    W.material=nil
+    st.visits[st.tab] = { query = st.query, page = st.page }
+    local saved = st.visits[tab] or {}
+    -- Recipes and Favorites both search recipes by ingredient.
+    if st.tab <= 2 then
+      local other = 3 - st.tab
+      local previous = st.visits[other] or {}
+      if previous.query ~= st.query then st.visits[other] = { query = st.query, page = 1 } end
+      if tab == other then saved = st.visits[other] end
+    end
+    st.tab, st.query, st.page = tab, saved.query or "", saved.page or 1
+    ui.update(W.WIN, "q", { text = st.query })
+  end
   W.ask_for_tab(tab)
   W.render()
+end
+
+function W.go(tab)
+  pcall(ui.update, W.WIN, "tabs", { at = tab })
+  visit(tab)
 end
 
 function W.setup()
   ui.window(W.WIN, {
     title = "Timeless Artisan",
     width = W.CW + 20,
-    help = "Recipes with your chances, Favorites, today's guild items, your account-wide crafting storage and the craft queue (12 at most). Craft takes the crystal and materials from your inventory first, then storage. Find filters the tab you're on.",
+    help = "Use the shoulder buttons to switch tabs. Press down past Find to browse. Storage is shared across your account.",
     elements = {
       { type = "tabs", id = "tabs", items = W.TABS, at = 1 },
       { type = "input", id = "q", label = "Find", text = "", filter = true,
-        tip = "Type to filter: a recipe or material ('bronze', 'sheep leather'), a guild, or a line of the log." },
-      { type = "canvas", id = "main", w = W.CW, h = 600, draw = {} },
+        tip = "Down to browse without typing. Select Find to search by recipe, material, guild or log entry." },
+      { type = "canvas", id = "main", tip = "D-pad moves between controls. Confirm selects. Back returns. Open Storage to deposit or withdraw materials.", w = W.CW, h = 600, draw = {} },
     },
   })
   Canvas.add(W.WIN, "main", W.CW, W.draw)
   ui.on(W.WIN, function(win, e)
-    if e.kind == "close" then return end
-    if e.id == "tabs" and e.kind == "set" then
-      W.state.tab, W.state.page = e.index, 1
-      W.ask_for_tab(e.index)
+    if e.kind == "close" then
+      W.material=nil
+      W.deposit_until, C.wa_confirm = nil, nil
+      return
+    end
+    if e.kind=="press" and e.id=="back_material" then W.material=nil W.render() return end
+    if e.kind=="press" and (e.id=="page_prev" or e.id=="page_next") then
+      local page=W.material and W.material_page or W.state.page
+      set_page(math.min(W.pages or 1,page+(e.id=="page_next" and 1 or -1)))
+      return
+    end
+    if e.kind=="fold" and (e.id=="pin" or e.id=="details") then
+      local op,num=e.key:match("^(%a+)(%d+)$")
+      local id=tonumber(num)
+      if op=="wd" or op=="dp" or op=="mat" or op=="auto" or op=="pin" then
+        if e.id=="pin" then C.pin(id) else W.show_material(id) end
+      elseif op=="row" or op=="craft" or op=="fav" then
+        if e.id=="pin" then C.toggle_fav(id) else W.open_card(C.IDX.by_id[id]) end
+      elseif W.material and e.id=="pin" then C.pin(W.material) end
       W.render()
       return
     end
+    if e.id == "tabs" and e.kind == "set" then
+      visit(e.index)
+      return
+    end
     if e.id == "q" and (e.kind == "edit" or e.kind == "change") then
+      W.material=nil
       W.state.query = e.text or ""
       W.state.page = 1
       W.render()

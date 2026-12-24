@@ -127,7 +127,7 @@ end
 function Builder:region(x, y, w, h, o)
   o = o or {}
   local k = o.key or (#self.regions + 1)
-  self.regions[#self.regions + 1] = { x = x, y = y, w = w, h = h, on = o.on, enabled = o.enabled ~= false, key = k }
+  self.regions[#self.regions + 1] = { x = x, y = y, w = w, h = h, on = o.on, enabled = o.enabled ~= false, key = k, tip = o.tip, focus = o.focus }
   if o.tip or o.title then self:tip(x, y, w, h, o.title, o.tip) end
   return o.enabled ~= false and self:over(x, y, w, h)
 end
@@ -179,7 +179,7 @@ function Builder:switch(x, y, h, items, lit, o)
   for i, it in ipairs(items) do
     local w = it.w or math.max(64, M.measure(it.label, 0.9, true) + 22)
     self:button(cx, y, w, h, it.label, { style = i == lit and "on" or "off", tip = it.tip, enabled = o.enabled,
-      on = (i ~= lit and o.on) and function() o.on(i) end or nil, key = (o.key or "sw") .. i })
+      on = o.on and function() if i ~= lit then o.on(i) end end or nil, key = (o.key or "sw") .. i })
     cx = cx + w + 4
   end
   return cx - x - 4
@@ -221,7 +221,19 @@ function M.render(win, id)
   e.regions = c.regions
   e.hot = M.hot_key(e)
   local h = math.max(1, math.ceil(c.h + 2))
-  pcall(ui.update, win, id, { w = e.w, h = h, draw = c.draw })
+  local nav
+  if win == "artisan" or win == "artisan_recipe" then
+    nav = {}
+    for _, r in ipairs(c.regions) do
+      if r.enabled and r.on then
+        -- Focus the recipe name, keeping its inset favorite star a separate left stop.
+        local stop = r.focus or r
+        stop.key, stop.tip = r.key, r.tip
+        nav[#nav + 1] = stop
+      end
+    end
+  end
+  pcall(ui.update, win, id, { w = e.w, h = h, draw = c.draw, nav = nav })
   return h
 end
 
