@@ -20845,6 +20845,16 @@ impl App {
             {
                 self.gamepad.trial = keys.split('+').map(|v| v.parse::<u8>().ok().filter(|v| *v < 32)).collect();
             }
+            // Replay only the local display protocol. No transaction or network request.
+            if action.as_deref() == Some("qa-auction-card")
+                && self.cfg.server == "127.0.0.1" && std::env::var_os("FFXI_TEST_WINDOW").is_some()
+                && let Phase::World(world) = &mut self.phase
+            {
+                for line in ["WBA|H|2|41,600", "WBA|L|Mythril Sword|32,000|Maptern",
+                             "WBA|L|stack of 12 Cotton Cloth|9,600|Maplark"] {
+                    timeless::welcome::line(world, line);
+                }
+            }
             // act:relogin (test drives): after a logout the drive logs in again, opens Select Character and
             // waits 8 s there.
             if action.as_deref() == Some("relogin") {

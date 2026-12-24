@@ -90,15 +90,16 @@ fn card_panel(p: &mut Panels, c: &welcome::Card, action: &mut Option<&'static st
             ui.label(RichText::new(s).size(small).color(muted));
             ui.add_space(6.0);
         }
+        // A sale-only card has no goal section. Always show the total before expanding.
+        if let Some(s) = &c.sales {
+            ui.label(RichText::new(format!("Auction House · {} sold · {} gil", s.count, s.total)).color(gold).strong());
+            ui.add_space(5.);
+        }
         if c.kind == "first" {
             ui.label("The Getting Started guide opens when you close this window. Revisit it from the hourglass.");
         } else if matches!(c.kind.as_str(),"back"|"again"|"quick") {
             if let Some(line)=milestone {
                 ui.label(RichText::new(line).color(focus).size(m.theme.ui));
-                ui.add_space(5.);
-            }
-            if let Some(s)=&c.sales {
-                ui.label(RichText::new(format!("Auction House · {} sold · {} gil",s.count,s.total)).color(gold).strong());
                 ui.add_space(5.);
             }
             ui.separator();
@@ -131,7 +132,8 @@ fn card_panel(p: &mut Panels, c: &welcome::Card, action: &mut Option<&'static st
             ui.add_space(8.0);
         }
         if c.sales.is_some() || c.rows.iter().any(|r|r.label!="Mission goal") {
-        ui.collapsing("Updates and auction sales", |ui| {
+        let label = if c.sales.is_some() { "Updates and auction sales" } else { "Updates" };
+        egui::CollapsingHeader::new(label).default_open(c.kind == "sales").show(ui, |ui| {
         // The Auction House's sales.
         if let Some(s) = &c.sales {
             boxed(ui, gold, |ui| {

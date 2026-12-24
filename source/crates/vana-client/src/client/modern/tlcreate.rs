@@ -557,7 +557,7 @@ fn skin_details(ui: &mut Ui, m: &Modern, s: &mut Settings, has: looks::Has) {
     let names = looks::mark_names(has.race);
     ui.add_space(4.0);
     words(ui, m, "Small touches of personality. Left and right are your character's own.", m.theme.color("muted"));
-    for (title, list) in looks::skin_groups(has.race) {
+    for (title, list) in looks::skin_groups(has) {
         ui.add_space(6.0);
         caption(ui, m, title);
         for k in list {
@@ -925,7 +925,7 @@ pub fn surprise(s: &mut Settings, has: looks::Has, seed: u64, mithra: bool) {
         s.lips = if pick(3) == 0 { any(0.3, 0.8, 0.3, 0.8) } else { LIPS[pick(LIPS.len())] };
     }
     s.marks.resize(MARKS.len(), 0);
-    let kind = |k: usize| looks::mark_kind(has.race, k);
+    let kind = |k: usize| has.detail(k);
     let n = looks::mark_names(has.race).len();
     if !mithra {
         s.marks.iter_mut().for_each(|m| *m = 0);

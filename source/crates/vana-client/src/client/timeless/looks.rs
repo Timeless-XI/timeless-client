@@ -422,9 +422,9 @@ pub fn mark_kind(race: u8, k: usize) -> Option<Kind> {
 
 /// The Skin tab's details (every marking not drawn in ink: freckles, moles, scars, shading, a flush), in sections
 /// (owner 2026-12-06: out of Markings into the old Blush tab).
-pub fn skin_groups(race: u8) -> Vec<(&'static str, Vec<usize>)> {
-    let n = mark_names(race).len();
-    let of = |want: &[Kind]| (0..n).filter(|k| mark_kind(race, *k).is_some_and(|x| want.contains(&x))).collect::<Vec<_>>();
+pub fn skin_groups(has: Has) -> Vec<(&'static str, Vec<usize>)> {
+    let n = mark_names(has.race).len();
+    let of = |want: &[Kind]| (0..n).filter(|k| has.detail(*k).is_some_and(|x| want.contains(&x))).collect::<Vec<_>>();
     [("Freckles & Moles", of(&[Freckle, Mole])), ("Scars", of(&[Scar])), ("Shading & Glow", of(&[Shade, Pale, Flush]))]
         .into_iter()
         .filter(|g| !g.1.is_empty())
@@ -606,6 +606,8 @@ pub struct RaceFace {
 
 #[derive(Deserialize, Clone, Copy)]
 pub struct Has {
+    #[serde(skip)]
+    pub style: u8,
     pub iris: bool,
     pub lips: bool,
     pub nose: bool,
@@ -633,11 +635,21 @@ pub fn race_face(race: u8, face: u16) -> Option<&'static RaceFace> {
     race_faces().get(&format!("{race}_{face}"))
 }
 
+impl Has {
+    pub fn detail(self, k: usize) -> Option<Kind> {
+        // Galka x3 blue is empty on these faces. Keep the saved slot in place.
+        if self.race == 8 && matches!(self.style, 1 | 2 | 7 | 8) && k == 22 {
+            return None;
+        }
+        mark_kind(self.race, k)
+    }
+}
+
 /// The layers a face has (the window hides the others).
 pub fn layers_of(race: u8, face: u16) -> Has {
     match race_face(race, face) {
-        Some(f) if race != 7 => Has { marks: !race_marks(race).is_empty(), race, ..f.has },
-        _ => Has { iris: true, lips: true, nose: true, marks: true, race: 7 },
+        Some(f) if race != 7 => Has { style: f.style, marks: !race_marks(race).is_empty(), race, ..f.has },
+        _ => Has { style: 0, iris: true, lips: true, nose: true, marks: true, race: 7 },
     }
 }
 
@@ -2230,7 +2242,8 @@ mod tests {
             }
             // The masks are not empty: hair, iris, lips, nose and every marking cover some texels.
             let any = |v: &Vec<u8>, c: usize| v.chunks_exact(4).filter(|p| p[c] > 128).count();
-            for c in 0..4 {
+            // Green stores the optional two-tone gradient, not hair coverage.
+            for c in (0..4).filter(|c| *c != 1 || TWO_TONE) {
                 assert!(any(&l.m1, c) > 100, "style {style} m1 channel {c}");
             }
             for c in 0..4 {
@@ -2265,23 +2278,31 @@ mod tests {
         for style in [1u8, 6] {
             let l = layers(style);
             // A texel well inside the hair.
-            let i = l.m1.chunks_exact(4).position(|p| p[0] == 255 && p[1] > 200).expect("hair") * 4;
+            let i = l.m1.chunks_exact(4).position(|p| p[0] == 255 && p[2] == 0 && p[3] == 0).expect("hair") * 4;
             let red = compose(style, &Settings { hair: [200, 30, 30], ..Settings::default() }, LEFT);
             let blue = compose(style, &Settings { hair: [30, 30, 200], ..Settings::default() }, LEFT);
             assert!(red[i] > red[i + 2] && blue[i + 2] > blue[i]);
-            // Markings off: the skin under the crest is the base's.
-            let off = compose(style, &Settings { marks: vec![0; MARKS.len()], ..Settings::default() }, LEFT);
-            let j = l.m2.chunks_exact(4).position(|p| p[1] == 255).expect("crest") * 4;
+            // Choose skin away from the hair, iris and lips, which are tinted independently.
+            let off = compose(style, &Settings::default(), LEFT);
+            let skin = |mask: &[u8], channel: usize| {
+                mask.chunks_exact(4).zip(l.m1.chunks_exact(4))
+                    .position(|(mark, tint)| mark[channel] > 128 && tint[0] == 0 && tint[2] == 0 && tint[3] == 0)
+                    .expect("mark on untinted skin") * 4
+            };
+            let j = skin(&l.m2, 1);
             assert_eq!(&off[j..j + 3], &l.base[j..j + 3]);
-            // A constellation under the left eye only: on the left texture, not the right.
-            let s = Settings { marks: vec![0, 0, 0, 0, 0, 0, 0, 0, LEFT], ..Settings::default() };
+            // Hunt stars is slot 20 in x3 red since the December marking update.
+            let mut s = Settings::default();
+            s.marks.resize(MARKS.len(), 0);
+            assert_eq!(MARKS[20], "Hunt stars");
+            s.marks[20] = LEFT;
             assert!(s.one_sided());
-            let k = l.m4.chunks_exact(4).position(|p| p[1] == 255).expect("star") * 4;
+            let k = skin(&l.x3, 0);
             let (lt, rt) = (compose(style, &s, LEFT), compose(style, &s, RIGHT));
-            assert_ne!(&lt[k..k + 3], &l.base[k..k + 3]);
-            assert_eq!(&rt[k..k + 3], &l.base[k..k + 3]);
+            assert_ne!(&lt[k..k + 3], &off[k..k + 3]);
+            assert_eq!(rt, off);
         }
-        // A both-sides-only marking is never one-sided; the first proof's ticks still load.
+        // Current side choices and the first proof's boolean saves both load.
         assert_eq!(Settings { marks: vec![LEFT], ..Settings::default() }.mark(0), LEFT);
         assert_eq!(Settings { marks: vec![0, RIGHT], ..Settings::default() }.mark(1), RIGHT);
         let old: Settings = serde_json::from_str(r#"{"marks":[true,false,true,false,false,false]}"#).unwrap();
@@ -2334,6 +2355,11 @@ mod tests {
                     let on = compose_prep(&prep, &Settings { marks, ..Settings::default() }, BOTH);
                     let diff: Vec<usize> = (0..(n * n) as usize).filter(|i| on[i * 4..i * 4 + 3] != off[i * 4..i * 4 + 3]).collect();
                     // A marking can be under a style's bangs (markings stay behind hair): counted below.
+                    if race == 8 && *name == "Brow scar" {
+                        let offered = skin_groups(layers_of(race, face)).iter().any(|(_, slots)| slots.contains(&k));
+                        assert_eq!(offered, diff.len() > 3, "Galka style {style}");
+                        assert_eq!(offered, matches!(style, 3..=6));
+                    }
                     if diff.len() > 3 {
                         shown[k] += 1;
                     }
@@ -2344,6 +2370,10 @@ mod tests {
                 }
             }
             for (k, n) in shown.iter().enumerate() {
+                if race == 8 && list[k].0 == "Brow scar" {
+                    assert_eq!(*n, 4);
+                    continue;
+                }
                 assert!(*n >= 5, "race {race} {}: shows on {n} of 8 styles", list[k].0);
             }
         }
@@ -2358,19 +2388,20 @@ mod tests {
         let n = 256u32;
         let tex = vec![120u8; (n * n * 4) as usize];
         let red = compose_race(rl, f, &tex, n, n, &Settings { hair: [200, 30, 30], ..Settings::default() }, LEFT);
-        let m = &rl.m[0];
+        // Small faces use the upper-left quarter of a remapped mask.
+        let scale = mask_scale(rl, n, f.race);
+        let mask = |i: usize| {
+            let (x, y) = (i % n as usize, i / n as usize);
+            sample(&rl.m[0], scale * (x as f32 + 0.5) / n as f32, scale * (y as f32 + 0.5) / n as f32)
+        };
         let k = (0..(n * n) as usize)
-            .find(|i| {
-                let (x, y) = (i % n as usize, i / n as usize);
-                sample(m, (x as f32 + 0.5) / n as f32, (y as f32 + 0.5) / n as f32)[0] > 0.99
-            })
+            .find(|i| mask(*i)[0] > 0.99)
             .expect("hair");
         assert!(red[k * 4] > red[k * 4 + 2] + 40, "{:?}", &red[k * 4..k * 4 + 4]);
         let j = (0..(n * n) as usize)
             .find(|i| {
-                let (x, y) = (i % n as usize, i / n as usize);
-                let (u, v) = ((x as f32 + 0.5) / n as f32, (y as f32 + 0.5) / n as f32);
-                sample(&rl.m[0], u, v)[0] == 0.0 && sample(&rl.m[0], u, v)[2] == 0.0 && sample(&rl.m[0], u, v)[3] == 0.0
+                let m = mask(*i);
+                m[0] == 0.0 && m[2] == 0.0 && m[3] == 0.0
             })
             .unwrap();
         assert_eq!(&red[j * 4..j * 4 + 3], &[120, 120, 120]);
