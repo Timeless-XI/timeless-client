@@ -124,8 +124,12 @@ end
 H.ran = {}
 ok(click_label("Missions"), "Missions button there")
 ok(H.ran[1] == "//ql missions", "runs //ql missions: " .. tostring(H.ran[1]))
+ok(not M.is_open(), "Journal tab transfers focus")
+M.open()
 category("Companions")
 ok(click_label("Settings") and H.ran[2] == "//cmgr settings", "companions' known tabs work without its card")
+ok(not M.is_open(), "Companion tab transfers focus")
+M.open()
 category("Combat")
 ok(click_label("Load") and H.ran[3] == "/lua load timeless-gauges", "Load starts the mod")
 category("Server")

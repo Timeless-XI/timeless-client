@@ -244,7 +244,7 @@ local function button_row(c, x, y, w, items, enabled, key, title)
     end
     c:button(cx, cy, bw, BH, it.label, { style = it.primary and "primary" or "plain", enabled = enabled, tip = it.tip,
       bold = it.primary, size = 0.85, key = key .. i, on = function()
-        if title and it.primary then
+        if title and (it.primary or it.command:match("^//cmgr ") or it.command:match("^//artisan ") or it.command:match("^//ql ")) then
           launch(it.command,title)()
         elseif M.run(it.command) ~= false then
           remember(title)

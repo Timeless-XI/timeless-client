@@ -181,7 +181,7 @@ function M.render(win, id)
   local h = math.max(1, math.ceil(c.h + 2))
   -- Only the interactive window participates. Keep passive HUDs out of focus.
   local nav = {}
-  if win == "companion_manager" then
+  if win == "companion_manager" or win == "companion_view" then
     for i, r in ipairs(c.regions) do
       if r.enabled and r.on then
         -- Confirm is a click at the center. Skip controls under another action.

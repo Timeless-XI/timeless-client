@@ -1,5 +1,5 @@
 name = "Timeless Menu"
-version = "1.1.9"
+version = "1.1.10"
 authors = ["Timeless XI"]
 description = "Open the hourglass for your favorite tools. Reorder pins, revisit recent tools, browse categories or load an installed mod."
 permissions = ["actions", "mods"]

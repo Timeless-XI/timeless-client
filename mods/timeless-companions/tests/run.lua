@@ -78,6 +78,7 @@ check(#H.take_sent() == 0, "nothing sent at login")
 -- /cv opens the view and asks for the feed
 H.commands.cv()
 check(ui.is_open(view.WIN), "/cv opens Companion View")
+check(#H.windows[view.WIN].el.body.nav > 0, "Companion View exposes controller actions")
 H.run(0.2)
 local sent = H.take_sent()
 check(sent[1] == "data", "asks for the CV feed: " .. tostring(sent[1]))

@@ -315,6 +315,10 @@ function V.setup()
   })
   Canvas.add(V.WIN, "body", CW, V.draw)
   ui.on(V.WIN, function(win, e)
+    if e.kind == "close" and ui.is_open("companion_manager") then
+      ui.open("companion_manager")
+      return
+    end
     Canvas.event(win, e)
   end)
 end
@@ -322,7 +326,7 @@ end
 function V.is_open() return ui.is_open(V.WIN) end
 
 function V.open()
-  ui.show(V.WIN)
+  ui.open(V.WIN)
   link.ask("cv")
   Canvas.render(V.WIN, "body")
 end

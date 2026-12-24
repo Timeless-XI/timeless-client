@@ -765,6 +765,10 @@ function M.define()
 end
 
 local function on_event(win, e)
+  if e.kind == "close" and ui.is_open("companion_view") then
+    ui.open("companion_view")
+    return
+  end
   if Canvas.event(win, e) then return end
   if e.kind == "set" and e.id == "tabs" then
     state.tab = e.index
