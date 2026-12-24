@@ -194,6 +194,7 @@ fn step_colour(step: u8) -> Color32 {
 /// What the buttons asked for (done after drawing, with the world mutable).
 #[derive(Default)]
 struct Asks {
+    hud_position: Option<[f32; 2]>,
     end_school: bool,
     fish: bool,
     minimize: bool,
@@ -244,6 +245,10 @@ impl super::Modern {
                 // their edge windows, extras.rs angler_tab).
                 self.tl_angler_tab(ctx, &mut asks);
             }
+        }
+        if let Some(pos) = asks.hud_position {
+            w.angler.prefs.hud_position = Some(pos);
+            w.angler.save_prefs();
         }
         // The guide: its state and settings are copied out, drawn against the world, then put back.
         if w.angler.guide.open || asks.guide || asks.page.is_some() {
@@ -309,10 +314,15 @@ impl super::Modern {
         let a = &w.angler;
         let school = a.hole.active;
         let now = angler::now_secs();
-        egui::Area::new(Id::unique("tl angler hud"))
+        let screen = ctx.content_rect();
+        let initial = a.prefs.hud_position
+            .map(|[x, y]| screen.min + vec2(x, y).clamp(egui::Vec2::ZERO, egui::Vec2::splat(1.)) * screen.size())
+            .unwrap_or_else(|| pos2(screen.right() - 360., screen.top() + 120.));
+        let hud = egui::Area::new(Id::unique("tl angler hud").with(&w.name))
             .order(Order::Middle)
             .movable(true)
-            .default_pos(pos2(ctx.content_rect().right() - 360.0, ctx.content_rect().top() + 120.0))
+            .constrain_to(screen)
+            .default_pos(initial)
             .show(ctx, |ui| {
                 let dusk = egui::Frame::new()
                     .fill(K::panel())
@@ -549,36 +559,31 @@ impl super::Modern {
                         // 8. Buttons.
                         ui.separator();
                         ui.horizontal(|ui| {
-                            if ui
-                                .small_button(if v.fishing { "Fishing..." } else { "Fish" })
-                                .on_hover_text("Cast your line (same as typing /fish).")
-                                .clicked()
-                            {
-                                asks.fish = true;
-                            }
-                            if super::super::tool_button::button(ui, super::pewter::active(Some(self),true), super::super::tool_button::Icon::Almanac,
-                                if a.guide.open { "Close Almanac" } else { "Open Almanac" }, "/almanac", None)
-                                .clicked()
-                            {
-                                asks.guide = true;
-                            }
-                            if ui
-                                .small_button("Minimize")
-                                .on_hover_text("Fold the HUD into a Fishing tab on the screen's edge; click the tab to open it.")
-                                .clicked()
-                            {
-                                asks.minimize = true;
-                            }
-                            if ui
-                                .small_button("Close")
-                                .on_hover_text(
-                                    "Close every fishing window (this HUD, the School of Fish window, the Almanac). Fishing notices then \
-                                     show in chat. Restore the HUD from the hourglass under Almanac → Settings.",
-                                )
-                                .clicked()
-                            {
-                                asks.close = true;
-                            }
+                            let action = |ui: &mut egui::Ui, width, label: &str, almanac: bool| {
+                                let mut caption = egui::text::LayoutJob::default();
+                                caption.append(label, if almanac { 24. } else { 0. }, egui::TextFormat {
+                                    font_id: small.clone(), color: K::gold(), ..Default::default()
+                                });
+                                let button = egui::Button::new(caption).corner_radius(2.)
+                                    .fill(if almanac { K::blue().gamma_multiply(0.22) } else { K::panel() })
+                                    .stroke(Stroke::new(1., if almanac { K::blue() } else { K::edge() }));
+                                let r = ui.add_sized([width, 32.], button);
+                                if almanac {
+                                    super::super::tool_button::fish_icon(ui.painter(), r.rect.left_center() + vec2(18., 0.), Stroke::new(1.5, K::blue()));
+                                }
+                                if r.hovered() || r.has_focus() {
+                                    ui.painter().rect_stroke(r.rect, 2., Stroke::new(1.5, K::gold()), egui::StrokeKind::Inside);
+                                }
+                                r
+                            };
+                            asks.fish = action(ui, 72., if v.fishing { "Fishing…" } else { "Fish" }, false)
+                                .on_hover_text("Cast your line.").clicked();
+                            asks.guide |= action(ui, 104., "Almanac", true)
+                                .on_hover_text(if a.guide.open { "Close the Almanac." } else { "Open the Almanac." }).clicked();
+                            asks.minimize = action(ui, 80., "Minimize", false)
+                                .on_hover_text("Fold the HUD into the Fishing tab at the edge of the screen.").clicked();
+                            asks.close |= action(ui, 66., "Close", false)
+                                .on_hover_text("Close all fishing windows. Restore the HUD in Almanac → Settings.").clicked();
                         });
                     });
                 // Timeless XI: a close X on the HUD's top edge, as its Close button (every fishing window closes).
@@ -589,6 +594,10 @@ impl super::Modern {
                     asks.close = true;
                 }
             });
+        if hud.response.drag_stopped() && screen.is_positive() {
+            let pos = (hud.response.rect.min - screen.min) / screen.size();
+            asks.hud_position = Some([pos.x, pos.y]);
+        }
     }
 
     /// The minimized HUD in the Classic interface: a gold-lettered tab on the right edge (the edge windows' look:

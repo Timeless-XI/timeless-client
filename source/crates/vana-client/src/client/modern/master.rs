@@ -206,6 +206,10 @@ pub enum MenuOn {
 enum Pane { Items, Bags, Filters }
 
 impl Master {
+    pub fn toggle_filters(&mut self) {
+        self.pane = if self.pane == Pane::Filters { Pane::Items } else { Pane::Filters };
+    }
+
     pub fn begin_pad_search(&mut self) {
         self.pad_search = Some(self.search.clone());
         self.pane = Pane::Items;
@@ -215,8 +219,9 @@ impl Master {
     fn browse(&mut self, key: egui::Key, bags: &[u8]) -> bool {
         use egui::Key::*;
         let next = match (self.pane, key) {
-            (Pane::Items, ArrowLeft) => Pane::Bags,
-            (Pane::Items, ArrowRight) => Pane::Filters,
+            (Pane::Items, ArrowLeft) if self.column == 0 => Pane::Bags,
+            (Pane::Items, ArrowUp) if self.top_row => Pane::Filters,
+            (Pane::Items, ArrowRight) if !self.grid || self.column + 1 == self.columns => Pane::Items,
             (Pane::Bags, ArrowUp | ArrowDown | PageUp | PageDown) => {
                 // Same order as the sidebar, including All and the read-only Artisan bag.
                 let choices: Vec<_> = std::iter::once(None).chain(bags.iter().copied().map(Some))
@@ -227,15 +232,33 @@ impl Master {
                 self.reset_cursor();
                 Pane::Bags
             }
-            (Pane::Filters, ArrowLeft | ArrowRight) => {
+            (Pane::Filters, ArrowLeft | ArrowRight | ArrowDown | ArrowUp) => {
                 let at = CHIPS.iter().position(|(c,_)| *c == self.chip).unwrap_or(0);
-                let delta = if key == ArrowLeft { CHIPS.len()-1 } else { 1 };
-                self.chip = CHIPS[(at + delta) % CHIPS.len()].0;
-                self.reset_cursor();
-                Pane::Filters
+                let here = self.chip_centers[at];
+                // Follow the rendered rows even when a different font or scale moves a chip.
+                let neighbor = self.chip_centers.iter().enumerate().filter_map(|(i, &p)| {
+                    let delta = p - here;
+                    let score = match key {
+                        ArrowLeft if delta.x < 0. && delta.y.abs() < 1. => -delta.x,
+                        ArrowRight if delta.x > 0. && delta.y.abs() < 1. => delta.x,
+                        ArrowUp if delta.y < -1. => -delta.y * MID_W + delta.x.abs(),
+                        ArrowDown if delta.y > 1. => delta.y * MID_W + delta.x.abs(),
+                        _ => return None,
+                    };
+                    Some((i, score))
+                }).min_by(|a,b| a.1.total_cmp(&b.1));
+                if let Some((i,_)) = neighbor {
+                    self.chip = CHIPS[i].0;
+                    self.reset_cursor();
+                    Pane::Filters
+                } else if key == ArrowDown {
+                    Pane::Items
+                } else {
+                    Pane::Filters
+                }
             }
             (Pane::Bags, Enter | Escape | ArrowRight) |
-            (Pane::Filters, Enter | Escape | ArrowDown) => Pane::Items,
+            (Pane::Filters, Enter | Escape) => Pane::Items,
             (Pane::Bags, ArrowLeft) => Pane::Bags,
             _ => return false,
         };
@@ -257,6 +280,10 @@ pub struct Master {
     pub search: String,
     pub finding: bool,
     pane: Pane,
+    chip_centers: [Pos2; CHIPS.len()],
+    top_row: bool,
+    column: usize,
+    columns: usize,
     pub pad_search: Option<String>,
     step: isize,
     pub chip: Chip,
@@ -289,6 +316,10 @@ impl Master {
             search: String::new(),
             finding: false,
             pane: Pane::Items,
+            chip_centers: [Pos2::ZERO; CHIPS.len()],
+            top_row: true,
+            column: 0,
+            columns: 1,
             pad_search: None,
             step: 0,
             chip: Chip::All,
@@ -1023,12 +1054,7 @@ pub fn events(w: &mut World, events: &[egui::Event]) -> bool {
         }
         let Event::Key { key, pressed: true, modifiers, repeat, .. } = e else { continue };
         if !popup && w.timeless {
-            if m.pane == Pane::Filters && *key == K::ArrowUp {
-                m.begin_pad_search();
-                super::super::swkbd::rb(w);
-                return true;
-            }
-            if (!m.grid || m.pane != Pane::Items || w.padx.horizontal()) && m.browse(*key, &bag_order) {
+            if m.browse(*key, &bag_order) {
                 return true;
             }
             if m.pane != Pane::Items && matches!(key, K::F6 | K::F7 | K::PageUp | K::PageDown) {
@@ -1050,7 +1076,7 @@ pub fn events(w: &mut World, events: &[egui::Event]) -> bool {
             }
             K::ArrowUp | K::ArrowDown | K::PageUp | K::PageDown if !popup => {
                 m.step += match key {
-                    K::ArrowUp => -1, K::ArrowDown => 1, K::PageUp => -8, _ => 8,
+                    K::ArrowUp => -(m.columns as isize), K::ArrowDown => m.columns as isize, K::PageUp => -8, _ => 8,
                 };
                 took = true;
             }
@@ -1119,6 +1145,8 @@ pub fn update(w: &mut World) {
 /// What the mouse asked for this frame.
 #[derive(Default)]
 struct Acts {
+    chip_centers: [Pos2; CHIPS.len()],
+    columns: usize,
     bag: Option<Option<u8>>,
     chip: Option<Chip>,
     sort: Option<SortBy>,
@@ -1238,11 +1266,11 @@ pub(super) fn draw(p: &mut Panels, w: &mut World) {
                     if w.timeless {
                         let n = super::super::timeless::padx::names(w);
                         let help = if st.pad_search.is_some() {
-                            format!("{} Delete   {} Clear   {} Apply   Cancel restores", n.x, n.y, n.view)
+                            format!("{} Delete   {} Clear   {} Apply   Cancel restores", n.x, n.y, n.rb)
                         } else { match st.pane {
-                            Pane::Items => format!("← Bags    → Filters    {} Search    {} / {} Key Items",n.view,n.lb,n.rb),
-                            Pane::Bags => format!("Bags   ↑ ↓ Choose    → Items    {} Search",n.view),
-                            Pane::Filters => "Filters   ← → Choose    ↑ Search    ↓ Items".into(),
+                            Pane::Items => format!("← Bags    {} Filters    {} Search    {} Key Items",n.lb,n.rb,n.view),
+                            Pane::Bags => format!("Bags   ↑ ↓ Choose    → Items    {} Filters    {} Search",n.lb,n.rb),
+                            Pane::Filters => format!("Filters   D-pad Choose    {} Items    {} Search",n.lb,n.rb),
                         }};
                         ui.label(egui::RichText::new(help).size(m.theme.small).color(m.theme.color("focus")));
                     }
@@ -1338,6 +1366,10 @@ pub(super) fn draw(p: &mut Panels, w: &mut World) {
         return;
     }
     if let Some(m) = w.master.as_mut() {
+        m.chip_centers = acts.chip_centers;
+        m.columns = acts.columns.max(1);
+        m.column = index % m.columns;
+        m.top_row = index < m.columns;
         m.scroll_to_top = false;
         m.step = 0;
     }
@@ -1583,10 +1615,11 @@ fn chips(ui: &mut Ui, m: &super::Modern, on: Chip, acts: &mut Acts) {
     ui.add_space(6.0);
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
-        for (c, label) in CHIPS {
+        for (i, (c, label)) in CHIPS.into_iter().enumerate() {
             let f = FontId::proportional(m.theme.small - 1.0);
             let g = ui.painter().layout_no_wrap(label.to_string(), f.clone(), Color32::WHITE);
             let (r, resp) = ui.allocate_exact_size(vec2(g.size().x + 20.0, 24.0), Sense::click());
+            acts.chip_centers[i] = r.center();
             let lit = c == on;
             let p = ui.painter();
             if lit {
@@ -1902,9 +1935,11 @@ fn grid_view(
     ui.add_space(4.0);
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+        let mut first_y = None;
         for l in shown {
             let sense = if l.kind == Kind::Usable { Sense::click_and_drag() } else { Sense::click() };
             let (r, resp) = ui.allocate_exact_size(vec2(52.0, 52.0), sense);
+            if r.top() == *first_y.get_or_insert(r.top()) { acts.columns += 1; }
             if resp.drag_started() && l.kind == Kind::Usable {
                 acts.carry = Some(l.id);
             }
@@ -2845,13 +2880,27 @@ mod tests {
         m.browse(PageUp,&bags);
         assert_eq!(m.bag,None);
         m.browse(ArrowRight,&bags);
-        m.browse(ArrowRight,&bags);
-        for (c,_) in CHIPS {
-            assert_eq!(m.chip,c);
-            assert!(m.browse(ArrowRight,&bags));
+        for i in 0..CHIPS.len() {
+            m.chip_centers[i] = pos2((i % 7) as f32 * 45., (i / 7) as f32 * 30.);
         }
+        m.browse(ArrowUp,&bags);
+        assert_eq!(m.pane,Pane::Filters);
+        for (c,_) in CHIPS.into_iter().take(7) {
+            assert_eq!(m.chip,c);
+            m.browse(ArrowRight,&bags);
+        }
+        assert_eq!(m.chip,Chip::RareEx);
+        m.browse(ArrowDown,&bags);
+        assert_eq!(m.chip,Chip::Split);
+        m.browse(ArrowUp,&bags);
+        assert_eq!(m.chip,Chip::Gear);
+        m.browse(ArrowDown,&bags);
+        m.browse(ArrowLeft,&bags);
+        assert_eq!(m.chip,Chip::New);
+        m.browse(ArrowUp,&bags);
         assert_eq!(m.chip,Chip::All);
-        m.browse(Escape,&bags);
+        m.browse(ArrowDown,&bags);
+        m.browse(ArrowDown,&bags);
         assert_eq!(m.pane,Pane::Items);
         assert!(m.queue.is_empty());
     }

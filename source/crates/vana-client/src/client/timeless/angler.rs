@@ -967,11 +967,13 @@ pub struct Prefs {
     pub ask: bool,
     /// The HUD is minimized to a tab on the screen's edge.
     pub minimized: bool,
+    /// Dragged top-left corner as a fraction of the viewport. None uses the original placement.
+    pub hud_position: Option<[f32; 2]>,
 }
 
 impl Default for Prefs {
     fn default() -> Self {
-        Prefs { hud: true, hud_auto: true, banner: true, ask: true, minimized: false }
+        Prefs { hud: true, hud_auto: true, banner: true, ask: true, minimized: false, hud_position: None }
     }
 }
 
@@ -1396,6 +1398,17 @@ pub fn command(w: &mut World, args: &[&str]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hud_position_survives_reload_and_old_preferences() {
+        let mut prefs: Prefs = serde_json::from_str(r#"{"hud_auto":false}"#).unwrap();
+        assert_eq!(prefs.hud_position, None);
+        prefs.hud_position = Some([0.25, 0.61]);
+        prefs.minimized = true;
+        let restored: Prefs = serde_json::from_str(&serde_json::to_string(&prefs).unwrap()).unwrap();
+        assert_eq!(restored.hud_position, prefs.hud_position);
+        assert!(restored.minimized && !restored.hud_auto);
+    }
 
     #[test]
     fn data_loads() {

@@ -103,13 +103,6 @@ pub fn frame(w: &mut World, used: bool, pressed: bool, pad: Option<(String, bool
     }
 }
 
-impl PadX {
-    pub fn horizontal(&self) -> bool {
-        use super::super::gamepad::{bit, slot};
-        self.menu_prev & (bit(slot::LEFT) | bit(slot::RIGHT)) != 0
-    }
-}
-
 // Confirm and Back stay with the native mapper.
 pub(in crate::client) fn menu_input(w:&mut World, pad:&mut super::super::gamepad::Frame, dt:f32) {
     use super::super::gamepad::{bit,slot};
@@ -117,6 +110,14 @@ pub(in crate::client) fn menu_input(w:&mut World, pad:&mut super::super::gamepad
     let fresh=pad.raw & !w.padx.menu_prev;
     w.padx.menu_prev=pad.raw;
     w.padx.details_scroll=0.;
+    let view = bit(super::hotbar::PAD_BACK);
+    if w.timeless && w.keyitems.as_ref().is_some_and(|k| !k.event && k.ask.is_none())
+        && !w.typing && w.menu.is_none() && !w.lua.focused() && w.config.is_none() && !w.tlmap.book.open
+        && fresh & view != 0 {
+        pad.pad &= !view;
+        pad.events.push(egui::Event::Key { key: Key::Tab, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() });
+        return;
+    }
     let journal=w.tlmap.book.open && !w.tlmap.book.typing && !w.lua.focused() && w.menu.is_none() && !w.tlmap.book.price_open();
     if w.timeless && w.lua.atlas_focus() && !w.typing && w.padx.intro==0 {
         if pad.stick[3].abs()>0.25 {w.padx.details_scroll=-pad.stick[3]*dt.min(0.08)*620.;}
@@ -144,19 +145,21 @@ pub(in crate::client) fn menu_input(w:&mut World, pad:&mut super::super::gamepad
     let rt=bit(slot::MACRO_ALT);
     pad.pad &= !(context|lt|rt|pin);
     if items {
-        let view = bit(super::hotbar::PAD_BACK);
-        pad.pad &= !view;
+        let filters = bit(slot::TAB_BACK);
+        let search = bit(slot::TAB_NEXT);
+        pad.pad &= !(view | filters | search);
+        super::super::gamepad::drop_taken(&mut pad.events, filters | search);
         let m = w.master.as_mut().unwrap();
         if m.pad_search.is_some() {
             let cancel = bit(slot::CANCEL);
-            if fresh & (view | cancel) != 0 {
+            if fresh & (search | cancel) != 0 {
                 if fresh & cancel != 0 { m.search = m.pad_search.take().unwrap(); }
                 m.pad_search = None;
                 m.finding = false;
                 m.sel = None;
                 m.scroll_to_top = true;
                 w.swkbd = None;
-                w.padx.consumed_until_release |= fresh & (view | cancel);
+                w.padx.consumed_until_release |= fresh & (search | cancel);
                 *pad = Default::default();
             } else if fresh & (context | pin) != 0 {
                 if fresh & pin != 0 { m.search.clear(); } else { m.search.pop(); }
@@ -165,11 +168,22 @@ pub(in crate::client) fn menu_input(w:&mut World, pad:&mut super::super::gamepad
             }
             return;
         }
-        if fresh & view != 0 && m.menu.is_none() && m.plan.is_none() && !m.sort_open && !m.homes_open {
-            m.begin_pad_search();
-            super::super::swkbd::rb(w);
-            *pad = Default::default();
-            return;
+        if !m.finding && m.menu.is_none() && m.plan.is_none() && !m.sort_open && !m.homes_open {
+            if fresh & search != 0 {
+                m.begin_pad_search();
+                super::super::swkbd::rb(w);
+                *pad = Default::default();
+                return;
+            }
+            if fresh & filters != 0 {
+                m.toggle_filters();
+                *pad = Default::default();
+                return;
+            }
+            if fresh & view != 0 {
+                pad.events.push(press(Key::Tab, false));
+                return;
+            }
         }
     }
     if artisan {

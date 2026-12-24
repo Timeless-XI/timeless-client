@@ -111,19 +111,7 @@ fn draw_button(
         };
         match icon {
             Icon::Almanac => {
-                path(&[
-                    (-6., 0.),
-                    (-1., -5.),
-                    (5., -5.),
-                    (10., 0.),
-                    (5., 5.),
-                    (-1., 5.),
-                    (-6., 0.),
-                    (-10., -5.),
-                    (-10., 5.),
-                    (-6., 0.),
-                ]);
-                painter.circle_filled(pos(5., -1.), 1., ink.color);
+                fish_icon(&painter, center, ink);
             }
             Icon::Artisan => {
                 path(&[(-4., -9.), (4., -9.)]);
@@ -159,4 +147,22 @@ fn draw_button(
         }
     }
     if shortcut.is_empty() { response } else { response.on_hover_text(format!("Shortcut: {shortcut}")) }
+}
+
+pub(super) fn fish_icon(painter: &egui::Painter, center: egui::Pos2, ink: Stroke) {
+    let pos = |x: f32, y: f32| center + vec2(x, y);
+    let points = [
+        (-6., 0.),
+        (-1., -5.),
+        (5., -5.),
+        (10., 0.),
+        (5., 5.),
+        (-1., 5.),
+        (-6., 0.),
+        (-10., -5.),
+        (-10., 5.),
+        (-6., 0.),
+    ];
+    painter.add(egui::Shape::line(points.into_iter().map(|(x, y)| pos(x, y)).collect(), ink));
+    painter.circle_filled(pos(5., -1.), 1., ink.color);
 }
