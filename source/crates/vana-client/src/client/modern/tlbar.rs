@@ -963,6 +963,10 @@ pub(super) fn icon(p: &Panels, w: &World, s: &Slot) -> Option<(egui::TextureId, 
             p.m.row_icon(p.ctx, p.gu?, w, Kind::Ability, i)
         }
         Slot::Item { id, .. } => p.m.item_icon(p.ctx, w.item_info.as_deref()?, *id).map(|t| (t, FULL_UV)),
+        Slot::Command { line } if hotbar::artisan_label(line).is_some() => {
+            let s = p.m.art.sprite("icons/craft")?;
+            Some((s.tex, s.uv))
+        }
         Slot::Command { .. } => None,
         // Timeless XI: the painted Timeless View icons first (timeless::icons), else the pack's glyphs.
         Slot::Attack => {

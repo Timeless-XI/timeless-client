@@ -79,6 +79,7 @@ pub struct Settings {
     pub timeless_key_labels: u32,
     pub timeless_ready_chime: bool,
     pub modern_scale: u32,
+    pub timeless_text_percent: u32,
     pub modern_opacity: u32,
     pub modern_mod_scale: u32,
     /// The mod packs in priority order (the Mods page; config `mods`).
@@ -165,6 +166,7 @@ impl Settings {
             timeless_key_labels: c.timeless_key_labels,
             timeless_ready_chime: c.timeless_ready_chime,
             modern_scale: c.modern_scale,
+            timeless_text_percent: c.timeless_text_percent,
             modern_opacity: pct(c.modern_opacity),
             modern_mod_scale: c.modern_mod_scale,
             mods: crate::modpack::merged(&c.mods, &crate::modpack::folders()),
@@ -242,6 +244,7 @@ impl Settings {
         c.timeless_key_labels = self.timeless_key_labels;
         c.timeless_ready_chime = self.timeless_ready_chime;
         c.modern_scale = self.modern_scale;
+        c.timeless_text_percent = self.timeless_text_percent;
         c.modern_opacity = self.modern_opacity as f32 / 100.0;
         c.modern_mod_scale = self.modern_mod_scale;
         c.mods = self.mods.clone();
@@ -351,6 +354,7 @@ enum Val {
     TimelessKeyLabels,
     TimelessChime,
     ModernScale,
+    TimelessText,
     ModernOpacity,
     ModScale,
     ResetPlaces,
@@ -535,6 +539,7 @@ fn pad_rows() -> &'static [SRow] {
     use Val::*;
     use When::*;
     const PAD: &[SRow] = &[
+        row("Timeless Text", "Adjust menu lettering in Timeless View. Chat has its own font setting.", TimelessText, &[(95,"95%"),(100,"100%"),(105,"105%"),(110,"110%"),(115,"115%")], Now),
         row(
             "Cross Hotbar",
             "Hold LT or RT to use eight actions each with the d-pad and the face buttons. Each job keeps its own.",
@@ -579,8 +584,8 @@ fn pad_rows() -> &'static [SRow] {
         ),
         row("Button Guide", "The main buttons in the corner while you use a controller; it fades when you rest.", PadGuide, OFF_ON, Now),
         row(
-            "Mission Tracker",
-            "A small window with the step you are on in your missions: where to go and what to do, marked on the Timeless map when it is near. The arrows switch storylines.",
+            "Journal sidebar",
+            "Show your goal and map directions. Choose Show on the sidebar to include Records of Eminence, an NM, shopping and milestones.",
             MissionTracker,
             OFF_ON,
             Now,
@@ -595,7 +600,7 @@ fn rows(kind: Kind, tab: usize, in_game: bool, modern: bool) -> &'static [SRow] 
     const GENERAL: &[SRow] = &[
         row(
             "Window Mode",
-            "Full screen, a window, or a borderless window at your chosen size or the size of your desktop.",
+            "Full Screen uses a supported monitor mode. Unsupported sizes fall back to Borderless. Desktop fills the screen at its current resolution.",
             Tool("0034"),
             &[(0, "Full Screen"), (1, "Windowed"), (2, "Borderless"), (3, "Desktop")],
             Now,
@@ -644,7 +649,7 @@ fn rows(kind: Kind, tab: usize, in_game: bool, modern: bool) -> &'static [SRow] 
         ),
     ];
     const SCREEN: &[SRow] = &[
-        row("Resolution", "The size of the game window.", Size("0001", "0002", Sizes::Window), &[], Now),
+        row("Resolution", "Sizes for the selected monitor. Desktop always uses its current resolution.", Size("0001", "0002", Sizes::Window), &[], Now),
         row("Monitor", "Which monitor the game opens on (not retail).", Monitor, &[], Now),
         row(
             "GPU",
@@ -1262,7 +1267,7 @@ pub struct SettingsUi {
     pub kind: Kind,
     pub s: Settings,
     /// Monitors as (name, "name  W x H") and GPU names, set by the app after opening.
-    pub monitors: Vec<(String, String)>,
+    pub(super) monitors: Vec<super::display_plan::Monitor>,
     pub gpus: Vec<String>,
     /// The other characters' and jobs' modern UI setups kept (client/uiconf.rs), for UI Setup's From.
     pub profiles: Vec<(String, String)>,
@@ -1463,7 +1468,13 @@ impl SettingsUi {
         let [w, h] = self.window;
         let scaled = |f: f32| [(w as f32 * f).round() as u32, (h as f32 * f).round() as u32];
         match k {
-            Sizes::Window => RESOLUTIONS.to_vec(),
+            Sizes::Window => {
+                if cfg!(windows) && let Some(m) = self.monitors.iter()
+                    .find(|m| m.name == self.s.monitor).or(self.monitors.first()) {
+                    return m.choices(self.tool_get("0034"), &RESOLUTIONS);
+                }
+                RESOLUTIONS.to_vec()
+            }
             // 0 = the window's; then scales of it and the tool's squares.
             Sizes::Background => {
                 let mut v = vec![[0, 0], scaled(0.5), scaled(0.75), scaled(1.5), scaled(2.0)];
@@ -1518,6 +1529,7 @@ impl SettingsUi {
                     self.s.modern_ui as u32
                 }
             }
+            Val::TimelessText => self.s.timeless_text_percent,
             Val::ModernScale => self.s.modern_scale,
             Val::ModernOpacity => self.s.modern_opacity,
             Val::ModScale => self.s.modern_mod_scale,
@@ -1605,6 +1617,7 @@ impl SettingsUi {
                 self.s.modern_ui = x != 0;
                 self.s.timeless_ui = x == 2;
             }
+            Val::TimelessText => self.s.timeless_text_percent = x,
             Val::ModernScale => self.s.modern_scale = x,
             Val::ModernOpacity => self.s.modern_opacity = x,
             Val::ModScale => self.s.modern_mod_scale = x,
@@ -1705,7 +1718,7 @@ impl SettingsUi {
             }
             Val::FrameLimit => (FRAME_LIMITS.len(), pos(&FRAME_LIMITS, self.s.frame_limit)),
             Val::Monitor => {
-                (self.monitors.len().max(1), self.monitors.iter().position(|m| m.0 == self.s.monitor).unwrap_or(0))
+                (self.monitors.len().max(1), self.monitors.iter().position(|m| m.name == self.s.monitor).unwrap_or(0))
             }
             Val::Gpu => (self.gpus.len() + 1, self.gpus.iter().position(|g| *g == self.s.gpu).map_or(0, |i| i + 1)),
             // As Moved, Reset, then From each kept setup (the pick, not done yet).
@@ -1751,7 +1764,7 @@ impl SettingsUi {
             Val::FrameLimit => self.s.frame_limit = FRAME_LIMITS[i.min(FRAME_LIMITS.len() - 1)],
             Val::Monitor => {
                 if let Some(m) = self.monitors.get(i) {
-                    self.s.monitor = m.0.clone();
+                    self.s.monitor = m.name.clone();
                 }
             }
             Val::Gpu => {
@@ -1777,6 +1790,15 @@ impl SettingsUi {
     /// The row's value as a slider shows it.
     fn shown(&self, r: &Row) -> String {
         match r.val {
+            Val::Size(a, b, Sizes::Window) if cfg!(windows) && !self.monitors.is_empty() => {
+                let size = [self.tool_get(a),self.tool_get(b)];
+                let mode = self.tool_get("0034");
+                let sizes = self.sizes(Sizes::Window);
+                if mode == 3 { return format!("{}x{}",sizes[0][0],sizes[0][1]); }
+                if mode == 0 && !sizes.contains(&size) { return "Borderless".into(); }
+                let [x,y] = super::display_plan::fit(mode,size,*sizes.last().unwrap());
+                format!("{x}x{y}")
+            }
             Val::Size(a, b, _) => match [self.tool_get(a), self.tool_get(b)] {
                 [0, _] | [_, 0] => "Window".into(),
                 [x, y] => format!("{x}x{y}"),
@@ -1792,9 +1814,9 @@ impl SettingsUi {
             Val::Monitor => self
                 .monitors
                 .iter()
-                .find(|m| m.0 == self.s.monitor)
+                .find(|m| m.name == self.s.monitor)
                 .or(self.monitors.first())
-                .map_or_else(|| "Default".into(), |m| m.0.clone()),
+                .map_or_else(|| "Default".into(), |m| m.name.clone()),
             // A pick not done yet asks.
             Val::ResetPlaces => match self.ui_pick {
                 0 => "As Moved".into(),

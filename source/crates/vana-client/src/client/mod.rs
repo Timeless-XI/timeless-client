@@ -13,6 +13,7 @@ mod tool_button;
 mod zone_entry;
 mod login_links;
 mod recovery;
+mod display_plan;
 #[cfg(windows)]
 pub(crate) mod launch_guard;
 #[cfg(windows)]
@@ -386,9 +387,15 @@ fn menu_swap(w: &World) -> Vec<(u16, usize)> {
 
 /// The text engine has the keyboard (FUN_101adbd0: mode 4 the chat line, 5 a window's field): key functions with mask
 /// 0x41 and movement stay off, as while typing in the chat line.
+fn composing_macro(w:&World)->bool {
+    w.timeless && timeless::hotbar::active(w) && w.tl_bar.book.is_some_and(|b| b.book==5)
+        && w.tl_bar.macro_edit.is_some() && !w.lua.focused() && w.config.is_none()
+        && w.menu.is_none() && w.tour.page.is_none() && !event::active(w)
+}
+
 fn text_field_open(w: &World) -> bool {
     // The modern list search (magic, abilities, items, journal, every other list) takes the letters.
-    typing_elsewhere(w) || w.list_search.is_some()
+    typing_elsewhere(w) || w.list_search.is_some() || w.master.as_ref().is_some_and(|m| m.finding)
 }
 
 /// A text field other than the list search's takes the typing.
@@ -407,7 +414,7 @@ fn typing_elsewhere(w: &World) -> bool {
         || faqmain::typing(w)
         || polmail::composing(w)
         // A Lua mod window's line being typed, or the voice chat window's.
-        || w.lua.typing()
+        || w.lua.typing(w.timeless)
         || w.voice.typing()
         // The modern Wide Scan name filter and the full log's find.
         || (w.modern && w.scan_typing)
@@ -488,7 +495,7 @@ fn macro_gate(w: &World) -> bool {
 /// The open windows but the action menu (playermo), which stays up while engaged: macros run while it is the only one
 /// (FUN_101a33e0 lets the focus be playermo, mp_pmode or a palette).
 fn window_over_actions(w: &World) -> bool {
-    w.report.open || w.tlmap.book.open || w.tour.page.is_some() ||
+    w.master.is_some() || w.report.open || w.tlmap.book.open || w.tour.page.is_some() ||
     w.swkbd.is_some()
         || w.lua.focused()
         || w.voice.focused()
@@ -3106,7 +3113,11 @@ fn world_hud(
     let macro_typing = macroedit::typing(world);
     let faq_typing = faqmain::typing(world);
     let mail_typing = polmail::composing(world);
-    let lua_typing = world.lua.typing();
+    let lua_find = world.timeless && listsearch::ctrl_f(&input.events)
+        && !text_field_open(world) && (!world_window_open(world) || world.lua.focused()) && world.tlmap.full.is_none()
+        && world.menu.is_none() && world.confirm.is_none() && world.prompt.is_none()
+        && world.lua.focus_filter();
+    let lua_typing = lua_find || world.lua.typing(world.timeless);
     let voice_typing = world.voice.typing();
     // The Wide Scan flyout's name filter.
     let scan_typing = world.scan_typing && world.modern;
@@ -3145,17 +3156,20 @@ fn world_hud(
         keys.clear();
     }
     // Timeless XI: the master inventory takes the text (its search) and keys while it is open.
-    let master_typing = !mods_typing && modern::master_events(world, &input.events);
+    // The front Atlas owns list navigation, including when opened from the Journal.
+    let atlas_keys = world.lua.atlas_focus() || (world.lua.nm_window_open() && world.lua.artisan_focus());
+    let master_typing = !atlas_keys && !mods_typing && !find_typing && !world.tl_friends.typing
+        && modern::master_events(world, &listsearch::without_numpad(&input.events, numpad_presses));
     if master_typing {
         keys.clear();
     }
     // Timeless XI: the full Timeless map takes the text (its search) and Escape while it is open.
-    let tlmap_typing = !mods_typing && !master_typing && modern::tlmap::events(world, &input.events);
+    let tlmap_typing = !atlas_keys && !mods_typing && !master_typing && !lua_typing && !world.tl_friends.typing && modern::tlmap::events(world, &input.events);
     if tlmap_typing {
         keys.clear();
     }
     // The modern Settings window's search takes the text, Backspace, Escape and Ctrl+R while a topic page shows.
-    let settings_typing = !mods_typing && modern::config_find_events(world, &input.events);
+    let settings_typing = !mods_typing && !master_typing && !tlmap_typing && !lua_typing && modern::config_find_events(world, &input.events);
     if settings_typing {
         keys.clear();
     }
@@ -3171,7 +3185,7 @@ fn world_hud(
     }
     // The modern magic and ability windows' search takes the keys and text while it runs.
     // Timeless XI: the number pad (movement) never reaches the search.
-    let list_typing = listsearch::events(world, gu, &listsearch::without_numpad(&input.events, numpad_presses));
+    let list_typing = !master_typing && !tlmap_typing && !mods_typing && !settings_typing && listsearch::events(world, gu, &listsearch::without_numpad(&input.events, numpad_presses));
     if list_typing {
         keys.clear();
     }
@@ -3220,7 +3234,7 @@ fn world_hud(
         voicechat::text(world, &input.events);
         keys.clear();
     } else if lua_typing {
-        lua::window_text(world, &input.events);
+        if !lua_find { lua::window_text(world, &input.events); }
         keys.clear();
     } else if map_typing && let Some(m) = world.map.as_mut() {
         m.text_events(&input.events);
@@ -3377,6 +3391,13 @@ fn world_hud(
                 _ if world.typing => {}
                 // Timeless XI: with the chat line closed, 1..0 - = (and Ctrl / Alt with them) are the Timeless hotbars'
                 // instead of opening the chat line; Escape closes their picker (timeless/hotbar.rs).
+                egui::Key::ArrowUp | egui::Key::ArrowDown | egui::Key::Home | egui::Key::End |
+                egui::Key::PageUp | egui::Key::PageDown if atlas_keys && !modifiers.shift && !modifiers.alt && !modifiers.ctrl => {
+                    lua::window_key(world,*key,false);
+                }
+                egui::Key::F6 | egui::Key::F7 | egui::Key::PageUp | egui::Key::PageDown if world.lua.artisan_focus() => {
+                    lua::window_key(world,*key,modifiers.shift);
+                }
                 k if timeless::hotbar::key(world, physical_key.unwrap_or(*k), *modifiers, numpad) => {}
                 // The window cursor ids 0x2b..0x2e are bound with flag 0x20 (no Shift): Shift + arrows only turn the
                 // camera (Input::axis), never a window's cursor. itemctrl (FUN_101356c0) and link11's colour channels
@@ -3840,6 +3861,21 @@ fn world_hud(
                     modern::command_key(world, *key)
                 }
                 egui::Key::Escape if world.menu.is_some() => world.menu = None,
+                egui::Key::Escape if world.timeless && world.lua.journal_child()
+                    && !world.log_active && !dead && world.confirm.is_none() && world.prompt.is_none() => {
+                    lua::close_window_by(world, "timeless-journal", "journal");
+                }
+                egui::Key::Escape if world.timeless && world.tl_friends.prefs.open
+                    && world.welcome.card.is_none() && !world.angler.guide.open && world.tl_bar.book.is_none()
+                    && !world.log_active && !dead && world.confirm.is_none() && world.prompt.is_none() => {
+                    if world.tl_friends.menu.take().is_none() {
+                        if world.tl_friends.entry.take().is_some() {
+                            world.tl_friends.typing = false;
+                        } else {
+                            timeless::friends::close(world);
+                        }
+                    }
+                }
                 // FUN_102110c0: the raise prompt refuses Escape (+0x39 = 0: SE 0004) and keeps the key.
                 egui::Key::Escape if dead && world.ko_offer == 2 && world.confirm.is_none() => {
                     world.sounds.push(crate::audio::Ui::Error as u32)
@@ -6670,6 +6706,7 @@ struct Actor {
     motion_link: Option<u32>,
     /// Height of the posed model's top above its feet (world units, y down so negative).
     top: f32,
+    preview_frame: Option<(Vec3, Vec3, f32)>,
     /// An attack, damage or death motion played once over the status motion.
     oneshot: Option<combat::OneShot>,
     /// Event op 0xb6 0xf / 0x17: a scale set by a script (+0x204), over the model's.
@@ -6895,6 +6932,7 @@ impl Actor {
             q_layers: Vec::new(),
             overlays: Vec::new(),
             top: -2.0,
+            preview_frame: None,
             oneshot: None,
             event_scale: None,
             turn_pct: 0,
@@ -9698,7 +9736,7 @@ pub struct App {
     /// A monitor move in progress: (stage, frames to wait), see move_window.
     move_stage: std::cell::Cell<Option<(u8, u32)>>,
     /// Monitors (name, label) and GPUs for the settings screen.
-    monitors: Vec<(String, String)>,
+    monitors: Vec<display_plan::Monitor>,
     gpus: Vec<String>,
     index: Option<Arc<DatIndex>>,
     /// Installed-content mask (ROM2..): title music and lobycwin's tracks (FUN_1023ae80).
@@ -10239,11 +10277,19 @@ impl App {
                 return;
             }
         }
-        let want = fullscreen(
-            mode,
-            size,
-            pick_monitor(&self.cfg.monitor, window.current_monitor(), window.available_monitors(), size),
-        );
+        let monitor = pick_monitor(&self.cfg.monitor, window.current_monitor(), window.available_monitors(), size);
+        let mut size = display_size(mode, size, monitor.as_ref());
+        if cfg!(windows) && matches!(window.fullscreen(), Some(winit::window::Fullscreen::Exclusive(_)))
+            && let Some(name) = monitor.as_ref().and_then(|m| m.name())
+            && let Some(screen) = self.monitors.iter().find(|m| m.name == name) {
+            size = display_plan::fit(mode, self.cfg.window_size(), screen.desktop);
+        }
+        let want = if cfg!(windows) && mode == 0 && matches!(window.fullscreen(), Some(winit::window::Fullscreen::Exclusive(_)))
+            && let Some(m) = &monitor
+            && let Some(screen) = self.monitors.iter().find(|s| Some(&s.name) == m.name().as_ref())
+        {
+            Some(exclusive_mode(m, size, screen.desktop))
+        } else { fullscreen(mode, size, monitor) };
         if format!("{:?}", want) != format!("{:?}", window.fullscreen()) {
             window.set_fullscreen(want.clone());
         }
@@ -10291,6 +10337,7 @@ impl App {
         }
         let size = self.cfg.window_size();
         let monitor = pick_monitor(&self.cfg.monitor, None, window.available_monitors(), size);
+        let size = display_size(self.cfg.window_mode(), size, monitor.as_ref());
         let windowed = fullscreen(self.cfg.window_mode(), size, monitor.clone()).is_none();
         match stage {
             1 => {
@@ -10324,7 +10371,7 @@ impl App {
     /// The delayed half of apply_window: asks for the size once the frame counter runs out. A size granted at
     /// once (Wayland) comes without a Resized event, so the surface follows here, or the next frame's buffer
     /// would set the window back.
-    fn request_size(&self, gfx: &mut Gfx) {
+    fn request_size(&mut self, gfx: &mut Gfx) {
         let Some((want, frames)) = self.size_pin.get() else { return };
         if frames > 0 {
             self.size_pin.set(Some((want, frames - 1)));
@@ -10334,7 +10381,7 @@ impl App {
         let got = gfx.window.request_inner_size(want);
         log::info!("window: asked for {}x{}, got {got:?}", want.width, want.height);
         if let Some(size) = got {
-            resize_surface(gfx, size);
+            resize_surface(gfx, size, &mut self.cfg);
         }
     }
 
@@ -14283,11 +14330,31 @@ impl App {
                             .collect();
                         if !new.is_empty() {
                             log::info!("0x0AA: spells now known {new:?}");
+                            if world.timeless && world.in_scene() && new.len()<=3 {
+                                for id in new {
+                                    let name=timeless::hotbar::name(world,&timeless::hotbar::Slot::Spell{id:id as u16,to:None});
+                                    if !name.is_empty(){world.chat.push(format!("New spell · {name} · Add from Actions → Spell Book"));}
+                                }
+                            }
                         }
                     }
                     world.spells_known = bits;
                 }
-                NetEvent::CommandsKnown(bits) => world.commands_known = bits,
+                NetEvent::CommandsKnown(bits) => {
+                    if world.timeless && world.in_scene() && world.commands_known.len()==bits.len() && !bits.is_empty(){
+                        let gained:Vec<_>=timeless::book::data().abilities.iter().filter(|a|{
+                            let i=a.id as usize;
+                            (512..1024).contains(&i) && bits.get(i/8).is_some_and(|b| b & !world.commands_known[i/8] & (1<<(i%8))!=0)
+                        }).map(|a|a.id).collect::<std::collections::BTreeSet<_>>().into_iter().collect();
+                        if gained.len()<=3 {
+                            for id in gained {
+                                let name=timeless::hotbar::name(world,&timeless::hotbar::Slot::Ability{id,to:None});
+                                if !name.is_empty(){world.chat.push(format!("Now available · {name} · Actions → Ability Book"));}
+                            }
+                        }
+                    }
+                    world.commands_known=bits;
+                }
                 NetEvent::Dungeon(store) => maze::on_store(world, &store),
                 // LAB_100a2540 stores the offer whatever our state (it may come before our dead status, e.g. during a
                 // zone-in event); the K.O. step shows it once we are dead.
@@ -16689,9 +16756,16 @@ impl App {
         // while the K.O. window or the raise prompt has the focus (FUN_101585f0).
         if !event::active(world) && !world.ko_open && world.ko_offer != 2 {
             let view = Self::camera(world).view();
-            if self.input.test(0x84, input::mode::PRESS) {
+            // Tab belongs to the front menu. Do not also select a world
+            // target through the independent key-function binding.
+            let browsing = world.timeless && !world.ui_hidden && world.prompt.is_none() && (
+                world.master.is_some() || world.tlmap.book.open || world.tlmap.full.is_some()
+                || world.quests.is_some() || world.missions.is_some() || world.keyitems.is_some()
+                || modern::mods_takes_keys(world) || world.lua.focused() || world.config.is_some()
+            );
+            if !browsing && self.input.test(0x84, input::mode::PRESS) {
                 target::cycle(world, view, true);
-            } else if self.input.test(0x97, input::mode::PRESS) {
+            } else if !browsing && self.input.test(0x97, input::mode::PRESS) {
                 target::cycle(world, view, false);
             } else if self.input.test(0x4d, input::mode::PRESS) {
                 target::nearest_kind(world, 0x10, false, false);
@@ -17208,6 +17282,8 @@ impl App {
             getting_started::almanac_back(w, ctx);
         }
         let reporting = matches!(&self.phase, Phase::World(w) if w.report.open || (w.tour.page.is_some() && w.event.is_none() && !w.typing && w.menu.is_none() && !w.ko_open && w.settings.is_none() && w.config.is_none()));
+        // Let egui own text, paste and editing keys while composing in Actions.
+        let composing = matches!(&self.phase, Phase::World(w) if composing_macro(w));
         let mine = mine && !reporting;
         let mut input = ctx.input(|i| UiInput {
             wheel: if mine { notches as i32 } else { 0 },
@@ -17219,7 +17295,7 @@ impl App {
             released: i.pointer.primary_released() && !swallow && mine,
             right_clicked: i.pointer.secondary_clicked() && mine,
             page: i.modifiers.ctrl || i.modifiers.alt,
-            events: if reporting {Vec::new()} else {i.events.clone()},
+            events: if reporting || composing {Vec::new()} else {i.events.clone()},
         });
         // Timeless XI: an Escape the Timeless hotbars send the game (a Misc Book window closing, timeless/hotbar.rs),
         // handled as a pressed one.
@@ -19613,10 +19689,11 @@ impl App {
                     self.cfg.servmes_seen.insert(world.name.clone(), hash);
                     save = true;
                 }
-                if std::mem::take(&mut world.mguide_save)
-                    && let Some(log) = world.mguide.tracked
-                {
-                    self.cfg.mission_track.insert(world.name.clone(), log);
+                if std::mem::take(&mut world.mguide_save) {
+                    self.cfg.mission_tracker = world.mguide_on;
+                    if let Some(log) = world.mguide.tracked {
+                        self.cfg.mission_track.insert(world.name.clone(), log);
+                    }
                     save = true;
                 }
                 if std::mem::take(&mut world.tlmap_save) {
@@ -19974,7 +20051,7 @@ impl App {
         if !self.shown {
             self.shown = true;
             gfx.window.set_visible(true);
-            if !recovery::startup_safe() && self.first_run.is_none() && self.tl_setup.is_none() {
+            if !cfg!(windows) && !recovery::limited() && self.first_run.is_none() && self.tl_setup.is_none() {
                 self.refullscreen.set(Some(3));
             }
         }
@@ -20042,7 +20119,7 @@ impl App {
             }
             gfx.gpu.queue.present(frame);
         } else {
-            gfx.surface.configure(&gfx.gpu.device, &gfx.config);
+            reconfigure(&mut gfx, &mut self.cfg);
         }
         self.gfx = Some(gfx);
     }
@@ -20148,7 +20225,7 @@ impl App {
     fn window_upkeep(&mut self, gfx: &mut Gfx) {
         if self.monitors.is_empty() {
             self.monitors = monitor_list(gfx.window.available_monitors());
-            log::info!("monitors: {:?}", self.monitors.iter().map(|m| &m.1).collect::<Vec<_>>());
+            log::info!("monitors: {:?}", self.monitors.iter().map(|m| (&m.name, m.desktop)).collect::<Vec<_>>());
             log::info!(
                 "monitor scales: {:?}",
                 gfx.window
@@ -20187,7 +20264,7 @@ impl App {
         if std::mem::take(&mut self.present_dirty) {
             gfx.config.present_mode =
                 present_mode(&gfx.surface.get_capabilities(&gfx.gpu.adapter), self.frame_limit, &gfx.window);
-            gfx.surface.configure(&gfx.gpu.device, &gfx.config);
+            reconfigure(gfx, &mut self.cfg);
         }
         self.perf.limit = format!(
             "limit {}  present {:?}",
@@ -20531,7 +20608,7 @@ impl App {
                 g.window.set_visible(true);
             }
             // A full-screen state asked for while the window was hidden is not kept by KWin; ask again once mapped.
-            if !recovery::startup_safe() && self.first_run.is_none() && self.tl_setup.is_none() {
+            if !cfg!(windows) && !recovery::limited() && self.first_run.is_none() && self.tl_setup.is_none() {
                 self.refullscreen.set(Some(3));
             }
         }
@@ -20644,7 +20721,11 @@ impl App {
         // the game sees none of them: no macro palette, no confirm).
         if let Phase::World(w) = &mut self.phase {
             let who = pad.pressed.then(|| self.gamepad.active_pad()).flatten();
-            timeless::padx::frame(w, pad.used, pad.pressed, who);
+            // Opening chat must not also open the first-use controller tour.
+            let chat_button = pad.raw & gamepad::bit(gamepad::slot::TAB_NEXT) != 0;
+            timeless::padx::frame(w, pad.used, pad.pressed && !chat_button, who);
+            swkbd::quick_input(w, &mut pad);
+            timeless::padx::menu_input(w,&mut pad,dt);
             let taken = timeless::hotbar::cross(w, pad.raw, menu);
             if taken != 0 {
                 pad.pad &= !taken;
@@ -20758,6 +20839,11 @@ impl App {
                 Some("hold-w") => _ = self.keys.insert(KeyCode::KeyW),
                 Some("release-w") => _ = self.keys.remove(&KeyCode::KeyW),
                 _ => {}
+            }
+            if self.cfg.server == "127.0.0.1" && std::env::var_os("FFXI_TEST_WINDOW").is_some()
+                && let Some(keys) = action.as_deref().and_then(|a| a.strip_prefix("pad:"))
+            {
+                self.gamepad.trial = keys.split('+').map(|v| v.parse::<u8>().ok().filter(|v| *v < 32)).collect();
             }
             // act:relogin (test drives): after a logout the drive logs in again, opens Select Character and
             // waits 8 s there.
@@ -21778,7 +21864,7 @@ impl App {
                 // Outdated or lost (KWin's full-screen re-ask makes the swapchain stale): rebuilt, and the next frame
                 // asked for here, or the loop waits on events with nothing scheduled and the window stays frozen.
                 log::debug!("surface: no frame ({other:?}), configured again");
-                gfx.surface.configure(&gfx.gpu.device, &gfx.config);
+                reconfigure(&mut gfx, &mut self.cfg);
                 self.next_frame = Some(Instant::now() + std::time::Duration::from_millis(16));
                 self.gfx = Some(gfx);
                 return;
@@ -22707,6 +22793,10 @@ fn world_lighting(cx: &WorldDraw, w: &mut World, r: &mut ZoneRenderer, wf: &Worl
         } else {
             [0.0; 4]
         };
+        // Valkurm sand highlights. Reset each frame with trees_uniform.
+        if w.zone == Some(103) && !fixed {
+            r.trees[0] = (r.trees[0] as u32 | 256) as f32;
+        }
         // Ground Cover uses the tree feet even if the independent dapple switch is off.
         // Bit 64 is local to the two Ronfaure zones and resets with trees_uniform every frame.
         let forest = hd && outdoor && !fixed && cx.cfg.ground_cover > 0;
@@ -23858,6 +23948,7 @@ fn pose_actors(gfx: &Gfx, fg: &mut FrameGpu, w: &mut World, r: &mut ZoneRenderer
         if a.top_key.is_empty() {
             a.rest = crate::dat::character::pose(&ch.skeleton, &[]);
             a.top = crate::render::character::skinned_top(&ch, &a.rest) * a.scale;
+            a.preview_frame = None;
             a.top_key = "rest".into();
         }
         a.breath_sync = if w.storm.cold > 0.0 { breath_sync(&ch, a) } else { None };
@@ -23913,6 +24004,7 @@ fn pose_actors(gfx: &Gfx, fg: &mut FrameGpu, w: &mut World, r: &mut ZoneRenderer
         };
         if (w.locked && (*id == w.my_id || w.target == Some(*id)))
             || (w.camst.first && *id == w.my_id)
+            || preview::is(*id)
             || fx_posed.contains(id)
             || posed_anchor
             || a.camera_rig
@@ -23982,6 +24074,46 @@ fn pose_actors(gfx: &Gfx, fg: &mut FrameGpu, w: &mut World, r: &mut ZoneRenderer
         }
         let frame = actor_frame(&Place { pos, forward, tilt, status, ratio, size }, a);
         let model = frame * glam::Mat4::from_scale(a.axes.unwrap_or(Vec3::splat(a.scale)));
+        if preview::is(*id) {
+            // Fit the current silhouette against all four perspective planes, including
+            // foreshortening. A long tail pointing away shouldn't shrink the entire model.
+            let dir = portrait::preview_dir();
+            let right = dir.cross(Vec3::NEG_Y).normalize();
+            let up = right.cross(dir);
+            let t = 15f32.to_radians().tan() * 0.88;
+            let mut lo = glam::Vec2::splat(f32::INFINITY);
+            let mut hi = -lo;
+            for part in &ch.parts {
+                if part.name.starts_with("wep2") { continue; }
+                for vertex in &part.vertices {
+                    let mut point = Vec3::ZERO;
+                    for i in vertex {
+                        if let Some(b) = a.bones.get(i.bone) {
+                            point += b.q * (b.s * i.pos) + b.t * i.weight;
+                        }
+                    }
+                    let v = model.transform_vector3(point);
+                    let xy = glam::vec2(v.dot(right), v.dot(up));
+                    let depth = glam::Vec2::splat(v.dot(dir) * t);
+                    lo = lo.min(xy - depth);
+                    hi = hi.max(xy + depth);
+                }
+            }
+            let mid = (lo + hi) * 0.5;
+            let distance = (hi - lo).max_element() / (2. * t);
+            if distance.is_finite() && distance > 0. {
+                // Hold the centre steady through idle motion, easing out only if
+                // the pose consumes the safety margin. Reframe on each manual turn.
+                a.preview_frame = Some(match a.preview_frame {
+                    Some((yaw, offset, old)) if yaw == forward => {
+                        let xy = glam::vec2(offset.dot(right), offset.dot(up));
+                        let need = (hi - xy).max(xy - lo).max_element() / t;
+                        (yaw, offset, old.max(need / 1.05))
+                    }
+                    _ => (forward, right * mid.x + up * mid.y, distance),
+                });
+            }
+        }
         // The feet midpoints of this drawn pose, for next frame's probe (FUN_100a4d10).
         a.feet = None;
         if feet_pose && !a.bones.is_empty() {
@@ -24147,6 +24279,10 @@ fn pose_actors(gfx: &Gfx, fg: &mut FrameGpu, w: &mut World, r: &mut ZoneRenderer
             g.tint = [g.tint[0] * t[0], g.tint[1] * t[1], g.tint[2] * t[2]];
         }
         g.hidden_weps = wepfx::mask(&a.wep_hide);
+        // The isolated Atlas actor never shoots. Idle poses can leave the ranged mesh at its feet.
+        if preview::is(*id) {
+            g.hidden_weps |= 1 << 2;
+        }
         g.lamp_caster = *id == w.my_id || *id == w.my_id | ride::ANIMAL;
         g.shine = shines.get(id).copied();
         // FUN_100d6d30: TFACTOR alpha (0x80 - model colour alpha) & 0xff; an opaque model adds nothing.
@@ -25225,51 +25361,8 @@ impl FrameGpu {
     }
 }
 
-impl ApplicationHandler for App {
-    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
-        use winit::event_loop::ControlFlow;
-        // Timeless XI: a key the game holds that Windows says is up (a missed key-up) is released (stuckkeys.rs).
-        if matches!(self.phase, Phase::World(_)) {
-            let held: HashSet<KeyCode> = stuckkeys::CODES
-                .iter()
-                .copied()
-                .filter(|&c| self.held_keys.contains(&c) || input::dik(c).is_some_and(|k| self.input.is_down(k)))
-                .collect();
-            for code in self.stuck.check(Instant::now(), &held, stuckkeys::os_down) {
-                self.held_keys.remove(&code);
-                if let Some(k) = input::dik(code) {
-                    self.input.set(k, false);
-                }
-                log::warn!(
-                    "stuck key: {code:?} was held for the game but is up for Windows: released (keys before: {})",
-                    self.stuck.recent()
-                );
-            }
-        }
-        match self.next_frame {
-            Some(t) if Instant::now() < t => event_loop.set_control_flow(ControlFlow::WaitUntil(t)),
-            Some(_) => {
-                self.next_frame = None;
-                event_loop.set_control_flow(ControlFlow::Wait);
-                // A hidden window gets no redraw events on Windows (no WM_PAINT): drive the frames until it shows.
-                if !self.shown && self.gfx.is_some() {
-                    self.redraw();
-                    if self.exit_requested {
-                        event_loop.exit();
-                    }
-                    // The frame it scheduled needs the timer set again.
-                    if let Some(t) = self.next_frame {
-                        event_loop.set_control_flow(ControlFlow::WaitUntil(t));
-                    }
-                } else if let Some(g) = &self.gfx {
-                    g.window.request_redraw();
-                }
-            }
-            None => event_loop.set_control_flow(ControlFlow::Wait),
-        }
-    }
-
-    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+impl App {
+    fn open_display(&mut self, event_loop: &ActiveEventLoop) {
         if self.gfx.is_some() {
             return;
         }
@@ -25299,13 +25392,37 @@ impl ApplicationHandler for App {
         } else {
             self.cfg.window_size()
         };
-        // Test runs are windowed, unless their config puts them borderless on a named monitor (mode 3), which keeps
-        // them off the screen the user works on.
-        let test_monitor = self.drive.driven() && self.cfg.window_mode() == 3 && !self.cfg.monitor.is_empty();
+        // Driven runs stay windowed unless targeting a named desktop or an isolated display test.
+        let test_monitor = self.drive.driven() && ((self.cfg.window_mode() == 3 && !self.cfg.monitor.is_empty())
+            || (crate::config::is_copy() && std::env::var_os("FFXI_TEST_DISPLAY").is_some()));
         let mode = if safe || bootstrap || (self.drive.driven() && !test_monitor) { 1 } else { self.cfg.window_mode() };
         let monitor =
             pick_monitor(if safe { "" } else { &self.cfg.monitor }, event_loop.primary_monitor(), event_loop.available_monitors(), [ww, wh]);
+        if cfg!(windows) && self.cfg.first_start && !safe && self.cfg.window_mode() == 2
+            && let Some(m) = &monitor
+        {
+            self.cfg.set_tool("0001", m.size().width);
+            self.cfg.set_tool("0002", m.size().height);
+        }
+        let request = if safe || bootstrap { [ww, wh] } else { self.cfg.window_size() };
+        let [ww, wh] = display_size(mode, request, monitor.as_ref());
+        // Snapshot before a lower exclusive mode changes the reported desktop size.
+        if cfg!(windows) {
+            self.monitors = monitor_list(event_loop.available_monitors());
+            if let Some(name) = monitor.as_ref().and_then(|m| m.name())
+                && let Some(i) = self.monitors.iter().position(|m| m.name == name) {
+                self.monitors.swap(0,i);
+            }
+        }
         let full = fullscreen(mode, [ww, wh], monitor.clone());
+        let exclusive = matches!(full, Some(winit::window::Fullscreen::Exclusive(_)));
+        let [ww, wh] = if mode == 0 && !exclusive {
+            display_size(3, request, monitor.as_ref())
+        } else { [ww, wh] };
+        log::info!("requested display: {} {}x{}", display_plan::LABEL[mode as usize], request[0], request[1]);
+        // On Windows, create the swap chain and UI buffers before changing
+        // display mode. DXGI can reject a new chain during the mode switch.
+        let deferred = cfg!(windows) && exclusive;
         let mut attrs = Window::default_attributes()
             .with_title(title)
             .with_resizable(!bootstrap)
@@ -25317,10 +25434,10 @@ impl ApplicationHandler for App {
             .with_active(!self.drive.driven())
             .with_window_icon(window_icon());
         // A window opens centred on its monitor, not where the system puts new ones (Windows: the primary).
-        if let Some(m) = monitor.as_ref().filter(|_| full.is_none()) {
+        if let Some(m) = monitor.as_ref().filter(|_| deferred || full.is_none()) {
             attrs = attrs.with_position(centred(m, [ww, wh]));
         }
-        let attrs = attrs.with_fullscreen(full);
+        let attrs = attrs.with_fullscreen(if deferred { None } else { full.clone() });
         // Wayland ignores window icons: the compositor finds ours through the app id and vana-client.desktop.
         #[cfg(target_os = "linux")]
         let attrs = {
@@ -25383,7 +25500,8 @@ impl ApplicationHandler for App {
         let wanted = [wgpu::TextureFormat::Bgra8Unorm, wgpu::TextureFormat::Rgba8Unorm];
         config.format = wanted.into_iter().find(|f| caps.formats.contains(f)).unwrap_or(caps.formats[0]);
         log::info!("surface format {:?} (offered {:?})", config.format, caps.formats);
-        config.present_mode = present_mode(&caps, self.frame_limit, &window);
+        config.present_mode = if deferred { wgpu::PresentMode::Fifo }
+            else { present_mode(&caps, self.frame_limit, &window) };
         if caps.usages.contains(wgpu::TextureUsages::COPY_SRC) {
             config.usage |= wgpu::TextureUsages::COPY_SRC;
         }
@@ -25392,6 +25510,7 @@ impl ApplicationHandler for App {
             config.width, config.height, config.format, config.present_mode, config.desired_maximum_frame_latency,
             self.frame_limit, recovery::anisotropy(self.cfg.anisotropy), !safe && self.cfg.antialias != 0
         );
+        log::info!("TX_DISPLAY {}", display_record(&window, mode, request));
         surface.configure(&gpu.device, &config);
         let depth = depth_view(&gpu.device, config.width, config.height);
         let egui_ctx = app_egui_context();
@@ -25405,6 +25524,11 @@ impl ApplicationHandler for App {
             Some(gpu.device.limits().max_texture_dimension_2d as usize),
         );
         let egui_renderer = egui_wgpu::Renderer::new(&gpu.device, config.format, Default::default());
+        if deferred {
+            window.set_fullscreen(full);
+            window.set_visible(true);
+            log::info!("TX_DISPLAY {}", display_record(&window, mode, request));
+        }
         #[cfg(windows)]
         if self.opening.is_some() { launch_guard::stage(launch_guard::Stage::Movie); }
         // Zone, posing and mip pipelines are compiled now, off this thread.
@@ -25412,6 +25536,69 @@ impl ApplicationHandler for App {
         window.request_redraw();
         self.next_frame = Some(Instant::now());
         self.gfx = Some(Gfx { window, gpu, surface, config, depth, egui_ctx, egui_state, egui_renderer });
+    }
+}
+
+impl ApplicationHandler for App {
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        use winit::event_loop::ControlFlow;
+        // Timeless XI: a key the game holds that Windows says is up (a missed key-up) is released (stuckkeys.rs).
+        if matches!(self.phase, Phase::World(_)) {
+            let held: HashSet<KeyCode> = stuckkeys::CODES
+                .iter()
+                .copied()
+                .filter(|&c| self.held_keys.contains(&c) || input::dik(c).is_some_and(|k| self.input.is_down(k)))
+                .collect();
+            for code in self.stuck.check(Instant::now(), &held, stuckkeys::os_down) {
+                self.held_keys.remove(&code);
+                if let Some(k) = input::dik(code) {
+                    self.input.set(k, false);
+                }
+                log::warn!(
+                    "stuck key: {code:?} was held for the game but is up for Windows: released (keys before: {})",
+                    self.stuck.recent()
+                );
+            }
+        }
+        match self.next_frame {
+            Some(t) if Instant::now() < t => event_loop.set_control_flow(ControlFlow::WaitUntil(t)),
+            Some(_) => {
+                self.next_frame = None;
+                event_loop.set_control_flow(ControlFlow::Wait);
+                // A hidden window gets no redraw events on Windows (no WM_PAINT): drive the frames until it shows.
+                if !self.shown && self.gfx.is_some() {
+                    self.redraw();
+                    if self.exit_requested {
+                        event_loop.exit();
+                    }
+                    // The frame it scheduled needs the timer set again.
+                    if let Some(t) = self.next_frame {
+                        event_loop.set_control_flow(ControlFlow::WaitUntil(t));
+                    }
+                } else if let Some(g) = &self.gfx {
+                    g.window.request_redraw();
+                }
+            }
+            None => event_loop.set_control_flow(ControlFlow::Wait),
+        }
+    }
+
+    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        if self.gfx.is_some() { return; }
+        // The first swap chain or UI buffers can fail before any frames are visible.
+        // Drop the entire failed window/device pair before making one fresh attempt.
+        let exclusive = cfg!(windows) && self.cfg.window_mode() == 0 && !recovery::limited()
+            && !timeless::setup::wanted() && !firstrun::needed(&self.cfg.ffxi_dir());
+        if exclusive {
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.open_display(event_loop)));
+            if result.is_ok() { return; }
+            log::warn!("Full Screen initialization failed. Retrying Borderless at normal quality.");
+            self.cfg.set_tool("0034", 2);
+            self.open_display(event_loop);
+            if let Err(e) = self.cfg.save() { log::warn!("Saving recovered display: {e}"); }
+        } else {
+            self.open_display(event_loop);
+        }
     }
 
     /// The raw motion while a look drag holds the pointer locked.
@@ -25421,7 +25608,8 @@ impl ApplicationHandler for App {
         }
     }
 
-    fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
+    fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        if self.gfx.as_ref().is_some_and(|g| g.window.id() != id) { return; }
         // Voice chat's push-to-talk sees every key and button (and takes none); Ctrl+Alt+Shift+V is its window's,
         // seen by nothing else.
         match &event {
@@ -25498,7 +25686,9 @@ impl ApplicationHandler for App {
                     } else if self.first_run.is_some() {
                         firstrun::WINDOW
                     } else {
-                        self.cfg.window_size()
+                        if recovery::limited() { [960, 540] } else {
+                            display_size(self.cfg.window_mode(), self.cfg.window_size(), gfx.window.current_monitor().as_ref())
+                        }
                     };
                     log::info!("window: scale factor {scale_factor}, keeping {w}x{h}");
                     let _ = inner_size_writer.request_inner_size(winit::dpi::PhysicalSize::new(w, h));
@@ -25512,7 +25702,7 @@ impl ApplicationHandler for App {
                 } else {
                     log::info!("window resized to {}x{}", size.width, size.height);
                 }
-                resize_surface(gfx, now);
+                resize_surface(gfx, now, &mut self.cfg);
                 // Timeless XI: remember a maximized window (Windowed mode only; full screen and borderless report
                 // their own states).
                 if !recovery::limited() && self.cfg.window_mode() == 1
@@ -25771,29 +25961,81 @@ fn place_centred(window: &Window, monitor: Option<&winit::monitor::MonitorHandle
     }
 }
 
-/// The monitors for the settings screen: (name, "name  W x H").
-fn monitor_list(all: impl Iterator<Item = winit::monitor::MonitorHandle>) -> Vec<(String, String)> {
-    let mut out: Vec<(String, String)> = Vec::new();
-    // winit can list an output more than once.
+/// Snapshot physical sizes and modes before entering exclusive fullscreen.
+fn monitor_list(all: impl Iterator<Item = winit::monitor::MonitorHandle>) -> Vec<display_plan::Monitor> {
+    let mut out: Vec<display_plan::Monitor> = Vec::new();
     for m in all {
         let Some(name) = m.name() else { continue };
-        if !out.iter().any(|o| o.0 == name) {
-            let s = m.size();
-            out.push((name.clone(), format!("{name}  {} x {}", s.width, s.height)));
-        }
+        if out.iter().any(|o| o.name == name) { continue; }
+        let d = m.size();
+        let exclusive = if cfg!(windows) {
+            m.video_modes().map(|v| [v.size().width, v.size().height]).collect()
+        } else { Vec::new() };
+        out.push(display_plan::Monitor {name,desktop:[d.width,d.height],exclusive});
     }
     out
 }
 
 /// The swapchain and depth buffer at a new window size.
-fn resize_surface(gfx: &mut Gfx, size: winit::dpi::PhysicalSize<u32>) {
-    gfx.config.width = size.width.max(1);
-    gfx.config.height = size.height.max(1);
-    gfx.surface.configure(&gfx.gpu.device, &gfx.config);
+fn resize_surface(gfx: &mut Gfx, size: winit::dpi::PhysicalSize<u32>, cfg: &mut Config) {
+    if size.width == 0 || size.height == 0 { return; }
+    if cfg!(windows) && gfx.config.width == size.width && gfx.config.height == size.height { return; }
+    gfx.config.width = size.width;
+    gfx.config.height = size.height;
+    reconfigure(gfx, cfg);
     gfx.depth = depth_view(&gfx.gpu.device, gfx.config.width, gfx.config.height);
+    log::info!("TX_DISPLAY {}", display_record(&gfx.window, cfg.window_mode(), cfg.window_size()));
 }
 
-/// Window mode 0034 (FUN_10015830): 0 full screen at the video mode nearest `size` (borderless where there is
+fn reconfigure(gfx: &mut Gfx, cfg: &mut Config) {
+    let device = &gfx.gpu.device;
+    if cfg!(windows) && matches!(gfx.window.fullscreen(), Some(winit::window::Fullscreen::Exclusive(_))) {
+        gfx.config.present_mode = wgpu::PresentMode::Fifo;
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        gfx.surface.configure(device, &gfx.config);
+        let Some(error) = pollster::block_on(scope.pop()) else { return };
+        log::warn!("Exclusive display rejected ({error}). Restoring desktop mode.");
+        gfx.window.set_fullscreen(Some(winit::window::Fullscreen::Borderless(gfx.window.current_monitor())));
+        cfg.set_tool("0034", 2);
+        if let Err(e) = cfg.save() { log::warn!("Saving recovered mode: {e}"); }
+        let now = gfx.window.inner_size();
+        gfx.config.width = now.width.max(1);
+        gfx.config.height = now.height.max(1);
+        gfx.depth = depth_view(device, gfx.config.width, gfx.config.height);
+    }
+    gfx.surface.configure(device, &gfx.config);
+}
+
+fn exclusive_mode(m: &winit::monitor::MonitorHandle, size: [u32;2], desktop: [u32;2]) -> winit::window::Fullscreen {
+    use winit::window::Fullscreen;
+    let hz = m.refresh_rate_millihertz().unwrap_or(60_000);
+    m.video_modes().filter(|v| {
+        let s = v.size();
+        display_plan::exact(size, desktop, [s.width,s.height])
+    }).min_by_key(|v| v.refresh_rate_millihertz().abs_diff(hz))
+        .map_or_else(|| Fullscreen::Borderless(Some(m.clone())), Fullscreen::Exclusive)
+}
+
+fn display_size(mode: u32, size: [u32; 2], monitor: Option<&winit::monitor::MonitorHandle>) -> [u32; 2] {
+    if cfg!(windows) && let Some(m) = monitor {
+        return display_plan::fit(mode, size, [m.size().width, m.size().height]);
+    }
+    size
+}
+
+fn display_record(window: &Window, mode: u32, size: [u32; 2]) -> String {
+    let actual = window.inner_size();
+    let applied = match window.fullscreen() {
+        Some(winit::window::Fullscreen::Exclusive(_)) => 0,
+        Some(_) if mode == 3 => 3,
+        Some(_) => 2,
+        None if window.is_decorated() => 1,
+        None => 2,
+    };
+    format!("{mode} {} {} {applied} {} {}", size[0], size[1], actual.width, actual.height)
+}
+
+/// Window mode 0034: exact size on Windows, nearest elsewhere (borderless where there is
 /// none, as on Wayland), 3 borderless at the desktop size; 1 windowed and 2 borderless at `size` are windows.
 fn fullscreen(
     mode: u32,
@@ -25809,6 +26051,10 @@ fn fullscreen(
             Some(Fullscreen::Borderless(monitor))
         }
         0 => {
+            if cfg!(windows) && let Some(m) = &monitor {
+                let d = m.size();
+                return Some(exclusive_mode(m, size, [d.width,d.height]));
+            }
             let best = monitor.as_ref().and_then(|m| {
                 m.video_modes().min_by_key(|v| {
                     let s = v.size();
@@ -25835,6 +26081,9 @@ fn present_mode(caps: &wgpu::SurfaceCapabilities, limit: u32, window: &Window) -
 }
 
 fn normal_present_mode(caps: &wgpu::SurfaceCapabilities, limit: u32, window: &Window) -> wgpu::PresentMode {
+    if cfg!(windows) && matches!(window.fullscreen(), Some(winit::window::Fullscreen::Exclusive(_))) {
+        return wgpu::PresentMode::Fifo;
+    }
     let refresh =
         window.current_monitor().and_then(|m| m.refresh_rate_millihertz()).map_or(60.0, |mhz| mhz as f32 / 1000.0);
     if limit != 0 && limit as f32 <= refresh + 0.5 {
@@ -26051,7 +26300,7 @@ pub fn run(mut cfg: Config, drive: Drive) -> Result<()> {
     #[cfg(windows)]
     if !drive.driven() && !timeless::setup::wanted() {
         let manual = launch_guard::requested();
-        if startup::before_graphics(&cfg) || !launch_guard::begin(manual || launch_guard::requested(), &cfg) {
+        if startup::before_graphics(&cfg) || !launch_guard::begin(manual || launch_guard::requested(), &mut cfg) {
             return Ok(());
         }
     }

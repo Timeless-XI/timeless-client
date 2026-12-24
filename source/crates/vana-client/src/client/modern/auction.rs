@@ -301,6 +301,18 @@ pub(super) fn search_pick(w: &mut World, _: Option<&GameUi>, k: usize) {
     auction::key(w, egui::Key::Enter);
 }
 
+fn sale_median(prices:&mut [i64])->i64 {
+    prices.sort_unstable();
+    let n=prices.len();
+    if n==0 {return 0;}
+    (prices[n/2]+prices[(n-1)/2])/2
+}
+#[test]
+fn sale_history_uses_completed_sales_only(){
+    assert_eq!(sale_median(&mut [9,3,1]),3);
+    assert_eq!(sale_median(&mut [90,500,10,110]),100);
+    assert_eq!(sale_median(&mut [u32::MAX as i64;2]),u32::MAX as i64);
+}
 pub fn draw(p: &mut Panels, w: &mut World) {
     if !w.modern {
         return;
@@ -324,6 +336,8 @@ pub fn draw(p: &mut Panels, w: &mut World) {
         auction::index_build(w);
     }
     let loading = auction::index(w).is_none();
+    let (queries,items)=w.tlmap.book.market();
+    let (mut save,mut star,mut recall)=(None,None,None);
     let (mut found, mut start) = (super::lists::Mouse::default(), false);
     let mut generic = super::lists::found(p, w, "auction");
     let wide = if search.is_some() { LIST_W + 44.0 } else { 0.0 };
@@ -332,6 +346,44 @@ pub fn draw(p: &mut Panels, w: &mut World) {
         Some(Title { icon: Some("icons/currency"), text: &title, note: Some(&gil), name: false }),
         total.max(MENU_W + 44.0).max(wide),
         |ui| {
+            if w.timeless && searchable {
+                if let Some((text, sel, hits, _))=search.as_ref().filter(|s|!s.0.trim().is_empty()){
+                    ui.horizontal_wrapped(|ui|{
+                        let q=text.trim().to_owned();
+                        let saved=queries.contains(&q);
+                        if ui.add_enabled(saved||queries.len()<20,egui::Button::new(if saved{"Forget search"}else if queries.len()==20{"Searches full"}else{"Save search"})).clicked(){save=Some(q);}
+                        if let Some(hit)=hits.get(*sel) {
+                            let pinned=items.contains(&hit.id);
+                            if ui.add_enabled(pinned||items.len()<20,egui::Button::new(if pinned{"Unpin item"}else if items.len()==20{"Pins full"}else{"Pin item"})).on_hover_text(&hit.name).clicked(){star=Some(hit.id);}
+                        }
+                    });
+                } else if !queries.is_empty() || !items.is_empty(){
+                    ui.menu_button("Saved searches & items",|ui|{
+                        egui::ScrollArea::vertical().max_height(235.).show(ui,|ui|{
+                            for q in queries {
+                                ui.horizontal(|ui|{
+                                    if ui.small_button("Remove").clicked(){save=Some(q.clone()); ui.close();}
+                                    if ui.button(q).clicked(){recall=Some(q.clone());ui.close();}
+                                });
+                            }
+                            ui.separator();
+                            for id in items {
+                                ui.horizontal(|ui|{
+                                    if ui.small_button("Unpin").clicked(){star=Some(*id);ui.close();}
+                                    if let Some(it)=info.item(*id) && ui.button(&it.name).clicked(){recall=Some(it.name.clone());ui.close();}
+                                });
+                            }
+                        });
+                    });
+                }
+            }
+            if w.timeless && matches!(panes.last(),Some(Pane::History{..}))
+                && let Some(h)=w.auction.as_ref().and_then(|a|a.history.as_ref()).filter(|h|h.ready&&!h.failed&&!h.sales.is_empty()) {
+                let mut prices:Vec<_>=h.sales.iter().map(|s|i64::from(s.price)).collect();
+                let n=prices.len();
+                let median=sale_median(&mut prices);
+                ui.weak(format!("{n} sales · Median {} gil · Range {}–{}",crate::inventory::gil_text(median),crate::inventory::gil_text(prices[0]),crate::inventory::gil_text(prices[n-1])));
+            }
             if let Some((text, sel, hits, icons)) = search.as_ref().filter(|s| !s.0.is_empty()) {
                 if loading {
                     // Every category is asked once, slowly (the server limits its sessions); later searches are instant.
@@ -414,6 +466,8 @@ pub fn draw(p: &mut Panels, w: &mut World) {
     if !free {
         return;
     }
+    if save.is_some()||star.is_some(){w.tlmap.book.market_edit(save,star);return;}
+    if let Some(text)=recall{ w.list_search=Some(super::super::listsearch::ListSearch{text,sel:0});return; }
     if let Some(f) = generic {
         f.pick(w, p.gu);
         return;

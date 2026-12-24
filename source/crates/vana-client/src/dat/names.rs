@@ -239,7 +239,7 @@ impl Names {
                 let f = self.key_items.fields(i)?;
                 let Field::Num(id) = f.first()? else { return None };
                 let name = if self.lang == Lang::En {
-                    text_at(f, 4)
+                    key_menu_name(text_at(f, 4))
                 } else {
                     f.iter()
                         .find_map(|x| if let Field::Text(s) = x { Some(s.clone()) } else { None })
@@ -258,6 +258,33 @@ impl Names {
             _ => None,
         }
     }
+}
+
+// Capitalize English display labels only. Keep message grammar, proper names and DAT headers intact.
+fn key_menu_name(name: String) -> String {
+    if name.starts_with('-') { return name; }
+    let mut offset = 0;
+    let mut result = String::with_capacity(name.len());
+    for part in name.split_inclusive([' ', '-']) {
+        let word = part.trim_end_matches([' ', '-']);
+        if offset != 0 && offset + part.len() < name.len() &&
+            matches!(word, "a"|"an"|"the"|"of"|"for"|"at"|"to"|"and"|"or"|"on"|"in"|"from"|"with"|"by") {
+            result.push_str(part);
+        } else {
+            let mut chars = part.chars();
+            if let Some(c) = chars.next() { result.extend(c.to_uppercase()); }
+            result.push_str(chars.as_str());
+        }
+        offset += part.len();
+    }
+    result
+}
+
+#[test]
+fn english_key_labels() {
+    assert_eq!(key_menu_name("manaclipper multi-ticket".into()), "Manaclipper Multi-Ticket");
+    assert_eq!(key_menu_name("map of Ru'Lude Gardens".into()), "Map of Ru'Lude Gardens");
+    assert_eq!(key_menu_name("-Key Items".into()), "-Key Items");
 }
 
 fn text_at(f: &[Field], i: usize) -> String {

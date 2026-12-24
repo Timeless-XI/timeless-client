@@ -13,6 +13,35 @@ pub fn draw(p: &mut Panels, w: &mut World) {
     let Some(k) = w.swkbd.clone() else { return };
     let m = p.m;
     let screen = p.ctx.content_rect();
+    if let Some(q) = k.quick {
+        let buttons = super::super::timeless::padx::names(w);
+        let (ok,back) = if w.pad_cfg.swap {(buttons.b,buttons.a)} else {(buttons.a,buttons.b)};
+        let width=screen.width().min(464.);
+        let edge=m.chat_edge.get().map_or(screen.bottom(),|(r,_)|r.top());
+        let at=pos2(screen.left()+12.,(edge-322.).max(screen.top()+12.));
+        let mut choice=None;
+        p.show("quick_chat",super::Show{title:Some(Title{icon:None,text:"Quick Chat",note:None,name:false}),size:vec2(width,0.),start:Some(at),close:Some(true),..Default::default()},|ui,_|{
+            ui.label(egui::RichText::new(format!("{} / {}   {}     ·     ◀  {}  ▶",buttons.lb,buttons.rb,swkbd::CHANNELS[q.channel],swkbd::TOPICS[q.section])).color(m.theme.color("tp")).strong());
+            ui.separator();
+            if q.review {
+                ui.label("Review before sending");
+                ui.label(egui::RichText::new(q.draft()).size(20.).color(m.theme.color("gold")));
+            } else {
+                for (idx,line) in q.phrases().iter().enumerate() {
+                    let selected=idx==q.row;
+                    let label=format!("{}  {}",if selected {"▸"}else{"  "},line);
+                    if ui.selectable_label(selected,egui::RichText::new(label).size(18.).color(m.theme.color(if selected {"focus"} else {"text"}))).clicked(){choice=Some(idx);}
+                }
+            }
+            ui.separator();
+            let hint=if q.review {format!("{ok} Send     {} Edit     {back} Back",buttons.x)}
+                else {format!("{ok} Review     {} Keyboard     {back} Close",buttons.x)};
+            ui.label(egui::RichText::new(hint).color(m.theme.color("muted")));
+        });
+        if m.take_closed("quick_chat"){swkbd::close(w);}
+        else if let Some(idx)=choice && let Some(q)=w.swkbd.as_mut().and_then(|k|k.quick.as_mut()){q.row=idx;q.review=true;}
+        return;
+    }
     let wide = 2.0 * KEY + 1.5 * GAP + 20.0;
     let width = 15.0 * KEY + 14.0 * GAP + 2.0 * GAP + wide + 24.0;
     // Over the chat window, centred, placed once as it opens (it stays put while it is up, as retail's).

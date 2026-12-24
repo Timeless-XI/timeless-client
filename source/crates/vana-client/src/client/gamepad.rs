@@ -334,14 +334,16 @@ fn settings_of(cfg: &Config, retail: Option<&crate::padreg::Retail>) -> Settings
             saved: true,
         };
     }
+    // Retail often ships with the pad disabled. Timeless has its own explicit
+    // switches, including background input. Keep compatible action mappings.
     if let Some(r) = retail.filter(|r| r.padsin.is_some()) {
         return Settings {
             padsin: r.padsin.clone().unwrap_or_default(),
             // With no padexsin000 retail's alternate map stays empty (FUN_10005320(0, 0)).
             padexsin: r.padexsin.clone().unwrap_or_default(),
-            on: on && r.mode(0) != Some(false),
-            background: background || r.mode(4) == Some(true),
-            rumble: rumble && r.mode(1) != Some(false),
+            on: on && (cfg.timeless_ui || r.mode(0) != Some(false)),
+            background: background || (!cfg.timeless_ui && r.mode(4) == Some(true)),
+            rumble: rumble && (cfg.timeless_ui || r.mode(1) != Some(false)),
             source: Source::Retail,
             saved: false,
         };
@@ -404,6 +406,8 @@ fn gilrs_pad(pad: &gilrs::Gamepad) -> Pad {
 
 #[derive(Default)]
 pub struct Gamepad {
+    // One-frame input from the existing loopback test drive, before action mapping.
+    pub trial: Option<Vec<u8>>,
     #[cfg(windows)]
     pub devices: super::devices::Runtime,
     gilrs: Option<Gilrs>,
@@ -527,6 +531,9 @@ impl Gamepad {
             self.maps =
                 Some((padsin.to_string(), padexsin.to_string(), PadMap::parse(padsin), PadMap::parse(padexsin)));
         }
+        let trial = self.trial.take();
+        let focused = focused || trial.is_some();
+        let input = trial.map(|buttons| Pad { buttons, axes: [0.; 6] }).or(input);
         let pad = match input {
             Some(p) if focused || set.background => p,
             _ => {
@@ -918,6 +925,16 @@ mod tests {
             ..Default::default()
         };
         let mut cfg = Config::default();
+        cfg.timeless_ui = true;
+        let disabled = retail("0,0,0,0,1,0");
+        let actual = settings(&cfg, Some(&disabled));
+        assert!(actual.on && !actual.background && actual.rumble);
+        assert_eq!(actual.padsin, DEFAULT_PADSIN);
+        cfg.gamepad = false;
+        assert!(!settings(&cfg, Some(&disabled)).on);
+        cfg.gamepad = true;
+        cfg.timeless_ui = false;
+        assert!(!settings(&cfg, Some(&disabled)).on);
         assert!(settings(&cfg, None).rumble);
         assert!(settings(&cfg, Some(&retail("1,1,0,0,0,1"))).rumble);
         assert!(!settings(&cfg, Some(&retail("1,0,0,0,0,1"))).rumble);

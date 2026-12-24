@@ -16,7 +16,8 @@ use winit::{
     window::{Window, WindowId},
 };
 
-const LABELS: [&str; 4] = ["Baseline", "Window size", "Presentation", "GPU features"];
+const LABELS: [&str; 6] = ["Baseline", "Window size", "Presentation", "GPU features", "Configured display", "Full screen"];
+const COUNT: usize = LABELS.len() * 2;
 const STEPS: [&str; 7] = ["Window", "Surface", "Device", "Configure", "UI buffers", "Present", "Complete"];
 fn mark(step: usize) {
     eprintln!("TX_STAGE={step}");
@@ -30,23 +31,45 @@ struct Trial {
 impl Trial {
     fn draw(&self, el: &ActiveEventLoop) -> Result<()> {
         mark(0);
-        let [w, h] = if self.kind == 1 { self.size } else { [960, 540] };
-        let window = Arc::new(
-            el.create_window(
-                Window::default_attributes()
-                    .with_title("Timeless XI graphics test")
-                    .with_visible(false)
-                    .with_active(false)
-                    .with_inner_size(winit::dpi::PhysicalSize::new(w, h)),
-            )?,
-        );
+        let combined = self.kind >= 4;
+        let monitor = super::pick_monitor(&std::env::var("TX_PROBE_MONITOR").unwrap_or_default(),
+            el.primary_monitor(), el.available_monitors(), self.size);
+        let mode = match self.kind {
+            4 => std::env::var("TX_PROBE_MODE").ok().and_then(|v| v.parse::<u32>().ok()).unwrap_or(1).min(3),
+            5 => 0,
+            _ => 1,
+        };
+        let request = match self.kind {
+            1 | 4 => self.size,
+            5 => monitor.as_ref().map_or(self.size, |m| [m.size().width, m.size().height]),
+            _ => [960,540],
+        };
+        let [w,h] = super::display_size(mode, request, monitor.as_ref());
+        let full = super::fullscreen(mode, [w,h], monitor.clone());
+        let exclusive = matches!(full, Some(winit::window::Fullscreen::Exclusive(_)));
+        if self.kind == 5 { ensure!(exclusive, "No supported exclusive mode"); }
+        let mut attrs = Window::default_attributes()
+            .with_title("Timeless XI graphics test")
+            .with_visible(false)
+            .with_active(exclusive)
+            .with_decorations(mode == 1)
+            .with_inner_size(winit::dpi::PhysicalSize::new(w,h));
+        if (full.is_none() || exclusive) && let Some(m) = monitor.as_ref() {
+            attrs = attrs.with_position(super::centred(m, [w,h]));
+        }
+        let attrs = attrs.with_fullscreen(if exclusive { None } else { full.clone() });
+        let window = Arc::new(el.create_window(attrs)?);
+        if combined && !exclusive {
+            eprintln!("TX_PLAN={}", super::display_record(&window, mode, request));
+        }
         mark(1);
         let instance = crate::render::create_instance(wgpu::InstanceDescriptor::new_with_display_handle(Box::new(
             el.owned_display_handle(),
         )));
         let surface = instance.create_surface(window.clone())?;
         mark(2);
-        let gpu = crate::render::Gpu::with_adapter(instance, Some(&surface), "")?;
+        let preferred = std::env::var("TX_PROBE_GPU").unwrap_or_default();
+        let gpu = crate::render::Gpu::with_adapter(instance, Some(&surface), if combined { &preferred } else { "" })?;
         let info = gpu.adapter.get_info();
         eprintln!(
             "Adapter {} {:?} {:04x}:{:04x} {} {}",
@@ -65,7 +88,7 @@ impl Trial {
             cfg.usage |= wgpu::TextureUsages::COPY_SRC;
         }
         cfg.present_mode =
-            if self.kind == 2 { super::normal_present_mode(&caps, self.fps, &window) } else { wgpu::PresentMode::Fifo };
+            if !exclusive && (self.kind == 2 || combined) { super::normal_present_mode(&caps, self.fps, &window) } else { wgpu::PresentMode::Fifo };
         eprintln!("Display {cfg:?}");
         eprintln!("TX_GPU={:04x}:{:04x}", info.vendor, info.device);
         eprintln!("TX_MODE={:?}", cfg.present_mode);
@@ -74,6 +97,14 @@ impl Trial {
         mark(4);
         let _depth = super::depth_view(&gpu.device, cfg.width, cfg.height);
         let _renderer = egui_wgpu::Renderer::new(&gpu.device, cfg.format, Default::default());
+        if exclusive {
+            window.set_fullscreen(full);
+            window.set_visible(true);
+            eprintln!("TX_PLAN={}", super::display_record(&window, mode, request));
+            ensure!(matches!(window.fullscreen(), Some(winit::window::Fullscreen::Exclusive(_))), "Mode not applied");
+            let actual = window.inner_size();
+            ensure!([actual.width, actual.height] == request, "Requested size did not take effect");
+        }
         mark(5);
         let frame = match surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(f) | wgpu::CurrentSurfaceTexture::Suboptimal(f) => f,
@@ -116,9 +147,9 @@ pub(crate) fn probe() -> Result<()> {
     let args =
         std::env::args_os().skip(2).map(|a| a.to_string_lossy().parse::<u32>()).collect::<Result<Vec<_>, _>>()?;
     let [i, w, h, fps] = args[..] else { anyhow::bail!("Invalid probe") };
-    ensure!(i < 8 && (320..=16384).contains(&w) && (320..=16384).contains(&h));
+    ensure!(i < COUNT as u32 && (320..=16384).contains(&w) && (320..=16384).contains(&h));
     let _ = env_logger::Builder::new().filter_level(log::LevelFilter::Info).try_init();
-    launch_guard::probe_backend((i % 2 + 1) as u8, i / 2 != 3);
+    launch_guard::probe_backend((i % 2 + 1) as u8, i / 2 < 3);
     let mut trial = Trial { kind: (i / 2) as usize, size: [w, h], fps, ok: false };
     EventLoop::new()?.run_app(&mut trial)?;
     ensure!(trial.ok, "Graphics trial incomplete");
@@ -132,6 +163,9 @@ pub(super) struct Check {
     size: [u32; 2],
     fps: u32,
     index: usize,
+    display: u32,
+    monitor: String,
+    gpu: String,
     passed: u8,
     running: Option<(Child, Instant)>,
     path: PathBuf,
@@ -151,6 +185,9 @@ impl Check {
             size: cfg.window_size(),
             fps: cfg.frame_limit(),
             index: 0,
+            display: cfg.window_mode(),
+            monitor: cfg.monitor.clone(),
+            gpu: cfg.gpu.clone(),
             passed: 0,
             running: None,
             path: PathBuf::new(),
@@ -238,10 +275,12 @@ impl Check {
                 .find_map(|l| l.strip_prefix("TX_MODE="))
                 .filter(|v| matches!(*v, "Fifo" | "AutoVsync" | "Immediate" | "Mailbox"))
                 .unwrap_or("unknown");
-            self.report.push_str(&format!("{label} - {result} | {gpu} | {mode}\r\n"));
+            let plan = output.lines().find_map(|l| l.strip_prefix("TX_PLAN="))
+                .and_then(super::display_plan::parse).map(super::display_plan::describe).unwrap_or_default();
+            self.report.push_str(&format!("{label} - {result} | {gpu} | {mode}{plan}\r\n"));
             writeln!(f, "{label} - {result}")?;
             self.index += 1;
-            if self.index == 8 {
+            if self.index == COUNT {
                 self.log.take();
                 return Ok(self.passed.into());
             }
@@ -252,6 +291,9 @@ impl Check {
         let child = Command::new(std::env::current_exe()?)
             .arg("--tx-graphics-probe")
             .args([self.index.to_string(), self.size[0].to_string(), self.size[1].to_string(), self.fps.to_string()])
+            .env("TX_PROBE_MODE", self.display.to_string())
+            .env("TX_PROBE_MONITOR", &self.monitor)
+            .env("TX_PROBE_GPU", &self.gpu)
             .env_remove("WGPU_BACKEND")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -297,7 +339,7 @@ unsafe extern "C" fn tx_graphics_tick(ptr: *mut std::ffi::c_void, action: i32, o
     if result != -2 {
         let mut s = check.report.clone();
         if check.running.is_some() {
-            s.push_str(&format!("Running test {} of 8...", check.index + 1));
+            s.push_str(&format!("Running test {} of {COUNT}...", check.index + 1));
         }
         for (i, c) in s.encode_utf16().take(2047).chain(Some(0)).enumerate() {
             unsafe {

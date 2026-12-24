@@ -29,7 +29,7 @@ pub fn star(ui: &Ui, m: &super::Modern, r: Rect, on: bool, row_hovered: bool) ->
         m.tip_with(ui, at, || {
             (
                 (if on { "Remove from Favorites" } else { "Add to Favorites" }).to_string(),
-                "Ctrl+D (or Ctrl+F with the Full keyboard) stars the cursor's row.".to_string(),
+                "Ctrl+D stars the selected row.".to_string(),
             )
         });
     }

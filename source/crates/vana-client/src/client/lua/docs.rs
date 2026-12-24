@@ -1012,6 +1012,9 @@ pub const FUNCS: &[Func] = &[
         params: &[],
         ret: "vana.Player",
     },
+    Func { ns: "game", name: "material_info", doc: "Read-only Journey sources for a material.", params: &[("id","integer","Item ID")], ret: "string[]" },
+    Func { ns: "mod", name: "hunt_region", doc: "The local region name for a zone, when known.", params: &[("zone","integer","Zone ID")], ret: "string?" },
+    Func { ns: "mod", name: "journal_sidebar", doc: "Whether Timeless Journal tracking is available.", params: &[], ret: "boolean" },
     Func {
         ns: "game",
         name: "zone",
@@ -2696,6 +2699,8 @@ pub const CLASSES: &[Class] = &[
                 "boolean",
                 "the Timeless fork: portraits take model (a model id) instead of entity, and canvases draw portraits",
             ),
+            ("canvas_clip", "boolean", "Canvas clip commands constrain subsequent drawing to a rectangle."),
+            ("artisan_projects", "boolean", "Journey supports shopping projects."),
             ("path", "string", ""),
         ],
     },

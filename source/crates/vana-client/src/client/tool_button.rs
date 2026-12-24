@@ -22,8 +22,31 @@ pub(super) fn button(
     shortcut: &str,
     focus: Option<Color32>,
 ) -> Response {
+    draw_button(ui,skin,icon,label,shortcut,focus,true)
+}
+
+pub(super) fn compact_button(
+    ui: &mut Ui,
+    skin: super::modern::pewter::Skin<'_>,
+    icon: Icon,
+    label: &str,
+    shortcut: &str,
+    focus: Option<Color32>,
+) -> Response {
+    draw_button(ui,skin,icon,label,shortcut,focus,false)
+}
+
+fn draw_button(
+    ui: &mut Ui,
+    skin: super::modern::pewter::Skin<'_>,
+    icon: Icon,
+    label: &str,
+    shortcut: &str,
+    focus: Option<Color32>,
+    tiles: bool,
+) -> Response {
     // Match timeless-menu/lib/menu.lua draw_tools, including its icon geometry below.
-    let tile = skin.is_some() && matches!(icon, Icon::Almanac | Icon::Artisan | Icon::Companions | Icon::Journal);
+    let tile = tiles && skin.is_some() && matches!(icon, Icon::Almanac | Icon::Artisan | Icon::Companions | Icon::Journal);
     let response = if tile {
         let (rect, response) = ui.allocate_exact_size(vec2(126., 49.), egui::Sense::click());
         let fill = if response.hovered() || response.has_focus() {

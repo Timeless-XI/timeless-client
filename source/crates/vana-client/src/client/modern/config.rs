@@ -80,6 +80,7 @@ const PAGES: [(&str, &str, &[Item]); 14] = [
             Ours("Hotbar Key Labels"),
             Ours("Hotbar Ready Chime"),
             Ours("Interface Size"),
+            Ours("Timeless Text"),
             Ours("Mod Interface Size"),
             Ours("Panel Opacity"),
             Ours("UI Setup"),
@@ -111,7 +112,7 @@ const PAGES: [(&str, &str, &[Item]); 14] = [
             Ours("Chat Pop-ups"),
             Ours("Speech Bubbles"),
             Head("Missions"),
-            Ours("Mission Tracker"),
+            Ours("Journal sidebar"),
             Head("Timeless Map"),
             Ours("Show Minimap"),
             Ours("Map Size"),
@@ -483,6 +484,14 @@ pub fn find_events(w: &mut World, events: &[egui::Event]) -> bool {
     }
     for e in events {
         match e {
+            egui::Event::Paste(t) if w.timeless && c.m_find.is_some() => {
+                if let Some(q) = c.m_find.as_mut() {
+                    let room = 120usize.saturating_sub(q.chars().count());
+                    q.extend(t.chars().filter(|ch| !ch.is_control()).take(room));
+                }
+                (c.m_open, c.m_row) = (true, 0);
+                took = true;
+            }
             egui::Event::Text(t)
                 if c.m_find.is_some() || (letters && t.chars().next().is_some_and(|ch| ch.is_alphanumeric())) =>
             {
@@ -783,8 +792,8 @@ pub(super) fn details(ui: &mut Ui, m: &super::Modern, d: &Detail) {
 }
 
 /// The search field over a topic page (typing fills it) and the Retail only button; true when that was clicked.
-fn find_bar(ui: &mut Ui, m: &super::Modern, find: Option<&str>, retail: bool, width: f32) -> bool {
-    let mut clicked = false;
+fn find_bar(ui: &mut Ui, m: &super::Modern, find: Option<&str>, retail: bool, width: f32) -> Option<Click> {
+    let mut clicked = None;
     ui.horizontal(|ui| {
         let text = find.unwrap_or("");
         let font = FontId::proportional(m.theme.ui);
@@ -801,13 +810,18 @@ fn find_bar(ui: &mut Ui, m: &super::Modern, find: Option<&str>, retail: bool, wi
             ui.painter().text(
                 pos2(r.min.x + 32.0, r.center().y),
                 Align2::LEFT_CENTER,
-                "Type to search",
+                if m.theme.timeless() { "Search  Ctrl+F" } else { "Type to search" },
                 font,
                 m.theme.color("muted"),
             );
         }
         ui.add_space(8.0);
-        clicked = kit::button(ui, m, "Retail only", 120.0, Btn { lit: retail, ..Default::default() }).clicked();
+        if find.is_none() && ui.interact(r, ui.scope_id().with("settings find"), egui::Sense::click()).clicked() {
+            clicked = Some(Click::Find);
+        }
+        if kit::button(ui, m, "Retail only", 120.0, Btn { lit: retail, ..Default::default() }).clicked() {
+            clicked = Some(Click::Retail);
+        }
     });
     ui.add_space(6.0);
     clicked
@@ -818,7 +832,7 @@ fn topic_keys(find: bool) -> &'static str {
     if find {
         "Up / Down: a setting. Left / Right: change it. Backspace: delete a letter. Escape: clear the search."
     } else {
-        "Up / Down: a setting. Left / Right: change it. Type to search. Ctrl+R: Retail only."
+        "Up / Down: a setting. Left / Right: change it. Click Search. Ctrl+R: Retail only."
     }
 }
 
@@ -974,6 +988,7 @@ pub fn find_open(w: &World) -> bool {
 
 /// A click on what the mouse took (the cursor goes there too).
 enum Click {
+    Find,
     Entry(usize),
     /// Native setting `row`: its option `opt` taken, its slider set to stop `x`, or its button pressed.
     Opt(usize, usize),
@@ -2552,8 +2567,8 @@ pub fn draw(p: &mut Panels, w: &mut World) {
             ui.add_space(16.0);
             ui.vertical(|ui| {
             ui.set_width(page_w);
-            if matches!(page, Entry::Topic) && keys.is_none() && ask.is_none() && find_bar(ui, m, find.as_deref(), c.m_retail, page_w) {
-                click = Some(Click::Retail);
+            if matches!(page, Entry::Topic) && keys.is_none() && ask.is_none() {
+                click = find_bar(ui, m, find.as_deref(), c.m_retail, page_w).or(click.take());
             }
             let tall = ui.ctx().content_rect().height() * TALL;
             egui::ScrollArea::vertical().id_salt(("config page", entry, c.m_sub, find.is_some())).max_height(tall).min_scrolled_height(tall).auto_shrink([false, true]).show(ui, |ui| ui.vertical(|ui| {
@@ -2671,6 +2686,12 @@ pub fn draw(p: &mut Panels, w: &mut World) {
     match click {
         Click::Entry(k) => return choose(w, k),
         Click::Back => return close_sub(w),
+        Click::Find => {
+            if let Some(c) = w.config.as_mut() {
+                (c.m_find, c.m_open, c.m_row) = (Some(String::new()), true, 0);
+            }
+            return;
+        }
         Click::Retail => {
             if let Some(c) = w.config.as_mut() {
                 (c.m_retail, c.m_row) = (!c.m_retail, 0);

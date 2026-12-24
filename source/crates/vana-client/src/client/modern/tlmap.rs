@@ -75,11 +75,30 @@ pub struct Nm {
     pub id: u32,
     pub x: f32,
     pub z: f32,
-    /// 0 unknown, 1 up, 2 a timer, 3 can pop now, 4 due.
+    /// 0 unknown, 1 up, 2 a timer, 3 retired, 4 due.
     pub state: u8,
-    pub minutes: u32,
+    pub seconds: u32,
+    pub ttl: u64,
     pub name: String,
     pub at: Instant,
+}
+
+impl Nm {
+    fn label(&self) -> (String, Color32) {
+        let age = self.at.elapsed().as_secs();
+        let left = u64::from(self.seconds).saturating_sub(age);
+        match self.state {
+            0 => ("Refreshing".into(), Color32::GRAY),
+            _ if age >= self.ttl => ("Refreshing".into(), Color32::GRAY),
+            1 => ("Available".into(), Color32::from_rgb(0x6f, 0xcf, 0x97)),
+            8 => ("Burrowed".into(), Color32::from_rgb(153, 190, 231)),
+            9 => ("Untargetable".into(), Color32::from_rgb(153, 190, 231)),
+            5 => ("Claimed".into(), Color32::from_rgb(235, 150, 135)),
+            6 => ("Trigger required".into(), GOLD),
+            2 if left > 0 => (format!("Awaiting Respawn · {}:{:02}:{:02}", left / 3600, left / 60 % 60, left % 60), GOLD),
+            _ => ("Awaiting Respawn".into(), GOLD),
+        }
+    }
 }
 
 /// A point from the feed: H Home Point, S Survival Guide, L Logging, M Mining, V Harvesting, X Excavation.
@@ -211,6 +230,14 @@ pub fn line(w: &mut World, text: &str) {
     let Some(at) = text.find(MARK) else { return };
     let body: String = text[at + MARK.len()..].chars().filter(|c| !c.is_control()).collect();
     let f: Vec<&str> = body.split('|').collect();
+    if f.first()==Some(&"S") {
+        w.gmtell.update_sand(w.pos_zone,&f);
+        return;
+    }
+    if matches!(f.first(), Some(&"R" | &"P")) {
+        super::field_journal::memory::receive(w,&f);
+        return;
+    }
     let st = &mut w.tlmap;
     match f.first().copied() {
         Some("B") => {
@@ -225,8 +252,9 @@ pub fn line(w: &mut World, text: &str) {
                     x: n(2) as f32,
                     z: n(3) as f32,
                     state: n(4) as u8,
-                    minutes: n(5) as u32,
-                    name: f[6..].join("|").trim().to_string(),
+                    seconds: n(7) as u32,
+                    ttl: n(8) as u64,
+                    name: f[6].trim().to_string(),
                     at: Instant::now(),
                 });
             }
@@ -378,10 +406,10 @@ fn destination(zone: u16, tag: &str) -> Option<u16> {
     t.get(&(zone, tag.chars().take(4).collect())).copied()
 }
 
-/// Asks the server's map feed for the zone (the addon packet: c2s 0x0B5, \x7F"CM|na mapfeed").
+/// Asks the server's map feed for the zone (the addon packet: c2s 0x0B5, \x7F"CM|na mapfeed2").
 fn ask(w: &mut World) {
     let mut body = vec![0u8, 0u8];
-    body.extend_from_slice(b"\x7fCM|na mapfeed");
+    body.extend_from_slice(b"\x7fCM|na mapfeed2");
     body.push(0);
     while body.len() % 4 != 0 {
         body.push(0);
@@ -468,7 +496,7 @@ pub(super) fn update(p: &Panels, w: &mut World) {
     }
     let again = match st.asked {
         None => true,
-        Some((zone, at)) => zone != w.pos_zone || (st.full.is_some() && at.elapsed().as_secs() >= 60),
+        Some((zone, at)) => zone != w.pos_zone || (st.full.is_some() && at.elapsed().as_secs() >= 7),
     };
     if again && w.pos_zone != 0 && w.my_id != 0 {
         ask(w);
@@ -1201,7 +1229,7 @@ pub fn events(w: &mut World, events: &[egui::Event]) -> bool {
         return false;
     }
     if w.tlmap.book.open {
-        return w.tlmap.book.events(events);
+        return super::field_journal::events(w, events);
     }
     let Some(f) = w.tlmap.full.as_mut() else { return false };
     if f.peek.is_some() && w.tlmap.book.return_to_book {
@@ -1398,7 +1426,7 @@ fn draw_peek(p: &mut Panels, w: &mut World) {
                     if small_button(ui, if w.tlmap.book.return_to_book { "◀ Back to Journal" } else { "Journal" }).clicked() {
                             book_tab = Some(if w.tlmap.book.return_to_book {w.tlmap.book.saved_tab()} else {0});
                         }
-                    if small_button(ui, "World atlas").clicked() { book_tab = Some(2); }
+                    if small_button(ui, "World Atlas").clicked() { book_tab = Some(2); }
                 });
                 ui.label(egui::RichText::new("LOOKING AT").size(11.0).color(Color32::from_rgb(0xa9, 0x95, 0x72)));
                 ui.label(egui::RichText::new(&name).size(14.0).color(Color32::WHITE));
@@ -1489,7 +1517,7 @@ pub(super) fn draw_full(p: &mut Panels, w: &mut World) {
         let title = Title { icon: Some("icons/map"), text: &zone, note: None, name: false };
         p.panel_closable(FULL, Some(title), 320.0, |ui| {
             if w.tlmap.book.return_to_book && ui.button("◀ Back to Journal").clicked() {book_tab=Some(w.tlmap.book.saved_tab());}
-            if ui.button("World atlas").clicked() { book_tab = Some(2); }
+            if ui.button("World Atlas").clicked() { book_tab = Some(2); }
             ui.add_space(6.0);
             ui.label(egui::RichText::new("No map is available here.").size(m.theme.ui).color(Color32::from_rgb(0xc7, 0xcd, 0xdb)));
             ui.add_space(6.0);
@@ -1623,22 +1651,10 @@ pub(super) fn draw_full(p: &mut Panels, w: &mut World) {
                 for n in &nms {
                     let q = at(n.x, n.z);
                     let r = (20.0 * s * v.zoom).max(14.0);
-                    let col = match n.state {
-                        1 => Color32::from_rgb(0x6f, 0xcf, 0x97),
-                        3 | 4 => Color32::from_rgb(0xf2, 0xc9, 0x4c),
-                        _ => Color32::from_rgb(0xe0, 0x5a, 0x5a),
-                    };
+                    let (status, col) = n.label();
                     painter.circle_filled(q, r, col.gamma_multiply(0.14));
                     dashed_circle(&painter, q, r, Color32::from_black_alpha(150), 4.0);
                     dashed_circle(&painter, q, r, col, 2.2);
-                    let left = n.minutes.saturating_sub(n.at.elapsed().as_secs() as u32 / 60);
-                    let status = match n.state {
-                        1 => "Up now".to_string(),
-                        2 if left > 0 => format!("Window opens in {}:{:02}", left / 60, left % 60),
-                        2 | 3 => "Can spawn now".to_string(),
-                        4 => "Due".to_string(),
-                        _ => "Status unknown".to_string(),
-                    };
                     let lit = hit(&n.name);
                     // The name and status on a small dark plate under the circle, readable on the parchment.
                     let g1 = painter.layout_no_wrap(n.name.clone(), strong(12.0), if lit { GOLD } else { col.lerp_to_gamma(Color32::WHITE, 0.35) });
@@ -1924,7 +1940,7 @@ pub(super) fn draw_full(p: &mut Panels, w: &mut World) {
                         if small_button(ui, if w.tlmap.book.return_to_book { "◀ Back to Journal" } else { "Journal" }).clicked() {
                             book_tab = Some(if w.tlmap.book.return_to_book {w.tlmap.book.saved_tab()} else {0});
                         }
-                        if small_button(ui, "World atlas").clicked() { book_tab = Some(2); }
+                        if small_button(ui, "World Atlas").clicked() { book_tab = Some(2); }
                     });
                     head(ui, "Map layers");
                     if ui.small_button("Reset layers").clicked() {
@@ -1985,15 +2001,7 @@ pub(super) fn draw_full(p: &mut Panels, w: &mut World) {
                         );
                     }
                     for n in nms.iter().take(10) {
-                        let left = n.minutes.saturating_sub(n.at.elapsed().as_secs() as u32 / 60);
-                        let (text, col) = match n.state {
-                            1 => ("up".to_string(), Color32::from_rgb(0x6f, 0xcf, 0x97)),
-                            2 if left > 0 => {
-                                (format!("opens in {}:{:02}", left / 60, left % 60), Color32::from_rgb(0x9a, 0xa3, 0xb5))
-                            }
-                            2 | 3 | 4 => ("can spawn".to_string(), GOLD),
-                            _ => ("unknown".to_string(), Color32::from_rgb(0x8d, 0x95, 0xa6)),
-                        };
+                        let (text, col) = n.label();
                         ui.horizontal(|ui| {
                             ui.label(egui::RichText::new(&n.name).size(13.0).color(Color32::from_rgb(0xff, 0xc8, 0xc8)));
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

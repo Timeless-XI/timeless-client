@@ -438,7 +438,7 @@ impl Runtime {
         if let Some(b) = &p.bindings {
             return Some(b.pad(raw, threshold));
         }
-        if self.store.mode == Mode::Auto && self.store.preferred.is_empty() && legacy.is_some() && p.threshold.is_none()
+        if self.store.mode == Mode::Auto && self.store.preferred.is_empty() && legacy.is_some() && p.threshold.is_none() && raw.kind != Mode::Xbox
         {
             self.detected = format!("{} device · system mapping", raw.kind.label());
             return legacy;

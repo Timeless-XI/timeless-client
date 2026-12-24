@@ -24,6 +24,11 @@ pub struct PadX {
     pub last: Option<Instant>,
     /// The notice was seen: the settings keep it (client/mod.rs).
     pub done_save: bool,
+    pub artisan_tv:bool,
+    menu_prev:u64,
+    pub details_scroll:f32,
+    held_since:Option<Instant>,
+    direction:u64,
 }
 
 /// The button names for the pad in use (or the icons the settings ask for).
@@ -85,6 +90,7 @@ pub fn frame(w: &mut World, used: bool, pressed: bool, pad: Option<(String, bool
         && w.pad_cfg.on
         && super::hotbar::active(w)
         && w.tl_bar.job != 0
+        && w.menu.is_none() && !w.lua.focused() && !w.tlmap.book.open && w.master.is_none()
         && !w.typing
         && !super::super::event::active(w)
     {
@@ -94,6 +100,62 @@ pub fn frame(w: &mut World, used: bool, pressed: bool, pad: Option<(String, bool
         w.tl_bar.pad_job();
         w.tl_bar.save();
     }
+}
+
+// Confirm and Back stay with the native mapper.
+pub(in crate::client) fn menu_input(w:&mut World, pad:&mut super::super::gamepad::Frame, dt:f32) {
+    use super::super::gamepad::{bit,slot};
+    use egui::Key;
+    let fresh=pad.raw & !w.padx.menu_prev;
+    w.padx.menu_prev=pad.raw;
+    w.padx.details_scroll=0.;
+    let journal=w.tlmap.book.open && !w.tlmap.book.typing && !w.lua.focused() && w.menu.is_none() && !w.tlmap.book.price_open();
+    if w.timeless && w.lua.atlas_focus() && !w.typing && w.padx.intro==0 {
+        if pad.stick[3].abs()>0.25 {w.padx.details_scroll=-pad.stick[3]*dt.min(0.08)*620.;}
+        pad.stick=[0.;4];
+        let shortcuts=bit(slot::MENU)|bit(2);
+        pad.pad &= !shortcuts;
+        pad.events.retain(|e|!matches!(e,egui::Event::Key{key:Key::Minus,..}));
+        if fresh & shortcuts != 0 {
+            let key=if fresh & bit(slot::MENU)!=0 {Key::F6} else {Key::F7};
+            pad.events.push(egui::Event::Key{key,physical_key:None,pressed:true,repeat:false,modifiers:Default::default()});
+        }
+        return;
+    }
+    let artisan=w.lua.artisan_focus();
+    let items=w.master.is_some() && !w.lua.focused() && !w.tlmap.book.open && w.menu.is_none();
+    if !w.timeless || w.padx.intro!=0 || w.typing || w.tl_bar.pad_pick.is_some() || w.config.is_some() || w.report.open || w.prompt.is_some() || !(artisan||items||journal){
+        w.padx.held_since=None;
+        return;
+    }
+    let press=|key,repeat|egui::Event::Key{key,physical_key:None,pressed:true,repeat,modifiers:Default::default()};
+    let context=bit(slot::MENU);
+    let pin=bit(2);
+    let lt=bit(slot::MACRO_CTRL);
+    let rt=bit(slot::MACRO_ALT);
+    pad.pad &= !(context|lt|rt|pin);
+    if artisan {
+        let view=bit(super::hotbar::PAD_BACK);
+        pad.pad &= !view;
+        if fresh & view!=0 {w.padx.artisan_tv=!w.padx.artisan_tv;}
+    }
+    pad.events.retain(|e|!matches!(e,egui::Event::Key{key:Key::Minus,..}));
+    if fresh & context!=0 {pad.events.push(press(Key::F6,false));}
+    else if fresh & pin!=0 {pad.events.push(press(Key::F7,false));}
+    else if fresh & lt!=0 {pad.events.push(press(Key::PageUp,false));}
+    else if fresh & rt!=0 {pad.events.push(press(Key::PageDown,false));}
+    let now=Instant::now();
+    let dir=pad.raw&(bit(slot::UP)|bit(slot::DOWN));
+    if dir==0 || dir!=w.padx.direction {w.padx.held_since=None;}
+    w.padx.direction=dir;
+    if dir!=0 && w.padx.held_since.get_or_insert(now).elapsed().as_secs_f32()>0.8 &&
+        pad.events.iter().any(|e|matches!(e,egui::Event::Key{key:Key::ArrowDown|Key::ArrowUp,repeat:true,pressed:true,..})){
+        pad.events.push(press(if dir==bit(slot::DOWN){Key::ArrowDown}else{Key::ArrowUp},true));
+    }
+    if pad.stick[3].abs()>0.25 {
+        w.padx.details_scroll=-pad.stick[3]*dt.min(0.08)*620.;
+    }
+    pad.stick[2..].fill(0.);
 }
 
 /// The notice's and the tour's buttons (the confirm swap applied): confirm shows the tour / goes on, cancel closes.
@@ -131,8 +193,8 @@ pub fn step_text(n: &Names, step: u8) -> (String, String) {
         _ => (
             "Choose your actions".into(),
             format!(
-                "Hold a trigger and {} and press a slot to choose what goes there. More options are in Config, Input, Controller.",
-                n.view
+                "Hold {} and {}, then press a direction or face button. Release them and use {} or {} to find Abilities or Commands. Choose an action and confirm.",
+                n.lt, n.view, n.lb, n.rb
             ),
         ),
     }

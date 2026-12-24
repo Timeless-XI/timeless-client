@@ -26,6 +26,7 @@ pub enum Click {
     /// A canvas click: element, where, the right button.
     Canvas(usize, f32, f32, bool),
     /// The pointer over a canvas (moved), or off it (negative).
+    AtlasWheel(f32, bool),
     CanvasHover(usize, f32, f32),
     /// An edge window's edge: "top", "bottom", "left", "right" or "free".
     Docked(&'static str),
@@ -80,7 +81,8 @@ fn canvas(
     z: f32,
 ) {
     use model::Cmd;
-    let p = ui.painter().with_clip_rect(r.intersect(ui.clip_rect()));
+    let clip = r.intersect(ui.clip_rect());
+    let mut p = ui.painter().with_clip_rect(clip);
     // Canvas units to points: the Mod Interface Size (Modern::mod_zoom)
     let at = |q: [f32; 2]| pos2(r.min.x + q[0] * z, r.min.y + q[1] * z);
     for c in cmds {
@@ -137,8 +139,37 @@ fn canvas(
                 }
                 p.text(at(*q), anchor, text, font, rgba(*colour));
             }
-            Cmd::Tip { r: q, title, text } => {
-                m.tip(ui, Rect::from_min_size(at([q[0], q[1]]), vec2(q[2] * z, q[3] * z)), title, text);
+            Cmd::Clip(q) => {
+                let mask=Rect::from_min_size(at([q[0],q[1]]),vec2(q[2]*z,q[3]*z));
+                p.set_clip_rect(clip.intersect(mask));
+            }
+            Cmd::Tip { r: q, title, text, item } => {
+                let hit = Rect::from_min_size(at([q[0], q[1]]), vec2(q[2] * z, q[3] * z)).intersect(p.clip_rect());
+                let Some(cursor) = ctx.pointer_hover_pos() else { continue };
+                let local = ctx.layer_transform_from_global(ui.layer_id()).map_or(cursor, |tr| tr * cursor);
+                if !hit.contains(local) || ctx.layer_id_at(cursor) != Some(ui.layer_id()) || ctx.dragged_id().is_some() {
+                    continue;
+                }
+                if let (Some(id), Some(w), Some(gu)) = (item, world, gu)
+                    && w.timeless && w.item_info.as_ref().is_some_and(|cache| cache.item(*id).is_some()) {
+                    let wait = 0.20 - ctx.input(|i| i.pointer.time_since_last_movement());
+                    if wait > 0.0 {
+                        ctx.request_repaint_after(std::time::Duration::from_secs_f32(wait));
+                        continue;
+                    }
+                    let screen = ctx.content_rect();
+                    let width = (screen.width()-24.).clamp(160., 362.);
+                    let x = if cursor.x + width + 20. > screen.right() {cursor.x-width-16.} else {cursor.x+16.};
+                    egui::Area::new(egui::Id::unique("canvas item card"))
+                        .order(egui::Order::Tooltip).interactable(false).constrain(true)
+                        .fixed_pos(pos2(x,cursor.y+12.))
+                        .show(ctx, |ui| {
+                            ui.set_width(width);
+                            super::items::catalog_card(ui, m, Some(gu), w, *id);
+                        });
+                } else {
+                    m.tip_at(ctx, cursor, title, text);
+                }
             }
             Cmd::Icon { at: q, size, icon, tint } => {
                 if let Some((t, uv)) = icon_tex(m, ctx, gu, world, *icon) {
@@ -182,6 +213,7 @@ impl Click {
             Click::Alpha(i, s) => win.set_colour(i, None, Some(s)),
             Click::Sort(i, c) => win.sort(i, c),
             Click::Canvas(i, x, y, right) => win.canvas_click(i, x, y, right),
+            Click::AtlasWheel(n, detail) => (vec![crate::client::lua::window::Event::Wheel { id: if detail {"detail"} else {"atlas"}.into(), notches: n }], Vec::new()),
             Click::CanvasHover(i, x, y) => win.canvas_hover(i, x, y),
             Click::Docked(side) => win.docked(side),
             Click::CanvasDrag(i, phase, x, y) => win.canvas_drag(i, phase, x, y),
@@ -291,6 +323,12 @@ pub(super) fn mod_width(m: &super::Modern, win: &model::Window, default: f32) ->
 
 /// One window as a panel, `t` of the way open (an animated one: faded, and grown up from its bottom edge): the clicks
 /// on it and its rect.
+fn artisan_scale(m:&super::Modern,ctx:&egui::Context,world:Option<&super::super::World>,win:&model::Window)->f32 {
+    if matches!(win.id.as_str(),"artisan"|"artisan_recipe") && world.is_some_and(|w| w.timeless && w.padx.artisan_tv){
+        ((ctx.content_rect().width()-56.)/(win.width*m.mod_zoom()).max(1.)).clamp(1.,1.38)
+    }else{1.}
+}
+
 fn panel(
     p: &mut Panels,
     world: Option<&super::super::World>,
@@ -301,9 +339,12 @@ fn panel(
     let m = p.m;
     let (ctx, gu) = (p.ctx, p.gu);
     {
-        let width = mod_width(m, win, 360.0);
+        let width = mod_width(m, win, 360.0) * artisan_scale(m,ctx,world,win);
         let mut clicks: Vec<Click> = Vec::new();
-        let title = (!win.title.is_empty()).then_some(Title { icon: None, text: &win.title, note: None, name: false });
+        let caption = if m.theme.timeless() && pid == "mod:timeless-journal:journal" {
+            "Story archive"
+        } else { &win.title };
+        let title = (!caption.is_empty()).then_some(Title { icon: None, text: caption, note: None, name: false });
         let frame = if win.framed { "window_normal" } else { "none" };
         // A modal window is centred (on its last height), a popup at its anchor: kept on screen, and opened upward
         // (its bottom at the pointer) when it would run past the bottom.
@@ -334,7 +375,19 @@ fn panel(
             if t < 1.0 {
                 ui.multiply_opacity(t);
             }
-            body(ui, m, ctx, gu, world, pid, win, &mut clicks)
+            if matches!(win.id.as_str(),"artisan"|"artisan_recipe"|"atlas") {
+                egui::ScrollArea::vertical().id_salt(("craft scroll",pid))
+                    .max_height(if win.id == "atlas" { (640. * m.mod_zoom()).min((ctx.content_rect().height()-90.).max(180.)) }
+                        else { (ctx.content_rect().height()-90.).max(180.) }).auto_shrink([false,true])
+                    .show(ui,|ui| {
+                        if win.id != "atlas" && win.focus && let Some(w)=world {
+                            ui.scroll_with_delta(vec2(0.,w.padx.details_scroll));
+                        }
+                        body(ui,m,ctx,gu,world,pid,win,&mut clicks);
+                    });
+            }else{
+                body(ui,m,ctx,gu,world,pid,win,&mut clicks)
+            }
         });
         if let Some(r) = shown
             && win.modal
@@ -562,8 +615,11 @@ pub(super) fn body(
                 let caret = if here && win.edit {
                     Some(win.caret)
                 } else {
-                    (win.focus && !win.typing() && win.type_into() == Some(i)).then(|| text.chars().count())
+                    (!(m.theme.timeless() && matches!(win.id.as_str(), "artisan" | "atlas")) && win.focus && !win.typing() && win.type_into() == Some(i)).then(|| text.chars().count())
                 };
+                let label = if m.theme.timeless() && matches!(win.id.as_str(), "artisan" | "atlas") && win.filter_input() == Some(i) {
+                    "Find  Ctrl+F"
+                } else { label.as_str() };
                 let (field, _) = kit::setting(ui, m, label, here, false, here, |ui| {
                     kit::field(ui, m, text, caret, ui.available_width(), small.clone(), None)
                 });
@@ -667,11 +723,40 @@ pub(super) fn body(
                     }
                 });
             }
-            Elem::Canvas { w: cw, h: ch, cmds, .. } => {
+            Elem::Canvas { w: cw, h: ch, cmds, nav, .. } => {
                 // Drawn Mod Interface Size times as big; what the mod hears back is in its own units
-                let z = m.mod_zoom();
+                let z = m.mod_zoom() * artisan_scale(m,ctx,world,win);
                 let (r, resp) = ui.allocate_exact_size(vec2(*cw * z, *ch * z), Sense::click_and_drag());
                 canvas(ui, m, ctx, gu, world, r, cmds, z);
+                if win.id == "atlas" && resp.hovered() {
+                    let n = ui.input_mut(|i| {
+                        let y = i.smooth_scroll_delta.y;
+                        i.smooth_scroll_delta.y = 0.0;
+                        y / 40.0
+                    });
+                    if n != 0.0 {
+                        if resp.hover_pos().is_some_and(|p| p.x < r.left()+298.0*z) {
+                            clicks.push(Click::AtlasWheel(n,false));
+                        } else {
+                            clicks.push(Click::AtlasWheel(n,true));
+                        }
+                    }
+                }
+                if win.id == "atlas" && win.focus && let Some(w)=world && w.padx.details_scroll!=0. {
+                    clicks.push(Click::AtlasWheel(w.padx.details_scroll / 45., true));
+                }
+                let nav_id = ui.scope_id().with(("canvas focus", pid, i));
+                if here && let Some(target) = nav.current() {
+                    let [x, y, w, h] = target.rect;
+                    let rect = Rect::from_min_size(r.min + vec2(x, y) * z, vec2(w, h) * z);
+                    kit::ring(ui.painter(), m, rect.shrink(1.0), 2.0);
+                    if ui.data(|d| d.get_temp::<[f32; 4]>(nav_id)) != Some(target.rect) {
+                        ui.scroll_to_rect(rect.expand(4.0), None);
+                        ui.data_mut(|d| d.insert_temp(nav_id, target.rect));
+                    }
+                } else {
+                    ui.data_mut(|d| d.remove::<[f32; 4]>(nav_id));
+                }
                 let shown = r.intersect(ui.clip_rect());
                 if shown.is_positive() {
                     let ppp = ctx.pixels_per_point();
@@ -713,7 +798,15 @@ pub(super) fn body(
                     _ => {}
                 }
                 if let Some((x, y)) = at {
-                    if resp.drag_started() {
+                    if resp.drag_started_by(egui::PointerButton::Primary) && win.id == "atlas" {
+                        // egui starts a drag after a threshold. Anchor to the initial press,
+                        // including for fast swipes and scaled panels.
+                        let origin = ctx.input(|input| input.pointer.press_origin())
+                            .map(|q| ctx.layer_transform_from_global(ui.layer_id()).map_or(q, |tr| tr * q))
+                            .map(|q| (q - r.min) / z).unwrap_or(vec2(x,y));
+                        clicks.push(Click::CanvasDrag(i, 0, origin.x, origin.y));
+                        clicks.push(Click::CanvasDrag(i, 1, x, y));
+                    } else if resp.drag_started() && win.id != "atlas" {
                         clicks.push(Click::CanvasDrag(i, 0, x, y));
                     } else if resp.drag_stopped() {
                         clicks.push(Click::CanvasDrag(i, 2, x, y));
@@ -757,6 +850,11 @@ pub(super) fn body(
     ui.data_mut(|d| d.insert_temp(keys_id, by_keys));
     let pointed = if by_keys && win.focus { None } else { row_tip.or(hover_tip) };
     let help = pointed.unwrap_or(if win.focus { win.help_now() } else { &win.help });
+    if win.focus && win.id=="artisan" && let Some(w)=world.filter(|w| w.timeless && w.padx.used) {
+        let n=super::super::timeless::padx::names(w);
+        let (a,b)=if w.pad_cfg.swap {(n.b,n.a)}else{(n.a,n.b)};
+        ui.colored_label(m.theme.color("focus"),format!("{} Select   {} Back   {} Details   {} Pin   {}/{} Tabs   {}/{} Pages   {} TV size",a,b,n.x,n.y,n.lb,n.rb,n.lt,n.rt,n.view));
+    }
     if !help.is_empty() {
         ui.label(RichText::new(help).size(m.theme.small).color(muted));
     }

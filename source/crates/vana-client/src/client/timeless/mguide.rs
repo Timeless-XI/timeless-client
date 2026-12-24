@@ -177,7 +177,7 @@ pub fn line(w: &mut World, text: &str) {
             for old in &g.steps {
                 if let Some(n) = new.iter().find(|s| s.log == old.log)
                     && old.step > 0
-                    && (n.mission != old.mission || n.step != old.step)
+                    && (n.mission != old.mission || n.step > old.step)
                 {
                     g.done = Some((old.clone(), Instant::now()));
                     chime = true;

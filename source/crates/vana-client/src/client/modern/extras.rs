@@ -170,7 +170,9 @@ fn mod_edges(p: &mut Panels, w: &mut World) {
         let key = win.panel.clone().unwrap_or_else(|| format!("mod:{mod_id}:{}", win.id));
         // Its first place, kept as if the player had put it there: it never moves as other windows come and go.
         if win.panel.is_none() && !p.layout.contains_key(&key) {
-            let place = first_place(p, &key, 44.0 + 28.0 * win.elems.len() as f32);
+            let place = if key.starts_with("mod:timeless-rift:") {
+                super::Place { x: 0.03, y: 0.16, ..Default::default() }
+            } else { first_place(p, &key, 44.0 + 28.0 * win.elems.len() as f32) };
             p.layout.insert(key.clone(), place);
             *p.changed = true;
         }

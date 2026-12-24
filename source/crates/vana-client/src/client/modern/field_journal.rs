@@ -15,9 +15,12 @@ use std::{collections::BTreeSet, path::PathBuf, sync::OnceLock};
 mod adventure;
 #[path = "planning.rs"]
 mod planning;
+pub(super) use planning::equipment_compare;
+#[path = "journal_memory.rs"]
+pub(super) mod memory;
 #[path = "expedition.rs"]
 pub(crate) mod expedition;
-const PANEL: &str = "tl_field_journal";
+pub(super) const PANEL: &str = "tl_field_journal";
 #[derive(Deserialize)]
 struct Index {
     recipes: Vec<adventure::Recipe>,
@@ -293,6 +296,13 @@ impl Status {
 #[derive(Default, Serialize, Deserialize, Clone, PartialEq)]
 #[serde(default)]
 struct Saved {
+    catches: std::collections::BTreeMap<u16, u64>,
+    best_session: u32,
+    auction_queries: Vec<String>,
+    auction_items: Vec<u16>,
+    memory: memory::Memory,
+    visited: bool,
+    journey_topic: usize,
     plan: planning::Plan,
     tab: usize,
     selected: [Option<u32>; 2],
@@ -310,6 +320,10 @@ struct Saved {
 pub(crate) struct Book {
     pub(crate) open: bool,
     pub(crate) typing: bool,
+    live: memory::Live,
+    home: bool,
+    home_row: usize,
+    from_home: bool,
     loaded: bool,
     character: String,
     zone_names: Vec<String>,
@@ -332,11 +346,15 @@ pub(crate) struct Book {
     // Zone, opening deadline and whether the requested Artisan preview actually appeared.
     records_return: bool,
     legacy_return: Option<(u16,std::time::Instant,bool)>,
+    from_artisan: Option<u16>,
+    reopen_artisan: bool,
     recipe_return: Option<(u16, std::time::Instant, bool)>,
     error: bool,
     replace_query: bool,
     move_by: isize,
     confirm: bool,
+    context: Option<usize>,
+    bookmark: bool,
     charts: [Chart; 2],
     east: usize,
     expanded: BTreeSet<String>,
@@ -367,10 +385,37 @@ fn load(w: &mut World) {
     b.path = path;
     b.saved = std::fs::read(&b.path).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default();
     b.saved.tab = b.saved.tab.min(3);
+    b.topic = b.saved.journey_topic.min(9);
     b.character = w.name.clone();
     b.loaded = true;
+    b.restore_memory();
+}
+pub(in crate::client) fn record_fish(w: &mut World, id: u16, count: u32) {
+    if !w.timeless || w.name.is_empty() || count==0 {return;}
+    load(w);
+    let b=&mut w.tlmap.book;
+    let total=b.saved.catches.entry(id).or_default();
+    *total=total.saturating_add(count.into());
+    b.saved.best_session=b.saved.best_session.max(w.angler.session.fish);
+    b.save();
+}
+fn toggle_saved<T: PartialEq>(list:&mut Vec<T>, value:T) {
+    if let Some(i)=list.iter().position(|x| *x==value) {list.remove(i);}
+    else if list.len()<20 {list.insert(0,value);}
 }
 impl Book {
+    pub(super) fn catches(&self)->(&std::collections::BTreeMap<u16,u64>,u32) {
+        (&self.saved.catches,self.saved.best_session)
+    }
+    pub(super) fn market(&self)->(&[String], &[u16]){
+        (&self.saved.auction_queries,&self.saved.auction_items)
+    }
+    pub(super) fn market_edit(&mut self,query:Option<String>,item:Option<u16>){
+        if !self.loaded {return;}
+        if let Some(q)=query {toggle_saved(&mut self.saved.auction_queries,q);}
+        if let Some(id)=item {toggle_saved(&mut self.saved.auction_items,id);}
+        self.save();
+    }
     fn save(&mut self) {
         if let Some(parent) = self.path.parent() {
             self.error = std::fs::create_dir_all(parent)
@@ -381,6 +426,7 @@ impl Book {
     fn changed(&mut self) {
         self.filtered_hidden.clear();
         self.history.clear();
+        if self.saved.tab<3 {self.saved.offset[self.saved.tab]=0.;}
         self.reset_scroll = true;
         self.cursor_zone = None;
         self.replace_query = false;
@@ -420,7 +466,7 @@ impl Book {
                     if self.typing {
                         self.typing = false;
                         self.replace_query = false;
-                    } else if !self.previous_quest() {
+                    } else if !self.go_back() {
                         self.open = false;
                         self.save();
                     }
@@ -500,9 +546,18 @@ impl Book {
         self.saved.route.is_some_and(|(target, _)| target == id)
     }
     fn tab(&mut self, i: usize) {
+        self.context=None;
         self.history.clear();
         self.filtered_hidden.clear();
         self.reveal_selected = true;
+        self.from_home = false;
+        self.home = i == HOME;
+        self.home_row = 0;
+        if self.home {
+            self.typing = false;
+            self.cancel_price();
+            return;
+        }
         self.saved.tab = i;
         if i == 2 {
             self.cursor_zone = None;
@@ -512,7 +567,8 @@ impl Book {
         self.query.clear();
         self.filter = 0;
         self.reveal = None;
-        self.typing = false
+        self.typing = false;
+        self.restore_section();
     }
     pub(super) fn show(&mut self, i: usize) {
         self.open = true;
@@ -551,15 +607,33 @@ pub(crate) fn launch(w: &mut World, line: &str) -> bool {
     if !w.timeless || !line.starts_with('/') {
         return false;
     }
+    if let Some(raw)=line.trim_start_matches('/').strip_prefix("journalnm ") {
+        let mut args=raw.splitn(3,' ');
+        let kind=args.next();
+        if matches!(kind,Some("pin"|"seen")) && let Some(id)=args.next().and_then(|s|s.parse::<u32>().ok()).filter(|&n|n>0)
+            && let Some(name)=args.next().filter(|s|!s.is_empty() && s.len()<=80 && !s.contains(char::is_control)){
+            load(w);
+            let pin=kind==Some("pin");
+            w.tlmap.book.remember_nm(id,name.to_owned(),pin);
+            if pin {w.mguide_on=true;w.mguide_save=true;}
+        }
+        return true;
+    }
+    if line.trim_start_matches('/').eq_ignore_ascii_case("ql tracker"){
+        w.mguide_on=!w.mguide_on;w.mguide_save=true;return true;
+    }
     let tab = match line.trim_start_matches('/').to_ascii_lowercase().as_str() {
         "ql" | "journal" | "questlog" | "fieldjournal" => None,
         "ql missions" | "journal missions" | "questlog missions" => Some(0),
         "ql quests" | "journal quests" | "questlog quests" => Some(1),
         "atlas" => Some(2),
-        "journey" => Some(3),
+        "journey" | "journey projects" => Some(3),
         _ => return false,
     };
     load(w);
+    super::super::lua::close_window_by(w, "timeless-journal", "journal");
+    super::journal::leave_logs(w);
+    w.tlmap.book.cancel_children();
     w.tlmap.full = None;
     let b = &mut w.tlmap.book;
     if b.open && tab.is_none() {
@@ -567,9 +641,51 @@ pub(crate) fn launch(w: &mut World, line: &str) -> bool {
         b.typing = false;
         return true;
     }
-    b.show(tab.unwrap_or(b.saved.tab));
+    b.show(tab.unwrap_or(HOME));
+    if line.trim_start_matches('/').eq_ignore_ascii_case("journey projects"){
+        b.from_artisan=Some(w.pos_zone);
+        b.topic=2;
+        b.planning.basket=true;
+        b.planning.material=None;
+        b.choice=0;
+        b.typing=false;
+        super::super::lua::close_window_by(w, "timeless-artisan", "artisan");
+    }
     true
 }
+pub(super) fn tracked_quest(w: &World) -> Option<(&str, String, &str)> {
+    let (id, _) = w.tlmap.book.saved.route?;
+    let e = entry(id)?;
+    let step = w.tlmap.book.route.as_ref()?;
+    if e.mission() || step.log != 251 || step.mission != e.id {
+        return None;
+    }
+    let active = quests::has(&w.journal, e.log as usize, e.id as u32, false);
+    let label = if !active {
+        "Planned quest".to_string()
+    } else if step.step > 0 && step.steps >= step.step {
+        format!("Current quest · {}/{}", step.step, step.steps)
+    } else {
+        "Current quest".to_string()
+    };
+    Some((&e.name, label, &step.text))
+}
+
+pub(in crate::client) fn material_info(w:&World,id:u16,zone:impl Fn(u16)->String)->Vec<String>{
+    let mut lines=planning::material_sources(id,zone);
+    if let Some((key,_))=w.tlmap.book.saved.route && let Some(e)=entry(key)
+        && let Some((_,_,n,_))=e.materials.iter().find(|(_,i,_,_)|*i==id){
+        let label=if e.alternatives {"Option"}else{"Tracked"};
+        lines.insert(0,format!("{label} · {} · {}/{} in inventory",e.name,owned(w,id),n));
+    }
+    lines
+}
+
+pub(super) fn material(id:u16) -> bool {
+    static IDS: OnceLock<BTreeSet<u16>> = OnceLock::new();
+    IDS.get_or_init(|| index().recipes.iter().flat_map(|r|r.3.iter().map(|v|v.0)).collect()).contains(&id)
+}
+
 fn owned(w: &World, item: u16) -> u32 {
     w.inv
         .slots
@@ -601,11 +717,15 @@ fn destination(e: &Entry, n: usize) -> Option<Step> {
         ..Default::default()
     })
 }
+pub(in crate::client) fn refresh_awards(w:&mut World) {
+    w.tlmap.book.invalidate_quote();
+}
 pub(super) fn sync(w: &mut World) {
     if !w.timeless || !w.in_scene() {
         return;
     }
     load(w);
+    memory::tick(w);
     let Some((id, n)) = w.tlmap.book.saved.route else { return };
     if id & adventure::CAMP != 0 { return w.tlmap.book.stop(); } // Retired manual waypoint.
     if id & (planning::SHOP | expedition::DEST) != 0 {
@@ -633,10 +753,17 @@ pub(super) fn sync(w: &mut World) {
         && quests::has(&w.journal, e.log as usize, e.id as u32, true)
         && !quests::has(&w.journal, e.log as usize, e.id as u32, false)
     {
+        if n==0 && let Some(before)=w.tlmap.book.route.clone(){w.tlmap.book.record_step(&before);}
         w.tlmap.book.stop();
         return;
     }
     let step = if n == 0 { e.suggested(w) } else { n };
+    if n==0 && !e.mission() && e.confirmed.contains(&step)
+        && w.mguide.quest_steps.contains(&(e.log,e.id,step))
+        && let Some(before)=w.tlmap.book.route.clone()
+        && (before.step as usize)<step {
+        w.tlmap.book.record_step(&before);
+    }
     if w.tlmap.book.route.as_ref().is_none_or(|r| r.step as usize != step) {
         w.tlmap.book.route = destination(e, step)
     }
@@ -693,8 +820,10 @@ enum Action {
     Guide(u32, usize),
     Resume,
     Nation(u8),
+    Monster(u32),
     Recipe(u32),
-    Legacy(&'static str),
+    Withdraw(u16,u32),
+    Page(Page),
     Map,
 }
 fn preview(p: &View, l: &Location) -> Option<Region> {
@@ -1099,7 +1228,7 @@ fn atlas(ui: &mut Ui, p: &View, w: &World, b: &mut Book, act: &mut Option<Action
                 .max_height(height - 34.)
                 .auto_shrink([false, false]);
             if b.reset_scroll {
-                area = area.vertical_scroll_offset(0.);
+                area = area.vertical_scroll_offset(b.saved.offset[2]);
                 b.reset_scroll = false;
             }
             let scroll = area.show(ui, |ui| {
@@ -1298,6 +1427,13 @@ fn details(ui: &mut Ui, p: &View, w: &World, b: &mut Book, e: &'static Entry, ac
                 let need = qty.saturating_sub(owned);
                 let summary = if need==0 {format!("{name} · Ready ({owned}/{qty})")}
                     else {format!("{name} · {owned}/{qty} in inventory · Need {need}")};
+                let stored=w.artisan_counts.get(item).copied().unwrap_or(0);
+                if need>0 && stored>0 && w.lua.takes("/journeywithdraw") {
+                    let count=need.min(stored);
+                    if ui.button(format!("Withdraw {count} × {name} · {stored} stored")).clicked(){
+                        *act=Some(Action::Withdraw(*item,count));
+                    }
+                }
                 if sources.is_empty() {
                     ui.label(summary);
                 } else {
@@ -1470,6 +1606,7 @@ fn browse(ui: &mut Ui, p: &View, w: &World, b: &mut Book, act: &mut Option<Actio
                     b.filtered_hidden.clear();
                 }
                 b.filter = i;
+                b.saved.offset[tab]=0.;
                 if i == 10 {
                     b.saved.hide_rewards = false;
                 }
@@ -1576,7 +1713,37 @@ fn browse(ui: &mut Ui, p: &View, w: &World, b: &mut Book, act: &mut Option<Actio
     }
     let target =
         selected.suggested(w).checked_sub(1).and_then(|i| selected.guide.get(i)).unwrap_or_else(|| selected.target(w));
-    if b.follow && selected.review(w).0 != Status::Done && target.zone != 0 {
+    if std::mem::take(&mut b.bookmark) {
+        toggle(&mut b.saved.marks,selected.key());
+        if b.saved.marks.contains(&selected.key()){
+            if selected.mission(){b.saved.show_missions=true;}else{b.saved.show_quests=true;}
+        }
+    }
+    if let Some(row)=b.context {
+        let mut options=vec![];
+        if selected.review(w).0!=Status::Done {
+            if target.zone!=0 {options.push(("Track".to_owned(),Action::Guide(selected.key(),0)));}
+            if w.lua.takes("/journeywithdraw"){
+                for (name,item,qty,_) in &selected.materials {
+                    let amount=qty.saturating_sub(owned(w,*item)).min(w.artisan_counts.get(item).copied().unwrap_or(0));
+                    if amount>0 {options.push((format!("Withdraw {amount} × {name}"),Action::Withdraw(*item,amount)));}
+                }
+            }
+        }
+        let row=row.min(options.len());
+        b.context=Some(row);
+        let mut chosen=None;
+        ui.horizontal_wrapped(|ui|{
+            for (i,(text,_)) in options.iter().enumerate(){
+                if ui.selectable_label(i==row,text).clicked(){chosen=Some(i);}
+            }
+            if ui.selectable_label(row==options.len(),"Back").clicked(){chosen=Some(options.len());}
+        });
+        if let Some(i)=chosen.or_else(||b.confirm.then_some(row)){
+            b.context=None;
+            *act=options.into_iter().nth(i).map(|(_,a)|a);
+        }
+    }else if b.follow && selected.review(w).0 != Status::Done && target.zone != 0 {
         *act = Some(Action::Guide(selected.key(), 0));
     } else if b.confirm {
         if let Some(r) = preview(p, target) {
@@ -1656,14 +1823,133 @@ fn browse(ui: &mut Ui, p: &View, w: &World, b: &mut Book, act: &mut Option<Actio
         ui.add_space(5.);
         ui.vertical(|ui| {
             ui.set_width((width - left - 30.).max(140.));
-            egui::ScrollArea::vertical()
-                .id_salt(("journal-detail", selected.key()))
-                .max_height(height)
-                .show(ui, |ui| details(ui, p, w, b, selected, act));
+            let area=egui::ScrollArea::vertical().id_salt(("journal-detail",selected.key())).max_height(height);
+            let scroll=b.detail_scroll(tab,area).show(ui, |ui| {
+                    ui.scroll_with_delta(egui::vec2(0.,w.padx.details_scroll));
+                    details(ui,p,w,b,selected,act)
+                });
+            b.detail_position(tab,scroll.state.clamped_offset().y);
         });
     });
 }
-fn chapter(ui:&mut Ui, m:&super::Modern, name:&str, icon:&str, selected:bool)->bool {
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Page {
+    Chapter(usize),
+    Records,
+    MissionLog,
+    QuestLog,
+    Tool(&'static str),
+}
+
+pub(super) fn header(ui: &mut Ui, m: &super::Modern, active: Page) -> Option<Page> {
+    let mut next = None;
+    ui.spacing_mut().interact_size.y = 27.;
+    ui.spacing_mut().item_spacing = egui::vec2(7., 5.);
+    ui.horizontal_wrapped(|ui| {
+        for (page, name, icon) in [
+            (Page::Chapter(HOME), "Home", "icons/mog_house"),
+            (Page::Chapter(0), "Missions", "icons/quest_log"),
+            (Page::Chapter(1), "Quests", "icons/quest"),
+            (Page::Chapter(2), "World Atlas", "icons/map"),
+            (Page::Chapter(3), "Journey", "icons/abilities"),
+            (Page::Records, "Records of Eminence", "icons/quest_log"),
+        ] {
+            if chapter(ui, m, name, icon, active == page) && active != page {
+                next = Some(page);
+            }
+        }
+        ui.menu_button("More", |ui| {
+            for (name, page) in [
+                ("Mission log", Page::MissionLog), ("Quest log", Page::QuestLog),
+                ("Companion stories", Page::Tool("//ql stories")), ("Custom quests", Page::Tool("//ql quests")),
+                ("Sidebar", Page::Tool("//ql tracker")),
+            ] {
+                if ui.selectable_label(active == page, name).clicked() {
+                    if active != page { next = Some(page); }
+                    ui.close();
+                }
+            }
+        });
+    });
+    next
+}
+
+// Keep the four saved guide chapters intact while displaying a native list.
+pub(super) fn open_page(w: &mut World, page: Page) {
+    load(w);
+    super::super::lua::close_window_by(w, "timeless-journal", "journal");
+    super::journal::leave_logs(w);
+    let b = &mut w.tlmap.book;
+    let resume = b.open || b.records_return;
+    b.cancel_children();
+    b.typing = false;
+    b.cancel_price();
+    b.open = false;
+    match page {
+        Page::Chapter(i) => {
+            if resume && b.saved_tab() == i { b.open = true; } else { b.show(i); }
+        }
+        Page::Tool(cmd) => {
+            if cmd == "//ql tracker" { b.show(HOME); b.live.settings=true; w.mguide_on=true; w.mguide_save=true; return; }
+            else { b.legacy_return = Some((w.pos_zone, std::time::Instant::now()+std::time::Duration::from_millis(500), false)); }
+            w.lua.type_line(cmd);
+        }
+        Page::MissionLog | Page::QuestLog | Page::Records => {
+            b.records_return = resume;
+            if page == Page::MissionLog {
+                super::super::missions::open_menu(w);
+            } else {
+                super::super::quests::open(w);
+                if page == Page::Records { w.journal_roe = Some(0); }
+            }
+        }
+    }
+}
+
+pub(super) fn events(w: &mut World, events: &[egui::Event]) -> bool {
+    let b = &mut w.tlmap.book;
+    if !b.typing && !b.price_open() {
+        for e in events {
+            if let egui::Event::Key { key, modifiers, pressed: true, repeat: false, .. } = e {
+                use egui::Key::*;
+                let left = (*key == Tab && modifiers.shift) || (*key == ArrowLeft && modifiers.is_none());
+                if b.home {
+                    match key {
+                        Escape => { b.open = false; b.save(); }
+                        _ if left => open_page(w, Page::Records),
+                        Tab | ArrowRight => b.tab(0),
+                        ArrowDown => b.move_by = 1,
+                        ArrowUp => b.move_by = -1,
+                        Enter => b.confirm = true,
+                        _ => continue,
+                    }
+                    return true;
+                }
+                if b.saved.tab<2 {
+                    match key {
+                        F6=>{b.context=if b.context.is_some(){None}else{Some(0)};return true;}
+                        F7=>{b.bookmark=true;return true;}
+                        Escape if b.context.is_some()=>{b.context=None;return true;}
+                        ArrowUp if b.context.is_some()=>{b.context=b.context.map(|n|n.saturating_sub(1));return true;}
+                        ArrowDown if b.context.is_some()=>{b.context=b.context.map(|n|n.saturating_add(1));return true;}
+                        Enter if b.context.is_some()=>{b.confirm=true;return true;}
+                        _=>{b.context=None;}
+                    }
+                }else if *key==F7 && b.saved.tab==2 {b.follow=true;return true;}
+                let prev = (*key == Tab && modifiers.shift) || (*key == ArrowLeft && modifiers.is_none());
+                let next = (*key == Tab && !modifiers.shift) || (*key == ArrowRight && modifiers.is_none());
+                if prev && b.saved.tab == 0 { b.tab(HOME); return true; }
+                if next && b.saved.tab == 3 {
+                    open_page(w, Page::Records);
+                    return true;
+                }
+            }
+        }
+    }
+    !b.home && b.events(events)
+}
+
+pub(super) fn chapter(ui:&mut Ui, m:&super::Modern, name:&str, icon:&str, selected:bool)->bool {
     let mut text=egui::text::LayoutJob::default();
     text.append(name,26.,egui::TextFormat{font_id:egui::FontId::new(m.theme.ui*1.12,super::menu_family()),
         color:m.theme.color(if selected {"gold"} else {"text"}),..Default::default()});
@@ -1680,8 +1966,19 @@ fn chapter(ui:&mut Ui, m:&super::Modern, name:&str, icon:&str, selected:bool)->b
 }
 
 impl Book {
+    fn go_back(&mut self) -> bool {
+        if self.previous_quest() { return true; }
+        if !self.from_home {
+            self.reopen_artisan=self.from_artisan.is_some();
+            return false;
+        }
+        let row = self.home_row;
+        self.tab(HOME);
+        self.home_row = row;
+        true
+    }
     fn previous_quest(&mut self)->bool {
-        if self.saved.tab!=1 {return false;}
+        if self.home || self.saved.tab!=1 {return false;}
         let Some((parent,q,f,y))=self.history.pop() else {return false};
         self.saved.selected[1]=Some(parent);
         self.query=q;
@@ -1690,9 +1987,12 @@ impl Book {
         self.reveal_selected=true;
         true
     }
-    pub(crate) fn has_child(&self)->bool {self.recipe_return.is_some() || self.legacy_return.is_some() || self.records_return}
+    pub(crate) fn has_child(&self)->bool {self.live.atlas_return.is_some() || self.recipe_return.is_some() || self.legacy_return.is_some() || self.records_return}
     pub(super) fn cancel_children(&mut self) {
+        self.live.atlas_return=None;
         self.return_to_book=false;
+        self.from_artisan=None;
+        self.reopen_artisan=false;
         self.recipe_return=None;
         self.records_return=false;
         self.legacy_return=None;
@@ -1700,8 +2000,151 @@ impl Book {
     }
 }
 
+pub(super) const HOME: usize = 4;
+
+fn home_row(ui: &mut Ui, m: &super::Modern, label: &str, icon: &str, detail: &str, on: bool) -> egui::Response {
+    let width = ui.available_width();
+    let mut text = egui::text::LayoutJob::default();
+    text.wrap.max_width = (width - 82.).max(100.);
+    text.append(label, 0., egui::TextFormat {
+        font_id: egui::FontId::new(m.theme.ui * 1.24, super::menu_family()),
+        color: m.theme.color("gold"), ..Default::default()
+    });
+    if !detail.is_empty() {
+        text.append(&format!("    {detail}"), 0., egui::TextFormat {
+            font_id: egui::FontId::proportional(m.theme.ui),
+            color: m.theme.color(if on {"text"} else {"muted"}), ..Default::default()
+        });
+    }
+    let galley = ui.painter().layout_job(text);
+    let size = egui::vec2(width, (galley.size().y + 16.).max(44.));
+    let (rect,response) = ui.allocate_exact_size(size,egui::Sense::click());
+    let face = if on {"controls/list_row_selected"} else if response.hovered() {"controls/list_row_hover"} else {"controls/list_row_normal"};
+    super::rows::face(ui.painter(),m,rect,face,Color32::WHITE);
+    let mut art=rect;
+    art.min.x += 22.;
+    super::pewter::symbol(ui,m,icon,art);
+    ui.painter().galley(rect.left_center()+egui::vec2(52.,-galley.size().y/2.),galley,Color32::WHITE);
+    super::rows::more_mark(ui.painter(),m,rect,on);
+    response
+}
+
+// Home is transient. Opening it must never overwrite the character's last chapter.
+fn home(ui: &mut Ui, view: &View, w: &World, b: &mut Book, act: &mut Option<Action>, height: f32) {
+    use super::tlguide;
+    enum Link { Route(Action), Chapter(usize), Guide(u32), Basket, Gear, Recent(memory::Recent) }
+    let m = view.m;
+    let mut rows = Vec::new();
+    let mut goal = None;
+    if let Some(step) = b.route.as_ref().or_else(|| tlguide::tracked(w)) {
+        let title = if b.route.is_some() {
+            b.saved.route.and_then(|(id,_)| entry(id)).map(|e| e.name.clone()).unwrap_or_else(||step.number.clone())
+        } else {
+            tlguide::mission_name(w,step)
+        };
+        let name = if title.is_empty() { &step.number } else { &title };
+        let progress = if step.step > 0 && step.steps > 1 {
+            format!("   ·   Step {} of {}",step.step,step.steps)
+        } else { String::new() };
+        goal = Some((format!("{name}{progress}"),tlguide::objective(w,step)));
+        if step.zone != 0 {
+            let target = view.names.get(step.zone as usize).cloned().unwrap_or_default();
+            if (step.zone == w.pos_zone && step.at.is_some()) || tlmap::exit_toward(w,step.zone).is_some() {
+                rows.push(("Show route","icons/map",target,Link::Route(Action::Resume)));
+            } else if let Some(region) = view.gu.and_then(|g|pages(g.map_regions(),step.zone).into_iter().next()) {
+                rows.push(("Preview destination","icons/map",target,Link::Route(Action::Preview(region,None))));
+            }
+        }
+    }
+    if let Some((id,_)) = b.saved.route
+        && let Some(e) = entry(id)
+        && (b.saved.tab >= 2 || b.saved.selected[b.saved.tab] != Some(id))
+    {
+        rows.push(("Open guide","icons/quest",e.name.clone(),Link::Guide(id)));
+    }
+    if b.saved.visited || b.saved.tab != 0 || b.saved.selected[0].is_some() {
+        let i = b.saved.tab;
+        let detail = match i {
+            0|1 => b.saved.selected[i].and_then(entry).map(|e|e.name.clone()).unwrap_or_else(||["Missions","Quests"][i].into()),
+            2 => "World Atlas".into(),
+            _ => format!("Journey · {}",adventure::TOPICS[b.topic.min(9)]),
+        };
+        if i < 2 && b.saved.selected[i].is_some_and(|id| b.tracks(id)) {
+            rows.push(("Open guide","icons/quest_log","View steps and requirements".into(),Link::Chapter(i)));
+        } else {
+            rows.push(("Last chapter","icons/quest_log",detail,Link::Chapter(i)));
+        }
+    }
+    if let Some((name,progress))=super::super::roe::first_active_summary(w) {
+        rows.push(("Records of Eminence","icons/quest_log",format!("{name}  ·  {progress}"),Link::Route(Action::Records)));
+    }
+    let plan = &b.saved.plan;
+    if !plan.batches.is_empty() {
+        rows.push(("Shopping list","icons/items",format!("Saved recipes · {}",plan.batches.len()),Link::Basket));
+    }
+    if !plan.wish.is_empty() {
+        rows.push(("Loadout","icons/equipment",format!("Wish list · {}",plan.wish.len()),Link::Gear));
+    }
+    if rows.is_empty() || (!b.saved.visited && b.saved.route.is_none() && rows.len() == 1) {
+        rows.push(("Start here","icons/abilities","Explore your next steps in Journey".into(),Link::Chapter(3)));
+    }
+    if let Some((id,name,status))=b.pinned(){
+        rows.push(("Tracked NM","icons/map",format!("{name} · {status}"),Link::Route(Action::Monster(id))));
+    }
+    let saved_at=rows.len();
+    for &id in &b.saved.marks {
+        if let Some(e)=entry(id){rows.push(("Bookmark","icons/quest",e.name.clone(),Link::Guide(id)));}
+    }
+    let recent_at=rows.len();
+    for r in &b.saved.memory.recent {
+        if let Some((label,icon,title))=r.title(view){rows.push((label,icon,title,Link::Recent(r.clone())));}
+    }
+    b.home_row=b.home_row.saturating_add_signed(b.move_by).min(rows.len()-1);
+    let mut pick=None;
+    egui::ScrollArea::vertical().id_salt("journal_home").max_height(height).auto_shrink([false,true]).show(ui,|ui|{
+        ui.add_space(8.);
+        ui.colored_label(m.theme.color("focus"),format!("{}   ·   {}",w.name,view.names.get(w.pos_zone as usize).map_or("",String::as_str)));
+        if let Some((title,text))=goal {
+            ui.add_space(5.);
+            ui.label(RichText::new(title).family(super::menu_family()).size(m.theme.title*1.4).color(m.theme.color("gold")));
+            ui.label(text);
+        }
+        ui.add_space(6.);
+        ui.separator();
+        memory::preferences(ui,b);
+        for (i,(label,icon,detail,link)) in rows.into_iter().enumerate() {
+            if i==saved_at && i<recent_at {ui.strong("Bookmarks");}
+            if i==recent_at {ui.strong("Recently viewed");}
+            let on = i == b.home_row;
+            let row = home_row(ui,m,label,icon,&detail,on);
+            if on && b.move_by != 0 { row.scroll_to_me(None); }
+            if row.clicked() || (on && b.confirm) { pick = Some(link); }
+        }
+    });
+    match pick {
+        Some(Link::Recent(r))=>{b.visit_recent(r.clone(),view,act);b.note(r);b.from_home=true;}
+        Some(Link::Route(a)) => *act=Some(a),
+        Some(Link::Guide(id)) => {
+            if let Some(e) = entry(id) { adventure::visit(b,e); }
+        }
+        Some(Link::Chapter(i)) => b.tab(i),
+        Some(Link::Basket) => { b.tab(3); b.topic=2; b.planning.basket=true; }
+        Some(Link::Gear) => {
+            b.tab(3); b.topic=8; b.planning.outfit=false;
+            b.planning.only_owned=false; b.planning.wishlist=true;
+        }
+        None => {}
+    }
+    if !b.home { b.from_home = true; }
+}
+
 pub(super) fn draw(p: &mut Panels, w: &mut World) {
-    if w.tlmap.book.records_return && w.quests.is_none() {
+    if std::mem::take(&mut w.tlmap.book.reopen_artisan)
+        && w.tlmap.book.from_artisan.take()==Some(w.pos_zone) && w.timeless && w.in_scene()
+        && !w.tlmap.book.open && w.lua.takes("/artisan") {
+        w.lua.type_line("//artisan recipes");
+    }
+    if w.tlmap.book.records_return && w.quests.is_none() && w.missions.is_none() {
         w.tlmap.book.records_return=false;
         w.tlmap.book.open=w.timeless && w.in_scene();
     }
@@ -1737,25 +2180,23 @@ pub(super) fn draw(p: &mut Panels, w: &mut World) {
     }
     let view = View { gu: p.gu, m: p.m, names };
     let mut b = std::mem::take(&mut w.tlmap.book);
-    let mut old = b.saved.clone();
+    let old = b.saved.clone();
     let mut act = None;
     let rect = p.ctx.content_rect();
     let width = (rect.width() - 48.).clamp(420., 920.);
     let height = (rect.height() - 225.).clamp(145., 495.);
     p.panel_closable(PANEL, Some(Title { icon: None, text: "Journal", note: None, name: false }), width, |ui| {
-        ui.spacing_mut().interact_size.y = 27.;
-        ui.spacing_mut().item_spacing = egui::vec2(7., 5.);
-        ui.horizontal_wrapped(|ui| {
-            for (i,(title,icon)) in [("Missions","icons/quest_log"),("Quests","icons/quest"),("World atlas","icons/map"),("Journey","icons/abilities")].iter().enumerate() {
-                if chapter(ui,view.m,title,icon,b.saved.tab==i) && b.saved.tab!=i {b.tab(i)}
+        if let Some(page) = header(ui, view.m, Page::Chapter(b.saved_tab())) {
+            match page {
+                Page::Chapter(i) => b.tab(i),
+                other => act = Some(Action::Page(other)),
             }
-            ui.menu_button("More",|ui|{
-                for (title,cmd) in [("Stories","//ql stories"),("Custom quests","//ql quests"),("Overview","//ql tracker")] {
-                    if ui.button(title).clicked(){act=Some(Action::Legacy(cmd));ui.close();}
-                }
-            });
-        });
-        if b.saved.tab == 3 {
+        }
+        let section=if b.home {0} else {match (b.saved.tab,b.topic){(3,2)=>5,(3,8)=>6,(t,_)=>t+1}};
+        let height=height-memory::banner(ui,&b,section);
+        if b.home {
+            home(ui, &view, w, &mut b, &mut act, height);
+        } else if b.saved.tab == 3 {
             adventure::draw(ui, &view, w, &mut b, &mut act, height);
         } else {
             ui.horizontal_wrapped(|ui| {
@@ -1788,9 +2229,7 @@ pub(super) fn draw(p: &mut Panels, w: &mut World) {
                     b.stop()
                 }
             });
-            if b.reset_scroll {
-                b.saved.offset[b.saved.tab] = 0.;
-            }
+
             if b.saved.tab == 2 {
                 atlas(ui, &view, w, &mut b, &mut act, height)
             } else {
@@ -1798,8 +2237,25 @@ pub(super) fn draw(p: &mut Panels, w: &mut World) {
             }
         }
         ui.separator();
-        if b.price_open() {
+        if !b.home {
+            b.capture();
+            b.saved.visited = true;
+            b.saved.journey_topic = b.topic;
+        }
+        if b.home {
+            if w.padx.used {
+                let n = super::super::timeless::padx::names(w);
+                let (yes,no) = if w.pad_cfg.swap {(n.b,n.a)} else {(n.a,n.b)};
+                ui.weak(format!("↑ ↓ Choose    {yes} Open    {no} Back    {}/{} Tabs",n.lb,n.rb));
+            } else {
+                ui.weak("↑ ↓ Choose    Enter Open    ← → Tabs    Esc Back");
+            }
+        } else if b.price_open() {
             ui.weak("Price in gil    Up to 9 digits    Enter Save    Esc Cancel");
+        } else if w.padx.used && b.saved.tab<2 {
+            let n=super::super::timeless::padx::names(w);
+            let (yes,no)=if w.pad_cfg.swap {(n.b,n.a)}else{(n.a,n.b)};
+            ui.weak(format!("{yes} Select   {no} Back   {} Actions   {} Bookmark   {}/{} Tabs   {}/{} Filters   Right stick · Scroll",n.x,n.y,n.lb,n.rb,n.lt,n.rt));
         } else if b.saved.tab == 3 {
             ui.weak("← → / LB/RB Tabs    ↑ ↓ Topics    PgUp/Dn or trigger + ↑ ↓ Pick    Enter Open    Esc Back");
         } else if b.saved.tab==2 {
@@ -1817,9 +2273,9 @@ pub(super) fn draw(p: &mut Panels, w: &mut World) {
         let editing=b.price_open();
         b.cancel_price();
         let back=p.m.back_target.borrow().as_deref()==Some(PANEL);
-        b.open=back && (editing || b.typing || b.previous_quest());
+        b.open=back && (editing || b.typing || b.go_back());
         b.typing=false;
-        if !back {b.history.clear();}
+        if !back {b.history.clear();b.from_artisan=None;b.reopen_artisan=false;}
     }
     if let Some(a) = act {
         b.open = false;
@@ -1833,18 +2289,37 @@ pub(super) fn draw(p: &mut Panels, w: &mut World) {
                 b.return_to_book = false;
                 super::super::textcmd::run(w, &cmd, super::super::textcmd::Mode::Internal);
             }
+            Action::Withdraw(item,count) => {
+                b.return_to_book=false;
+                b.recipe_return=Some((w.pos_zone,std::time::Instant::now()+std::time::Duration::from_secs(3),false));
+                w.lua.type_line(&format!("//journeywithdraw {item}:{count}"));
+            }
+            Action::Monster(id) => {
+                b.return_to_book=false;
+                b.open=true;
+                if w.lua.takes("/nmatlas"){
+                    b.open=false;
+                    b.live.atlas_return=Some((std::time::Instant::now(),false));
+                    w.lua.type_line(&format!("//nmatlas {id}"));
+                }
+            }
             Action::Recipe(id) => {
+                b.note(memory::Recent::Recipe(id));
                 b.return_to_book = false;
                 b.recipe_return = Some((w.pos_zone, std::time::Instant::now()+std::time::Duration::from_secs(3), false));
                 w.lua.type_line(&format!("//journeyrecipe {id}"));
             }
-            Action::Legacy(cmd) => {
-                if cmd!="//ql tracker" { b.legacy_return=Some((w.pos_zone,std::time::Instant::now()+std::time::Duration::from_millis(500),false)); } else {b.open=true;}
-                b.return_to_book = false;
-                w.lua.type_line(cmd);
+            Action::Page(page) => {
+                b.open = true;
+                b.zone_names = view.names;
+                b.save();
+                w.tlmap.book = b;
+                open_page(w, page);
+                return;
             }
             Action::Preview(r, l) => {
                 let z = r.zone as u16;
+                b.note(memory::Recent::Map(z));
                 b.saved.recent.retain(|i| *i != z);
                 b.saved.recent.insert(0, z);
                 b.saved.recent.truncate(10);
@@ -1871,12 +2346,14 @@ pub(super) fn draw(p: &mut Panels, w: &mut World) {
             }
             Action::Nation(log) => {
                 b.stop();
+                b.saved.memory.hidden[0]=false;
                 w.mguide_on = true;
                 w.mguide.tracked = Some(log);
                 w.mguide_save = true;
                 tlmap::open_mission(w);
             }
             Action::Guide(id, n) if id & (planning::SHOP | expedition::DEST) != 0 => {
+                b.saved.memory.hidden[0]=false;
                 b.saved.route = Some((id, n));
                 b.route =
                     if id & expedition::DEST != 0 {expedition::step(id,n)} else { planning::shop_step(id, n) };
@@ -1886,6 +2363,8 @@ pub(super) fn draw(p: &mut Panels, w: &mut World) {
             }
             Action::Guide(id, n) => {
                 if let Some(e) = entry(id) {
+                    b.saved.memory.hidden[0]=false;
+                    b.saved.memory.remember(memory::Recent::Guide(id));
                     w.mguide_on = true;
                     if e.live(w).is_some() {
                         w.mguide.tracked = Some(e.log);
@@ -1910,8 +2389,15 @@ pub(super) fn draw(p: &mut Panels, w: &mut World) {
             }
         }
     }
-    old.offset = b.saved.offset;
-    if old != b.saved || !b.open {
+    if !b.home {
+        let t=b.saved.tab;
+        if t<2 && old.selected[t].is_some() && old.selected[t]!=b.saved.selected[t] && let Some(id)=b.saved.selected[t]{b.saved.memory.remember(memory::Recent::Guide(id));}
+        if old.plan.recipe!=b.saved.plan.recipe && let Some(id)=b.saved.plan.recipe{b.saved.memory.remember(memory::Recent::Recipe(id));}
+        if old.memory.gear!=b.planning.compare && let Some(id)=b.planning.compare{b.saved.memory.remember(memory::Recent::Gear(id));}
+    }
+    if old!=b.saved { b.live.dirty=Some(std::time::Instant::now()); }
+    if !b.open || b.live.dirty.is_some_and(|t|t.elapsed().as_millis()>350) {
+        b.live.dirty=None;
         b.save()
     }
     if p.gu.is_some() {
@@ -1941,7 +2427,7 @@ pub(super) fn pins(w: &World, z: u16) -> Vec<(f32, f32, String)> {
 }
 impl Book {
     pub(super) fn saved_tab(&self) -> usize {
-        self.saved.tab
+        if self.home { HOME } else { self.saved.tab }
     }
     pub(super) fn values(&self) -> (bool, bool) {
         (self.saved.show_missions, self.saved.show_quests)
@@ -2001,6 +2487,25 @@ mod tests {
         assert_eq!(prereq(2,80).unwrap().inventory_hint(|_|2),0);
         assert_eq!(prereq(2,80).unwrap().inventory_hint(|_|3),3);
     }
+    #[test]
+    fn home_preserves_chapter_and_returns_after_drilldown() {
+        let mut b = Book::default();
+        b.saved = serde_json::from_str(r#"{"tab":1,"route":[65536,0],"selected":[null,65536]}"#).unwrap();
+        b.show(HOME);
+        assert_eq!(b.saved_tab(), HOME);
+        assert_eq!(b.saved.tab, 1);
+        b.tab(1);
+        b.from_home = true;
+        assert!(b.go_back());
+        assert!(b.home);
+        assert!(!b.go_back());
+        assert_eq!(b.saved.selected[1], Some(65536));
+        assert!(b.tracks(65536));
+        b.show(3);
+        assert!(!b.home);
+        assert!(!b.go_back());
+    }
+
     #[test]
     fn navigation_wraps_tabs_without_changing_tracking() {
         let mut b = Book::default();
@@ -2226,4 +2731,20 @@ mod tests {
         assert_eq!(destination(e, 1).unwrap().zone, 172);
         assert!(destination(e, e.steps.len() + 1).is_none());
     }
+}
+
+#[test]
+fn market_cap_removal_and_old_character_save(){
+    let mut s:Saved=serde_json::from_str("{}").unwrap();
+    for i in 1..=22{toggle_saved(&mut s.auction_items,i);}
+    assert_eq!(s.auction_items.len(),20);
+    toggle_saved(&mut s.auction_items,2);
+    toggle_saved(&mut s.auction_items,22);
+    assert_eq!(s.auction_items[0],22);
+    assert!(!s.auction_items.contains(&2));
+    s.catches.insert(4401,4);
+    s.best_session=4;
+    toggle_saved(&mut s.auction_queries,"Bronze".to_owned());
+    let loaded:Saved=serde_json::from_slice(&serde_json::to_vec(&s).unwrap()).unwrap();
+    assert!(loaded==s);
 }

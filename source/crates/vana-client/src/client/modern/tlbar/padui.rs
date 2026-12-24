@@ -62,6 +62,7 @@ pub(super) fn bar_shown(w: &World) -> bool {
         return false;
     }
     w.tl_bar.cross_set.is_some()
+        || w.tl_bar.pad_note.as_ref().is_some_and(|(_, at)| at.elapsed().as_secs_f32() < 1.4)
         || w.padx.intro > padx::NOTICE
         || match c.show {
             0 => true,
@@ -135,7 +136,21 @@ pub(super) fn bar(ctx: &egui::Context, m: &super::super::Modern, w: &World, view
                     }
                 }
             }
-            // The set changed: a short note over the bar.
+            // Explain assignment where the player is choosing a slot.
+            if held.is_some() && w.pad_cfg.guide && !touring
+                && !w.tl_bar.pad_note.as_ref().is_some_and(|(_, at)| at.elapsed().as_secs_f32() < 1.4)
+            {
+                let hint = if w.tl_bar.locked {
+                    "Unlock the hotbar to edit slots".to_owned()
+                } else if w.tl_bar.cross_prev & (1u64 << hotbar::PAD_BACK) != 0 {
+                    "Press a direction or face button to edit that slot".to_owned()
+                } else {
+                    format!("Keep holding the trigger. Hold {} and press a slot to assign it.", n.view)
+                };
+                outlined(&painter, pos2(rect.center().x, rect.min.y - 6.0), Align2::CENTER_BOTTOM,
+                    &hint, 14.0, m.theme.color("gold"));
+            }
+            // A short confirmation above the bar.
             if let Some((note, at)) = &w.tl_bar.pad_note {
                 let t = at.elapsed().as_secs_f32();
                 if t < 1.4 {
@@ -147,7 +162,7 @@ pub(super) fn bar(ctx: &egui::Context, m: &super::super::Modern, w: &World, view
             }
         },
     );
-    if held.is_some() || w.tl_bar.pad_note.is_some() {
+    if held.is_some() || w.tl_bar.pad_note.as_ref().is_some_and(|(_, at)| at.elapsed().as_secs_f32() < 1.4) {
         ctx.request_repaint();
     }
 }
@@ -279,10 +294,16 @@ pub(super) fn picker(p: &mut Panels, w: &mut World) {
             }
             ui.label(egui::RichText::new(pad_name(&n, "RB")).size(11.0).color(m.theme.color("muted")));
         });
+        let assigned = match &current {
+            Some(hotbar::Slot::Command { line }) if hotbar::artisan_label(line).is_none() => "Current shortcut · Command".to_owned(),
+            Some(s) => format!("Current shortcut · {}", hotbar::name(w, s)),
+            None => "Empty slot".to_owned(),
+        };
+        ui.label(egui::RichText::new(assigned).color(m.theme.color("gold")));
         ui.add_space(4.0);
         egui::ScrollArea::vertical().max_height(320.0).auto_shrink([false, true]).show(ui, |ui| {
             if rows.is_empty() {
-                ui.label(egui::RichText::new("Nothing here yet for this job.").color(m.theme.color("muted")));
+                ui.label(egui::RichText::new("No actions here for this job. Move left or right to change tabs.").color(m.theme.color("muted")));
             }
             for (i, s) in rows.iter().enumerate() {
                 let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::click());
@@ -317,7 +338,7 @@ pub(super) fn picker(p: &mut Panels, w: &mut World) {
         ui.horizontal_wrapped(|ui| {
             // Confirm and cancel as the Confirm Button setting has them.
             let (place, back) = if w.pad_cfg.swap { ("B", "A") } else { ("A", "B") };
-            key(ui, m, &n, place, "Place");
+            key(ui, m, &n, place, if current.is_some() { "Replace" } else { "Assign" });
             ui.add_space(8.0);
             key(ui, m, &n, "Y", "Clear");
             ui.add_space(8.0);
@@ -375,8 +396,8 @@ pub(super) fn intro(ctx: &egui::Context, m: &super::super::Modern, w: &World) {
                 ui.add_space(4.0);
                 ui.label(
                     egui::RichText::new(format!(
-                        "{name} is ready. Hold {} or {} for your actions. We filled them from your keyboard bars.",
-                        n.lt, n.rt
+                        "{name} is ready. Hold {} or {} for your actions. Tap {} in the field for Quick Chat.",
+                        n.lt, n.rt, n.rb
                     ))
                     .color(m.theme.color("text")),
                 );

@@ -99,6 +99,7 @@ fn first_page(class: u8) -> u8 {
 pub struct Keyboard {
     page: u8,
     pub cursor: u16,
+    pub quick: Option<Quick>,
     at: std::cell::Cell<Option<(f32, f32)>>,
 }
 
@@ -108,13 +109,13 @@ const SPECIAL: [u16; 6] = [6, 7, 0x53, 0x55, 0x56, 0x57];
 /// FUN_101b13f0, the pad's RB (key function 0x24): with config 0xc9 on, the keyboard over the open text field, or
 /// over the chat line it opens when none is. Nothing with 0xc9 off, or while it is up.
 pub fn rb(w: &mut World) {
-    if w.game.get(0xc9) == 0 || w.swkbd.is_some() {
+    if (w.game.get(0xc9) == 0 && !w.timeless) || w.swkbd.is_some() {
         return;
     }
     if !super::text_field_open(w) {
         w.typing = true;
     }
-    w.swkbd = Some(Keyboard { page: first_page(5), cursor: 8, at: Default::default() });
+    w.swkbd = Some(Keyboard { quick: (w.timeless && w.typing && w.chat_input.is_empty()).then(|| Quick::new(w.party.slots().leaders[0] != 0)), page: first_page(5), cursor: 8, at: Default::default() });
 }
 
 fn key_event(key: egui::Key, pressed: bool) -> egui::Event {
@@ -131,7 +132,7 @@ fn send_char(w: &mut World, b: u8) {
 }
 
 /// Kind 8, close (FUN_101b5cd0): the chat line closes with it, its text kept; a window field only loses the keyboard.
-fn close(w: &mut World) {
+pub(super) fn close(w: &mut World) {
     if w.typing {
         w.typing = false;
     }
@@ -191,6 +192,10 @@ pub fn update(w: &mut World, gu: Option<&GameUi>, input: &mut super::input::Inpu
     }
     if !super::text_field_open(w) || input.key_pressed_any() {
         w.swkbd = None;
+        return;
+    }
+    if w.swkbd.as_ref().is_some_and(|k| k.quick.is_some()) {
+        input.consume();
         return;
     }
     // The d-pad, one a frame (Up, Down, Left, Right): the layout's links [2] Up, [3] Down, [5] Left, [4] Right.
@@ -410,7 +415,7 @@ pub fn zone_out(w: &mut World) {
 
 pub fn zone_in(w: &mut World) {
     if std::mem::take(&mut w.swkbd_reopen) && w.typing {
-        w.swkbd = Some(Keyboard { page: first_page(5), cursor: 8, at: Default::default() });
+        w.swkbd = Some(Keyboard { quick: None, page: first_page(5), cursor: 8, at: Default::default() });
     }
 }
 
@@ -432,4 +437,85 @@ mod tests {
         assert_eq!((page(6).shift, page(8).shift, page(7).x), (6, 7, 8));
         assert_eq!((first_page(5), first_page(1), first_page(3)), (11, 10, 6));
     }
+}
+
+// Controller-only shortcuts compose a visible draft. Only a second, separate
+// confirm sends it through the ordinary chat editor and its channel rules.
+#[derive(Clone,Debug)]
+pub struct Quick {
+    pub section: usize,
+    pub row: usize,
+    pub channel: usize,
+    pub review: bool,
+    held: u64,
+}
+pub const TOPICS: [&str;5] = ["Party","Battle","Travel","Help","Social"];
+pub const CHANNELS: [&str;3] = ["Say","Party","Linkshell"];
+const PHRASES: [[&str;6];5] = [
+    ["Ready!", "One moment, please.", "Need MP. Resting.", "Looking for a party.", "Can I join you?", "Thanks for the party!"],
+    ["Pulling <t>.", "Please assist me on <t>.", "I need healing!", "Please stop attacking.", "Sleeping <t>.", "Let's retreat!"],
+    ["I'm at <pos>.", "On my way!", "Where should we meet?", "Please wait for me.", "Let's head back.", "I need a moment to zone."],
+    ["Can you help me at <pos>?", "Can someone raise me at <pos>?", "Can you show me the way?", "Do you need help?", "Could you invite me?", "I'm new here."],
+    ["Hello!", "Thank you!", "Nice work!", "Sorry about that.", "Be right back.", "See you next time!"],
+];
+impl Quick {
+    fn new(group:bool)->Self {
+        Self { section:if group {0}else{4}, row:0, channel:usize::from(group), review:false, held:u64::MAX }
+    }
+    pub fn phrases(&self)->&'static [&'static str;6] { &PHRASES[self.section] }
+    pub fn draft(&self)->String {
+        format!("{} {}", ["/say","/party","/linkshell"][self.channel],self.phrases()[self.row])
+    }
+    fn navigate(&mut self,key:u8) {
+        use super::gamepad::slot::*;
+        match key {
+            LEFT|RIGHT => {
+                self.section=(self.section+if key==LEFT{TOPICS.len()-1}else{1})%TOPICS.len();
+                self.row=0;
+            }
+            UP|DOWN => self.row=(self.row+if key==UP{5}else{1})%6,
+            TAB_NEXT|TAB_BACK => self.channel=(self.channel+if key==TAB_BACK{2}else{1})%3,
+            _=>{}
+        }
+    }
+}
+pub fn quick_input(w:&mut World, pad:&mut super::gamepad::Frame) {
+    use super::gamepad::{bit,slot::*};
+    let Some(k)=w.swkbd.as_mut() else{return};
+    let Some(q)=k.quick.as_mut() else{return};
+    let fresh=pad.raw & !q.held;
+    q.held=pad.raw;
+    *pad=Default::default();
+    if fresh==0 {return}
+    if fresh & bit(CANCEL)!=0 {
+        if q.review {q.review=false} else {close(w);}
+    } else if fresh & bit(MENU)!=0 {
+        if q.review {w.chat_input=q.draft();w.chat_caret=None;}
+        k.quick=None;
+    } else if fresh & bit(CONFIRM)!=0 {
+        if q.review {
+            if w.chat_input.is_empty() && w.typing {
+                w.chat_input=q.draft();
+                w.chat_caret=None;
+                w.swkbd=None;
+                send_key(w,egui::Key::Enter);
+            }
+        } else {q.review=true;}
+    } else if !q.review {q.navigate(fresh.trailing_zeros() as u8);}
+}
+
+#[cfg(test)]
+#[test]
+fn quick_chat_wraps_and_previews_the_exact_channel() {
+    use super::gamepad::slot::*;
+    let mut q=Quick::new(false);
+    assert_eq!(q.draft(),"/say Hello!");
+    q.navigate(RIGHT);
+    q.navigate(UP);
+    q.navigate(TAB_BACK);
+    assert_eq!(q.draft(),"/linkshell Thanks for the party!");
+    q.navigate(DOWN);
+    q.navigate(TAB_NEXT);
+    assert_eq!(q.draft(),"/say Ready!");
+    assert_eq!(Quick::new(true).draft(),"/party Ready!");
 }

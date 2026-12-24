@@ -1156,6 +1156,20 @@ impl super::Modern {
         let fish: f32 = o.fish.values().sum();
         heading(ui, "Current Hook Ratio");
         hook_bar(ui, fish, o.item, o.mob, o.none);
+        let (caught,_)=w.tlmap.book.catches();
+        let targets:std::collections::BTreeSet<_>=sp.fish.iter().map(|e|e.id)
+            .filter(|id|d.fish.get(id).is_some_and(|f|f.it==0)).collect();
+        if !targets.is_empty(){
+            let seen=targets.iter().filter(|id|caught.contains_key(*id)).count();
+            ui.label(format!("With this bait · {seen}/{} species in your records",targets.len()));
+            let odds=|id:&u16|o.fish.get(id).copied().unwrap_or_default();
+            if exhausted {ui.weak("Move 20+ yalms for a fresh spot.");}
+            else if let Some(id)=targets.iter().filter(|id|odds(id)>0.0)
+                .max_by(|a,b|caught.contains_key(*b).cmp(&caught.contains_key(*a)).then(odds(a).total_cmp(&odds(b)))) {
+                let tip=if caught.contains_key(id) {"Best hook chance"} else {"New to your records"};
+                ui.colored_label(K::sand(),format!("{tip} · {} · {} to hook", d.fish[id].n,pct1(odds(id))));
+            }
+        }
         heading(ui, "Available Targets");
         ui.label(RichText::new("Current Gear Targets").color(K::dim()));
         let list: Vec<u16> = sp.fish.iter().map(|e| e.id).collect();
@@ -1193,6 +1207,15 @@ impl super::Modern {
 
     fn tab_tracker(&self, ctx: &Context, ui: &mut egui::Ui, w: &World, asks: &mut Asks) {
         let d = angler::data();
+        let (caught,best)=w.tlmap.book.catches();
+        ui.collapsing(format!("Personal records · {} species · Best session {best} fish",caught.len()), |ui|{
+            ui.weak("Recorded on this PC from now on. Reset session keeps these totals.");
+            let mut records:Vec<_>=caught.iter().filter_map(|(id,n)|Some((std::cmp::Reverse(*n),&d.fish.get(id)?.n))).collect();
+            records.sort();
+            egui::ScrollArea::vertical().id_salt("local_catches").max_height(122.).show(ui,|ui|{
+                for (std::cmp::Reverse(n),name) in records {ui.label(format!("{name}  ×{n}"));}
+            });
+        });
         let s = &w.angler.session;
         let now = angler::now_secs();
         let Some(first) = s.first else {

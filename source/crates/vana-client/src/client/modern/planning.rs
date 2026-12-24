@@ -66,29 +66,36 @@ fn catalog() -> &'static Catalog {
 #[derive(Default, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub(super) struct Plan {
-    wish: BTreeSet<u16>,
+    pub(super) wish: BTreeSet<u16>,
+    nearby: bool,
+    preferred: BTreeMap<u16,(u16,String)>,
+    pub(super) seen_level: BTreeMap<u8,u8>,
+    projects: BTreeMap<u8, (BTreeMap<u32,u16>,bool)>,
     outfits: BTreeMap<usize, [u16; 16]>,
-    batches: BTreeMap<u32, u16>,
+    pub(super) batches: BTreeMap<u32, u16>,
     reuse_outputs: bool,
     targets: [u16; 9],
     quotes: BTreeMap<u16, u32>,
     sales: BTreeMap<u16, u32>,
     batch: u16,
-    recipe: Option<u32>,
+    pub(super) recipe: Option<u32>,
     slot: usize,
 }
 #[derive(Default)]
 pub(super) struct Session {
-    job: usize,
-    level: u8,
-    only_owned: bool,
-    ingredient: bool,
-    wishlist: bool,
-    outfit: bool,
-    basket: bool,
-    reveal: bool,
-    compare: Option<u16>,
-    material: Option<u16>,
+    pub(super) job: usize,
+    pub(super) level: u8,
+    pub(super) only_owned: bool,
+    pub(super) ingredient: bool,
+    ready_only: bool,
+    hops: HashMap<u16,usize>,
+    goal: u32,
+    pub(super) wishlist: bool,
+    pub(super) outfit: bool,
+    pub(super) basket: bool,
+    pub(super) reveal: bool,
+    pub(super) compare: Option<u16>,
+    pub(super) material: Option<u16>,
     editing: Option<Quote>,
 }
 
@@ -137,7 +144,7 @@ impl Book {
         }
         true
     }
-    pub(super) fn price_open(&self)->bool { self.planning.editing.is_some() }
+    pub(in crate::client) fn price_open(&self)->bool { self.planning.editing.is_some() }
     pub(super) fn cancel_price(&mut self) { self.planning.editing=None; }
 }
 fn eligible(g: &Gear, job: usize, level: u8, slot: usize, race: u8) -> bool {
@@ -147,6 +154,38 @@ fn eligible(g: &Gear, job: usize, level: u8, slot: usize, race: u8) -> bool {
         && slot < 16
         && g.slot & (1 << slot) != 0
         && (g.race == 0 || ((1..=8).contains(&race) && g.race & (1 << (race - 1)) != 0))
+}
+fn stat_changes(left:&str,right:&str)->Vec<String>{
+    let mut values=BTreeMap::new();
+    for (stats,sign) in [(left,-1),(right,1)] {
+        for piece in stats.split(" · ") {
+            if let Some((name,amount))=piece.rsplit_once(' ')
+                && name!="DEF" && let Ok(n)=amount.parse::<i32>() {
+                *values.entry(name.to_owned()).or_insert(0)+=sign*n;
+            }
+        }
+    }
+    values.into_iter().filter(|(_,n)|*n!=0).map(|(s,n)|format!("{s} {n:+}")).collect()
+}
+pub(in crate::client::modern) fn equipment_compare(ui:&mut Ui,old:u16,new:u16){
+    if old==new {return;}
+    let find=|id|catalog().gear.iter().find(|g|g.id==id);
+    let (Some(left),Some(right))=(find(old),find(new)) else{return;};
+    ui.separator();
+    ui.columns(2,|cols|{
+        for (col,role,g) in [(0,"Equipped",left),(1,"Selected",right)]{
+            cols[col].strong(format!("{role} · {}",g.name));
+            cols[col].label(summary(g));
+        }
+    });
+    let mut delta=vec![];
+    if left.defense!=right.defense{delta.push(format!("DEF {:+}",right.defense-left.defense));}
+    if left.skill==right.skill && left.dmg>0 && right.dmg>0 {
+        delta.push(format!("DMG {:+} · Delay {:+}",right.dmg-left.dmg,right.delay-left.delay));
+    }
+    delta.extend(stat_changes(&left.stats,&right.stats));
+    if !delta.is_empty(){ui.label(delta.join(" · "));}
+    ui.weak("Base items only. Set effects, augments and other slots can change totals.");
 }
 fn summary(g: &Gear) -> String {
     let mut parts = vec![];
@@ -268,6 +307,13 @@ fn source(ui: &mut Ui, p: &View, w: &World, b: &mut Book, act: &mut Option<Actio
         let mut list: Vec<_> = src.shops.iter().enumerate().collect();
         list.sort_by_key(|(_, s)| (s.0 != w.pos_zone, s.4 == 1 || s.4 == 2, s.3));
         for (n, Shop(z, name, _, price, rank)) in list {
+            if !matches!(*rank,1|2) {
+                let mut chosen=b.saved.plan.preferred.get(&id).is_some_and(|(zone,npc)|zone==z && npc==name);
+                if ui.checkbox(&mut chosen, format!("Prefer {name} for this item")).on_hover_text("Use this vendor on your shopping route, even when another shop is closer.").changed() {
+                    if chosen {b.saved.plan.preferred.insert(id,(*z,name.clone()));}
+                    else {b.saved.plan.preferred.remove(&id);}
+                }
+            }
             if ui.button(format!("Track {name} · {} · {price} gil{}", place_name(p, w, *z), condition(*rank))).clicked()
             {
                 *act = Some(Action::Guide(SHOP | id as u32, n));
@@ -541,7 +587,7 @@ pub(super) fn loadout(ui: &mut Ui, p: &View, w: &World, b: &mut Book, act: &mut 
         b.planning.reveal = false;
     }
     ui.columns(2, |cols| {
-        cols[0].weak(format!("{} choices · Owned first, then level", list.len()));
+        cols[0].weak(format!("{} {} · Owned first, then level", list.len(), if list.len()==1 {"choice"} else {"choices"}));
         egui::ScrollArea::vertical().id_salt(("gear", slot, selected)).max_height(height).show(&mut cols[0], |ui| {
             if list.is_empty() {
                 ui.label(if b.planning.wishlist {
@@ -645,9 +691,41 @@ impl Sources {
         self.offer().map_or(0, |(_, s)| s.3)
     }
 }
-fn supplier(ui: &mut Ui, p: &View, w: &World, id: u16, act: &mut Option<Action>) {
+pub(super) fn material_sources(id:u16, zone:impl Fn(u16)->String)->Vec<String> {
+    let Some(s)=catalog().sources.get(&id) else {return vec![]};
+    let mut lines=Vec::new();
+    for Shop(z,n,_,price,rank) in s.shops.iter().take(3){
+        lines.push(format!("{} · {n} · ~{price} gil{}",zone(*z),condition(*rank)));
+    }
+    for (z,mob,_,_,_) in s.drops.iter().take(2) {
+        lines.push(format!("Drop · {mob} · {}",zone(*z)));
+    }
+    if s.market {lines.push("Auction House · check current listings".into());}
+    lines
+}
+fn shopping_hops(start:u16)->HashMap<u16,usize>{
+    let mut edges=HashMap::<u16,Vec<u16>>::new();
+    for (a,_,b) in tlmap::zone_lines(){edges.entry(*a).or_default().push(*b);}
+    let mut hops=HashMap::from([(start,0)]);
+    let mut q=std::collections::VecDeque::from([start]);
+    while let Some(zone)=q.pop_front(){
+        let next=hops[&zone]+1;
+        for &dest in edges.get(&zone).into_iter().flatten(){
+            if let std::collections::hash_map::Entry::Vacant(e)=hops.entry(dest){
+                e.insert(next);
+                q.push_back(dest);
+            }
+        }
+    }
+    hops
+}
+fn nearest<'a>(src:&'a Sources,hops:&HashMap<u16,usize>)->Option<(usize,&'a Shop)>{
+    src.shops.iter().enumerate().filter(|(_,s)|!matches!(s.4,1|2))
+        .min_by_key(|(_,s)|(hops.get(&s.0).copied().unwrap_or(usize::MAX),s.3))
+}
+fn supplier(ui: &mut Ui, p: &View, w: &World, id: u16, act: &mut Option<Action>,offer:Option<(usize,&Shop)>) {
     let src = &catalog().sources[&id];
-    if let Some((n, Shop(zone, name, _, gil, rank))) = src.offer() {
+    if let Some((n, Shop(zone, name, _, gil, rank))) = offer {
         ui.horizontal_wrapped(|ui| {
             if ui.small_button(format!("Track {name}")).clicked() {
                 *act = Some(Action::Guide(SHOP | id as u32, n));
@@ -680,7 +758,7 @@ fn price(ui: &mut Ui, b: &mut Book, id: u16, default: u32, sale: bool) -> u32 {
             return;
         }
         let r=ui.add(egui::DragValue::new(&mut amount).range(0..=999_999_999u32).speed(1))
-            .on_hover_text("Drag to adjust or click to type a price.");
+            .on_hover_text("Drag to adjust or click to type a price. Enter saves, Esc cancels.");
         if r.clicked() {
             r.surrender_focus();
             b.typing=false;
@@ -775,22 +853,31 @@ fn basket(
     let db = catalog();
     let accent = p.m.theme.color("focus");
     ui.horizontal_wrapped(|ui| {
+        ui.checkbox(&mut b.saved.plan.nearby,"Nearby vendors").on_hover_text("Prefer fewer walking zone crossings over price. Stock and access can vary.");
         ui.checkbox(&mut b.saved.plan.reuse_outputs, "Use planned ingredients");
         ui.weak("Assumes normal yields. After crafting, remove finished batches and refresh storage.");
     });
     let stock = planned_stock(&b.saved.plan, &index().recipes, &db.yields);
+    if b.planning.hops.get(&w.pos_zone)!=Some(&0){b.planning.hops=shopping_hops(w.pos_zone);}
+    let mut vendors=HashMap::new();
     let mut rows = shopping_needs(&b.saved.plan, &index().recipes)
         .into_iter()
         .map(|(id, (name, n))| {
             let have = onhand.get(&id).copied().unwrap_or(0);
             let made = stock.get(&id).copied().unwrap_or_default().min(n.saturating_sub(have));
             let missing = n.saturating_sub(have).saturating_sub(made);
-            let default = db.sources[&id].buy_estimate();
+            let src=&db.sources[&id];
+            let offer=b.saved.plan.preferred.get(&id).and_then(|(zone,npc)|src.shops.iter().enumerate()
+                .find(|(_,s)|s.0==*zone && s.1==*npc && !matches!(s.4,1|2)))
+                .or_else(|| if b.saved.plan.nearby {nearest(src,&b.planning.hops)} else {src.offer()});
+            vendors.insert(id,offer);
+            let default=offer.map_or(0,|(_,s)|s.3);
             let quote = b.saved.plan.quotes.get(&id).copied().unwrap_or(default);
             (id, name, n, have, missing, quote, made)
         })
         .collect::<Vec<_>>();
-    rows.sort_by_key(|r| (r.4 == 0, r.1.clone()));
+    let store=|id:u16| vendors[&id].map(|(_,s)|(s.0,s.1.as_str()));
+    rows.sort_by_key(|r| (r.4 == 0, store(r.0).is_none(),store(r.0).and_then(|s|b.planning.hops.get(&s.0).copied()).unwrap_or(usize::MAX),store(r.0), r.1.clone()));
     let buy = rows.iter().map(|r| r.4 as u64 * r.5 as u64).sum::<u64>();
     let unknown = rows.iter().filter(|r| r.4 > 0 && r.5 == 0).count();
     let needed = rows.iter().filter(|r| r.4 > 0).count();
@@ -808,6 +895,41 @@ fn basket(
             format!("{needed} ingredients missing · About {buy} gil")
         } else {
             format!("{buy} gil known · {unknown} unpriced")
+        });
+        ui.menu_button("Projects",|ui|{
+            ui.weak("Save batches and planned reuse. Prices stay shared.");
+            for k in 1..=3u8 {
+                ui.push_id(k,|ui|ui.horizontal(|ui|{
+                    let plan=&mut b.saved.plan;
+                    let stored=plan.projects.get(&k);
+                    let count=stored.map_or(0, |(ids,_)|ids.len());
+                    let summary=match count {
+                        0 => "Empty".to_string(),
+                        1 => "1 recipe".to_string(),
+                        n => format!("{n} recipes"),
+                    };
+                    let caption=ui.label(format!("Project {k} · {summary}"));
+                    if let Some((ids,_))=stored {
+                        caption.on_hover_text(index().recipes.iter().filter(|r|ids.contains_key(&r.4))
+                            .map(|r|r.2.as_str()).collect::<Vec<_>>().join("\n"));
+                    }
+                    if let Some((ids,reuse))=stored {
+                        ui.menu_button("Load",|ui|{
+                            if ui.button(format!("Replace current list with {summary}")).clicked(){
+                                plan.batches=ids.clone(); plan.reuse_outputs=*reuse;
+                                b.planning.material=None; b.choice=0; ui.close();
+                            }
+                        });
+                    }
+                    if !plan.batches.is_empty(){
+                        ui.menu_button("Save",|ui|{
+                            if ui.button(format!("Save {} {} to project {k}",plan.batches.len(),if plan.batches.len()==1 {"recipe"} else {"recipes"})).clicked(){
+                                plan.projects.insert(k,(plan.batches.clone(),plan.reuse_outputs)); ui.close();
+                            }
+                        });
+                    }
+                }));
+            }
         });
         if ui.button("Back to recipes").clicked() {
             b.planning.basket = false;
@@ -827,6 +949,7 @@ fn basket(
                             if ui.button(format!("Edit · {} ×{count}", r.2)).clicked() {
                                 b.saved.plan.recipe = Some(id);
                                 b.saved.plan.batch = count.clamp(1, 99);
+                                b.planning.ready_only=false;
                                 b.craft = r.0 - 48;
                                 b.planning.basket = false;
                                 b.planning.material = None;
@@ -848,8 +971,23 @@ fn basket(
         });
         b.choice = b.choice.min(rows.len().saturating_sub(1));
         egui::ScrollArea::vertical().id_salt("shopping").max_height(height).show(&mut cols[1], |ui| {
+            let stops=rows.iter().filter(|r|r.4>0).filter_map(|r| store(r.0)).collect::<BTreeSet<_>>();
+            if let Some((id,_,_,_,_,_,_))=rows.iter().find(|r|r.4>0 && store(r.0).is_some())
+                && let Some((n,shop))=vendors[id] {
+                ui.weak(format!("{} vendor {} · Local first",stops.len(),if stops.len()==1 {"stop"} else {"stops"}));
+                if ui.button(format!("Track next · {}",shop.1)).clicked(){*act=Some(Action::Guide(SHOP | *id as u32,n));}
+            }
             ui.weak("Select a material for sources.");
+            let mut last=None;
             for (id, name, n, have, missing, quote, made) in rows {
+                let group=(missing==0,store(id));
+                if last!=Some(group){
+                    ui.separator();
+                    if group.0 {label(ui,"Covered",accent);}
+                    else if let Some((zone,npc))=group.1 {label(ui,&format!("{} · {npc}",place_name(p,w,zone)),accent);}
+                    else {label(ui,"Other sources",accent);}
+                    last=Some(group);
+                }
                 ui.push_id(id, |ui| {
                     if pick(ui, b, format!("{name} · {have}/{n}"), b.planning.material == Some(id)) {
                         b.planning.material = (b.planning.material != Some(id)).then_some(id);
@@ -868,7 +1006,7 @@ fn basket(
                     } else if made == 0 {
                         label(ui, "Ready", accent);
                     }
-                    if missing > 0 { supplier(ui, p, w, id, act); }
+                    if missing > 0 { supplier(ui, p, w, id, act,vendors[&id]); }
                     if b.planning.material == Some(id) {
                         let stock = bag_counts(w, id);
                         if !stock.is_empty() {
@@ -876,7 +1014,7 @@ fn basket(
                         }
                         ui.horizontal_wrapped(|ui| {
                             ui.weak("Buy each · gil");
-                            price(ui, b, id, db.sources[&id].buy_estimate(), false);
+                            price(ui, b, id, vendors[&id].map_or(0,|(_,s)|s.3), false);
                         });
                         source(ui, p, w, b, act, id);
                     }
@@ -907,6 +1045,7 @@ pub(super) fn craft(ui: &mut Ui, p: &View, w: &World, b: &mut Book, act: &mut Op
             search(ui, b, "Search · Ctrl+F");
             ui.selectable_value(&mut b.planning.ingredient, false, "Makes");
             ui.selectable_value(&mut b.planning.ingredient, true, "Uses ingredient");
+            ui.toggle_value(&mut b.planning.ready_only,"Materials ready");
             if ui.button(format!("Shopping list ({})", b.saved.plan.batches.len())).clicked() {
                 b.planning.basket = true;
                 b.planning.material = None;
@@ -942,11 +1081,25 @@ pub(super) fn craft(ui: &mut Ui, p: &View, w: &World, b: &mut Book, act: &mut Op
         basket(ui, p, w, b, act, height, &onhand);
         return;
     }
+    if b.planning.ready_only {
+        opts.retain(|r|r.3.iter().all(|(id,n,_)|onhand.get(id).copied().unwrap_or(0)>=*n));
+    }
     opts.sort_by_cached_key(|r| {
         let lv = skill(w, r.0).unwrap_or_default();
         let missing = r.3.iter().filter(|m| m.1 > onhand.get(&m.0).copied().unwrap_or(0)).count();
         let near = r.1 > lv && r.1 <= lv + 5;
-        (!near, if near { missing } else { 0 }, r.1.abs_diff(lv), r.4)
+        let mut cost=0u64;
+        let mut unknown=false;
+        if near {
+            for (id,n,_) in &r.3 {
+                let need=n.saturating_sub(onhand.get(id).copied().unwrap_or(0));
+                if need==0 {continue;}
+                let price=b.saved.plan.quotes.get(id).copied().unwrap_or_else(||db.sources[id].buy_estimate());
+                unknown |= price==0;
+                cost+=u64::from(price)*u64::from(need);
+            }
+        }
+        (!near,near && missing>0,unknown,cost,if near { missing } else { 0 }, r.1.abs_diff(lv), r.4)
     });
 
     if b.craft != 0
@@ -1020,12 +1173,22 @@ pub(super) fn craft(ui: &mut Ui, p: &View, w: &World, b: &mut Book, act: &mut Op
     label(ui,&format!("{} · {} cap {}",r.2,CRAFTS[r.0-48],r.1),accent);
     ui.horizontal_wrapped(|ui|{
      ui.label("Attempts");
-     if ui.small_button("1").clicked(){b.saved.plan.batch=1;}
+     if ui.small_button("−").clicked(){b.saved.plan.batch=b.saved.plan.batch.saturating_sub(1);}
      b.saved.plan.batch=b.saved.plan.batch.clamp(1,99);
-     ui.add(egui::Slider::new(&mut b.saved.plan.batch,1..=99));
+     ui.add(egui::DragValue::new(&mut b.saved.plan.batch).range(1..=99));
+     if ui.small_button("+").clicked(){b.saved.plan.batch=(b.saved.plan.batch+1).min(99);}
      if w.lua.takes("/journeyrecipe") && button(ui,Some(p.m),Icon::Artisan,"View in Artisan","",None).clicked(){*act=Some(Action::Recipe(r.4));}
     });
+    let yield_each=(yield_n as u32).max(1);
+    ui.horizontal_wrapped(|ui|{
+        ui.label("Output goal");
+        b.planning.goal=b.planning.goal.clamp(1,99*yield_each);
+        ui.add(egui::DragValue::new(&mut b.planning.goal).range(1..=99*yield_each));
+        let count=b.planning.goal.div_ceil(yield_each);
+        if ui.button(format!("Set attempts to {count}")).clicked(){b.saved.plan.batch=count as _;}
+    });
     let batch=b.saved.plan.batch as u32;
+    ui.weak(format!("Normal yield · {} total before breaks or HQ",batch*yield_each));
     ui.horizontal_wrapped(|ui|{
       let save=match b.saved.plan.batches.get(&r.4){
         Some(&n) if n==b.saved.plan.batch => "View shopping list",
@@ -1040,7 +1203,10 @@ pub(super) fn craft(ui: &mut Ui, p: &View, w: &World, b: &mut Book, act: &mut Op
         b.typing=false;
       }
     });
-    ui.weak("Inventory + last Artisan count. Check Storage to refresh. Select a material for sources.");
+    if b.saved.plan.batches.get(&r.4).is_some_and(|&n| n!=b.saved.plan.batch) {
+        ui.weak("Preview only. Select Update saved batch to change your list.");
+    }
+    ui.weak("Inventory + last Artisan count. Select a material for sources.");
     let mut total=0i64;let mut buy=0i64;let mut unknown=false;let mut gap=false;
     for (id,n,name) in &r.3{
      let count=onhand.get(id).copied().unwrap_or_default();
@@ -1053,13 +1219,15 @@ pub(super) fn craft(ui: &mut Ui, p: &View, w: &World, b: &mut Book, act: &mut Op
        b.planning.material=if b.planning.material==Some(*id){None}else{Some(*id)};
       }
       if missing>0{label(ui,&format!("Need {missing}"),p.m.theme.color("tp"));}else{label(ui,"Ready",accent);}
+     });
+     ui.horizontal_wrapped(|ui|{
       ui.weak(if b.saved.plan.quotes.contains_key(id){"My gil each"}else if base==0{"Unknown"}else if db.sources[id].offer().is_some_and(|(_,s)|s.4>=4){"Max gil each"}else{"Est. gil each"});
       let gil=price(ui,b,*id,base,false);
       total+=need as i64*gil as i64;buy+=missing as i64*gil as i64;
       unknown|=gil==0;gap|=gil==0&&missing>0;
      });
      if !counts.is_empty(){ui.weak(bags(&counts));}
-     supplier(ui,p,w,*id,act);
+     supplier(ui,p,w,*id,act,db.sources[id].offer());
      if b.planning.material==Some(*id){source(ui,p,w,b,act,*id);}
     }
     ui.separator();
@@ -1067,8 +1235,9 @@ pub(super) fn craft(ui: &mut Ui, p: &View, w: &World, b: &mut Book, act: &mut Op
     if gap{ui.label(format!("Shopping · {buy} gil estimated plus unpriced items"));}else{ui.label(format!("Estimated shopping · {buy} gil"));}
     let mut sale=0;
     ui.horizontal_wrapped(|ui|{
-     ui.label(format!("Normal yield ×{qty} · Sell each"));
+     ui.label("Sell each · gil");
      sale=price(ui,b,result,db.sources[&result].sell,true);
+     ui.weak(format!("Normal yield ×{qty}"));
     });
     if !unknown && sale>0{
      label(ui,&format!("Material value {total} gil · Margin {:+} gil",i64::from(qty)*i64::from(sale)-total),accent);
@@ -1209,4 +1378,64 @@ mod tests {
             }
         }
     }
+}
+
+pub(super) fn gear_name(id:u16)->Option<String>{
+    catalog().gear.iter().find(|g|g.id==id).map(|g|g.name.clone())
+}
+pub(super) fn revisit(b:&mut Book,id:u16){
+    let Some(g)=catalog().gear.iter().find(|g|g.id==id) else{return};
+    let p=&mut b.planning;
+    p.compare=Some(id);
+    p.only_owned=false;
+    p.wishlist=false;
+    p.outfit=false;
+    p.reveal=true;
+    if !(1..=18).contains(&p.job) || g.jobs & (1<<(p.job-1))==0 {p.job=(g.jobs.trailing_zeros() as usize+1).min(18);}
+    p.level=p.level.max(g.level);
+    if g.slot & (1<<b.saved.plan.slot.min(15))==0 {b.saved.plan.slot=(g.slot.trailing_zeros() as usize).min(15);}
+}
+
+#[test]
+fn project_is_an_independent_snapshot(){
+    let mut plan=Plan::default();
+    plan.batches.insert(7,12);
+    plan.projects.insert(1,(plan.batches.clone(),true));
+    plan.batches.clear();
+    plan.quotes.insert(1,15);
+    let got:Plan=serde_json::from_slice(&serde_json::to_vec(&plan).unwrap()).unwrap();
+    assert!(got.batches.is_empty());
+    assert_eq!(got.projects[&1],(BTreeMap::from([(7,12)]),true));
+    assert_eq!(got.quotes[&1],15);
+}
+
+#[test]
+fn nearby_vendor_respects_conquest_and_gear_changes_account_for_removed_stats(){
+    for item in &catalog().gear {
+        for piece in item.stats.split(" · ").filter(|s|!s.is_empty()) {
+            let (stat,value)=piece.rsplit_once(' ').unwrap();
+            assert!(stat.chars().all(|c| c.is_ascii_alphabetic()||c==' '),"{piece}");
+            assert!(value.parse::<i32>().is_ok());
+        }
+    }
+    let copper=&catalog().sources[&640];
+    let hops=HashMap::from([(232,0),(48,1),(236,2)]);
+    let (_,merchant)=nearest(copper,&hops).unwrap();
+    assert_eq!(merchant.0,48);
+    assert_eq!(stat_changes("DEF +5 · STR +4 · HP +5","DEF +2 · STR +1 · MP +3"),["HP -5","MP +3","STR -3"]);
+}
+
+pub(super) fn newly_usable(plan:&mut Plan,job:u8,lv:u8,race:u8)->Option<String>{
+    if !(1..=18).contains(&job) || !(1..=75).contains(&lv) || race==0 {return None}
+    let level=plan.seen_level.entry(job).or_insert(lv);
+    let old=*level;
+    if lv<=old{return None}
+    *level=lv;
+    if plan.wish.is_empty(){return None}
+    let mut newly=catalog().gear.iter().filter(|g|g.level>old && plan.wish.contains(&g.id)
+        && (0..16).any(|slot|eligible(g,job as usize,lv,slot,race)));
+    let first=newly.next()?;
+    let rest=newly.count();
+    Some(if rest==0 {format!("Wish list · You reached the level for {}.",first.name)}
+        else {format!("Wish list · You reached the level for {} and {rest} more.",first.name)})
 }

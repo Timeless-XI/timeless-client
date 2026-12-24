@@ -75,7 +75,7 @@ fn decode(png_bytes: &[u8]) -> Option<egui::ColorImage> {
 }
 
 /// A layer's texture, decoded once and kept in egui's memory.
-fn texture(ctx: &Context, key: &str, png_bytes: &[u8]) -> Option<TextureHandle> {
+pub(super) fn texture(ctx: &Context, key: &str, png_bytes: &[u8]) -> Option<TextureHandle> {
     let id = Id::unique(("tl pad live", key));
     if let Some(t) = ctx.data(|d| d.get_temp::<TextureHandle>(id)) {
         return Some(t);

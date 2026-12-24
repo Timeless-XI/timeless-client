@@ -140,6 +140,8 @@ fn top(w: &World) -> Vec<&'static Entry> {
         .map(|e| {
             if super::timeless_now() && matches!(e.kind, Kind::Sub(_)) && e.label == "Items" {
                 &MASTER_ENTRY
+            } else if super::timeless_now() && e.label == "Journal" {
+                &BOOK_ENTRY
             } else {
                 e
             }
@@ -149,6 +151,10 @@ fn top(w: &World) -> Vec<&'static Entry> {
         .collect()
 }
 /// Timeless XI: Items in the Timeless interface, the master inventory in place of the bags' submenu.
+const BOOK_ENTRY: Entry = Entry {
+    label: "Journal", icon: "icons/quest_log",
+    kind: Kind::Tool("/journal", "Missions, quests, world atlas, Journey and Records of Eminence."),
+};
 const MASTER_ENTRY: Entry = Entry { label: "Items", icon: "icons/items", kind: Kind::Master };
 const SYSTEM_DEV_ENTRY: Entry = Entry { label: "System", icon: "icons/system", kind: Kind::Sub(SYSTEM_DEV) };
 
@@ -199,6 +205,7 @@ fn disabled(w: &World, e: &Entry) -> bool {
         Kind::Row(page, id) => menu_disabled_on(w, page).contains(&id),
         // As Quests.
         Kind::Roe => menu_disabled_on(w, 1).contains(&2),
+        Kind::Tool("/journal", _) => false,
         Kind::Tool(cmd, _) => !super::super::getting_started::loaded(w, cmd),
         Kind::Artisan => !artisan_on(w) && menu_disabled_on(w, 0).contains(&10),
         Kind::Bag(c) => !bag_usable(w, c),
@@ -319,6 +326,10 @@ fn pick(w: &mut World, e: &Entry) {
     }
     match e.kind {
         Kind::Row(page, id) => w.menu_click = Some((page, id)),
+        Kind::Roe if w.timeless => {
+            w.menu = None;
+            super::field_journal::open_page(w, super::field_journal::Page::Records);
+        }
         Kind::Roe => {
             w.menu_click = Some((1, 2));
             w.journal_roe = Some(0);

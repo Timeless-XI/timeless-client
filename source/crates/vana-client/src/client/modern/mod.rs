@@ -376,6 +376,13 @@ impl Modern {
         window: [u32; 2],
         cfg: &mut crate::config::Config,
     ) -> bool {
+        let text_scale = if self.theme.timeless() {cfg.timeless_text_percent.clamp(95,115) as f32 / 100.} else {1.};
+        if self.theme.ui != 16. * text_scale {
+            self.theme.ui = 16. * text_scale;
+            self.theme.small = 14.5 * text_scale;
+            self.theme.title = 18. * text_scale;
+            self.styled = false;
+        }
         TL_PADDING.with(|c| c.set(self.theme.timeless()));
         TIMELESS_NOW.store(self.theme.timeless(), std::sync::atomic::Ordering::Relaxed);
         // Timeless XI: Timeless View's Pewter Hairline icons and controls in place of the pack's.
@@ -426,7 +433,7 @@ impl Modern {
                 use egui::TextStyle as T;
                 for (t, size) in [(T::Body, 14.5), (T::Button, 14.5), (T::Small, 12.5), (T::Monospace, 14.0)] {
                     if let Some(f) = s.text_styles.get_mut(&t) {
-                        f.size = size;
+                        f.size = size * text_scale;
                     }
                 }
                 // Scroll bars always shown where a list is longer than its room (egui's float hidden until hovered),
@@ -446,7 +453,7 @@ impl Modern {
         }
         // The game's keys are not egui's: Tab (targeting) must not walk egui's focus onto a widget for Enter or Space
         // (talking, a door) to press it (a chat tab switched by itself). The report modal owns its text fields until closed.
-        if !w.report.open {
+        if !w.report.open && !super::composing_macro(w) {
             ctx.memory_mut(|mem| {
                 if let Some(id) = mem.focused() {
                     mem.surrender_focus(id);
@@ -500,6 +507,7 @@ impl Modern {
             chat_font: &mut cfg.modern_chat_font,
             battle_in_all: &mut cfg.modern_battle_in_all,
             condense: &mut cfg.modern_condense,
+            chat_profiles: &mut cfg.timeless_chat_profiles,
             chat_hidden: &mut cfg.modern_chat_hidden,
             folded: &mut cfg.modern_folded,
             scan_kinds: &mut cfg.modern_scan_kinds,
@@ -533,14 +541,16 @@ impl Modern {
         master::take_over(w);
         master::update(w);
         items::draw(&mut p, w);
-        master::draw(&mut p, w);
+        let inventory = w.master.is_some() && w.keyitems.is_none();
+        if inventory { master::draw(&mut p, w); }
         // Timeless XI: the Timeless map (minimap and full map).
         super::timeless::mguide::tick(w);
         tlmap::update(&p, w);
         tlmap::draw_mini(&mut p, w);
         field_journal::sync(w);
         tlmap::draw_full(&mut p, w);
-        field_journal::draw(&mut p, w);
+        let native = w.timeless && (w.missions.is_some() || w.quests.is_some() || w.keyitems.is_some());
+        if !native { field_journal::draw(&mut p, w); }
         tlguide::draw(&mut p, w);
         tlwelcome::draw(&mut p, w);
         equip::draw(&mut p, w);
@@ -558,7 +568,9 @@ impl Modern {
         }
         status::draw(&mut p, w);
         points::draw(&mut p, w);
-        journal::draw(&mut p, w);
+        if (!w.timeless || native) && !(inventory && w.keyitems.is_some()) {
+            journal::draw(&mut p, w);
+        }
         social::draw(&mut p, w);
         regioninfo::draw(&mut p, w);
         craft::draw(&mut p, w);
@@ -780,6 +792,7 @@ struct Panels<'a> {
     /// An action's battle lines merge (config modern_condense).
     condense: &'a mut bool,
     /// The chat tabs hidden (config modern_chat_hidden).
+    chat_profiles: &'a mut chat::Profiles,
     chat_hidden: &'a mut Vec<String>,
     folded: &'a mut std::collections::BTreeMap<String, bool>,
     scan_kinds: &'a mut u8,
@@ -1027,6 +1040,7 @@ fn default_place(id: &str) -> Place {
         "pending" => at(0.02, 0.16),
         // The 0x075 countdown under it, the objective's bars under that.
         "countdown" => at(0.02, 0.28),
+        "sand_clock" => at(0.32, 0.10),
         "objective" => at(0.02, 0.35),
         "timers" => at(0.0, 0.2187),
         // Timeless XI: the minimap at the top right, under the network meter; the full map left of centre.
@@ -1280,7 +1294,11 @@ fn choice(p: &mut Panels, w: &mut World) {
 fn gm_prompt(p: &mut Panels, w: &mut World) {
     let Some(g) = w.gmtell.open.as_ref() else { return };
     let rows: Vec<(String, [u8; 4])> = g.options.iter().map(|o| (o.clone(), [0x80; 4])).collect();
-    let (question, cursor) = (g.question.clone(), g.cursor);
+    let (mut question, cursor) = (g.question.clone(), g.cursor);
+    if w.gmtell.sand_open() && let Some((1,label))=w.gmtell.sand_label(w.pos_zone) {
+        question.push_str("  ·  ");
+        question.push_str(&label);
+    }
     if let Some(k) = log_list(p, "gm prompt", &question, &rows, cursor, w.confirm.is_none()) {
         super::gmtell::pointer(w, k, true);
     }
@@ -1872,6 +1890,9 @@ impl<'a> Panels<'a> {
         let zoom = egui::emath::TSTransform::new(pivot.to_vec2() * (1.0 - scale), scale);
         m.sizes.borrow_mut().insert(id.to_string(), area.size());
         if (scale - 1.0).abs() > 0.001 {
+            if scale > 1.001 {
+                zoom_text(ctx, shown.response.layer_id, scale);
+            }
             ctx.set_transform_layer(shown.response.layer_id, zoom);
             m.scaled.borrow_mut().insert(id.to_string());
         } else if m.scaled.borrow_mut().remove(id) {
@@ -2683,7 +2704,8 @@ mod panel_tests {
                     chat_font: &mut chat_font,
                     battle_in_all: &mut true,
                     condense: &mut true,
-                    chat_hidden: &mut Vec::new(),
+                    chat_profiles: &mut Default::default(),
+            chat_hidden: &mut Vec::new(),
                     folded: &mut Default::default(),
                     scan_kinds: &mut 7,
                     this: Default::default(),
@@ -2765,7 +2787,8 @@ mod panel_tests {
                     chat_font: &mut chat_font,
                     battle_in_all: &mut true,
                     condense: &mut true,
-                    chat_hidden: &mut Vec::new(),
+                    chat_profiles: &mut Default::default(),
+            chat_hidden: &mut Vec::new(),
                     folded: &mut Default::default(),
                     scan_kinds: &mut 7,
                     this: Default::default(),
@@ -2872,3 +2895,63 @@ mod slant_tests {
 
 /// Ours (FFXI_FILM=plates): the interface is hidden but for the minimap (set by client/mod.rs each frame).
 pub static MINIMAP_ONLY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+// Layer zoom normally stretches existing glyph bitmaps. Rasterize at display
+// size while the font atlas can still receive this frame's texture updates.
+fn zoom_text(ctx: &egui::Context, layer: egui::LayerId, scale: f32) {
+    use egui::{Shape, layers::ShapeIdx};
+    let mut texts = ctx.graphics(|g| {
+        let mut texts = Vec::new();
+        if let Some(list) = g.get(layer) {
+            for (index, item) in list.all_entries().enumerate() {
+                if let Shape::Text(t) = &item.shape {
+                    texts.push((ShapeIdx(index), t.clone()));
+                }
+            }
+        }
+        texts
+    });
+    ctx.fonts_mut(|fonts| {
+        for (_, t) in &mut texts {
+            let mut job = (*t.galley.job).clone();
+            job.wrap.max_width *= scale;
+            job.first_row_min_height *= scale;
+            for section in &mut job.sections {
+                section.leading_space *= scale;
+                let f = &mut section.format;
+                f.font_id.size *= scale;
+                f.extra_letter_spacing *= scale;
+                f.line_height = f.line_height.map(|h| h * scale);
+                f.underline.width *= scale;
+                f.strikethrough.width *= scale;
+                f.expand_bg *= scale;
+            }
+            let g = fonts.layout_job(job);
+            let before = t.galley.size();
+            let after = g.size();
+            if g.rows.len() != t.galley.rows.len() || g.elided != t.galley.elided { continue; }
+            t.galley = g;
+            let pos = t.pos;
+            let underline = t.underline;
+            t.transform(egui::emath::TSTransform::from_scaling(scale.recip()));
+            t.pos = pos;
+            t.underline = underline;
+            // Keep the original bounds even with different pixel hinting.
+            if after.x > 0.0 && after.y > 0.0 {
+                let fit = (before * scale / after).min_elem().min(1.0);
+                if fit > 0.0 && fit < 1.0 {
+                    t.transform(egui::emath::TSTransform::from_scaling(fit));
+                    t.pos = pos;
+                    t.underline = underline;
+                }
+            }
+        }
+    });
+    ctx.graphics_mut(|g| {
+        if let Some(list) = g.get_mut(layer) {
+            for (idx, t) in texts {
+                list.mutate_shape(idx, |item| item.shape = Shape::Text(t));
+            }
+        }
+    });
+}

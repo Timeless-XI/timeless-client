@@ -88,6 +88,8 @@ const EVENTS: &[&str] = &[
 struct Incident {
     time: u64,
     build: Option<u32>,
+    #[serde(default)]
+    display: Option<[u32; 6]>,
     events: Vec<usize>,
     codes: Vec<u32>,
     frames: Vec<u32>,
@@ -97,6 +99,9 @@ fn parse(text: &str, time: u64) -> Option<Incident> {
     for line in text.lines() {
         if line.contains("::chat") || line.contains("::tell") {
             continue;
+        }
+        if let Some((_, record)) = line.split_once("TX_DISPLAY ") {
+            e.display = super::display_plan::parse(record);
         }
         if let Some(s) = line.split_once("TX65_STACK 1.0.14-timeless.").map(|p| p.1) {
             let mut words = s.split_ascii_whitespace();
@@ -154,6 +159,9 @@ pub(super) fn evidence() -> String {
     for e in history(&crate::config::log_path()).into_iter().take(3) {
         let build = e.build.map_or("unknown".into(), |v| v.to_string());
         out += &format!("Incident UTC epoch {} | build {build}\r\n", e.time);
+        if let Some(plan) = e.display.filter(|p| p[0] < 4 && p[3] < 4 && p.iter().all(|&x| x <= 65535)) {
+            out += &format!("Display plan{}\r\n", super::display_plan::describe(plan));
+        }
         for &i in e.events.iter().take(32) {
             if let Some(event) = EVENTS.get(i) {
                 out += &format!("Event {event}\r\n")
@@ -199,6 +207,9 @@ pub(super) fn advice(report: &str) -> &'static str {
             return hint;
         }
     }
+    if report.lines().any(|l| (l.contains(" / Full screen - ") || l.contains(" / Configured display - ")) && !l.contains(" - PASS")) {
+        return "Display test failed. Try Borderless at desktop resolution.";
+    }
     if report.contains("UI buffer") || report.contains("egui_uniform_buffer") {
         return "UI buffer failure recorded. Compare driver versions and try Compatibility Mode.";
     }
@@ -211,7 +222,7 @@ pub(super) fn advice(report: &str) -> &'static str {
     if report.contains("Memory") || report.contains("OUT_OF_") {
         return "Memory error recorded. Check memory pressure and reduce graphics settings.";
     }
-    if report.matches(" - PASS").count() == 8 {
+    if report.matches(" - PASS").count() == 12 {
         "All probes passed. Compare startup events and try one session in Safe Mode."
     } else {
         "Incomplete tests. Review the last startup stage before retrying."

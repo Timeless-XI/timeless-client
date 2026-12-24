@@ -136,7 +136,7 @@ static INT_PTR CALLBACK launchHelpProc(HWND dialog, UINT message, WPARAM wp, LPA
                 for(int id: {1,102,104,106,107,111}) EnableWindow(GetDlgItem(dialog,id),FALSE);
                 SetDlgItemTextW(dialog,108,L"Stop &test");
                 SetDlgItemTextW(dialog,104,L"&Copy details");
-                SetDlgItemTextW(dialog,109,data->reporting?L"Testing graphics locally. Stop test to preview partial results. Nothing sent yet.":L"Testing graphics locally. You can stop at any time.");
+                SetDlgItemTextW(dialog,109,data->reporting?L"Checking graphics. Full Screen may flash briefly. Nothing sent yet.":L"Checking graphics. Full Screen may flash briefly. You can stop at any time.");
                 tx_graphics_tick(data->check,1,nullptr);
             }
             return TRUE;

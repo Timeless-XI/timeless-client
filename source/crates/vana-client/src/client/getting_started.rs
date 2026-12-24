@@ -39,7 +39,7 @@ impl Tour {
         else if now>=deadline { self.menu=None;return seen; }
         false
     }
-    fn visit(&mut self, page: usize, now: Instant) {
+    pub(super) fn visit(&mut self, page: usize, now: Instant) {
         self.page = None;
         self.visit = Some(Visit { page, resume_after: now + Duration::from_millis(200) });
     }
@@ -252,7 +252,7 @@ pub(super) fn draw(w: &mut World, ctx: &egui::Context, skin: super::modern::pewt
     }
     if w.tour.visit.is_some() {
         // Wait through the fishing result screen too, not just the playable part.
-        let busy = w.tl_bar.book.is_some() || w.angler.guide.open
+        let busy = w.tl_bar.book.is_some() || w.tl_bar.pad_pick.is_some() || w.angler.guide.open
             || w.tl_fish.play.is_some()
             || w.tlmap.full.is_some()
             || w.tlmap.book.open || w.tlmap.book.has_child()
@@ -381,6 +381,23 @@ pub(super) fn draw(w: &mut World, ctx: &egui::Context, skin: super::modern::pewt
 
  if page==1 {
      if bars {
+         if w.pad_cfg.on {
+             let n = super::timeless::padx::names(w);
+             let h=&w.tl_bar;
+             let held=h.cross_prev;
+             let guide=if h.locked {
+                 "Unlock your hotbar before assigning controller shortcuts.".to_owned()
+             }else if let Some((note,_))=h.pad_note.as_ref().filter(|(_,at)|at.elapsed().as_secs()<5){
+                 note.clone()
+             }else if h.cross_set.is_none(){
+                 format!("Try it here · Hold {} or {} to choose a side of your controller hotbar.",n.lt,n.rt)
+             }else if held & super::gamepad::bit(super::timeless::hotbar::PAD_BACK)==0{
+                 format!("Keep holding the trigger. Hold {} to edit a slot.",n.view)
+             }else{
+                 "Press a direction or face button, then release. Pick Abilities or Commands → Artisan Storage.".to_owned()
+             };
+             ui.label(RichText::new(guide).size(15.).color(blue));
+         }
          if button(ui,skin,Icon::Actions,"Actions","",None).clicked(){open_actions=true;}
      } else {
          ui.colored_label(blue,"Actions is available with Timeless Hotbars enabled in Timeless View.");

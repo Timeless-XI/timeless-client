@@ -18,6 +18,58 @@ pub struct GmTell {
     /// Waiting prompts: the sender and the text.
     queue: std::collections::VecDeque<(String, String)>,
     pub open: Option<Prompt>,
+    sand: Option<SandClock>,
+}
+
+#[derive(Clone, Copy)]
+struct SandClock {
+    phase: u8,
+    zone: u16,
+    id: u32,
+    deadline: std::time::Instant,
+}
+
+impl GmTell {
+    fn clear_sand_prompt(&mut self) {
+        if self.sand_open() { self.open = None; }
+        self.queue.retain(|(from, text)| !words(text).first().is_some_and(|title| sand_offer(from,title)));
+    }
+
+    pub(super) fn sand_open(&self) -> bool {
+        self.open.as_ref().is_some_and(|p| sand_offer(&p.from,&p.question))
+    }
+
+    // S | phase (0 clear, 1 offer, 2 departure, 3 visit) | zone | token | seconds.
+    // Never extend an offer when a player reopens the same choice.
+    pub(super) fn update_sand(&mut self, zone:u16, fields:&[&str]) {
+        let ["S", phase, area, token, seconds] = fields else {return};
+        let (Ok(phase),Ok(area),Ok(id),Ok(left))=(phase.parse::<u8>(),area.parse::<u16>(),token.parse::<u32>(),seconds.parse::<u64>()) else {return};
+        if area!=zone || phase>3 || left>86400 {return;}
+        if phase==0 {
+            if self.sand.is_some_and(|c| c.id==id || id==0) {
+                self.clear_sand_prompt();
+                self.sand=None;
+            }
+            return;
+        }
+        let mut deadline=std::time::Instant::now()+std::time::Duration::from_secs(left);
+        if let Some(old)=self.sand {
+            if phase==1 && old.phase==1 && old.zone==zone && old.id==id {
+                deadline=deadline.min(old.deadline);
+            } else if old.phase==1 {
+                self.clear_sand_prompt();
+            }
+        }
+        self.sand=Some(SandClock{phase,zone,id,deadline});
+    }
+
+    pub(super) fn sand_label(&self, zone:u16)->Option<(u8,String)> {
+        let c=self.sand.filter(|c|c.zone==zone)?;
+        let secs=c.deadline.saturating_duration_since(std::time::Instant::now()).as_millis().div_ceil(1000);
+        if secs==0 {return None;}
+        let title=match c.phase {1=>"Expires",2=>"Departure in",_=>"Time Remaining"};
+        Some((c.phase,format!("{title}  {:02}:{:02}",secs/60,secs%60)))
+    }
 }
 
 pub struct Prompt {
@@ -67,6 +119,10 @@ pub fn receive(w: &mut World, from: &str, text: &str) {
 /// FUN_100a3d00, each frame: an event cancels the prompts (0x84); else the first waiting one opens. Retail repeats
 /// the open slot's 0x84 each frame while another waits; ours answers each prompt once.
 pub fn step(w: &mut World) {
+    if w.gmtell.sand.is_some_and(|c| c.zone!=w.pos_zone || c.deadline<=std::time::Instant::now()) {
+        w.gmtell.clear_sand_prompt();
+        w.gmtell.sand=None;
+    }
     if super::event::active(w) {
         if let Some(p) = w.gmtell.open.take() {
             reply(w, &p.from, 0x84, &[&p.question]);
@@ -180,6 +236,24 @@ pub fn pointer(w: &mut World, k: usize, click: bool) {
 mod tests {
     use super::*;
 
+    #[test]
+    fn sand_clock_keeps_deadline_and_does_not_clear_other_prompts() {
+        let mut g=GmTell::default();
+        g.update_sand(101,&["S","1","101","11","12"]);
+        let end=g.sand.unwrap().deadline;
+        g.update_sand(101,&["S","1","101","11","60"]);
+        assert_eq!(end,g.sand.unwrap().deadline);
+        g.queue.push_back(("_CUSTOM_MENU".into(),r#""Vial of Eternal Sand""Yes""No""#.into()));
+        g.queue.push_back(("GM".into(),r#""Test""OK""#.into()));
+        g.update_sand(101,&["S","2","101","77","10"]);
+        assert_eq!(g.queue.len(),1);
+        assert_eq!(g.queue[0].0,"GM");
+        g.update_sand(101,&["S","0","101","11","0"]);
+        assert_eq!(g.sand_label(101).unwrap().0,2);
+        assert!(g.sand_label(81).is_none());
+        g.update_sand(81,&["S","3","81","77","1800"]);
+        assert!(g.sand_label(81).unwrap().1.contains("Time Remaining"));
+    }
     #[test]
     fn sand_reopen_only_deduplicates_the_same_offer() {
         let from = "_CUSTOM_MENU";

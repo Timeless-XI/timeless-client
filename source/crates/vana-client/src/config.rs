@@ -535,6 +535,7 @@ pub struct Config {
     pub timeless_ready_chime: bool,
     /// The modern layer's size in percent of its 1080-line design.
     pub modern_scale: u32,
+    pub timeless_text_percent: u32,
     /// How opaque the modern windows' backgrounds are (0.1 ..= 1).
     pub modern_opacity: f32,
     /// TimelessXI: how big mods' canvases are drawn in the modern windows, in percent (100 as the mod drew them), so
@@ -542,6 +543,8 @@ pub struct Config {
     pub modern_mod_scale: u32,
     #[serde(default, skip_serializing_if="std::collections::BTreeMap::is_empty")]
     pub timeless_hud_profiles: std::collections::BTreeMap<String,ModernLayout>,
+    #[serde(default, skip_serializing_if="std::collections::BTreeMap::is_empty")]
+    pub timeless_chat_profiles: std::collections::BTreeMap<String,(f32,bool,bool,Vec<String>)>,
     pub modern_places: std::collections::BTreeMap<String, ModernLayout>,
     pub modern_chat_font: f32,
     /// The modern edge windows folded to their tabs, by panel (the minimap, Wide Scan).
@@ -899,9 +902,11 @@ impl Default for Config {
             window_maximized: false,
             timeless_ready_chime: true,
             modern_scale: 60,
+            timeless_text_percent: 100,
             modern_opacity: 0.85,
             modern_mod_scale: 100,
             timeless_hud_profiles: Default::default(),
+            timeless_chat_profiles: Default::default(),
             modern_places: Default::default(),
             modern_chat_font: 15.0,
             modern_folded: Default::default(),
@@ -965,6 +970,10 @@ impl Config {
                 Self::default()
             }
         };
+        // Keep the historical absent-key default for existing windowed installations.
+        if cfg!(windows) && c.first_start {
+            c.set_tool("0034", 2);
+        }
         // A config from before the lists: its one login starts them.
         if c.logins.is_empty() && !c.server.trim().is_empty() && !c.username.trim().is_empty() {
             c.remember_login();

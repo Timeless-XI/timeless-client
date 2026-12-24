@@ -176,10 +176,11 @@ pub(super) fn mark(p: &egui::Painter, c: Pos2, r: f32) {
 }
 
 pub(super) fn draw(p: &mut Panels, w: &mut World) {
-    if !w.timeless || !w.mguide_on || !w.in_scene() || !w.mguide.heard {
+    if !w.timeless || !w.mguide_on || !w.in_scene() {
         return;
     }
-    let Some(step) = mapped(w).cloned() else { return };
+    let active = mapped(w).cloned();
+    let step=active.clone().unwrap_or_default();
     let logs: Vec<u8> = w.mguide.steps.iter().map(|s| s.log).collect();
     let name = mission_name(w, &step);
     let here = step.zone != 0 && step.zone == w.pos_zone;
@@ -203,6 +204,8 @@ pub(super) fn draw(p: &mut Panels, w: &mut World) {
     let mut switch: Option<i32> = None;
     p.show("tl_mission", Show { size: vec2(270.0, 0.0), frame: "window_normal", ..Default::default() }, |ui, _| {
         ui.set_width(262.0);
+        super::field_journal::memory::sidebar(ui,w,|ui|{
+        if active.is_none(){ui.weak("Choose a goal in the Journal.");return;}
         // The storyline, with arrows when there is more than one.
         ui.horizontal(|ui| {
             let many = step.log < 250 && logs.len() > 1;
@@ -252,6 +255,7 @@ pub(super) fn draw(p: &mut Panels, w: &mut World) {
             });
         }
         if step.log >= 250 { stop = ui.small_button("Stop tracking").clicked(); }
+        });
     });
     if stop { w.tlmap.book.stop(); }
     if show_route {

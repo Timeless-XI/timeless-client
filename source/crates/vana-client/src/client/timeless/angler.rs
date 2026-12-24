@@ -1147,6 +1147,8 @@ pub fn tick(w: &mut World, dt: f32) {
         return;
     }
     if w.angler.prefs_for != w.name {
+        w.angler.session=Session::default();
+        w.angler.hooked=None;
         w.angler.prefs_for = w.name.clone();
         w.angler.prefs = std::fs::read_to_string(prefs_path(&w.name))
             .ok()
@@ -1287,6 +1289,7 @@ fn on_line(w: &mut World, line: &str, now: u64) {
         }
         return;
     }
+    let mut landed=None;
     let mine = line.starts_with(&format!("{} caught ", w.name)) || line.starts_with("You caught ");
     if mine {
         let n = line
@@ -1301,6 +1304,7 @@ fn on_line(w: &mut World, line: &str, now: u64) {
             *a.session.by.entry(id).or_default() += n;
             if data().fish.get(&id).is_some_and(|f| f.it == 0) {
                 a.session.fish += n;
+                landed=Some((id,n));
             }
         }
         if a.hole.active {
@@ -1316,6 +1320,9 @@ fn on_line(w: &mut World, line: &str, now: u64) {
     {
         a.session.lost += 1;
         a.hooked = None;
+    }
+    if let Some((id,n))=landed {
+        crate::client::modern::field_journal::record_fish(w,id,n);
     }
 }
 

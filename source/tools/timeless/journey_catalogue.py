@@ -118,7 +118,7 @@ def build(g, output):
             continue
         m = mods[iid]
         skill, dmg, delay = weapon.get(iid, (0, 0, 0))
-        text = ' Â· '.join(f'{label} {m[k]:+}' for k, label in stats.items() if m.get(k))
+        text = ' \u00b7 '.join(f'{label} {m[k]:+}' for k, label in stats.items() if m.get(k))
         gear.append(dict(id=iid, name=name.replace('_', ' ').title(), level=level, jobs=jobs,
                          slot=slot, locks=locks, race=m.get(276, 0), skill=skill, dmg=dmg, delay=delay,
                          defense=m.get(1, 0), stats=text))

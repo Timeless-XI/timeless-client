@@ -262,6 +262,10 @@ fn side(ui: &mut Ui, m: &super::Modern, p: &PadCfg, click: &mut Option<Click>) {
         }
         let set = p.set.clone().unwrap_or_else(|| super::super::gamepad::settings(&Default::default(), None));
         heading(ui, m, "Gamepad Options", false);
+        if m.theme.timeless() {
+            note(ui, m, "Timeless controls these switches. Retail button assignments are kept when compatible.", "muted");
+            note(ui, m, "In the field, open Quick Chat with the keyboard button (normally RB or R1).", "focus");
+        }
         let onoff = ["Off".to_string(), "On".to_string()];
         ui.label(egui::RichText::new("Enable Gamepad").size(m.theme.small).color(m.theme.color("text")));
         if let Some(k) = kit::choice(ui, m, &onoff, set.on as usize, 0) {

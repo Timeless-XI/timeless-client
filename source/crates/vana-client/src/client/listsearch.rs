@@ -700,10 +700,10 @@ fn item_list(w: &World) -> Option<bool> {
 }
 
 /// A window the search can run in: a category window, an unhidden list or the item list, with nothing over it.
-/// Timeless XI: whether typing a letter starts a search: the Full keyboard (config 0x42 = 0, letters type, movement on
-/// the numpad) only. On the WASD keyboard letters move; Ctrl+F starts the search.
+/// Only the older Full keyboard interface searches on ordinary letters.
+/// Timeless reserves Ctrl+F for search on both keyboard layouts.
 pub fn letters_search(w: &World) -> bool {
-    w.game.get(0x42) == 0
+    !w.timeless && w.game.get(0x42) == 0
 }
 
 /// Whether Ctrl+F is down this frame (the WASD keyboard's way into a search).
@@ -786,8 +786,7 @@ pub fn events(w: &mut World, gu: &GameUi, events: &[egui::Event]) -> bool {
     let ctrl_key = |k: egui::Key| {
         events.iter().any(|e| matches!(e, egui::Event::Key { key, pressed: true, modifiers, .. } if *key == k && (modifiers.command || modifiers.ctrl)))
     };
-    // Timeless XI: on the WASD (compact) keyboard a letter is movement, so a search starts only with Ctrl+F; there
-    // Ctrl+D stars a row. On the Full keyboard letters search and Ctrl+F (or Ctrl+D) stars, as before.
+    // In Timeless, Ctrl+D always stars the row and Ctrl+F always searches.
     let letters = letters_search(w);
     if w.list_search.is_none() && !letters && !w.command_palette && ctrl_key(egui::Key::F) {
         w.list_search = Some(ListSearch::default());
@@ -811,13 +810,20 @@ pub fn events(w: &mut World, gu: &GameUi, events: &[egui::Event]) -> bool {
     }
     // Timeless XI: a frame with nothing for the search (the number pad's keys are taken out before) leaves the game
     // its keys, so the character still moves while a search is open.
-    if !events.iter().any(|e| matches!(e, egui::Event::Text(_) | egui::Event::Key { pressed: true, .. })) {
+    if !events.iter().any(|e| matches!(e, egui::Event::Text(_) | egui::Event::Paste(_) | egui::Event::Key { pressed: true, .. })) {
         return false;
     }
     for e in events {
         // A typed letter's key press comes before its text: only a search its keys ended stops the walk.
         let was = w.list_search.is_some();
         match e {
+            egui::Event::Paste(t) if w.timeless && !w.command_palette => {
+                if let Some(s) = w.list_search.as_mut() {
+                    let room = 120usize.saturating_sub(s.text.chars().count());
+                    s.text.extend(t.chars().filter(|c| !c.is_control()).take(room));
+                    s.sel = 0;
+                }
+            }
             egui::Event::Text(t) => {
                 let s = w.list_search.get_or_insert_with(Default::default);
                 s.text.push_str(t);

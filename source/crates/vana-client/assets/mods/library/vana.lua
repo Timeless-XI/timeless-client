@@ -216,6 +216,8 @@
 ---@field api integer the API version this client speaks
 ---@field job_icons boolean the Timeless fork: icons of kind "job" (1 WAR .. 22 RUN) draw the modern UI's job pictograms
 ---@field model_portraits boolean the Timeless fork: portraits take model (a model id) instead of entity, and canvases draw portraits
+---@field canvas_clip boolean Canvas clip commands constrain subsequent drawing to a rectangle.
+---@field artisan_projects boolean Journey supports shopping projects.
 ---@field path string
 
 ---@type vana.Mod
@@ -269,6 +271,7 @@ binds = {}
 timer = {}
 --- The game's state: our character, the zone, entities, party, items, jobs and more.
 game = {}
+mod = {}
 --- Doing things in the game: casting, items, equipment, targeting, moving, menus (actions or automation).
 actions = {}
 --- Game data from the DATs: items, spells, abilities, statuses, zones, messages, names.
@@ -951,6 +954,20 @@ function timer.cancel(id) end
 --- Our character: name, id, index, zone, pos {x, y, z}, heading, status, hp / mp / tp and their percents, maxima, jobs and levels, target id, the away / anonymous / seeking flags.
 ---@return vana.Player
 function game.player() end
+
+--- Read-only Journey sources for a material.
+---@param id integer Item ID
+---@return string[]
+function game.material_info(id) end
+
+--- The local region name for a zone, when known.
+---@param zone integer Zone ID
+---@return string?
+function mod.hunt_region(zone) end
+
+--- Whether Timeless Journal tracking is available.
+---@return boolean
+function mod.journal_sidebar() end
 
 --- The zone id: nil before the first zone; while zoning, the old zone until the new one loads (zone_change).
 ---@return integer?

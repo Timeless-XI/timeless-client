@@ -485,6 +485,14 @@ pub fn events(w: &mut World, events: &[egui::Event]) -> bool {
         return false;
     }
     for e in events {
+        if w.timeless && matches!(e, egui::Event::Key { key: egui::Key::F, pressed: true, modifiers, .. } if modifiers.ctrl)
+            && let Some(mm) = w.modmgr.as_mut()
+            && mm.tab == 0 && mm.s.mods_state().is_none_or(|m| m.browse.is_none()) && mm.listening.is_none() && mm.editing.is_none() && mm.field.is_none() && mm.s.m_remove.is_none()
+        {
+            mm.focus = Focus::List;
+            mm.finding = true;
+            return true;
+        }
         if w.modmgr.as_ref().is_some_and(|m| m.listening.is_some()) {
             listen(w, e);
             continue;
@@ -524,7 +532,7 @@ fn text(w: &mut World, t: &str) {
         return;
     }
     // Typing on the list (or after clicking the search) searches.
-    if mm.focus == Focus::List || mm.finding {
+    if (!w.timeless && mm.focus == Focus::List) || mm.finding {
         mm.find.push_str(&t);
         mm.finding = true;
         if let Some(&i) = mm.shown().first() {
@@ -628,7 +636,7 @@ fn list_key(w: &mut World, key: egui::Key) {
         egui::Key::Backspace if !mm.find.is_empty() => {
             mm.find.pop();
         }
-        egui::Key::Escape if !mm.find.is_empty() => {
+        egui::Key::Escape if mm.finding || !mm.find.is_empty() => {
             mm.find.clear();
             mm.finding = false;
             sound(w, Se::Cancel);
@@ -1106,7 +1114,7 @@ fn list(ui: &mut Ui, m: &super::Modern, mm: &ModMgr, updates: &[bool], follow: b
         let r = kit::field(
             ui,
             m,
-            if !placeholder { &mm.find } else if m.theme.timeless() { "Search mods or type review" } else { "Search mods" },
+            if !placeholder { &mm.find } else if m.theme.timeless() { "Search mods  Ctrl+F" } else { "Search mods" },
             (mm.finding || (mm.focus == Focus::List && !mm.find.is_empty())).then(|| mm.find.chars().count()),
             LIST_W,
             FontId::proportional(m.theme.small),
@@ -1886,12 +1894,12 @@ fn window(p: &mut Panels, mm: &ModMgr, sel: Option<&Sel>, replies: &[&str]) -> V
 
 /// Installed's help line: the cursor's.
 fn installed_help(mm: &ModMgr, sel: Option<&Sel>, ks: &[Kind]) -> String {
-    let Some(sel) = sel else { return "Type to search. Up / Down: a mod. Tab: the next tab. Escape: close.".into() };
+    let Some(sel) = sel else { return "Click Search. Up / Down: a mod. Tab: the next tab. Escape: close.".into() };
     if mm.s.m_remove.is_some() {
         return "Left / Right: Yes or No. Enter: answer. Escape: No.".into();
     }
     if mm.focus == Focus::List {
-        return "Type to search. Up / Down: a mod. Enter or Right: its page. Tab: the next tab. Escape: close.".into();
+        return "Click Search. Up / Down: a mod. Enter or Right: its page. Tab: the next tab. Escape: close.".into();
     }
     if mm.focus == Focus::All {
         return "Enter: update every mod with a newer version, one after another; a mod that is on restarts on it. Up: \

@@ -78,6 +78,7 @@ fn milestone_at_exact_cap_is_still_relevant() {
 pub(super) fn visit(b: &mut Book, e: &Entry) {
     let tab = usize::from(!e.mission());
     b.tab(tab);
+    b.filter=0; b.query.clear(); b.reveal_selected=true; b.live.restore_detail=false;
     b.saved.selected[tab] = Some(e.key());
     b.saved.hidden.remove(&format!("{tab}-{}", e.group));
     b.reset_scroll = true;
@@ -117,8 +118,7 @@ pub(super) fn draw(ui: &mut Ui, p: &View, w: &World, b: &mut Book, act: &mut Opt
     let (job, lv) = w.stats.as_ref().map_or((0, 0), |st| st.main);
     let main = JOBS.get(job as usize).unwrap_or(&"");
     let size = w.party.party().filter(|m| m.away == 0).count().max(1);
-    let tabs =
-        ["For you", "RoE", "Craft", "Support job", "Rank", "New jobs", "Artifact gear", "Limit breaks", "Loadout", "Together"];
+    let tabs = TOPICS;
     b.topic = b.topic.saturating_add_signed(b.move_by).min(tabs.len() - 1);
     b.choice = b.choice.saturating_add_signed(b.pick).min(b.choice_count.saturating_sub(1));
     b.choice_count = 0;
@@ -151,6 +151,7 @@ pub(super) fn draw(ui: &mut Ui, p: &View, w: &World, b: &mut Book, act: &mut Opt
         b.last_topic = topic;
         b.typing = false;
         b.query.clear();
+        b.restore_section();
     }
     if topic == 9 {
         expedition::draw(ui,p,w,b,act,height);
@@ -250,3 +251,5 @@ pub(super) fn draw(ui: &mut Ui, p: &View, w: &World, b: &mut Book, act: &mut Opt
  }
  });
 }
+
+pub(super) const TOPICS: [&str; 10] = ["For you", "RoE", "Craft", "Support job", "Rank", "New jobs", "Artifact gear", "Limit breaks", "Loadout", "Together"];
