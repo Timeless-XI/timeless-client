@@ -430,7 +430,7 @@ pub(super) fn pointer(w: &mut World, ctx: &Context, pad: &mut gamepad::Frame, dt
         && w.swkbd.is_none()
         && w.padx.intro == 0
         && w.tl_bar.pad_pick.is_none()
-        && !w.padcfg.open
+        && !(w.padcfg.open && w.padcfg.listening.is_some())
         && w.prompt.is_none()
         && w.confirm.is_none()
         && w.event.is_none()

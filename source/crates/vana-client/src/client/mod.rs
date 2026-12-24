@@ -20155,6 +20155,14 @@ impl App {
             w.sounds.push(crate::audio::Ui::Select as u32);
         }
         let mut save = false;
+        if std::mem::take(&mut p.bindings_dirty) {
+            cfg.gamepad_menu.clone_from(&p.menu_map);
+            cfg.gamepad_chat_box = p.chat_box;
+            save = true;
+        } else {
+            p.menu_map.clone_from(&cfg.gamepad_menu);
+            p.chat_box = cfg.gamepad_chat_box;
+        }
         if let Some(on) = p.save_rumble.take() {
             cfg.gamepad_rumble = on;
         }
@@ -20696,8 +20704,20 @@ impl App {
         // The Controller window waiting for a button: the pad goes to it.
         let capture = matches!(&self.phase, Phase::World(w) if w.padcfg.open && w.padcfg.listening.is_some());
         #[cfg(windows)]
-        let capture=capture||matches!(&self.phase,Phase::World(w) if w.padcfg.open && w.padcfg.devices.wizard.is_some());
-        let ctx = gamepad::Ctx { menu, palette, tabs, field, keyboard, party_cursor, capture };
+        let capture=capture||matches!(&self.phase,Phase::World(w) if w.padcfg.open && w.padcfg.devices.wizard.as_ref().is_some_and(|z|z.started() && z.step().is_some()));
+        let menu_bindings = matches!(&self.phase, Phase::World(w) if w.timeless && !w.typing
+            && !w.padcfg.open && !keyboard && (menu || tabs || w.uimodes_open || w.welcome.card.is_some()
+                || w.tl_friends.prefs.open || w.tl_bar.book.is_some() || w.angler.guide.open));
+        let allow_chat = !menu_bindings && !palette && !party_cursor && !keyboard &&
+            matches!(&self.phase, Phase::World(w) if w.timeless && w.in_scene() && !w.typing
+                && !w.padcfg.open && !w.ko_open && w.event.is_none() && w.padx.intro == 0
+                && w.tl_fish.play.is_none() && w.tl_bar.pad_pick.is_none() && !text_field_open(w));
+        let setup = matches!(&self.phase, Phase::World(w) if w.timeless && w.padcfg.open);
+        let preview=matches!(&self.phase,Phase::World(w) if setup && w.padcfg.tab==1);
+        #[cfg(windows)]
+        let preview=preview && !matches!(&self.phase,Phase::World(w) if w.padcfg.devices.page);
+        let allow_chat=allow_chat && matches!(&self.phase,Phase::World(w) if !w.lua.focused() && w.confirm.is_none());
+        let ctx = gamepad::Ctx { setup, preview, menu: menu || menu_bindings || setup, palette, tabs, field, keyboard, party_cursor, capture, menu_bindings, allow_chat };
         #[cfg(windows)]
         { self.gamepad.devices.inspecting=matches!(&self.phase, Phase::World(w) if w.padcfg.open); }
         let phase = &mut self.phase;
@@ -20716,6 +20736,11 @@ impl App {
             self.gamepad.rumble(&self.cfg, gfx.window.has_focus(), sum, dt);
         }
         if let Phase::World(w) = &mut self.phase {
+            if menu_bindings && let Some(layout)=self.gamepad.active_menu_map() {
+                w.padx.menu_labels.get_or_insert_with(|| padcfg::parse(layout));
+            } else {
+                w.padx.menu_labels = None;
+            }
             Self::controller_window(&mut self.cfg, &mut self.gamepad, w, pad.capture.as_ref(), dt);
         }
         // Timeless XI: LT / RT held in the field are the cross hotbar's (its d-pad and face buttons press slots, and
@@ -20734,11 +20759,32 @@ impl App {
                 pad.pad &= !consumed;
                 gamepad::drop_taken(&mut pad.events, consumed);
             }
+            if let Some(index)=pad.shortcut {
+                match index {
+                    1 => {modern::field_journal::launch(w,"/journal");}
+                    3 => swkbd::rb(w),
+                    5 => textcmd::run(w,"/almanac",textcmd::Mode::Internal),
+                    6 => {modern::field_journal::launch(w,"/journey");}
+                    _ => {
+                        let cmd=match index {0=>"/artisan",2=>"/cmgr",4=>"/nmatlas",_=>""};
+                        if !cmd.is_empty() && w.lua.takes(cmd) {
+                            textcmd::run(w,&format!("/{cmd}"),textcmd::Mode::Internal);
+                        }
+                    }
+                }
+            }
+            if pad.chat_box {
+                swkbd::open_chat_box(w);
+            }
             swkbd::quick_input(w, &mut pad);
             if !padnav::pointer(w,&gfx.egui_ctx,&mut pad,dt) && !padnav::route(w, &gfx.egui_ctx, &mut pad, dt) {
                 timeless::padx::menu_input(w,&mut pad,dt);
             }
-            let taken = timeless::hotbar::cross(w, pad.raw, menu);
+            let taken = timeless::hotbar::cross(w, pad.raw, menu || menu_bindings);
+            if w.padcfg.open {
+                pad.pad = 0;
+                pad.stick = [0.; 4];
+            }
             if taken != 0 {
                 pad.pad &= !taken;
                 gamepad::drop_taken(&mut pad.events, taken);

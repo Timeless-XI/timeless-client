@@ -108,6 +108,11 @@ const SPECIAL: [u16; 6] = [6, 7, 0x53, 0x55, 0x56, 0x57];
 
 /// FUN_101b13f0, the pad's RB (key function 0x24): with config 0xc9 on, the keyboard over the open text field, or
 /// over the chat line it opens when none is. Nothing with 0xc9 off, or while it is up.
+pub(super) fn open_chat_box(w: &mut World) {
+    rb(w);
+    if let Some(k) = w.swkbd.as_mut() { k.quick = None; }
+}
+
 pub fn rb(w: &mut World) {
     if (w.game.get(0xc9) == 0 && !w.timeless) || w.swkbd.is_some() {
         return;

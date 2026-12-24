@@ -234,6 +234,8 @@ impl Bindings {
 }
 #[derive(Default)]
 pub struct Wizard {
+    pub begin_when_released: bool,
+    cancel_since: Option<std::time::Instant>,
     pub index: usize,
     pub map: Bindings,
     rest: Option<[f32; 8]>,
@@ -282,6 +284,10 @@ impl Wizard {
     pub fn feed(&mut self, r: &Raw) {
         if self.id != r.id {
             return;
+        }
+        if self.begin_when_released && r.keys.is_empty() {
+            self.begin_when_released = false;
+            self.neutral(r);
         }
         let (Some(rest), Some(step)) = (self.rest, self.step()) else { return };
         let (axis, delta) = r
@@ -526,6 +532,14 @@ impl Panel {
         self.warning.clone_from(&rt.warning);
         if let Some(w) = self.wizard.as_mut() {
             if let Some(raw) = self.raw.as_ref().filter(|r| r.id == w.id) {
+                if w.started() && w.step().is_some() && raw.keys.len() >= 3 {
+                    if w.cancel_since.get_or_insert_with(std::time::Instant::now).elapsed().as_secs() >= 2 {
+                        self.wizard = None;
+                        self.status = "Calibration canceled. Your previous profile is unchanged.".into();
+                    }
+                    return;
+                }
+                w.cancel_since = None;
                 w.feed(raw)
             } else {
                 self.wizard = None;
@@ -540,6 +554,19 @@ mod tests {
     use super::*;
     fn raw() -> Raw {
         Raw { id: "di:abc".into(), kind: Mode::Direct, ..Default::default() }
+    }
+    #[test]
+    fn wizard_waits_for_begin_button_release() {
+        let mut r = raw();
+        let mut w = Wizard::new(r.id.clone());
+        r.keys.push(0);
+        w.begin_when_released=true;
+        w.feed(&r);
+        assert!(!w.started());
+        r.keys.clear();
+        w.feed(&r);
+        assert!(w.started());
+        assert_eq!(w.index,0);
     }
     #[test]
     fn mayflash_style_reordering() {

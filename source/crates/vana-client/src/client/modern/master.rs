@@ -1299,11 +1299,11 @@ pub(super) fn draw(p: &mut Panels, w: &mut World) {
                             let (yes,no)=if w.pad_cfg.swap {(n.b,n.a)} else {(n.a,n.b)};
                             format!("↑ ↓ Choose    → Submenu    {yes} Select    {no} Back")
                         } else if st.pad_search.is_some() {
-                            format!("{} Delete   {} Clear   {} Apply   Cancel restores", n.x, n.y, n.rb)
+                            format!("{} Delete   {} Apply   Cancel restores", n.x, n.y)
                         } else { match st.pane {
-                            Pane::Items => format!("{} Options    ← Bags    {} Filters    {} Search    {} Key Items",if w.pad_cfg.swap {n.b}else{n.a},n.lb,n.rb,n.view),
-                            Pane::Bags => format!("Bags   ↑ ↓ Choose    → Items    {} Filters    {} Search",n.lb,n.rb),
-                            Pane::Filters => format!("Filters   D-pad Choose    {} Items    {} Search",n.lb,n.rb),
+                            Pane::Items => format!("{}/{} Tabs   {} Options   ← Bags   {} Filters   {} Search",n.lb,n.rb,if w.pad_cfg.swap {n.b}else{n.a},n.x,n.y),
+                            Pane::Bags => format!("{}/{} Tabs   ↑ ↓ Bags   → Items   {} Filters   {} Search",n.lb,n.rb,n.x,n.y),
+                            Pane::Filters => format!("{}/{} Tabs   D-pad Choose   {} Items   {} Search",n.lb,n.rb,n.x,n.y),
                         }};
                         ui.label(egui::RichText::new(help).size(m.theme.small).color(m.theme.color("focus")));
                     }

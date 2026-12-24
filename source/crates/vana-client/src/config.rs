@@ -583,6 +583,10 @@ pub struct Config {
     pub controller_devices: serde_json::Value,
     /// padexsin000, the map used while slot 34 is held; empty = gamepad::DEFAULT_PADEXSIN.
     pub gamepad_padexsin: String,
+    #[serde(default)]
+    pub gamepad_menu: String,
+    #[serde(default)]
+    pub gamepad_chat_box: Option<u8>,
     /// Timeless XI: the controller's cross hotbar and its page of settings (owner 2026-12-11).
     pub pad_cross: PadCross,
     /// Timeless XI: the mission tracker (modern/tlguide.rs) shown, and the storyline it follows by character.
@@ -931,6 +935,8 @@ impl Default for Config {
             controller_devices: serde_json::Value::Null,
             gamepad_padsin: String::new(),
             gamepad_padexsin: String::new(),
+            gamepad_menu: String::new(),
+            gamepad_chat_box: None,
             voice: Default::default(),
             unknown: Default::default(),
             tool: Default::default(),

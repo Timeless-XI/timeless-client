@@ -1391,7 +1391,7 @@ fn cross_take(w: &mut World, held: u64, menu: bool) -> u64 {
         w.tl_bar.cross_first = None;
     }
     let guide=w.tour.page==Some(1) && !w.tour.topics;
-    let blocked = w.lua.journey_recipe_open() || w.master.is_some() || w.tlmap.book.open || (w.tour.page.is_some() && !guide)
+    let blocked = w.padcfg.open || w.config.is_some() || w.settings.is_some() || w.lua.journey_recipe_open() || w.master.is_some() || w.tlmap.book.open || (w.tour.page.is_some() && !guide)
         || !active(w)
         || !c.on
         || w.tl_bar.job == 0

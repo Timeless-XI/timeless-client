@@ -70,7 +70,7 @@ pub(super) fn leave_logs(w: &mut World) {
     }
 }
 
-fn inventory(w: &mut World) {
+pub(in crate::client) fn inventory(w: &mut World) {
     close(w);
     if w.master.is_none() { super::master::open(w, None, None); }
 }
@@ -693,7 +693,13 @@ pub fn draw(p: &mut Panels, w: &mut World) {
             if !w.timeless {
                 tabs(ui, m, t, &mut mouse);
             } else if keys {
-                if !event { bags = super::master::item_tabs(ui, m, true); }
+                if !event {
+                    ui.horizontal_wrapped(|ui| {
+                        bags = super::master::item_tabs(ui, m, true);
+                        let n = super::super::timeless::padx::names(w);
+                        ui.weak(format!("{}/{} Tabs",n.lb,n.rb));
+                    });
+                }
             } else {
                 let active = match t {
                     Tab::Missions => Page::MissionLog,

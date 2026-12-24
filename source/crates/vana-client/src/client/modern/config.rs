@@ -2604,13 +2604,13 @@ pub fn draw(p: &mut Panels, w: &mut World) {
                 match page {
                     // Controller is a button: the page only says what it opens.
                     Entry::Topic if PAGES[entry].1 == CONTROLLER && find.is_none() => {
-                        ui.label(egui::RichText::new("Button assignments, the gamepad options and the stick dead zone are in the Controller window, Vana Client's copy of the retail Gamepad Config tool.").size(m.theme.small).color(m.theme.color("text")));
+                        ui.label(egui::RichText::new("Assign field and menu buttons, set up Chat Box or calibrate a controller. For cross hotbars and camera controls, choose Controller Options.").size(m.theme.small).color(m.theme.color("text")));
                         ui.add_space(8.0);
                         let b = Btn { cursor: true, ..Default::default() };
                         if kit::clicked(&kit::button(ui, m, "Open Controller Window \u{203a}", 0.0, b), b) {
                             click = Some(Click::Entry(entry));
                         }
-                        detail = Detail { name: CONTROLLER.into(), text: "Opens the Controller window: press a button on the pad to give it to a function, as retail's Gamepad Config tool does.".into(), facts: vec![("Retail", "Config > Gamepad starts the Gamepad Config tool".into())] };
+                        detail = Detail { name: CONTROLLER.into(), text: "Choose an action and press Confirm, then press the button you want to assign.".into(), facts: Vec::new() };
                         help = "Enter: open the Controller window. Escape: close.".into();
                     }
                     // Mods is a button too: the page sums up what is installed.
@@ -2639,6 +2639,20 @@ pub fn draw(p: &mut Panels, w: &mut World) {
                         hover = topic_page(ui, m, Some(gu), c, v, &all, focus, follow, sw, &mut pick);
                         detail = hover.or(focus).map_or_else(|| Detail::page(PAGES[entry].1, find.is_some()), |k| topic_detail(Some(gu), c, v, &all, k, find.is_some()));
                         help = topic_keys(find.is_some()).into();
+                        if PAGES[entry].1 == "Controller Options" && find.is_none() {
+                            let n = super::super::timeless::padx::names(w);
+                            let (ok,back) = if w.pad_cfg.swap {(n.b,n.a)} else {(n.a,n.b)};
+                            detail.facts = vec![("Confirm",ok.into()),("Back",back.into())];
+                            if !w.pad_cfg.on && matches!(detail.name.as_str(),"Show Cross Hotbar"|"Expanded Bars"|"Change Sets"|"Cross Hotbar Over Menus") {
+                                detail.text = format!("Turn on Cross Hotbar to use this setting. {}",detail.text);
+                            }
+                            help = if open {
+                                format!("↑ ↓ Choose   ← → Change   {ok} Cycle   {back} Back   ·   Assign buttons in Controller")
+                            } else {
+                                detail.text = "Open this page to change hotbars, button prompts and camera controls. Choose Controller to reassign buttons.".into();
+                                format!("↑ ↓ Page   {ok} Open   {back} Back")
+                            };
+                        }
                     }
                     Entry::List(lp, _) => {
                         // The window's help (its first element's).

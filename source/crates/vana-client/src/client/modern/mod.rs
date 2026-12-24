@@ -122,6 +122,7 @@ pub use config::{
 use egui::{Color32, Context, FontFamily, FontId, Id, LayerId, Order, Pos2, Rect, Sense, Shape, Ui, Vec2, pos2, vec2};
 pub use gmwin::{events as gm_events, takes_keys as gm_takes_keys};
 pub use journal::key as journal_key;
+pub(super) use journal::inventory as inventory_tab;
 pub use lists::key as magic_key;
 pub use macros::key as macro_key;
 pub use modmgr::{ModMgr, events as mods_events, open as open_mods, takes_keys as mods_takes_keys};
@@ -555,7 +556,10 @@ impl Modern {
         tlguide::draw(&mut p, w);
         tlwelcome::draw(&mut p, w);
         equip::draw(&mut p, w);
-        config::draw(&mut p, w);
+        // Controller owns focus until Back. Keep Settings at its current row underneath.
+        if !w.timeless || !padwin::shown(w) {
+            config::draw(&mut p, w);
+        }
         gmwin::draw(&mut p, w);
         padwin::draw(&mut p, w);
         modmgr::draw(&mut p, w);

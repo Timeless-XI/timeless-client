@@ -450,13 +450,13 @@ const MAP_SIZES: &[(u32, &str); 3] = &[(0, "SMALL"), (1, "MEDIUM"), (2, "LARGE")
 const MAP_TURNS: &[(u32, &str); 2] = &[(0, "CAMERA"), (1, "NORTH")];
 const MAP_TRAIL: &[(u32, &str); 2] = &[(0, "OFF"), (5, "ON")];
 /// The controller options' choices.
-const PAD_SHOW: &[(u32, &str)] = &[(0, "ALWAYS"), (1, "WHILE HELD"), (2, "IN COMBAT")];
-const PAD_EX: &[(u32, &str)] = &[(0, "ONE THEN THE OTHER"), (1, "DOUBLE-TAP"), (2, "OFF")];
-const PAD_OVER: &[(u32, &str)] = &[(1, "TRIGGER WINS"), (0, "MENU WINS")];
-const PAD_ICONS: &[(u32, &str)] = &[(0, "AUTO"), (1, "XBOX"), (2, "PLAYSTATION")];
-const PAD_CONFIRM: &[(u32, &str)] = &[(0, "A / CROSS"), (1, "B / CIRCLE")];
-const PAD_CAMERA: &[(u32, &str)] = &[(0, "NORMAL"), (1, "INVERTED")];
-const PAD_ENGAGE: &[(u32, &str)] = &[(1, "NEAREST ENEMY"), (0, "NOTHING")];
+const PAD_SHOW: &[(u32, &str)] = &[(0, "Always"), (1, "Hold trigger"), (2, "In combat")];
+const PAD_EX: &[(u32, &str)] = &[(0, "Both triggers"), (1, "Double tap"), (2, "Off")];
+const PAD_OVER: &[(u32, &str)] = &[(1, "Actions first"), (0, "Menus first")];
+const PAD_ICONS: &[(u32, &str)] = &[(0, "Auto"), (1, "Xbox"), (2, "PlayStation")];
+const PAD_CONFIRM: &[(u32, &str)] = &[(0, "Standard"), (1, "Swapped")];
+const PAD_CAMERA: &[(u32, &str)] = &[(0, "Normal"), (1, "Inverted")];
+const PAD_ENGAGE: &[(u32, &str)] = &[(1, "Nearest enemy"), (0, "Require target")];
 /// Speech Bubbles' choices.
 const BUBBLES: &[(u32, &str)] = &[(0, "OFF"), (1, "PARTY"), (2, "PARTY + SAY")];
 /// Timeless XI: an Interface Size slider's text at stop `i` (shown while it is dragged, before it is set).
@@ -549,16 +549,14 @@ fn pad_rows() -> &'static [SRow] {
         ),
         row(
             "Show Cross Hotbar",
-            "ALWAYS: dimmed at the bottom once you use a controller, lit while a trigger is held. WHILE HELD: only \
-             while a trigger is held. IN COMBAT: while you fight, and while a trigger is held.",
+            "Always keeps the bar dim when idle. Hold trigger hides it until you hold a trigger. In combat also shows it during battle.",
             PadShow,
             PAD_SHOW,
             Now,
         ),
         row(
             "Expanded Bars",
-            "Eight more actions. ONE THEN THE OTHER: hold LT then RT, or RT then LT. DOUBLE-TAP: tap a trigger twice \
-             and hold it.",
+            "Hold one trigger, then the other. Reverse the order for the other bar. With Double tap, tap a trigger twice and hold the second press.",
             PadEx,
             PAD_EX,
             Now,
@@ -566,18 +564,17 @@ fn pad_rows() -> &'static [SRow] {
         row("Change Sets", "With a trigger held, LB and RB change the set: four sets for each job.", PadSets, OFF_ON, Now),
         row(
             "Cross Hotbar Over Menus",
-            "TRIGGER WINS: a held trigger uses your actions even with the Battle menu or another window open. MENU \
-             WINS: an open window keeps the controller.",
+            "Menus first keeps the triggers available for navigation. Actions first lets you use hotbar actions over the Battle menu. Settings always keeps control.",
             PadOver,
             PAD_OVER,
             Now,
         ),
-        row("Button Icons", "AUTO: the icons of the controller you are using.", PadIcons, PAD_ICONS, Now),
-        row("Confirm Button", "Which button confirms in menus; the other one cancels.", PadSwap, PAD_CONFIRM, Now),
-        row("Camera Up and Down", "INVERTED: push the right stick up to look down.", PadInvert, PAD_CAMERA, Now),
+        row("Button Icons", "Auto follows the controller. Choose Xbox or PlayStation to change the prompts without changing assignments.", PadIcons, PAD_ICONS, Now),
+        row("Confirm Button", "Swapped exchanges Confirm and Back, including custom menu assignments. Setup uses A / Cross to confirm by default and B / Circle when swapped.", PadSwap, PAD_CONFIRM, Now),
+        row("Camera Up and Down", "Inverted makes the camera look down when you push the right stick up.", PadInvert, PAD_CAMERA, Now),
         row(
             "Attack With No Target",
-            "What the Attack action does with nothing targeted: engage the nearest enemy, or nothing.",
+            "Require target prevents Attack from engaging a nearby enemy until you select a target.",
             PadEngage,
             PAD_ENGAGE,
             Now,

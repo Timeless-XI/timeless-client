@@ -13,6 +13,7 @@ pub const TOUR_LAST: u8 = 4;
 
 #[derive(Default)]
 pub struct PadX {
+    pub menu_labels: Option<Vec<i32>>,
     /// The notice or tour step showing (0 none).
     pub intro: u8,
     /// The controller in use: its name and whether it is a PlayStation one.
@@ -57,7 +58,7 @@ pub fn names(w: &World) -> Names {
         2 => true,
         _ => w.padx.ps,
     };
-    if ps {
+    let mut n = if ps {
         Names {
             ps,
             lt: "L2",
@@ -73,7 +74,16 @@ pub fn names(w: &World) -> Names {
         }
     } else {
         Names { ps, lt: "LT", rt: "RT", lb: "LB", rb: "RB", view: "View", start: "Menu", a: "A", b: "B", x: "X", y: "Y" }
+    };
+    if let Some(map) = &w.padx.menu_labels {
+        let labels = if ps { super::super::padcfg::PS_BUTTONS } else { super::super::padcfg::BUTTONS };
+        let label = |i:usize| labels.get(map[i] as usize).copied().unwrap_or("—");
+        n.lb=label(0); n.rb=label(25); n.lt=label(1); n.rt=label(3);
+        n.view=label(9); n.x=label(6); n.y=label(8);
+        n.a=label(7);
+        n.b=label(5);
     }
+    n
 }
 
 /// Each frame with the pad (client/mod.rs, before the cross bar): its use, and the first-time notice on the first
@@ -116,11 +126,17 @@ pub(in crate::client) fn menu_input(w:&mut World, pad:&mut super::super::gamepad
     w.padx.menu_prev=pad.raw;
     w.padx.details_scroll=0.;
     let view = bit(super::hotbar::PAD_BACK);
+    // Both shoulders switch the two Items tabs. Leave View to the retail HUD binding.
+    let shoulders = bit(slot::TAB_BACK) | bit(slot::TAB_NEXT);
     if w.timeless && w.keyitems.as_ref().is_some_and(|k| !k.event && k.ask.is_none())
         && !w.typing && w.menu.is_none() && !w.lua.focused() && w.config.is_none() && !w.tlmap.book.open
-        && fresh & view != 0 {
-        pad.pad &= !view;
-        pad.events.push(egui::Event::Key { key: Key::Tab, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() });
+        && w.swkbd.is_none() && w.list_search.is_none() && w.confirm.is_none() && w.prompt.is_none()
+        && w.tlmap.full.is_none() && w.padx.intro == 0 && !w.report.open && pad.raw & shoulders != 0 {
+        if fresh & shoulders != 0 {
+            super::super::modern::inventory_tab(w);
+        }
+        w.padx.consumed_until_release |= pad.raw & shoulders;
+        super::super::padnav::consume(pad);
         return;
     }
     let journal=w.tlmap.book.open && !w.tlmap.book.typing && !w.lua.focused() && w.menu.is_none() && !w.tlmap.book.price_open();
@@ -163,11 +179,21 @@ pub(in crate::client) fn menu_input(w:&mut World, pad:&mut super::super::gamepad
     let rt=bit(slot::MACRO_ALT);
     pad.pad &= !(context|lt|rt|pin);
     if items {
-        let filters = bit(slot::TAB_BACK);
-        let search = bit(slot::TAB_NEXT);
-        pad.pad &= !(view | filters | search);
-        super::super::gamepad::drop_taken(&mut pad.events, filters | search);
+        let filters = context;
+        let search = pin;
         let m = w.master.as_mut().unwrap();
+        if pad.raw & shoulders != 0 && m.pad_search.is_none() {
+            if fresh & shoulders != 0 && m.from_store.is_none() && !m.finding
+                && m.menu.is_none() && m.plan.is_none() && !m.sort_open && !m.homes_open
+                && w.confirm.is_none() && w.swkbd.is_none() {
+                w.journal_on_list = false;
+                super::super::keyitems::open(w);
+            }
+            w.padx.consumed_until_release |= pad.raw & shoulders;
+            super::super::padnav::consume(pad);
+            return;
+        }
+        super::super::gamepad::drop_taken(&mut pad.events, filters);
         if m.pad_search.is_some() {
             let cancel = bit(slot::CANCEL);
             if fresh & (search | cancel) != 0 {
@@ -179,8 +205,8 @@ pub(in crate::client) fn menu_input(w:&mut World, pad:&mut super::super::gamepad
                 w.swkbd = None;
                 w.padx.consumed_until_release |= fresh & (search | cancel);
                 super::super::padnav::consume(pad);
-            } else if fresh & (context | pin) != 0 {
-                if fresh & pin != 0 { m.search.clear(); } else { m.search.pop(); }
+            } else if fresh & filters != 0 {
+                m.search.pop();
                 m.sel = None;
                 m.scroll_to_top = true;
             }
@@ -198,10 +224,11 @@ pub(in crate::client) fn menu_input(w:&mut World, pad:&mut super::super::gamepad
                 super::super::padnav::consume(pad);
                 return;
             }
-            if fresh & view != 0 {
-                pad.events.push(press(Key::Tab, false));
-                return;
-            }
+        }
+        // Context actions remain available through Confirm → item options.
+        if pad.raw & (filters | search) != 0 {
+            super::super::padnav::consume(pad);
+            return;
         }
     }
     if artisan {
