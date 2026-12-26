@@ -243,7 +243,7 @@ local function badges(flags, det)
   return table.concat(tags,"|")
 end
 ok(badges("lc",{"hearing"})=="Passive|Sound|Links|Charmable","Lizzy tags")
-ok(badges("atlc",{"sight","hearing","lowhp"})=="Aggressive|Sight|Sound|Low HP|True Detection|Links|Charmable","full tag layout")
+ok(badges("atlc",{"sight","hearing","lowhp"})=="Aggressive|Sight|Sound|Low HP|True Sight|Links|Charmable","full tag layout")
 if arg and arg[1] then
   local rows = dofile(arg[1])
   for _,e in ipairs(rows) do

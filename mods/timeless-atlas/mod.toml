@@ -1,5 +1,5 @@
 name = "Timeless NM Atlas"
-version = "1.0.5"
+version = "1.0.6"
 authors = ["Timeless XI"]
 description = "Find open-world notorious monsters by name or drop. Check availability, respawn timers, required items, weaknesses and rewards. Open the NM Atlas from the Timeless menu."
 permissions = ["packets.write"]
