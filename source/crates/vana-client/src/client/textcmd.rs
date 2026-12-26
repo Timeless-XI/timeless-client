@@ -792,7 +792,13 @@ pub(super) fn run_unfiltered(w: &mut World, line: &str, mode: Mode) {
         return;
     }
     let mut expanded = expand(w, &line, target_cmd);
-    cut(&mut expanded);
+    // Keep retail command limits for actions. Chat and Tells are bounded once,
+    // in wire bytes after removing the channel and recipient (net::chat_bytes).
+    if !matches!(table().get(first).map(|e| e.0), Some(id::SAY | id::SHOUT | id::YELL |
+        id::PARTY | id::LS | id::LS2 | id::UNITY | id::ASSISTJ | id::ASSISTE |
+        id::EMOTE_TEXT | id::TELL)) {
+        cut(&mut expanded);
+    }
     let args = tokens(&expanded, mode != Mode::Typed);
     let Some(name) = args.first() else { return };
     // Unknown commands print nothing.

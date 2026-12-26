@@ -613,6 +613,7 @@ fn sample(m: &Modern, ctx: &egui::Context, layout: &mut Layout, opts: &Opts) {
         &ChatView {
             lines: lines.iter().enumerate().map(|(k, (a, b, c, d))| (a.clone(), *b, *c, *d, named(b, *d), k)).collect(),
             input: Some(InputView {
+                used: 0,
                 channel: "Party",
                 sel: Some((0, 7)),
                 pieces: vec![("Pulling now ".into(), false), ("Thank you.".into(), true)],

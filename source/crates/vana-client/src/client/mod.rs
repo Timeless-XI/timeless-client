@@ -8,6 +8,7 @@ mod charlnk;
 mod chaticons;
 mod stuckkeys;
 mod report_ui;
+mod zone_recovery;
 mod getting_started;
 mod padnav;
 mod tool_button;
@@ -307,7 +308,7 @@ enum Task {
     /// The two-factor window's request (client/twofa.rs).
     TwoFa(Result<auth::Reply>),
     /// Zone number, scene (map number) and the scene off the loader thread (boxed: the large variants).
-    ZoneLoaded(u16, u16, Result<Box<ZoneData>>),
+    ZoneLoaded(u16, u16, Instant, Result<Box<ZoneData>>),
     /// A zone a zone line leads to, loaded ahead (client/preload.rs).
     ZonePreloaded(u16, u16, Result<Box<ZoneData>>),
     /// Seamless zoning: a copy of a preloaded zone's effect library (and DAT 0's) for the zone across (seamless_fx.rs).
@@ -662,6 +663,8 @@ struct Entity {
     /// Smoothed movement ratio (FUN_100c68f0) and the position drawn last frame.
     ratio: f32,
     last_pos: Vec3,
+    // Presentation only. Never feed a filtered floor into collision or packet interpolation.
+    floor_offset: f32,
     /// Who claimed it (0 = nobody), and whether it is a monster.
     claim: u32,
     mob: bool,
@@ -2504,6 +2507,7 @@ fn self_entity(w: &World) -> Entity {
         motion: w.my_motion,
         ratio: 0.0,
         last_pos: w.pos,
+        floor_offset: 0.0,
         claim: 0,
         mob: false,
         index: w.my_index,
@@ -6314,6 +6318,7 @@ fn place_mogdoor(w: &mut World) {
             motion: Default::default(),
             ratio: 0.0,
             last_pos: pos,
+            floor_offset: 0.0,
             claim: 0,
             mob: false,
             index: myroom::DOOR_INDEX,
@@ -6411,6 +6416,7 @@ fn door_like_entity(name: &str, pos: Vec3, index: u16) -> Entity {
         motion: Default::default(),
         ratio: 0.0,
         last_pos: pos,
+        floor_offset: 0.0,
         claim: 0,
         mob: false,
         index,
@@ -7223,6 +7229,16 @@ fn drawn_between_steps(h: &[Vec3; 4], t: f32) -> Vec3 {
     a + (b - a) * t
 }
 
+// Filter only visible height. Carry no error across teleports, lifts, cutscenes or large drops.
+fn grounded_height(previous: f32, target: f32, dt: f32) -> f32 {
+    let delta = target - previous;
+    if !(0.001..0.85).contains(&delta.abs()) || dt >= 0.2 {
+        return target;
+    }
+    // Ease individual treads over ~85 ms. Bound lag on a continuous incline.
+    target - (delta * (-12.0 * dt.max(0.0)).exp()).clamp(-0.26, 0.26)
+}
+
 /// The event input window (FUN_10206640) over the msgline rect: kinds 1..5 a group 0xb title, the text after it;
 /// others the text at +80 (kind 0 with the "Password:" child). 200 px of text around the caret, a steady '|'.
 fn draw_event_input(gu: &mut GameUi, kind: i32, text: &str, caret: usize, sw: f32, sh: f32) -> Option<[f32; 4]> {
@@ -7590,7 +7606,7 @@ fn base_place(w: &World, id: u32, my_dir: u8) -> Option<Place> {
     }
     let e = w.entities.get(&id)?;
     Some(Place {
-        pos: e.pos,
+        pos: e.pos + Vec3::Y * e.floor_offset,
         forward: Vec3::new(e.yaw.cos(), 0.0, -e.yaw.sin()),
         tilt: [0.0; 2],
         status: e.motion.status,
@@ -8203,6 +8219,7 @@ struct World {
     scene: Option<u16>,
     loading: Option<u16>,
     loading_scene: u16,
+    handoff: zone_recovery::Handoff,
     /// Door states by entity (client/doors.rs).
     doors: doors::Doors,
     /// The carrier statuses' steps (client/carrier.rs).
@@ -11698,6 +11715,7 @@ impl App {
                             sub: Default::default(),
                             scene: None,
                             loading_scene: 0,
+                            handoff: Default::default(),
                             myroom: None,
                             room_flag: false,
                             party: Default::default(),
@@ -12198,7 +12216,11 @@ impl App {
                     world.area.done = true;
                 }
             }
-            Task::ZoneLoaded(zone_id, map_no, result) => self.zone_loaded(zone_id, map_no, result.map(|d| *d), None),
+            Task::ZoneLoaded(zone_id, map_no, ticket, result) => {
+                if matches!(&self.phase, Phase::World(w) if w.handoff.ticket == Some(ticket)) {
+                    self.zone_loaded(zone_id, map_no, result.map(|d| *d), None);
+                }
+            }
             Task::ZonePreloaded(zone_id, map_no, result) => self.preloaded(zone_id, map_no, result.map(|d| *d)),
             Task::AcrossFx(zone_id, Some(lib), global) => {
                 let (keys, knock) = (self.keys_table.clone(), self.knock_table);
@@ -12425,6 +12447,15 @@ impl App {
         pre: Option<(ZoneRenderer, Vec<String>)>,
     ) {
         let Phase::World(world) = &mut self.phase else { return };
+        if world.loading != Some(zone_id) || world.loading_scene != map_no || world.pos_zone != zone_id {
+            return;
+        }
+        if let Err(e) = &result {
+            log::warn!("Unable to load scene {map_no} for zone {zone_id}: {e:#}");
+            world.handoff.failed = true;
+            return;
+        }
+        world.handoff = Default::default();
         let mut perf_laps = perf::Laps::new("zone swap");
         world.loading = None;
         world.furniture.reset();
@@ -13215,6 +13246,7 @@ impl App {
                         world.step_hist = world.step_hist.map(t);
                         (world.step_to, world.draw_pos) = (t(world.step_to), t(world.draw_pos));
                     }
+                    world.report.arrival(world.pos_zone, zone);
                     world.pos_zone = zone;
                     world.tlmap.bridge_arrive(zone, world.pos);
                     if std::env::var_os("FFXI_SEAM_TRACE").is_some() {
@@ -13354,6 +13386,8 @@ impl App {
                     if !current && !pending {
                         world.loading = Some(zone);
                         world.loading_scene = scene;
+                        world.handoff = Default::default();
+                        world.handoff.ticket = Some(Instant::now());
                         // A zone loaded ahead goes in at once, one still loading is waited for; another one is dropped.
                         match world.preload.take() {
                             Some(mut p) if (p.zone, p.map) == (zone, scene) => match p.ready.take() {
@@ -13372,6 +13406,11 @@ impl App {
                             },
                             _ => load = Some((zone, scene)),
                         }
+                    } else if current && !pending {
+                        world.loading = None;
+                        world.handoff = Default::default();
+                        load = None;
+                        if world.zone_uploading.is_none() { world.downloading = None; }
                     } else if world.loading.is_none() && world.zone_uploading.is_none() {
                         world.downloading = None;
                     }
@@ -13515,6 +13554,7 @@ impl App {
                         motion: e.motion,
                         ratio: 0.0,
                         last_pos: Vec3::ZERO,
+                        floor_offset: 0.0,
                         claim: 0,
                         mob: false,
                         index: e.index,
@@ -14706,7 +14746,28 @@ impl App {
                 });
             }
         }
-        if let Some((zone_id, map_no)) = load {
+        if let Phase::World(w) = &mut self.phase && let Some(zone) = w.loading {
+            match w.handoff.action(Instant::now()) {
+                zone_recovery::Action::Wait => {}
+                zone_recovery::Action::Reload => {
+                    log::warn!("Retrying local scenery once for zone {zone}");
+                    w.report.transition_result(2);
+                    w.preload = None;
+                    load = Some((zone, w.loading_scene));
+                }
+                zone_recovery::Action::Exit => {
+                    w.report.transition_result(3);
+                    self.status = format!("Zone {zone} could not load after one retry. Check your game files and sign in again.");
+                    self.back_to_login(true);
+                    return;
+                }
+            }
+        }
+        if let Some((zone_id, map_no)) = load
+            && let Phase::World(w) = &self.phase
+            && w.loading == Some(zone_id) && w.loading_scene == map_no
+            && let Some(ticket) = w.handoff.ticket
+        {
             self.status = format!("Loading zone {zone_id}...");
             let need_global = match &self.phase {
                 Phase::World(w) => !w.effects.has_global(),
@@ -14719,10 +14780,14 @@ impl App {
                     Task::ZoneLoaded(
                         zone_id,
                         map_no,
+                        ticket,
                         load_zone_data(&index, &keys, zone_id, map_no, bump, need_global).map(Box::new),
                     )
                 }),
-                Err(e) => self.status = format!("{e:#}"),
+                Err(e) => {
+                    log::warn!("Zone data unavailable: {e:#}");
+                    if let Phase::World(w) = &mut self.phase { w.handoff.failed = true; }
+                }
             }
         }
         // Mog House furniture: the installed set changed (client/furniture.rs).
@@ -15280,6 +15345,8 @@ impl App {
             }
         };
         for (eid, e) in world.entities.iter_mut() {
+            let old_floor = e.pos.y + std::mem::take(&mut e.floor_offset);
+            let continuous = e.pos == e.last_pos;
             // Moved by someone else since last frame (an event script): take that as the slide and drawn spot.
             if e.pos != e.last_pos {
                 e.slide = e.pos;
@@ -15390,6 +15457,11 @@ impl App {
                 && let Some((h, _)) = lifts::ride_in(&shafts, e.last_pos, e.pos)
             {
                 e.pos.y = h;
+            } else if continuous && !jumped && floor.is_some() && e.door == 0 && e.lift.is_none()
+                && (e.grounded || matches!(e.kind, EntityKind::Player))
+                && carrier::rider_set(e.motion.status).is_none() && step.length_squared() < 2.25
+            {
+                e.floor_offset = grounded_height(old_floor, e.pos.y, dt) - e.pos.y;
             }
             // A step under 0.01 a tick counts as standing (motion and facing).
             let flat = Vec3::new(step.x, 0.0, step.z);
@@ -15482,6 +15554,7 @@ impl App {
         // A refused zone line never brings a zone-in; give up waiting.
         if world.zoning_since.is_some_and(|t| t.elapsed().as_secs_f32() > 8.0) {
             world.zoning_since = None;
+            world.report.transition_result(4);
         }
         // Black while zoning or loading; fade back in once we stand in the new zone. FUN_1008abe0 state 1: standing in
         // a lift shaft, the fade waits for a lift actor *(ours gives up after 10 s; retail waits)*.
@@ -15497,6 +15570,7 @@ impl App {
             && world.renderer.is_some()
             && world.zone_uploading.is_none()
             && !lift_wait;
+        if ready && !world.unsettled { world.report.transition_result(1); }
         // A zone change's fade to black runs to the end before the new zone fades in.
         // Soft (Settings' Zone Changes, ours): the held frame is the screen meanwhile, so the fade runs on under it.
         let soft = self.cfg.soft_zoning;
@@ -15617,6 +15691,11 @@ impl App {
         // FUN_10157fa0 (config 0x46, on by default): a push past 0.5 on a movement axis stands a resting character
         // up once per push: "/heal off" healing (which also ends a logout), "/sit off", "/sitchair off". The body
         // stays down until the server stands it.
+        // A text editor owns movement keys even when the raw key is still held.
+        let editing = world.report.open || composing_macro(world) || text_field_open(world);
+        if editing {
+            (ax, ay) = (0.0, 0.0);
+        }
         let resting = matches!(world.my_motion.status, 7 | 0x21 | 0x2f | 0x3f..=0x53);
         if (ax.abs() > 0.5 || ay.abs() > 0.5) && !in_event {
             if !self.stand_sent && resting && world.game.get(0x46) != 0 {
@@ -15676,6 +15755,9 @@ impl App {
         let (mut cx, mut cy) = (self.input.axis(6), self.input.axis(7));
         // The controller's camera stick, apart: Camera Keys (ours) is for the keys alone.
         let (mut px, mut py) = (self.input.device_stick()[2], self.input.device_stick()[3]);
+        if editing {
+            (cx, cy, px, py) = (0.0, 0.0, 0.0, 0.0);
+        }
         // FUN_10159ba0: in a ground-cursor prompt with Ctrl / Alt held (0x76 / 0x77), the movement stick (axes 4, -5),
         // else the camera stick, moves the cursor every frame; we and the camera take neither meanwhile. Ours: the
         // controller's sticks only (the arrows move it through 0xb0..0xb3, once). A new pick ends the cursor
@@ -15718,17 +15800,17 @@ impl App {
             let f = Vec3::new(h.sin(), 0.0, h.cos());
             -f * ay + if fp_side { f.cross(Vec3::NEG_Y) * ax } else { Vec3::ZERO }
         };
-        let turn = if type2 && !face_cam && !director_holds && cx == 0.0 && cy == 0.0 && px == 0.0 && py == 0.0 && ax == 0.0 {
+        let turn = if !editing && type2 && !face_cam && !director_holds && cx == 0.0 && cy == 0.0 && px == 0.0 && py == 0.0 && ax == 0.0 {
             self.input.test(0xaa, input::mode::HELD) as i32 as f32
                 - self.input.test(0xa9, input::mode::HELD) as i32 as f32
         } else {
             0.0
         };
         // Walk / run (0x45: Num/, compact Z) and autorun (0x1c: Num7, compact R): FUN_10151910 / FUN_100a4580.
-        if !in_event && self.input.test(0x45, input::mode::PRESS) {
+        if !editing && !in_event && self.input.test(0x45, input::mode::PRESS) {
             world.walk = !world.walk;
         }
-        if !in_event && self.input.test(0x1c, input::mode::PRESS) {
+        if !editing && !in_event && self.input.test(0x1c, input::mode::PRESS) {
             world.autorun = !world.autorun;
             world.autorun_dir = Vec3::ZERO;
             world.mod_run = false;
@@ -16043,6 +16125,8 @@ impl App {
         let stepping = step != Vec3::ZERO && !world.unsettled;
         let moving = stepping;
         // Whole retail frames of FUN_100a48d0 / FUN_100a3560; a position set elsewhere starts over from it.
+        let reset_height = world.pos != world.step_to || world.riding || world.unsettled || in_event
+            || carrier::rider_set(world.my_motion.status).is_some();
         if world.pos != world.step_to {
             (world.step_hist, world.step_to, world.step_ticks) = ([world.pos; 4], world.pos, 0.0);
         }
@@ -16184,6 +16268,7 @@ impl App {
             }
         }
         world.step_to = world.pos;
+        let previous_y = world.draw_pos.y;
         world.draw_pos = drawn_between_steps(&world.step_hist, world.step_ticks / ground::STEP_TICKS);
         // On a lift the feet are drawn at its height now (the model is too), and the camera eye rides along
         // (FUN_1001ee60: eye.y += the player's y change, the hold set) by the drawn height, every frame as the lift
@@ -16193,6 +16278,8 @@ impl App {
         if let Some((h, _)) = rode {
             world.draw_pos.y = h;
             camera::ride(world, h - world.ride_y);
+        } else if !reset_height && pin.is_none() {
+            world.draw_pos.y = grounded_height(previous_y, world.draw_pos.y, dt);
         }
         world.ride_y = world.draw_pos.y;
         if trace_move() && (stepping || world.riding) {
@@ -16291,7 +16378,14 @@ impl App {
         {
             let (at, drawn) = (world.pos.to_array(), event::own_step(world).unwrap_or(world.pos).to_array());
             world.zone_touch =
-                seamless::touching(world.zone, &world.zone_lines, world.pos, |r| r.touches(at, drawn)).cloned();
+                seamless::touching(world.zone, &world.zone_lines, world.pos, |r| r.touches(at, drawn))
+                    .filter(|line| {
+                        // Re-evaluate contact next frame. Never queue a stale
+                        // transfer if the player walks away during loading.
+                        in_event || step != Vec3::ZERO || !world.zone.zip(world.preload.as_ref())
+                            .is_some_and(|(z, p)| seamless::wait_for_overlap(z, &line.name, p))
+                    })
+                    .cloned();
         }
         if !in_event && let Some(line) = world.zone_touch.take() {
             world.zoning_since = Some(Instant::now());
@@ -16306,6 +16400,7 @@ impl App {
                 world.warp = Some(zonefade::Warp { route, departure: world.zone, ..Default::default() });
                 world.tlmap.bridge_start(world.pos_zone, world.pos, route);
             }
+            world.report.departure(world.pos_zone, if physical { 2 } else if world.warp.is_some() { 1 } else { 0 });
             let _ = world.net.commands.send(NetCommand::ZoneLine { tag: line.tag(), pos: world.pos.to_array() });
         }
         if let Ok(mut me) = world.net.me.lock() {
@@ -16314,7 +16409,9 @@ impl App {
             // bit 2) = HackMove | +0x120 bit 21 | GroundFlag, the bits FUN_10084640 reads.
             let bound = event::bound(world, world.my_id);
             let status = if bound { event::event_status(world, world.my_id) } else { world.my_motion.status };
-            me.silent = carrier::rider_set(status).is_some() || event::no_position(world);
+            // The destination owns movement after a line request. The zone-in or
+            // refusal timeout above resumes it even when the request was rejected.
+            me.silent = world.zoning_since.is_some() || carrier::rider_set(status).is_some() || event::no_position(world);
             me.ground_mode = world.my_plate.no_snap
                 || world.event.as_ref().is_some_and(|l| l.no_ground(world.my_id, world.my_id))
                 || carrier::no_ground(status, bound);
@@ -26927,6 +27024,36 @@ mod tests {
         for w in drawn.windows(2) {
             assert!((w[1] - w[0] - 0.175 / 3.0).abs() < 1e-4, "{drawn:?}");
         }
+    }
+
+    #[test]
+    fn slope_following_is_bounded_and_frame_rate_independent() {
+        for fps in [30, 60, 120, 144, 240, 300] {
+            let mut y = 0.;
+            for frame in 1..=fps {
+                let target = 2. * frame as f32 / fps as f32;
+                let next = grounded_height(y, target, 1. / fps as f32);
+                assert!(next >= y && next <= target && target - next <= 0.261);
+                y = next;
+            }
+            assert!((1.83..1.88).contains(&y));
+        }
+    }
+
+    #[test]
+    fn stairs_settle_without_overshoot_or_teleport_lag() {
+        for fps in [18, 30, 60, 120, 144, 240, 300] {
+            for sign in [-1., 1.] {
+                let mut y = 0.;
+                for _ in 0..fps {
+                    let next = grounded_height(y, sign * 0.18, 1. / fps as f32);
+                    assert!(next.abs() >= y.abs() && next.abs() <= 0.18);
+                    y = next;
+                }
+                assert_eq!(y, sign * 0.18);
+            }
+        }
+        assert_eq!(grounded_height(4., -3., 0.016), -3.);
     }
 
     #[test]

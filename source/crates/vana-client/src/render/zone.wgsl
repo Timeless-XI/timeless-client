@@ -101,6 +101,12 @@ fn lb_w(w: vec3<f32>) -> f32 {
         return 0.0;
     }
     let s = dot(u.lb_plane.xy, w.xz) + u.lb_plane.z;
+    if (u.fog.w > 0.0) {
+        // Only the overlapping tunnel. Keep the upstairs floor and the plaza native.
+        let side = abs(dot(vec2<f32>(-u.portal.y, u.portal.x), w.xz - u.door.xy));
+        let edge = max(side - u.door.z, max(u.door_y.x - w.y, w.y - u.door_y.y));
+        return (1.0 - smoothstep(0.0, 0.4, edge)) * smoothstep(-u.lb_plane.w, u.lb_plane.w, s);
+    }
     return smoothstep(-u.lb_plane.w, u.lb_plane.w, s);
 }
 
@@ -223,7 +229,10 @@ fn seam_cut(w: vec3<f32>) -> bool {
             if (sp > 2.0) {
                 return true;
             }
-            let in_door = abs(lat) <= u.door.w && w.y >= u.door_y.x - 0.5 && w.y <= u.door_y.y + 0.5;
+            // Let the two jambs meet over just the last handspan, without
+            // extending the whole neighbouring wall into the approach.
+            let reach = select(u.door.w, u.door.z + 0.1, u.fog.w > 0.0 && sp < 0.16);
+            let in_door = abs(lat) <= reach && w.y >= u.door_y.x - 0.5 && w.y <= u.door_y.y + 0.5;
             let in_roof = u.door_y.z > 0.0 && w.y < u.door_y.x + 0.5 + u.door_y.w && w.y > u.door_y.x - 1.5 && abs(lat) <= u.door.w + u.door_y.z;
             return !(in_door || in_roof);
         }
@@ -1308,6 +1317,40 @@ struct OpaqueOut {
     @builtin(frag_depth) depth: f32,
 };
 
+// Markets uses bump-mapped masonry while Metalworks uses ordinary scenery.
+// Both surfaces converge on one stone grain in door-local coordinates.
+fn passage_colour(world: vec3<f32>, color: vec4<f32>) -> vec4<f32> {
+    if (u.portal.w > 0.0 && u.fog.w > 0.0) {
+        // Both lighting paths use the same opaque threshold, measured from
+        // the actual clipping plane. The second floor lies above the arch.
+        let delta = world.xz - u.door.xy;
+        let along = abs(dot(u.portal.xy, world.xz) + u.portal.z);
+        let side = abs(dot(vec2<f32>(-u.portal.y, u.portal.x), delta));
+        let h = u.door_y.y - world.y;
+        if (along < u.fog.w && side < u.door.z + 0.35 && h > 0.0 && world.y > u.door_y.x - 0.55) {
+            // Oblique projection keeps the paving, jambs and arch in
+            // register even where the mesh uses smoothed corner normals.
+            let uv = delta + h * vec2<f32>(0.73, 0.83);
+            let coarse = dnoise(uv * 5.0) - 0.5;
+            let fine = dnoise(uv * 31.0) - 0.5;
+            // Use the same light on both sides even as the camera changes
+            // districts. Keep the warm sunset and cool night tint.
+            let ambient = 0.5 * (u.ambient.rgb + u.lb_ambient.rgb);
+            // At sunrise and sunset the light grazes the floor. Ambient
+            // alone leaves a bright band while the surrounding stone is dark.
+            let elevation = 0.5 * (u.sun.y + u.lb_sun.y);
+            let grazing = mix(0.47, 1.0, smoothstep(0.0, 0.76, elevation));
+            let stone = grazing * vec3<f32>(0.59, 0.55, 0.51) * clamp(ambient, vec3<f32>(0.23), vec3<f32>(0.95))
+                * (1.0 + 0.51 * coarse + 0.27 * fine);
+            let fade = (1.0 - smoothstep(0.21, u.fog.w, along))
+                * (1.0 - smoothstep(u.door.z + 0.10, u.door.z + 0.35, side));
+            let target_rgb = select(pow(stone, vec3<f32>(2.2)), stone, u.fog.z > 0.5);
+            return vec4<f32>(mix(color.rgb, target_rgb, fade), color.a);
+        }
+    }
+    return color;
+}
+
 @fragment
 fn fs_opaque(in: VertexOut) -> OpaqueOut {
     var o: OpaqueOut;
@@ -1323,6 +1366,7 @@ fn fs_opaque(in: VertexOut) -> OpaqueOut {
     } else {
         o.colour = shade(in, textureSample(tex, samp, in.uv) * in.color * 2.0);
     }
+    o.colour = passage_colour(in.world, o.colour);
     if (u.looks.y > 0.5) {
         if (u.portal.w > 0.5 && u.portal.w < 1.5) {
             o.colour = vec4<f32>(mix(o.colour.rgb, vec3<f32>(1.0, 0.0, 0.0), 0.5), o.colour.a);
@@ -2063,7 +2107,7 @@ fn fs_bump(in: VertexOut) -> @location(0) vec4<f32> {
     let f = clamp((fog.y - in.depth) / (fog.y - fog.x), 0.0, 1.0);
     rgb = max(rgb, vec3<f32>(1.0, 0.89, 0.62) * in.flash.x);
     let c = mix(fog_color + fog_glow(in.lights, in.world), rgb, f);
-    return vec4<f32>(select(pow(c, vec3<f32>(2.2)), c, u.fog.z > 0.5), 1.0);
+    return passage_colour(in.world, vec4<f32>(select(pow(c, vec3<f32>(2.2)), c, u.fog.z > 0.5), 1.0));
 }
 
 // Actors: no vertex colour; material diffuse 0.5, ambient 0x80 / 128 = 1 (DAT_10346380, FUN_1002a8c0). Lit by the

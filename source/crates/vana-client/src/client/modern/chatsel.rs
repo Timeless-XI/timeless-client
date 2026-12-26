@@ -223,9 +223,9 @@ pub fn draw_menu(ctx: &egui::Context, m: &Modern) {
     let act = match menu {
         Menu::Log { at, line } => {
             let sel = m.log_text.borrow().clone().filter(|t| !t.is_empty());
-            match self::menu(ctx, m, at, &[("Copy", sel.is_some()), ("Copy Line", line.is_some())]) {
-                Some(0) => sel.map(Act::Copy),
-                Some(1) => line.map(Act::Copy),
+            match self::menu(ctx, m, at, &[("Copy message", line.is_some()), ("Copy selection", sel.is_some())]) {
+                Some(0) => line.map(Act::Copy),
+                Some(1) => sel.map(Act::Copy),
                 _ => None,
             }
         }

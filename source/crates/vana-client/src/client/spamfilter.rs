@@ -9,7 +9,7 @@
 //! ("[abc]", "[a-z]", "[^x]", "[.]" any) is matched as a pattern (FUN_101bd510), others as a substring.
 //! A shout, yell or assist line (s2c 0x017 kinds 1, 0x1a, 0x22, 0x23) from someone other than a GM is checked
 //! (FUN_100da5e0, FUN_101bcf80): the sender's name and the text (auto-translate as plain text, control codes
-//! dropped, 150 bytes). An allowed.txt hit lets it through; else a prohibited.txt hit hides it (1) or replaces the
+//! dropped, bounded by the chat limit). An allowed.txt hit lets it through; else a prohibited.txt hit hides it (1) or replaces the
 //! text with group 9 0x159 (2).
 
 use std::path::{Path, PathBuf};
@@ -167,14 +167,14 @@ pub(super) fn screen(w: &World, kind: u8, attr: u8, from: &str, text: &str) -> V
 }
 
 /// The checked text (FUN_100da5e0): auto-translate as its plain phrase (the caller), control codes dropped
-/// (FUN_1018fd30: the in-line 1e / 1f codes, our U+100400 characters, and any phrase block left unexpanded), at most 150 bytes in the client's Shift-JIS (FUN_101b7260 into 0x97).
+/// (FUN_1018fd30: the in-line 1e / 1f codes, our U+100400 characters, and any phrase block left unexpanded), up to the chat limit in the client's Shift-JIS (FUN_101b7260 into 0x97).
 pub fn plain(text: &str) -> String {
     let mut out = String::new();
     let mut bytes = 0;
     let code = |c: char| (crate::dat::font::PHRASE_BASE..crate::dat::font::CODE_BASE + 0x200).contains(&(c as u32));
     for c in text.chars().filter(|&c| !(c < ' ' || ('\u{E000}'..='\u{F8FF}').contains(&c) || code(c))) {
         let n = if c.is_ascii() || ('\u{FF61}'..='\u{FF9F}').contains(&c) { 1 } else { 2 };
-        if bytes + n > 150 {
+        if bytes + n > super::fep::MAX {
             break;
         }
         bytes += n;
@@ -690,7 +690,7 @@ mod tests {
         let shout = crate::dat::font::decode_sjis(b"g\x1e\x02il");
         assert_eq!(plain(&shout), "gil");
         assert_eq!(filter("gil", "").check("Ann", &plain(&shout)), 1);
-        assert_eq!(plain(&"x".repeat(200)).len(), 150);
-        assert_eq!(plain(&"ゴ".repeat(100)).chars().count(), 75);
+        assert_eq!(plain(&"x".repeat(300)).len(), super::super::fep::MAX);
+        assert_eq!(plain(&"ゴ".repeat(160)).chars().count(), super::super::fep::MAX / 2);
     }
 }

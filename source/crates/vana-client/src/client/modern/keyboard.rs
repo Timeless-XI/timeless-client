@@ -21,7 +21,7 @@ pub fn draw(p: &mut Panels, w: &mut World) {
         let at=pos2(screen.left()+12.,(edge-322.).max(screen.top()+12.));
         let mut choice=None;
         p.show("quick_chat",super::Show{title:Some(Title{icon:None,text:"Quick Chat",note:None,name:false}),size:vec2(width,0.),start:Some(at),close:Some(true),..Default::default()},|ui,_|{
-            ui.label(egui::RichText::new(format!("{} / {}   {}     ·     ◀  {}  ▶",buttons.lb,buttons.rb,swkbd::CHANNELS[q.channel],swkbd::TOPICS[q.section])).color(m.theme.color("tp")).strong());
+            ui.label(egui::RichText::new(format!("{} / {}   {}     ·     ◀  {}  ▶",buttons.lb,buttons.rb,q.destination(),swkbd::TOPICS[q.section])).color(m.theme.color("tp")).strong());
             ui.separator();
             if q.review {
                 ui.label("Review before sending");

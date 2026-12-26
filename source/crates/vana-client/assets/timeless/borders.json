@@ -859,6 +859,115 @@
       "band_in_door": true,
       "band_up": 3,
       "band_down": 4
+    },
+    {
+      "name": "Bastok Mines <-> Bastok Markets (z6i2/z6j0)",
+      "a": 234,
+      "a_line": "z6i2",
+      "a_centre": [
+        -104.08,
+        8.101,
+        84.578
+      ],
+      "b": 235,
+      "b_line": "z6j0",
+      "b_centre": [
+        -202.0,
+        0.332,
+        -197.784
+      ],
+      "cross_at_line": true,
+      "a_out": [
+        0.0,
+        0,
+        1.0
+      ],
+      "yaw": 0,
+      "offset": [
+        -97.92,
+        -8,
+        -282.362
+      ],
+      "draw": 150.0,
+      "load": 200.0,
+      "radius": 12.0,
+      "a_cut": {
+        "radius": 14.0,
+        "margin": 0.0,
+        "across_margin": 0.15
+      },
+      "b_cut": {
+        "radius": 14.0,
+        "margin": 0.0,
+        "across_margin": 0.15
+      },
+      "door": {
+        "zone": 235,
+        "half_width": 5,
+        "top": -3,
+        "bottom": 7.0,
+        "face": 0.0,
+        "open_half_width": 6.86
+      },
+      "shared_sun": true,
+      "props_by_base": false,
+      "band_in_door": true,
+      "open_trench": true
+    },
+    {
+      "name": "Bastok Markets <-> Metalworks (z6j6/z6l0)",
+      "a": 235,
+      "a_line": "z6j6",
+      "a_centre": [
+        -206.84,
+        -13.216,
+        -0.046
+      ],
+      "b": 237,
+      "b_line": "z6l0",
+      "b_centre": [
+        -10.025,
+        -2.966,
+        -0.008
+      ],
+      "cross_at_line": true,
+      "a_out": [
+        -1.0,
+        0,
+        0.0
+      ],
+      "yaw": 0,
+      "offset": [
+        196.815,
+        10,
+        0.038
+      ],
+      "draw": 150.0,
+      "load": 200.0,
+      "radius": 12.0,
+      "a_cut": {
+        "radius": 0.0,
+        "margin": 0.0,
+        "across_margin": 0.15
+      },
+      "b_cut": {
+        "radius": 0.0,
+        "margin": 0.0,
+        "across_margin": 0.15
+      },
+      "door": {
+        "zone": 237,
+        "half_width": 3,
+        "top": -5.2,
+        "bottom": 3.0,
+        "face": 0.0,
+        "open_half_width": 3.31,
+        "stone_blend": 2.3
+      },
+      "shared_sun": true,
+      "off": false,
+      "props_by_base": false,
+      "band_in_door": true
     }
   ],
   "dress": [

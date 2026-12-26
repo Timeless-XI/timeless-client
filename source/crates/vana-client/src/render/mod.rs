@@ -513,6 +513,7 @@ pub struct Keep {
 /// on `centre`, `half_width` across, from `top` to `bottom` (y points down).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Portal {
+    pub stone_blend: f32,
     pub normal: Vec3,
     pub d: f32,
     pub centre: Vec3,
@@ -4635,7 +4636,7 @@ impl ZoneRenderer {
             view_proj: vp.to_cols_array_2d(),
             light: [0.3, -1.0, 0.2, 0.5],
             fog_color: [self.fog_color[0], self.fog_color[1], self.fog_color[2], 1.0],
-            fog: [150.0, 600.0, self.encode_gamma as u32 as f32, 0.0],
+            fog: [150.0, 600.0, self.encode_gamma as u32 as f32, self.seam.and_then(|s| s.portal).map_or(0.0, |p| p.stone_blend)],
             eye: [camera.eye.x, camera.eye.y, camera.eye.z, 1.0],
             inv_view_proj: vp.inverse().to_cols_array_2d(),
             sun: [0.0; 4],
