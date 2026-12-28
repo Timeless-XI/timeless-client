@@ -244,11 +244,17 @@ local function badges(flags, det)
 end
 ok(badges("lc",{"hearing"})=="Passive|Sound|Links|Charmable","Lizzy tags")
 ok(badges("atlc",{"sight","hearing","lowhp"})=="Aggressive|Sight|Sound|Low HP|True Sight|Links|Charmable","full tag layout")
+ok(badges("t",{"hearing","hearing"})=="Passive|Sound|True Sight","true sight and repeated senses")
+ok(badges("a",{"sight"})=="Aggressive|Sight","ordinary sight stays distinct")
 if arg and arg[1] then
   local rows = dofile(arg[1])
+  assert(#rows>0,"empty Atlas test data")
   for _,e in ipairs(rows) do
     local flags=(e.agg and "a" or "")..(e.link and "l" or "")..(e.td and "t" or "")..(e.charm and "c" or "")
     local tags=badges(flags,e.det)
+    local chips="|"..tags.."|"
+    ok((chips:find("|True Sight|",1,true)~=nil)==(not not e.td)
+      and not chips:find("|True Detection|",1,true),e.name.." true sight")
     local _, count=tags:gsub("|","")
     ok(tags:find(e.agg and "^Aggressive" or "^Passive") and count==#e.det+#flags-(e.agg and 1 or 0),e.name)
   end
