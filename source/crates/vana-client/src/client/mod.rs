@@ -8996,6 +8996,7 @@ struct World {
     recent_save: bool,
     /// The modern UI Modes editor is open (/uimodes, modern/modes.rs).
     uimodes_open: bool,
+    hud_rename: Option<(char,String)>,
     /// Timeless XI: an Escape press for the next frame, as if typed (a window's close X, modern/mod.rs `close_x`).
     synth_escape: bool,
     /// Timeless XI: this frame's Escape is a close X's (synth_escape): it goes to the windows, never to an event under
@@ -11810,6 +11811,7 @@ impl App {
                             recent_picks: self.cfg.modern_recent.get(&login.name).cloned().unwrap_or_default(),
                             recent_save: false,
                             uimodes_open: false,
+                            hud_rename: None,
                             synth_escape: false,
                             synth_escape_now: false,
                             favourites: self.cfg.modern_favourites.get(&login.name).cloned().unwrap_or_default(),

@@ -87,7 +87,7 @@ impl Roe {
     }
 
     /// FUN_102308e0: the objective's bit in the 0x112 log.
-    fn completed_id(&self, id: u16) -> bool {
+    pub(super) fn completed_id(&self, id: u16) -> bool {
         let n = num(id) as usize;
         self.flags & 4 != 0 && id >= 0xe000 && self.log.get(n / 8).is_some_and(|b| b >> (n % 8) & 1 != 0)
     }
@@ -103,7 +103,7 @@ impl Roe {
     }
 
     /// FUN_10230ad0: slots 0..29 taken.
-    fn slots(&self) -> usize {
+    pub(super) fn slots(&self) -> usize {
         if self.flags & 2 == 0 { 0 } else { self.active[..30].iter().filter(|r| *r & 0xfff != 0).count() }
     }
 

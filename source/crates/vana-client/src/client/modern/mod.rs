@@ -569,8 +569,11 @@ impl Modern {
         tlmap::draw_full(&mut p, w);
         let native = w.timeless && (w.missions.is_some() || w.quests.is_some() || w.keyitems.is_some());
         if !native { field_journal::draw(&mut p, w); }
-        tlguide::draw(&mut p, w);
-        tlwelcome::draw(&mut p, w);
+        // Keep the welcome card pending until the opening event releases input.
+        if w.event.is_none() {
+            tlguide::draw(&mut p, w);
+            tlwelcome::draw(&mut p, w);
+        }
         equip::draw(&mut p, w);
         // Controller owns focus until Back. Keep Settings at its current row underneath.
         if !w.timeless || !padwin::shown(w) {
@@ -624,7 +627,11 @@ impl Modern {
         charlnk::draw(&mut p, w);
         mogdoor(&mut p, w);
         event_input(&mut p, w);
-        if modes::editor(&mut p, &mut w.uimodes_open, &mut cfg.modern_modes, mode, &mod_windows, if w.timeless {Some((&key,&mut cfg.timeless_hud_profiles))}else{None}) {
+        if let Some((slot,label))=w.hud_rename.take(){
+            cfg.timeless_hud_names.insert(format!("{key}/{slot}"),label);
+            *p.changed=true;
+        }
+        if modes::editor(&mut p, &mut w.uimodes_open, &mut cfg.modern_modes, mode, &mod_windows, if w.timeless {Some((&key,&mut cfg.timeless_hud_profiles,&mut cfg.timeless_hud_names))}else{None}) {
             *p.changed = true;
         }
         }

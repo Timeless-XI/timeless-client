@@ -542,6 +542,8 @@ pub struct Config {
     /// a mod's small print can be made readable without growing the whole interface.
     pub modern_mod_scale: u32,
     #[serde(default, skip_serializing_if="std::collections::BTreeMap::is_empty")]
+    pub timeless_hud_names: std::collections::BTreeMap<String,String>,
+    #[serde(default, skip_serializing_if="std::collections::BTreeMap::is_empty")]
     pub timeless_hud_profiles: std::collections::BTreeMap<String,ModernLayout>,
     #[serde(default, skip_serializing_if="std::collections::BTreeMap::is_empty")]
     pub timeless_chat_profiles: std::collections::BTreeMap<String,(f32,bool,bool,Vec<String>)>,
@@ -909,6 +911,7 @@ impl Default for Config {
             timeless_text_percent: 100,
             modern_opacity: 0.85,
             modern_mod_scale: 100,
+            timeless_hud_names: Default::default(),
             timeless_hud_profiles: Default::default(),
             timeless_chat_profiles: Default::default(),
             modern_places: Default::default(),

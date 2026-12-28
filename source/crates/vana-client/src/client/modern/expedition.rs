@@ -66,7 +66,16 @@ pub(super) struct Crew {
     trip: Option<Trip>,
     notice: &'static str,
     preview: bool,
+    plan: usize,
     sent: Option<Instant>,
+}
+fn plan(site:&str, goal:usize)->String {
+    let purpose=match goal {
+        1=>"Wait at the entrance until everyone arrives.",
+        2=>"Check supplies with a quartermaster before leaving.",
+        _=>"Clear the way together. Check targets before pulling.",
+    };
+    format!("Expedition: Meet in {site}. {purpose} Journal > Journey > Together.")
 }
 impl Crew {
     fn receive(&mut self, line: &str) {
@@ -75,6 +84,8 @@ impl Crew {
         }
         let s = line.trim();
         if s.starts_with("Expedition #") {
+            if self.trip.is_some(){return;}
+            self.preview=false;
             self.trip = trip(s);
             self.notice =
                 if self.trip.is_some() { "" } else { "Check the guild message in chat for this destination." };
@@ -103,7 +114,7 @@ pub(crate) fn receive(w: &mut World, s: &str) {
 }
 pub(super) fn draw(ui: &mut Ui, p: &View, w: &World, b: &mut Book, act: &mut Option<Action>, height: f32) {
     let c = &mut b.crew;
-    let busy = c.pending.is_some_and(|t| t.elapsed() < Duration::from_secs(8));
+    let busy = c.pending.is_some_and(|t| t.elapsed() <= Duration::from_secs(12));
     let accent = p.m.theme.color("focus");
     egui::ScrollArea::vertical().id_salt("crew").max_height((height-56.).max(100.)).auto_shrink([false,false]).show(ui,|ui|{
  ui.horizontal_wrapped(|ui|{
@@ -125,23 +136,35 @@ pub(super) fn draw(ui: &mut Ui, p: &View, w: &World, b: &mut Book, act: &mut Opt
    let minimum=level.saturating_sub(10).max(1);
    let foe=if t.site>=9{"monsters"}else{"beastmen"};
    ui.label(format!("Clear the way together. Defeat {foe} of level {minimum} or higher for your current level. Check each target first."));
-   let nearby=w.party.party().filter(|m|m.id!=w.my_id&&m.away==0).count();
-   let players=w.party.party().any(|m|m.id!=0&&m.id!=w.my_id&&m.id<0x01000000);
-   ui.weak(format!("{nearby} party members in your zone · {}.",if w.pos_zone==zone{"You’re here"}else{"Check the route before leaving"}));
+   let others=w.party.party().filter(|m|m.id!=0&&m.id!=w.my_id&&m.id<0x01000000).collect::<Vec<_>>();
+   let players=!others.is_empty();
+   let here=w.pos_zone==zone;
+   let arrived=others.iter().filter(|m|if m.away==0{here}else{m.zone==zone}).count()+usize::from(here);
+   ui.weak(format!("At destination · {arrived}/{} players · {}",others.len()+1,if here{"You’re here"}else{"Check the route before leaving"}));
+   if players && !c.preview {
+    ui.horizontal_wrapped(|ui|{
+     ui.label("Party plan");
+     for (i,label) in ["Clear the way","Regroup","Resupply"].iter().enumerate(){
+      if ui.selectable_label(c.plan==i,*label).pad_click(Details){c.plan=i;}
+     }
+    });
+   }
    ui.horizontal_wrapped(|ui|{
     if ui.button("Track destination").pad_click(Details){*act=Some(Action::Guide(DEST,t.site));}
     if players && !c.preview && c.sent.is_none_or(|x|x.elapsed()>Duration::from_secs(15)) && ui.button("Share with party…").pad_click(Details){c.preview=true;}
    });
    if !players{c.preview=false;ui.weak("Join another player to share a meeting point in party chat.");}
    if c.preview{
-    let message=format!("Expedition: Meet in {site} to clear the way. Open Journal > Journey > Together to check in.");
+    let message=plan(site,c.plan);
     ui.label(&message);
     ui.horizontal_wrapped(|ui|{
      if ui.button("Send to party").pad_click(Details){*act=Some(Action::Dispatch(format!("/p {message}")));c.preview=false;c.sent=Some(Instant::now());}
      if ui.button("Cancel").pad_click(Details){c.preview=false;}
     });
    }
-   if c.sent.is_some_and(|x|x.elapsed()<Duration::from_secs(5)){ui.weak("Check party chat for your plan.");}
+   if let Some(at)=c.sent.filter(|x|x.elapsed()<Duration::from_secs(15)){
+    ui.weak(format!("Check party chat · Share again in {}s",15u64.saturating_sub(at.elapsed().as_secs())));
+   }
    if !t.report.is_empty(){ui.weak(&t.report);}
    if !t.share.is_empty(){ui.weak(&t.share);}
   }
@@ -160,12 +183,30 @@ pub(super) fn draw(ui: &mut Ui, p: &View, w: &World, b: &mut Book, act: &mut Opt
 mod tests {
     use super::*;
     #[test]
+    fn refresh_never_reuses_private_progress_or_sends_it_to_party() {
+        let mut c=Crew::default();
+        let line="Expedition #12 is in Giddeus (Orcs lands) for Mining. Back in 4 minutes.";
+        c.receive(line);
+        assert!(c.trip.is_none());
+        c.pending=Some(Instant::now());
+        c.receive(line);
+        c.receive("Your share: confidential");
+        c.receive("Donate at the quartermasters: ...");
+        assert!(c.pending.is_none());
+        assert_eq!(c.trip.as_ref().unwrap().share,"Your share: confidential");
+        for n in 0..3 {assert!(!plan("Giddeus",n).contains("confidential"));}
+        c.pending=Some(Instant::now());
+        c.receive("The crew is between expeditions.");
+        assert!(c.trip.is_none());
+    }
+    #[test]
     fn validates_destinations() {
         for (i, (site, zone)) in SITES.iter().enumerate() {
             let s = format!("Expedition #12 is in {site} (Orcs lands) for Mining. Back in 1 minute.");
             assert_eq!(trip(&s).unwrap().site, i);
             assert_eq!(step(DEST, i).unwrap().zone, *zone);
             assert!(s.len() < 128);
+            for n in 0..3 {assert!(plan(site,n).len()+3<128); }
         }
         assert!(trip("Expedition #1 is in Unknown (x lands) for X. Back in 2 minutes.").is_none());
         assert!(step(DEST, 15).is_none());

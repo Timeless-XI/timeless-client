@@ -131,7 +131,7 @@ pub fn editor(
     cfg: &mut ModernModes,
     mode: Mode,
     mods: &[(String, String)],
-    profiles: Option<(&str, &mut super::hud_profiles::Profiles)>,
+    profiles: Option<(&str, &mut super::hud_profiles::Profiles, &mut super::hud_profiles::Names)>,
 ) -> bool {
     if !*open {
         return false;
@@ -148,8 +148,8 @@ pub fn editor(
         600.0,
         at,
         |ui| {
-            if let Some((key, data)) = &profiles {
-                edit = super::hud_profiles::controls(ui, key, data);
+            if let Some((key, data, names)) = &profiles {
+                edit = super::hud_profiles::controls(ui, key, data, names);
             }
             ui.label(
                 egui::RichText::new(
@@ -161,7 +161,7 @@ pub fn editor(
             ui.add_space(6.0);
             let font = FontId::proportional(m.theme.small);
             let max_h = (p.ctx.content_rect().height() * 0.6)
-                .min(p.ctx.content_rect().height() - if profiles.is_some() { 260. } else { 150. })
+                .min(p.ctx.content_rect().height() - if profiles.is_some() { 300. } else { 150. })
                 .max(100.0);
             egui::ScrollArea::vertical().max_height(max_h).auto_shrink([false, true]).show(ui, |ui| {
                 egui::Grid::new(Id::unique("modern ui modes")).spacing(vec2(8.0, 4.0)).show(ui, |ui| {
@@ -225,8 +225,8 @@ pub fn editor(
             });
         },
     );
-    if let (Some(op), Some((key, saved))) = (edit, profiles) {
-        super::hud_profiles::commit(p.layout, saved, key, op);
+    if let (Some(op), Some((key, saved, names))) = (edit, profiles) {
+        super::hud_profiles::commit(p.layout, saved, names, key, op);
         changed = true;
     }
     // Escape closes it in the key chain (client/mod.rs), so it reaches nothing under it.
