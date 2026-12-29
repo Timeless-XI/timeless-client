@@ -284,7 +284,7 @@ function A.behavior_tags(c, x, y, width, flags, detects)
       seen[label] = true
     end
   end
-  if flags:find("t", 1, true) then tag("True Detection", { 204, 166, 251, 255 }) end
+  if flags:find("t", 1, true) then tag("True Sight", { 204, 166, 251, 255 }) end
   if flags:find("l", 1, true) then tag("Links", { 240, 190, 90, 255 }) end
   if flags:find("c", 1, true) then tag("Charmable", { 120, 214, 140, 255 }) end
   return y + 27

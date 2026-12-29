@@ -3256,7 +3256,7 @@
       "id": "timeless-atlas",
       "name": "Timeless NM Atlas",
       "kind": "lua",
-      "version": "1.0.5",
+      "version": "1.0.6",
       "authors": [
         "Timeless XI"
       ],
@@ -3277,8 +3277,8 @@
         {
           "path": "lib/atlas.lua",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-atlas/lib/atlas.lua",
-          "sha256": "32a74a3e0920262282956ca35a3b3b38b569f0139b17d7e310d6978cf062a2d0",
-          "size": 32587
+          "sha256": "0e9b1b70fa8f952d46cb76f616fed03bbec8459045f0f1556cb50d33a3bd63e7",
+          "size": 32583
         },
         {
           "path": "lib/canvas.lua",
@@ -3313,7 +3313,7 @@
         {
           "path": "mod.toml",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-atlas/mod.toml",
-          "sha256": "71efe5255a8512a0d5256298ba1f3d84eb824aa7f26a0303805eff708e1c4161",
+          "sha256": "9510850c1ac5f12a59c5a0071c9cad2d91c9f6892beba98df79b9d6fb22ebcd7",
           "size": 560
         }
       ],
