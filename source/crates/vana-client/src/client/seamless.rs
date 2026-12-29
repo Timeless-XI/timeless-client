@@ -377,6 +377,9 @@ pub struct Door {
     /// The opening's half width for drawing (the gatehouse's mouth, wider than the walkable door); half_width if unset.
     #[serde(default)]
     pub open_half_width: Option<f32>,
+    /// Half-length of the matched stone passage. Zero keeps native materials.
+    #[serde(default)]
+    pub stone_blend: f32,
     /// An open bridge can see the whole harbor while the approach is only the road.
     #[serde(default)]
     pub approach_half_width: Option<f32>,
@@ -516,11 +519,12 @@ impl Border {
     /// across (that is drawn there instead).
     /// The light blend's plane in `zone`'s coordinates (render::LightBlend), on borders with a morph or ownership.
     pub fn light_plane(&self, zone: u16) -> Option<[f32; 4]> {
-        if self.morph.is_none() && self.own.is_none() {
+        if self.morph.is_none() && self.own.is_none() && self.door.stone_blend <= 0.0 {
             return None;
         }
         let (n, c) = self.face(zone)?;
-        Some([n.x, n.z, -(n.x * c.x + n.z * c.z), LIGHT_BLEND])
+        let width = if self.door.stone_blend > 0.0 { self.door.stone_blend } else { LIGHT_BLEND };
+        Some([n.x, n.z, -(n.x * c.x + n.z * c.z), width])
     }
 
     /// The ownership mask in `zone`'s coordinates.
@@ -565,7 +569,12 @@ impl Border {
     /// the Markets bridge. Preload as usual, but draw the other scene
     /// only on approach. Side streets must retain their own skyline.
     pub fn on_approach(&self, zone: u16, pos: Vec3) -> bool {
-        if !self.bounded_gate() {
+        // The Waters residential stairs are inside the Walls preload circle, far
+        // beside the walkway. Bound visibility without changing the open trench's
+        // symmetric canopy cut or applying a closed gate's camera/actor masks.
+        // Apply the same side-street rule to every city passage, including
+        // Port Windurst to Woods. Wide open field seams remain unrestricted.
+        if !self.bounded_gate() && !(230..=242).contains(&self.a) {
             return true;
         }
         let Some((n, centre)) = self.face(zone) else { return false };
@@ -679,6 +688,7 @@ impl Border {
             d: -n.dot(c),
             centre: c,
             half_width: self.door.open_half_width.unwrap_or(self.door.half_width),
+            stone_blend: self.door.stone_blend,
             top: self.door.top + dy,
             bottom: self.door.bottom + dy,
             hide_inside: false,
@@ -790,7 +800,9 @@ fn sandoria_guests_follow_the_opening() {
 }
 
 pub fn visible_border(zone: u16, pos: Vec3) -> Option<&'static Border> {
-    near(zone, pos, |b| b.draw).filter(|b| b.on_approach(zone, pos))
+    // Select among valid approaches. A nearer gate behind a wall must
+    // not suppress the open one the player is actually walking through.
+    near(zone, pos, |b| if b.on_approach(zone, pos) { b.draw } else { -1.0 })
 }
 
 #[allow(dead_code)]
@@ -1066,7 +1078,7 @@ pub fn hidden(s: &crate::render::Seam, p: Vec3, eye: Vec3) -> bool {
 /// Use a sample inside the actual trench while the carried camera is in
 /// the other map's placeholder terrain. Both renderers use the same rule.
 pub fn scenery_eye(zone: u16, eye: Vec3) -> Vec3 {
-    let Some(b) = near(zone, eye, |b| b.draw).filter(|b| b.open_trench) else { return eye };
+    let Some(b) = visible_border(zone, eye).filter(|b| b.open_trench) else { return eye };
     let Some((n, c)) = b.face(zone) else { return eye };
     let delta = eye - c;
     let d = delta.dot(n);
@@ -1253,6 +1265,8 @@ pub struct Crossing {
     pub from: u16,
     pub to: u16,
     pub xf: Mat4,
+    // Distinct passages can have identical transforms, e.g. both Ronfaure paths.
+    return_line: &'static str,
     /// The zone-in came; the crossing ends once we stand in the new zone.
     pub arrived: bool,
 }
@@ -1262,21 +1276,43 @@ static CROSSING: std::sync::Mutex<Option<Crossing>> = std::sync::Mutex::new(None
 /// How long a crossing may wait for its zone-in before the usual fade takes over (a refused line, a slow server).
 const CROSSING_WAIT: f32 = 6.0;
 
+pub fn wait_for_overlap(zone: u16, tag: &str, preload: &super::preload::Preload) -> bool {
+    // A cold login in an overlapping district can trigger a transfer on the
+    // first settled frame. Only wait for an already-running load of that
+    // exact destination. A slow or failed preload still gets normal zoning.
+    !preload.claimed
+        && preload.ready.is_none()
+        && preload.started.elapsed().as_millis() < 1500
+        && borders().iter().any(|b| {
+            b.cross_at_line
+                && b.line(zone).is_some_and(|l| tag.starts_with(l))
+                && b.from(zone).is_some_and(|(to, _)| to == preload.zone)
+        })
+}
+
+fn departure(zone: u16, tag: &str) -> Option<Crossing> {
+    let border = borders().iter().find(|b| b.line(zone).is_some_and(|line| tag.starts_with(line)))?;
+    let (to, xf) = border.from(zone)?;
+    Some(Crossing {
+        since: std::time::Instant::now(),
+        from: zone,
+        to,
+        xf,
+        return_line: border.line(to)?,
+        arrived: false,
+    })
+}
+
 /// A zone line asked for: a seamless crossing if it is a seamless border's and the zone across is loaded.
 pub fn begin(zone: Option<u16>, tag: &str, preload: &Option<super::preload::Preload>) -> bool {
-    let Some(zone) = zone else { return false };
-    let Some((to, xf)) =
-        borders().iter().find(|b| b.line(zone).is_some_and(|l| tag.starts_with(l))).and_then(|b| b.from(zone))
-    else {
-        return false;
-    };
+    let Some(route) = zone.and_then(|z| departure(z, tag)) else { return false };
+    let to = route.to;
     let ready = preload.as_ref().is_some_and(|p| p.zone == to && p.ready.is_some());
     log::info!(
         "seamless: crossing to zone {to} ({})",
         if ready { "no fade" } else { "not loaded yet: the usual fade" }
     );
-    *CROSSING.lock().unwrap() =
-        ready.then_some(Crossing { since: std::time::Instant::now(), from: zone, to, xf, arrived: false });
+    *CROSSING.lock().unwrap() = ready.then_some(route);
     ready
 }
 
@@ -1698,7 +1734,7 @@ fn windurst_light_frames_agree() {
         }
     }
     // Only stitched borders share sunlight. The native bridge uses each map's sky.
-    assert_eq!(capitals, [4, 3, 5]);
+    assert_eq!(capitals, [4, 5, 5]);
 }
 
 /// The sky, clear colour and fog of `e` turned toward the zone across's by its share (set_sky_share).
@@ -1803,12 +1839,11 @@ static LATCH: std::sync::Mutex<Option<(u16, String)>> = std::sync::Mutex::new(No
 /// A zone-in from `from` into `to`: latch the line back if they share a seamless border.
 pub fn zoned(from: Option<u16>, to: u16) {
     let line = from.and_then(|f| {
-        // Two Northern San d'Oria gates lead to West Ronfaure. Latch
-        // the return line of the actual transform, not the first pair.
-        let active = crossing_now().filter(|c| c.from == f && c.to == to);
-        borders().iter().find(|b| b.from(f).is_some_and(|(t, xf)| {
-            t == to && active.is_none_or(|c| c.xf == xf)
-        })).and_then(|b| b.line(to)).map(String::from)
+        if let Some(active) = crossing_now().filter(|c| c.from == f && c.to == to) {
+            return Some(active.return_line.to_owned());
+        }
+        borders().iter().find(|b| b.from(f).is_some_and(|(t, _)| t == to))
+            .and_then(|b| b.line(to)).map(String::from)
     });
     if let Some(l) = &line {
         log::info!("seamless: arrived over {l}; it is latched until we step off it");
@@ -1994,6 +2029,29 @@ mod tests {
         let f = Vec3::new(y.sin(), 0.0, y.cos());
         assert!((f - Vec3::new(0.5, 0.0, 0.866)).length() < 0.01, "{f}");
     }
+    #[test]
+    fn ronfaure_returns_through_the_same_passage() {
+        for (east, west) in [("z2t0", "z2s4"), ("z2t4", "z2s6")] {
+            assert_eq!(departure(101, east).unwrap().return_line, west);
+            assert_eq!(departure(100, west).unwrap().return_line, east);
+        }
+    }
+
+    #[test]
+    fn cold_overlap_wait_is_bounded_and_destination_specific() {
+        let mut p = super::super::preload::Preload {
+            zone: 100, map: 100, started: std::time::Instant::now(), claimed: false, ready: None,
+        };
+        assert!(wait_for_overlap(101, "z2t4z2s7", &p));
+        assert!(!wait_for_overlap(101, "other", &p));
+        assert!(!wait_for_overlap(235, "z6j6", &p));
+        p.claimed = true;
+        assert!(!wait_for_overlap(101, "z2t4z2s7", &p));
+        p.claimed = false;
+        p.started -= std::time::Duration::from_secs(2);
+        assert!(!wait_for_overlap(101, "z2t4z2s7", &p));
+    }
+
     #[test]
     fn arrival_line_is_latched_until_stepped_off() {
         use crate::dat::zone::Region;
@@ -3317,7 +3375,7 @@ mod city_passage_tests {
 
     #[test]
     fn bastok_gates_select_the_correct_passage() {
-        check_passages(234..=236, 3);
+        check_passages(234..=236, 5);
     }
 
     fn check_passages(zones: std::ops::RangeInclusive<u16>, expected: usize) {
@@ -3399,13 +3457,15 @@ fn bastok_view_follows_eye_before_and_after_handoff() {
 
 #[test]
 fn bastok_bridge_uses_native_lines_and_scenery() {
-    for (zone, tag) in [(237,"z6l0"), (235,"z6j6"), (231,"z6f8"), (100,"z2sa"),
-                        (234,"z6i2"), (235,"z6j0"), (234,"z6i4"), (172,"z4s0")] {
+    for (zone, tag) in [(237,"z6l0"), (235,"z6j6"), (234,"z6i2"), (235,"z6j0")] {
+        assert!(is_seamless_line(zone, tag));
+    }
+    for (zone, tag) in [(231,"z6f8"), (100,"z2sa"), (234,"z6i4"), (172,"z4s0")] {
         assert!(!is_seamless_line(zone, tag));
         assert!(super::zonefade::swift(Some(zone), tag).is_some());
     }
-    assert!(visible_border(237, Vec3::new(-6., 0., 0.)).is_none());
-    assert_eq!(past_line(237, "z6l0", Vec3::ZERO), None);
+    // The shaft and upper landing must not expose the Markets tunnel.
+    assert!(visible_border(237, Vec3::new(-55.98, -9.98, -12.02)).is_none());
     assert!(!is_seamless_line(236, "z6k2"));
     assert!(!is_seamless_line(235, "z6j2"));
     assert!(visible_border(236, Vec3::new(-167., -1., -53.)).is_none());
@@ -3416,6 +3476,53 @@ fn bastok_bridge_uses_native_lines_and_scenery() {
             assert!(!b.on_approach(z, p + Vec3::new(-n.z, 0.0, n.x) * 40.0));
             assert!(b.scenery_cut(z, true).unwrap().portal.is_some());
         }
+    }
+}
+
+#[test]
+fn shipped_crossings_are_visible_in_both_directions() {
+    let (table, _) = parse_table(TABLE).unwrap();
+    assert_eq!(table.len(), 18);
+    for b in table {
+        for zone in [b.a,b.b] {
+            let (normal, face) = b.face(zone).unwrap();
+            let side = Vec3::new(-normal.z,0.,normal.x);
+            let (other, xf) = b.from(zone).unwrap();
+            let (_, back) = b.from(other).unwrap();
+            if (230..=242).contains(&b.a) {
+                for lateral in [-50.,50.] {
+                    let off_axis = face - normal * 5. + side * lateral;
+                    assert!(!b.on_approach(zone,off_axis));
+                    assert!(!visible_border(zone,off_axis).is_some_and(|q| q.name == b.name));
+                }
+            }
+            for approach in [0., 2., 6.] {
+                for offset in [-1.,0.,1.] {
+                    let at = face - normal * approach + side * offset;
+                    assert_eq!(visible_border(zone, at).map(|q| q.name.as_str()), Some(b.name.as_str()), "{} at {at:?}", zone);
+                    assert!(back.transform_point3(xf.transform_point3(at)).distance(at) < 0.01);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn windurst_waters_keeps_residential_stairs_outside_walls() {
+    let stairs = Vec3::new(158.016, -2.65, -53.7);
+    let b = near(238, stairs, |b| b.load).unwrap();
+    assert_eq!((b.a, b.b), (238, 239));
+    assert!(visible_border(238, stairs).is_none());
+    for zone in [238, 239] {
+        let (normal, gate) = b.face(zone).unwrap();
+        let side = Vec3::new(-normal.z, 0., normal.x);
+        for distance in [-24., -4., 0., 4.] {
+            for edge in [-4., 0., 4.] {
+                let feet = gate + normal * distance + side * edge;
+                assert_eq!(visible_border(zone, feet).map(|v| (v.a, v.b)), Some((238, 239)));
+            }
+        }
+        assert!(visible_border(zone, gate - normal * 5. + side * 50.).is_none());
     }
 }
 
@@ -3435,4 +3542,33 @@ fn sandoria_gate_support_and_grilles() {
             assert!(b.door.half_width >= 3.38);
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn metalworks_crossing_is_inside_both_tunnels() {
+    // Shared closed hallway spans roughly -205.44 to -208.44 in Markets.
+    // The market stalls and Big Harvest stand outside its eastern mouth.
+    for (zone, tag, x, y, sign) in [(235, "z6j6", -206.84, -10., -1.), (237, "z6l0", -10.025, 0., 1.)] {
+        for z in [-2.7, 0., 2.7] {
+            let at = |d: f32| Vec3::new(x + sign * d, y, z);
+            assert_eq!(past_line(zone, tag, at(-2.4)), Some(false));
+            assert_eq!(past_line(zone, tag, at(0.)), Some(false));
+            assert_eq!(past_line(zone, tag, at(0.5)), Some(true));
+        }
+    }
+    let gate = borders().iter().find(|b| (b.a, b.b) == (235, 237)).unwrap();
+    let weight = |zone, p: Vec3| {
+        let [nx, nz, d, w] = gate.light_plane(zone).unwrap();
+        let x = (nx * p.x + nz * p.z + d) / w;
+        smooth((x + 1.) * 0.5)
+    };
+    for i in -32..=32 {
+        let p = Vec3::new(-206.84 + i as f32 * 0.1, -10., -0.046);
+        assert!((weight(235, p) + weight(237, gate.a_to_b().transform_point3(p)) - 1.).abs() < 0.001);
+    }
+    let inside = Vec3::new(-12., -1.6, 0.);
+    let guard = Vec3::new(-204.003 + 196.815, 0.002, 3.956 + 0.038);
+    assert!(guest_visible(237, 235, inside, inside, guard));
+    assert!(!guest_visible(237, 235, inside, inside, guard + Vec3::Z * 10.));
 }

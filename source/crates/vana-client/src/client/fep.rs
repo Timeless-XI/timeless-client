@@ -8,7 +8,7 @@ use crate::audio::Ui as Se;
 use crate::dat::font::{PHRASE_BASE, is_phrase};
 
 /// Raw and expanded limits of the chat line (E+0xa54 = 0x78).
-pub(super) const MAX: usize = 120;
+pub(super) const MAX: usize = 224;
 /// Rows a page (FUN_1018f550).
 pub(super) const ROWS: usize = 7;
 
@@ -100,7 +100,7 @@ fn spliced(line: &str, at: usize, text: &str) -> String {
 }
 
 /// Typed or pasted text at the caret (FUN_101abc50): in whole only while the raw and the expanded line stay within
-/// 120 bytes.
+/// the server chat budget, including any typed prefix.
 pub(super) fn insert(w: &mut World, text: &str) {
     // A selection is replaced, when the result fits.
     let (line, at) = match selection(w) {

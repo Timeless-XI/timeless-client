@@ -120,7 +120,21 @@ pub fn rb(w: &mut World) {
     if !super::text_field_open(w) {
         w.typing = true;
     }
-    w.swkbd = Some(Keyboard { quick: (w.timeless && w.typing && w.chat_input.is_empty()).then(|| Quick::new(w.party.slots().leaders[0] != 0)), page: first_page(5), cursor: 8, at: Default::default() });
+    w.swkbd = Some(Keyboard { quick: (w.timeless && w.typing && w.chat_input.is_empty()).then(|| {
+        let mut q = Quick::new(w.party.slots().leaders[0] != 0);
+        // Pin the recipient for the lifetime of the picker, including review.
+        if let Some(peer) = &w.chat.tell_peer { q.remember(peer); }
+        for (i, &mode) in w.chat.modes().iter().enumerate().rev() {
+            if matches!(mode, 4 | 12)
+                && let Some((name, _)) = w.chat.who(w.chat.start() + i)
+            {
+                q.remember(name);
+                if q.recipients.len() == 8 { break; }
+            }
+        }
+        for name in &w.tells { q.remember(name); }
+        q
+    }), page: first_page(5), cursor: 8, at: Default::default() });
 }
 
 fn key_event(key: egui::Key, pressed: bool) -> egui::Event {
@@ -452,6 +466,7 @@ pub struct Quick {
     pub row: usize,
     pub channel: usize,
     pub review: bool,
+    recipients: Vec<String>,
     held: u64,
 }
 pub const TOPICS: [&str;5] = ["Party","Battle","Travel","Help","Social"];
@@ -465,10 +480,30 @@ const PHRASES: [[&str;6];5] = [
 ];
 impl Quick {
     fn new(group:bool)->Self {
-        Self { section:if group {0}else{4}, row:0, channel:usize::from(group), review:false, held:u64::MAX }
+        Self { section:if group {0}else{4}, row:0, channel:usize::from(group), recipients:Vec::new(), review:false, held:u64::MAX }
     }
     pub fn phrases(&self)->&'static [&'static str;6] { &PHRASES[self.section] }
+    fn remember(&mut self, name: &str) {
+        if self.recipients.len() < 8 && (1..=15).contains(&name.len())
+            && name.bytes().all(|b| b.is_ascii_alphabetic())
+            && !self.recipients.iter().any(|n| n.eq_ignore_ascii_case(name))
+        {
+            self.recipients.push(name.into());
+        }
+    }
+    fn peer(&self) -> Option<&str> {
+        self.recipients.get(self.channel.checked_sub(CHANNELS.len())?).map(String::as_str)
+    }
+    pub fn destination(&self) -> String {
+        if let Some(peer) = self.peer() {
+            return format!("Tell {}", peer);
+        }
+        CHANNELS[self.channel].into()
+    }
     pub fn draft(&self)->String {
+        if let Some(peer) = self.peer() {
+            return format!("/tell {} {}", peer, self.phrases()[self.row]);
+        }
         format!("{} {}", ["/say","/party","/linkshell"][self.channel],self.phrases()[self.row])
     }
     fn navigate(&mut self,key:u8) {
@@ -479,7 +514,10 @@ impl Quick {
                 self.row=0;
             }
             UP|DOWN => self.row=(self.row+if key==UP{5}else{1})%6,
-            TAB_NEXT|TAB_BACK => self.channel=(self.channel+if key==TAB_BACK{2}else{1})%3,
+            TAB_NEXT|TAB_BACK => {
+                let count = CHANNELS.len() + self.recipients.len();
+                self.channel = (self.channel + if key == TAB_BACK { count - 1 } else { 1 }) % count;
+            }
             _=>{}
         }
     }
@@ -524,4 +562,18 @@ fn quick_chat_wraps_and_previews_the_exact_channel() {
     q.navigate(TAB_NEXT);
     assert_eq!(q.draft(),"/say Ready!");
     assert_eq!(Quick::new(true).draft(),"/party Ready!");
+    q.remember("Maptern");
+    q.remember("maptern");
+    q.remember("Bad name");
+    q.remember("Mapwren");
+    assert_eq!(q.recipients.len(), 2);
+    q.navigate(TAB_BACK);
+    assert_eq!(q.destination(), "Tell Mapwren");
+    q.navigate(TAB_BACK);
+    assert_eq!(q.destination(), "Tell Maptern");
+    assert_eq!(q.draft(), "/tell Maptern Ready!");
+    q.navigate(TAB_NEXT);
+    assert_eq!(q.destination(), "Tell Mapwren");
+    q.navigate(TAB_NEXT);
+    assert_eq!(q.channel, 0);
 }

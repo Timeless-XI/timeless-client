@@ -101,7 +101,7 @@ const PAGES: [(&str, &str, &str); 8] = [
     ),
     (
         "Records of Eminence",
-        "Your first record is granted at login. Open Records of Eminence in the main menu. Choose Objective List to find repeatable field and dungeon pages from anywhere.",
+        "Open Records of Eminence in the main menu. Choose Objective List to find repeatable field and dungeon pages from anywhere.",
         "No book required. Check Current objectives for progress. EXP pays automatically on completion. Gil and tabs depend on the reward timer.",
     ),
     (
@@ -385,6 +385,23 @@ pub(super) fn draw(w: &mut World, ctx: &egui::Context, skin: super::modern::pewt
  ui.add_space(8.);ui.label(RichText::new(body).size(16.));ui.add_space(8.);ui.label(RichText::new(note).size(15.).color(blue));
  ui.add_space(10.);
 
+ if w.timeless && (page==0 || page==4) && (1..=10).contains(&level) {
+    let records=w.roe.slots();
+    ui.colored_label(gold,format!("Your first steps · Level {level}"));
+    if w.roe.flags & 6 != 6 {
+        ui.label("Check Current objectives as your records load.");
+    } else if !w.roe.completed_id(0xe001) {
+        ui.label("Training unlocks automatically at login. If Fields and Dungeons are missing, sign out and back in.");
+    } else {
+    match records {
+        0 => ui.label("Choose a record before you head out."),
+        1 => ui.label("1 active record · Check Current objectives."),
+        _ => ui.label(format!("{records} active records · Check Current objectives.")),
+    };
+    ui.label(training(level,w.journal.nation));
+    }
+    if page==0 && ui.button("Go to Records of Eminence guidance").pad_click(Guide){next=Some(4);}
+ }
  if page==1 {
      if bars {
          if w.pad_cfg.on {

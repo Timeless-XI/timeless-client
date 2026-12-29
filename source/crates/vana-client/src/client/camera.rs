@@ -416,16 +416,30 @@ pub fn drag(w: &mut World, yaw: f32, rise: f32) {
     collide_direct(w, before);
 }
 
-/// On a lift (FUN_1001ee60, all.c 22907): the eye rides with the player's height change, and a change holds the
-/// automatic correction for 10 ticks.
+// Keep both endpoints on the same floor. Moving only the eye lets a
+// collision ray run through an entire landing when the lift first syncs.
+fn lift_frame(cam: &mut LockCam, dy: f32) {
+    cam.eye.y += dy;
+    cam.look.y += dy;
+}
+
+/// Ride between ticks, continuing to check the shaft for obstructions.
 pub fn ride(w: &mut World, dy: f32) {
-    if dy != 0.0 {
-        let before = [w.cam.eye, w.camst.prev.eye];
-        w.cam.eye.y += dy;
-        w.camst.prev.eye.y += dy;
-        w.camst.hold = MANUAL_HOLD;
-        collide_direct(w, before);
+    if dy == 0.0 {
+        return;
     }
+    if dy.abs() > 2.0 && !w.locked && !w.camst.first && w.camst.face.is_none() {
+        // A late platform update can replace the provisional shaft height
+        // several floors away. Start collision at the rider, never above
+        // the ceiling at the old height. Keep the current viewing direction.
+        face_at(w, w.yaw, Vec3::new(-REST_NEAR, -2.0, 0.0));
+        return;
+    }
+    let before = [w.cam.eye, w.camst.prev.eye];
+    lift_frame(&mut w.cam, dy);
+    lift_frame(&mut w.camst.prev, dy);
+    w.camst.hold = MANUAL_HOLD;
+    collide_direct(w, before);
 }
 
 /// A drag, Q / E or a lift between ticks: retail makes them in the frame whose tick collides the eye (all.c
@@ -568,6 +582,67 @@ fn drawn_out(w: &mut World, ticks: f32) {
     st.out = if st.out <= 0.0 || tgt < st.out { tgt } else { st.out + (tgt - st.out) * (1.0 - 0.8f32.powf(ticks)) };
 }
 
+// On a lift the sight line can clear a landing for one frame and run into
+// the shaft wall on the next. Ease the boom in before that happens. Probe
+// horizontally so the platform itself never counts as a wall. Normal eye
+// collision below remains authoritative, including during manual orbit.
+fn shaft_clearance(c: &mut LockCam, ray: impl Fn(Vec3, Vec3) -> Option<Vec3>) -> bool {
+    let offset = c.eye - c.look;
+    let horizontal = Vec3::new(offset.x, 0.0, offset.z);
+    let range = horizontal.length();
+    if range < 0.01 {
+        return false;
+    }
+    let dir = horizontal / range;
+    let probe = dir * range.max(REST_NEAR + 0.1);
+    let mut limit = f32::INFINITY;
+    // Sample the shaft above and below an open landing too. Otherwise the
+    // spring extends through the doorway and snaps back when the doors shut.
+    for height in [c.look.y, c.eye.y - 0.85, c.eye.y + 0.85, c.look.y - 3.0, c.look.y + 3.0] {
+        let origin = Vec3::new(c.look.x, height, c.look.z);
+        if let Some(hit) = ray(origin, origin + probe) {
+            limit = limit.min(((hit - origin).dot(dir) - 0.55).max(1.6));
+        }
+    }
+    if range > limit {
+        let shrink = ((range - limit) * 0.16).min(0.10);
+        c.eye -= offset * (shrink / range);
+    }
+    limit < REST_NEAR || range > limit
+}
+
+// Positive Y is down. On a descent the spring otherwise keeps the eye high
+// and converts a short backwards walk into an almost top-down view.
+fn follow_descent(step: Vec3) -> f32 {
+    if step.y > 0.0 && step.y < 0.5 { step.y } else { 0.0 }
+}
+
+// Do not follow the player down through the lip of a stair. Reserve space
+// for the near plane along the boom, including the upper landing behind us.
+// Positive Y is down. Limit the extra lift so a wall cannot force an overhead view.
+fn descent_eye(g: &Ground, eye: Vec3, look: Vec3, descent: f32) -> Vec3 {
+    let mut next = eye + Vec3::Y * descent;
+    let horizontal = Vec3::new(eye.x - look.x, 0., eye.z - look.z);
+    let distance = horizontal.length();
+    if distance > 0.1 && distance < 4.0 {
+        next += horizontal / distance * ((4.0 - distance) * 0.10);
+    }
+    let mut lift = 0.0_f32;
+    for fraction in [0.5, 0.75, 1.0] {
+        let p = look.lerp(next, fraction);
+        if let Some(y) = g.floor(p.x, p.z, p.y, 0.4) {
+            lift = lift.max((p.y + 0.75 - y) / fraction);
+        }
+    }
+    let headroom = (distance * 0.8 - (look.y - next.y)).max(0.0);
+    next.y -= lift.min(headroom).min(descent + 0.06);
+    if g.cam_ray(eye, next).is_none() && g.cam_ray(look, next).is_none() {
+        next
+    } else {
+        eye
+    }
+}
+
 /// One tick of the free branch: look easing, the axes, the spring (or path mode), chase, height memory, the look ->
 /// eye ray (A), Home and the shared collision tail. `frame_start`: the eye before this frame's direct turns (first tick).
 fn tick(w: &mut World, target: Vec3, player: Vec3, facing: Vec3, chase: bool, inp: &Inputs, frame_start: Option<Vec3>) {
@@ -582,6 +657,14 @@ fn tick(w: &mut World, target: Vec3, player: Vec3, facing: Vec3, chase: bool, in
     let start = frame_start.unwrap_or(c.eye);
     let step = (target - c.look) * 0.25;
     c.look += step;
+    let descent = follow_descent(step);
+    if descent > 0.0 && unlocked && !w.riding && st.zone_in == 0 && !st.path_mode
+        && st.face.is_none() && inp.v7 == 0.0 && !mouse_look && st.home == 0
+    {
+        if let Some(g) = ground {
+            c.eye = descent_eye(g, c.eye, c.look, descent);
+        }
+    }
     // Ours: the right drag's mouse look (the character faces the view) carries the eye along with the look across the
     // ground, so moving never turns the view: left behind, the eye swung the view toward a strafe and the facing with
     // it (lenonk/vana-client#98). Heights stay retail's.
@@ -631,17 +714,18 @@ fn tick(w: &mut World, target: Vec3, player: Vec3, facing: Vec3, chase: bool, in
             // 2019 0x1001eb4a: with chase cam on and the eye 1..3 out horizontally, a wall within 3.1 out from the look
             // stops the spring's push this tick.
             let h = Vec3::new(c.eye.x - c.look.x, 0.0, c.eye.z - c.look.z);
-            let push = !(chase
-                && h.length() > 1.0
+            let push = !(h.length() > 0.01
                 && h.length() < REST_NEAR * k
                 && ground.is_some_and(|g| g.cam_ray(c.look, c.look + h.normalize() * 3.1 * k).is_some()));
-            if spring(c, d_vec, push, k) {
+            let shaft = w.riding && !mouse_look && inp.v6 == 0.0 && inp.v7 == 0.0
+                && ground.is_some_and(|g| shaft_clearance(c, |from, to| g.cam_ray(from, to)));
+            if !shaft && spring(c, d_vec, push, k) {
                 st.hold = MANUAL_HOLD;
             }
         }
         st.hold = (st.hold - 1).max(0);
         // Height memory: walking uphill the eye keeps its height above the look.
-        if !st.path_mode && st.hold == 0 && w.unlock_ticks <= 0.0 {
+        if !st.path_mode && st.hold == 0 && w.unlock_ticks <= 0.0 && (c.look - c.eye).length() >= REST_NEAR {
             let dy = (c.eye.y - c.look.y).abs();
             if dy < st.last_dy && c.eye.y < c.look.y {
                 c.eye.y -= st.last_dy - dy;
@@ -684,6 +768,21 @@ fn tick(w: &mut World, target: Vec3, player: Vec3, facing: Vec3, chase: bool, in
         }
     }
     if let Some(g) = ground {
+        // With the boom compressed, recovering its length vertically used to swing
+        // the view overhead. Lower the eye only when both paths are clear.
+        if unlocked && st.face.is_none() && inp.v7 == 0. && !mouse_look && st.zone_in == 0 {
+            let offset = c.eye - c.look;
+            let flat = Vec3::new(offset.x, 0., offset.z);
+            let h = flat.length();
+            if h < REST_NEAR && h > 0.001 && -offset.y > h
+                && g.cam_ray(c.look, c.look + flat * (3.1 / h)).is_some()
+            {
+                let next = c.eye + Vec3::Y * ((-offset.y - h) * 0.24);
+                if g.cam_ray(c.eye, next).is_none() && g.cam_ray(c.look, next).is_none() {
+                    c.eye = next;
+                }
+            }
+        }
         c.eye = tail(g, c.eye, c.look, start, st.zone_in > 0, unlocked, 1.0);
     }
     st.zone_in = (st.zone_in - 1).max(0);
@@ -919,6 +1018,21 @@ pub fn view(w: &World) -> Camera {
 mod tests {
     use super::*;
 
+    #[test]
+    fn stairs_descending_do_not_add_pitch() {
+        let (mut eye, mut look) = (2.0_f32, 3.0_f32);
+        for stair in 1..=32 {
+            for _ in 0..4 {
+                let step = (3.0 + stair as f32 * 0.25 - look) * 0.25;
+                look += step;
+                eye += follow_descent(Vec3::Y * step);
+                assert!((look - eye - 1.0).abs() < 0.0001);
+            }
+        }
+        assert_eq!(follow_descent(Vec3::Y * 4.0), 0.0);
+        assert_eq!(follow_descent(-Vec3::Y), 0.0);
+    }
+
     /// The both-keys reset reaches 350 and ends at any frame rate (the integer config once rounded it to a standstill,
     /// leaving the keys dead), and the keys zoom 6 a tick at 300 fps as at 30.
     #[test]
@@ -1007,6 +1121,32 @@ mod tests {
         assert_eq!(run(24.0, 4), [2.0, 3.0, 2.0, 3.0]);
         assert_eq!(run(5.0, 2), [8.0; 2]);
         assert_eq!(run(144.0, 12).len(), 2);
+    }
+
+    #[test]
+    fn lift_motion_does_not_change_the_view_angle() {
+        let mut c = LockCam { eye: Vec3::new(3.0, -2.0, 0.0), look: Vec3::NEG_Y };
+        let view = c.eye - c.look;
+        for dy in [0.03125, -0.25, 0.75, -0.53125] {
+            lift_frame(&mut c, dy);
+            assert_eq!(c.eye - c.look, view);
+        }
+        assert_eq!(c.look, Vec3::NEG_Y);
+    }
+
+    #[test]
+    fn lift_boom_eases_before_a_wall_and_preserves_pitch() {
+        let mut c = LockCam { eye: Vec3::new(3.0, -1.5, 0.0), look: Vec3::ZERO };
+        let start = c.eye;
+        assert!(!shaft_clearance(&mut c, |_, _| None));
+        assert_eq!(c.eye, start);
+        for _ in 0..48 {
+            let old = c.eye;
+            assert!(shaft_clearance(&mut c, |a, _| (a.y < -2.8).then_some(a + Vec3::X * 2.7)));
+            assert!((old.x - c.eye.x).abs() < 0.101);
+            assert!((c.eye.y / c.eye.x + 0.5).abs() < 0.001);
+        }
+        assert!((c.eye.x - 2.15).abs() < 0.005);
     }
 
     #[test]

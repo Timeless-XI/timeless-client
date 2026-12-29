@@ -27,11 +27,13 @@ pub(super) fn active() -> bool {
     *FLAG.get_or_init(|| std::env::var_os("TIMELESS_RECOVERY").as_deref() == Some(std::ffi::OsStr::new("1")))
 }
 
-fn restart(safe: bool) -> std::io::Result<()> {
+fn restart(safe: bool, diagnostics:bool) -> std::io::Result<()> {
     // Only inherit the local config context. Never replay login credentials, creation,
     // automation, update or debugging command-line arguments.
     let mut cmd = std::process::Command::new(std::env::current_exe()?);
     cmd.arg("play");
+    cmd.env_remove("TIMELESS_STARTUP_HELP");
+    if diagnostics {cmd.env("TIMELESS_STARTUP_HELP","1");}
     if safe {
         cmd.env("TIMELESS_RECOVERY", "1");
     } else {
@@ -45,6 +47,7 @@ fn restart(safe: bool) -> std::io::Result<()> {
 pub(super) struct Help {
     pub open: bool,
     confirm: bool,
+    diagnostics: bool,
     failed: bool,
 }
 impl Help {
@@ -86,17 +89,21 @@ impl Help {
      ui.weak("Restart once without optional mods or automatic sign-in. Your settings and characters stay in place.");
     }
     ui.add_space(6.);
+    let esc=ui.input(|i|i.key_pressed(egui::Key::Escape));
+    let confirming=self.confirm;
     if self.confirm{
-     ui.label("Restart the client now?");
+     ui.label(if self.diagnostics{"Restart to open the F8 graphics checks?"}else{"Restart the client now?"});
      ui.horizontal_wrapped(|ui|{
-      if ui.button("Restart").clicked()||ui.input(|i|i.key_pressed(egui::Key::Enter)){
-       if restart(!safe).is_ok(){exit=true;}else{self.failed=true;}
+      if !esc && (ui.button("Restart").clicked()||ui.input(|i|i.key_pressed(egui::Key::Enter))){
+       if restart(!safe && !self.diagnostics,self.diagnostics).is_ok(){exit=true;}else{self.failed=true;}
        self.confirm=false;
       }
-      if ui.button("Cancel").clicked(){self.confirm=false;}
+      if esc || ui.button("Cancel").clicked(){self.confirm=false;}
      });
     }else if ui.button(if safe{"Restart normally"}else{"Start recovery mode"}).clicked(){
-     self.confirm=true;
+     self.diagnostics=false;self.confirm=true;
+    }else if cfg!(windows) && ui.button("Restart for graphics checks…").clicked(){
+     self.diagnostics=true;self.confirm=true;
     }
     if self.failed{ui.weak("Couldn’t open a new window. Close the game and use your usual shortcut.");}
     ui.separator();
@@ -106,7 +113,7 @@ impl Help {
      ui.weak("If you can enter but can’t move, use Unstuck in the Alpha Tester panel. Otherwise send support the reference from the error, never your password or login code.");
      if ui.button("Get help").clicked() && super::login_links::open(super::login_links::LINKS[2].1).is_err(){ui.label("Visit timelessxi.gg and open First Steps.");}
     }
-    if ui.button("Back to login").clicked()||ui.input(|i|i.key_pressed(egui::Key::Escape)){self.open=false;}
+    if ui.button("Back to login").clicked()||(esc && !confirming){self.open=false;}
    });
   });
         if !self.open {

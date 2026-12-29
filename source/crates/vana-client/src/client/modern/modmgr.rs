@@ -1183,6 +1183,9 @@ fn list(ui: &mut Ui, m: &super::Modern, mm: &ModMgr, updates: &[bool], follow: b
 /// Never give advice about an unrecognized external mod.
 fn overview(id: &str) -> Option<&'static str> {
     Some(match id {
+        "timeless-atlas" => "NM Atlas · Choose a monster to see its spawn, weaknesses and drops. Drag its portrait to turn it.",
+        "timeless-rift" => "Time Rift · See the twist, remaining echoes and time left inside a rift.",
+        "timeless-map" => "Map · Check your area and follow a route chosen in the Journal.",
         "timeless-artisan" => "Choose Artisan in the Timeless Menu to browse recipes, check chances and manage crafting storage.",
         "timeless-menu" => "Select the hourglass to open the Timeless Menu. Pin the tools you use most.",
         "timeless-journal" => "Choose Journal in the Timeless Menu to check missions and quests.",
@@ -1247,6 +1250,35 @@ fn page(
             });
         });
         let summary = if m.theme.timeless() { overview(&sel.id) } else { None };
+        if m.theme.timeless() {
+            let state=mm.s.mods_state();
+            if let Some((entry,_))=state.and_then(|s|s.entries.iter().find(|(e,_)|e.kind=="lua" && e.id==sel.id)) {
+                let status=if entry.required {"Core · Maintained at launch"} else {"Optional · Turn off to troubleshoot"};
+                ui.weak(format!("{status} · Catalogue {}",entry.version));
+            } else if state.is_some_and(|s|s.list_error.is_some()) {
+                ui.weak("Catalogue offline · Installed version shown. Retry after reconnecting.");
+            }
+            if sel.id=="timeless-atlas" {
+                let artisan=mm.s.mods_rows().0.iter().enumerate().find_map(|(i,(_,on))|
+                    (mm.s.mod_id(i).as_deref()==Some("timeless-artisan")).then_some(*on));
+                ui.weak(match artisan {
+                    Some(true)=>"Recipe links · Artisan is on",
+                    Some(false)=>"Turn on Artisan for recipe links. Atlas browsing still works.",
+                    None=>"Recipe links need Artisan. Atlas browsing still works.",
+                });
+            }
+            if !sel.info.commands.is_empty() {
+                ui.horizontal_wrapped(|ui|{
+                    for (cmd,form) in sel.info.commands.iter().filter(|(_,f)|!f.help.is_empty()).take(2) {
+                        ui.code(format!("//{cmd}")).on_hover_text(form.help.as_str());
+                    }
+                });
+            }
+            if !sel.perms.is_empty() {
+                ui.weak(format!("Review access in Permissions ({})",sel.perms.len()));
+            }
+            if !sel.on { ui.weak("Off · Turn on to use this tool. If login stalls, press F8 at login for recovery."); }
+        }
         let description = summary.unwrap_or_else(|| sel.info.description.trim());
         if !description.is_empty() {
             ui.add(

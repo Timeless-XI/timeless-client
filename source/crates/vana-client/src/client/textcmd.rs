@@ -692,6 +692,19 @@ pub(super) fn run_unfiltered(w: &mut World, line: &str, mode: Mode) {
         }
         return;
     }
+    if first.eq_ignore_ascii_case("/hudname") && w.modern && w.timeless {
+        let mut words=line.split_whitespace().skip(1);
+        let slot=words.next().unwrap_or("").to_ascii_uppercase();
+        let label=words.collect::<Vec<_>>().join(" ");
+        if matches!(slot.as_str(),"A"|"B"|"C"|"D"|"E") && (1..=18).contains(&label.chars().count())
+            && !label.chars().any(char::is_control) {
+            w.hud_rename=Some((slot.as_bytes()[0] as char,label));
+            w.uimodes_open=true;
+        }else{
+            w.chat.push("Name a HUD layout with /hudname D Fishing trip · A–E, up to 18 characters.".to_owned());
+        }
+        return;
+    }
     // Ours (not retail; the modern UI's mode presets): /uimodes opens or closes their editor.
     if first.eq_ignore_ascii_case("/uimodes") && w.modern {
         w.uimodes_open = !w.uimodes_open;
@@ -792,7 +805,13 @@ pub(super) fn run_unfiltered(w: &mut World, line: &str, mode: Mode) {
         return;
     }
     let mut expanded = expand(w, &line, target_cmd);
-    cut(&mut expanded);
+    // Keep retail command limits for actions. Chat and Tells are bounded once,
+    // in wire bytes after removing the channel and recipient (net::chat_bytes).
+    if !matches!(table().get(first).map(|e| e.0), Some(id::SAY | id::SHOUT | id::YELL |
+        id::PARTY | id::LS | id::LS2 | id::UNITY | id::ASSISTJ | id::ASSISTE |
+        id::EMOTE_TEXT | id::TELL)) {
+        cut(&mut expanded);
+    }
     let args = tokens(&expanded, mode != Mode::Typed);
     let Some(name) = args.first() else { return };
     // Unknown commands print nothing.

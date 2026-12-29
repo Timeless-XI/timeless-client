@@ -220,6 +220,14 @@ pub struct Modern {
     /// Timeless XI: the chat window scrolled back this many lines by the wheel (0 = the newest), and the wheel's
     /// leftover part of a line.
     chat_back: std::cell::Cell<usize>,
+    chat_mark: std::cell::Cell<Option<usize>>,
+    chat_since: std::cell::Cell<usize>,
+    chat_stamp: std::cell::Cell<u32>,
+    stamp_override: std::cell::Cell<bool>,
+    tell_read: std::cell::RefCell<Vec<usize>>,
+    tell_threads: std::cell::RefCell<Vec<(String, usize)>>,
+    tell_filter: std::cell::RefCell<Option<String>>,
+    tell_reply: std::cell::RefCell<Option<String>>,
     chat_wheel: std::cell::Cell<f32>,
     /// Where charlnk opens (beside the full log at the clicked line).
     charlnk_at: std::cell::Cell<Option<Pos2>>,
@@ -320,6 +328,14 @@ impl Modern {
             held_only: Default::default(),
             wheel: Default::default(),
             chat_back: Default::default(),
+            chat_mark: Default::default(),
+            chat_since: Default::default(),
+            chat_stamp: Default::default(),
+            stamp_override: Default::default(),
+            tell_read: Default::default(),
+            tell_threads: Default::default(),
+            tell_filter: Default::default(),
+            tell_reply: Default::default(),
             chat_wheel: Default::default(),
             charlnk_at: Default::default(),
             journal_seen: Default::default(),
@@ -553,8 +569,11 @@ impl Modern {
         tlmap::draw_full(&mut p, w);
         let native = w.timeless && (w.missions.is_some() || w.quests.is_some() || w.keyitems.is_some());
         if !native { field_journal::draw(&mut p, w); }
-        tlguide::draw(&mut p, w);
-        tlwelcome::draw(&mut p, w);
+        // Keep the welcome card pending until the opening event releases input.
+        if w.event.is_none() {
+            tlguide::draw(&mut p, w);
+            tlwelcome::draw(&mut p, w);
+        }
         equip::draw(&mut p, w);
         // Controller owns focus until Back. Keep Settings at its current row underneath.
         if !w.timeless || !padwin::shown(w) {
@@ -608,7 +627,11 @@ impl Modern {
         charlnk::draw(&mut p, w);
         mogdoor(&mut p, w);
         event_input(&mut p, w);
-        if modes::editor(&mut p, &mut w.uimodes_open, &mut cfg.modern_modes, mode, &mod_windows, if w.timeless {Some((&key,&mut cfg.timeless_hud_profiles))}else{None}) {
+        if let Some((slot,label))=w.hud_rename.take(){
+            cfg.timeless_hud_names.insert(format!("{key}/{slot}"),label);
+            *p.changed=true;
+        }
+        if modes::editor(&mut p, &mut w.uimodes_open, &mut cfg.modern_modes, mode, &mod_windows, if w.timeless {Some((&key,&mut cfg.timeless_hud_profiles,&mut cfg.timeless_hud_names))}else{None}) {
             *p.changed = true;
         }
         }

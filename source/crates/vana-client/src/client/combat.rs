@@ -41,10 +41,12 @@ pub struct ChatLog {
     repeat: Option<(usize, String, u32)>,
     /// Repeats folded so far: each counts as a new line for the chat's open-period rule.
     folds: u64,
-    /// Lines restored from the last session (with their divider): never saved again.
+    /// Restored lines and divider. Only unread Tells carry forward.
     restored: usize,
     /// Lines dropped from the front (KEPT): a line's number stays the same for as long as it is held.
     base: usize,
+    pub unread_tells: std::collections::BTreeSet<usize>,
+    pub tell_peer: Option<String>,
     /// Ours (docs/lua-mods.md 4.3): the mods' filters, run on every line before it is kept, and each mode's colour for
     /// a line a filter moves to another mode.
     pub filter: Option<std::rc::Rc<dyn Fn(&str, u16) -> Filtered>>,
@@ -197,6 +199,9 @@ impl ChatLog {
         }
         self.repeat = (!chat).then(|| (self.lines.len(), s.clone(), 1));
         self.times.push((super::cfgapply::local_hms(), chat, indent));
+        if mode == 12 {
+            self.unread_tells.insert(self.len());
+        }
         self.modes.push(mode);
         self.gm.push(false);
         self.who.push(None);
@@ -205,20 +210,42 @@ impl ChatLog {
         self.trim();
     }
 
-    /// The oldest DROP lines go once the log holds KEPT + DROP.
+    /// Trim the oldest block, retaining up to HISTORY unread Tells.
     fn trim(&mut self) {
         if self.lines.len() <= KEPT + DROP {
             return;
         }
-        self.lines.drain(..DROP);
-        self.times.drain(..DROP);
-        self.modes.drain(..DROP);
-        self.gm.drain(..DROP);
-        self.who.drain(..DROP);
-        self.marks.drain(..DROP);
-        self.base += DROP;
-        self.restored = self.restored.saturating_sub(DROP);
-        self.repeat = self.repeat.take().and_then(|(k, s, n)| Some((k.checked_sub(DROP)?, s, n)));
+        // Rescue only the newest history-sized set of unread Tells. Compact
+        // backwards into the tail of the outgoing block so every newer line
+        // keeps its absolute index. Invalidate cached rows at the new indices.
+        let mut drop = DROP;
+        let mut restored = self.restored.saturating_sub(DROP);
+        let cutoff = self.base + DROP;
+        let pinned: Vec<_> = self.unread_tells.iter().rev().take(HISTORY)
+            .copied().filter(|&id| id < cutoff).collect();
+        self.unread_tells.retain(|&id| id >= cutoff);
+        for id in pinned {
+            let src = id - self.base;
+            drop -= 1;
+            self.lines.swap(src, drop);
+            self.times.swap(src, drop);
+            self.modes.swap(src, drop);
+            self.gm.swap(src, drop);
+            self.who.swap(src, drop);
+            self.marks.swap(src, drop);
+            self.unread_tells.insert(self.base + drop);
+            self.note_edit(drop);
+            restored += usize::from(src < self.restored);
+        }
+        self.lines.drain(..drop);
+        self.times.drain(..drop);
+        self.modes.drain(..drop);
+        self.gm.drain(..drop);
+        self.who.drain(..drop);
+        self.marks.drain(..drop);
+        self.base += drop;
+        self.restored = restored;
+        self.repeat = self.repeat.take().and_then(|(k, s, n)| Some((k.checked_sub(drop)?, s, n)));
     }
 
     /// Where line `k` is held, if it still is.
@@ -345,6 +372,10 @@ struct SavedLine {
     indent: bool,
     #[serde(default)]
     gm: bool,
+    #[serde(default)]
+    unread: bool,
+    #[serde(default)]
+    peer: Option<String>,
 }
 
 /// Lines a character's history keeps.
@@ -353,16 +384,23 @@ const HISTORY: usize = 200;
 impl ChatLog {
     /// This session's newest lines to `path` (the modern chat's history across logins; ours, not retail).
     pub fn save(&self, path: &std::path::Path) -> std::io::Result<()> {
-        let from = self.lines.len().saturating_sub(HISTORY).max(self.restored);
-        let saved: Vec<SavedLine> = (from..self.lines.len())
+        // Keep the same privacy bound. Unread messages survive busy battles and short relogs.
+        let mut keep: Vec<_> = self.unread_tells.iter().rev().filter_map(|&id| self.at(id)).take(HISTORY).collect();
+        let room = HISTORY - keep.len();
+        keep.extend((self.restored..self.lines.len()).rev()
+            .filter(|k| !self.unread_tells.contains(&(self.base + k))).take(room));
+        keep.sort_unstable();
+        let saved: Vec<SavedLine> = keep.into_iter()
             .map(|k| SavedLine {
                 text: self.lines[k].0.clone(),
-                colour: self.lines[k].1,
+                colour: if k < self.restored { let mut c = self.lines[k].1; c[3] = (c[3] as u16 * 8 / 5).min(255) as u8; c } else { self.lines[k].1 },
                 mode: self.modes[k],
                 time: self.times[k].0,
                 chat: self.times[k].1,
                 indent: self.times[k].2,
                 gm: self.gm[k],
+                unread: self.unread_tells.contains(&(self.base + k)),
+                peer: self.who[k].as_ref().filter(|_| matches!(self.modes[k], 4 | 12)).map(|v| v.0.clone()),
             })
             .collect();
         if let Some(dir) = path.parent() {
@@ -383,7 +421,10 @@ impl ChatLog {
             self.times.push((l.time, l.chat, l.indent));
             self.modes.push(l.mode);
             self.gm.push(l.gm);
-            self.who.push(None);
+            if l.unread && l.mode == 12 {
+                self.unread_tells.insert(self.len());
+            }
+            self.who.push(l.peer.filter(|_| matches!(l.mode, 4 | 12)).map(|name| (name, 0)));
             self.marks.push(0);
             self.lines.push((l.text, [b, g, r, a / 2 + a / 8]));
         }
@@ -3014,4 +3055,41 @@ mod queue_tests {
         assert_eq!(crate::client::net::battle_message2(&pkt(0x2d, 0x32b)).queued, 0x32b);
         assert_eq!(crate::client::net::battle_message2(&pkt(0x2d, 6)).queued, 0);
     }
+}
+
+#[test]
+fn chat_unread_tell_survives_battle_and_relog() {
+    let mut log = ChatLog::default();
+    log.push_mode("hello".into(), [255;4], false, 12, false, Some(("Maptern".into(), 0)));
+    for n in 0..(KEPT * 3) {
+        log.push_mode(n.to_string(), [255;4], false, 1, false, None);
+    }
+    let path = std::env::temp_dir().join(format!("timeless-qa-chat-{}.json", std::process::id()));
+    for _ in 0..2 {
+        log.save(&path).unwrap();
+        log = ChatLog::default();
+        log.restore(&path, "old");
+        assert_eq!(log.who(0).unwrap().0,"Maptern");
+        assert!(log.unread_tells.contains(&0));
+    }
+    log.unread_tells.clear();
+    log.save(&path).unwrap();
+    let mut next = ChatLog::default();
+    next.restore(&path, "old");
+    assert!(next.unread_tells.is_empty());
+}
+
+#[test]
+fn chat_trim_preserves_order_and_recent_ids() {
+    let mut log = ChatLog::default();
+    for n in 0..=KEPT + DROP {
+        let tell = n % 4 == 0 && n < DROP;
+        log.push_mode(n.to_string(), [255; 4], false, if tell { 12 } else { 1 }, false, None);
+    }
+    assert_eq!(log.unread_tells.len(), HISTORY);
+    assert_eq!(log.start(), DROP - HISTORY);
+    for (i, id) in log.unread_tells.iter().enumerate() {
+        assert_eq!(log.timed(*id).unwrap().0.0, (DROP - 4 * (HISTORY - i)).to_string());
+    }
+    assert_eq!(log.timed(DROP).unwrap().0.0, DROP.to_string());
 }

@@ -61,7 +61,10 @@ fn neighbor(controls: &[(Id, Rect)], from: Id, direction: u8) -> Option<Id> {
                 return None;
             }
             let gap = (across - span).max(0.);
-            Some((key, forward + gap * 1.5 + across * 0.12))
+            // Keep vertical travel in the closest row when controls share a column.
+            let score = if vertical && gap == 0. { forward + (across * 0.12).min(3.) }
+                        else { forward + gap * 1.5 + across * 0.12 };
+            Some((key, score))
         })
         .min_by(|a, b| a.1.total_cmp(&b.1))
         .map(|x| x.0)
@@ -153,7 +156,7 @@ fn front(w: &World) -> Option<(Panel, usize)> {
     if let Some(b) = w.tl_bar.book {
         return (w.tl_bar.macro_edit.is_none() && super::timeless::hotbar::active(w)).then_some((Actions, b.book));
     }
-    if w.welcome.card.is_some() {
+    if w.event.is_none() && w.welcome.card.is_some() {
         return Some((Welcome, 0));
     }
     if let Some(n) = w.tour.page {
@@ -402,6 +405,13 @@ mod tests {
     }
 
     #[test]
+    fn wide_row_does_not_skip_its_edge_button() {
+        let layout=[(Id::new(1),Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(600.,24.))),
+            (Id::new(2),Rect::from_min_size(egui::pos2(0.,28.),egui::vec2(40.,24.))),
+            (Id::new(3),Rect::from_min_size(egui::pos2(280.,56.),egui::vec2(40.,24.)))];
+        assert_eq!(neighbor(&layout, Id::new(1), DOWN),Some(Id::new(2)));
+    }
+    #[test]
     fn follows_rows_not_insertion_order() {
         let r = |i, x, y| (Id::new(i), Rect::from_min_size(egui::pos2(x, y), egui::vec2(50., 24.)));
         let layout = [r(0, 120., 30.), r(1, 60., 30.), r(2, 0., 30.), r(3, 60., 0.)];
@@ -439,7 +449,7 @@ pub(super) fn pointer(w: &mut World, ctx: &Context, pad: &mut gamepad::Frame, dt
             || w.uimodes_open
             || w.tl_bar.book.is_some()
             || w.angler.guide.open
-            || w.welcome.card.is_some()
+            || (w.event.is_none() && w.welcome.card.is_some())
             || w.tl_friends.prefs.open);
     let p = &mut w.padx.pointer;
     p.tip = allowed;

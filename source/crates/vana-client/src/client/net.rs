@@ -1336,8 +1336,9 @@ pub fn charreq_body(index: u16) -> [u8; 4] {
 /// FUN_100983f0 builds c2s 0x015 neither while our status in force is a rider's nor under the control lock (the test at
 /// 0x10098530 in 30261006_0). The retail server answers an event's 0x05C with the place it has stored for us, so a
 /// 0x015 riding with the 0x05C would give it the pre-event place back (Port Jeuno's airship doors).
-fn sends_position(s: &SelfState) -> bool {
-    !s.silent && !s.locked
+// The outbound queue can receive 0x05E before the main thread updates SelfState.
+fn sends_position(s: &SelfState, crossing: bool) -> bool {
+    !crossing && !s.silent && !s.locked
 }
 
 /// The tick's 0x015 into the datagram: last, as retail. Ours, not retail: the server starts a cast, a ranged attack or
@@ -1576,7 +1577,7 @@ fn std_data(data: &str) -> (u32, [i32; 4], [String; 2]) {
     (cas as u32, [num("Para0"), num("Para1"), num("Para2"), num("Para3")], [word("string2"), word("string3")])
 }
 
-/// Chat text as sent: Shift-JIS cut to 150 bytes at a character's end (a pair or a phrase block is not split).
+/// Chat text as sent: Shift-JIS cut to the chat budget at a character's end (a pair or a phrase block is not split).
 fn chat_bytes(text: &str) -> Vec<u8> {
     let mut out = Vec::new();
     let mut buf = [0u8; 4];
@@ -1592,7 +1593,7 @@ fn chat_bytes(text: &str) -> Vec<u8> {
             }
         }
         let piece = if block.is_empty() { b } else { std::mem::take(&mut block) };
-        if out.len() + piece.len() > 150 {
+        if out.len() + piece.len() > super::fep::MAX {
             break;
         }
         out.extend_from_slice(&piece);
@@ -1627,7 +1628,7 @@ fn chat_text(p: &SubPacket) -> (String, String) {
         let b = &p.data[at.min(end)..end];
         &b[..b.iter().position(|&x| x == 0).unwrap_or(b.len())]
     };
-    let (name, text) = (raw(8, 15), raw(23, 150));
+    let (name, text) = (raw(8, 15), raw(23, super::fep::MAX));
     let kind = p.u8(4);
     // Timeless XI: the server's system lines (6, 7, 0x1d: never a player's text) keep their colour codes. (They
     // carry a name: the server fills in the player's own when a script gives none.)
@@ -2905,7 +2906,7 @@ impl Session<'_> {
                     }
                 }
                 // c2s 0x0B5 / 0x0B6 (FUN_100e3400 / the tell sender): the text in Shift-JIS, auto-translate blocks
-                // kept, 150 bytes at most; 0x0B6 @4 = 3 as retail sends it.
+                // kept, 224 bytes at most; 0x0B6 @4 = 3 as retail sends it.
                 NetCommand::Chat { kind, text } => {
                     let mut body = vec![kind, 0];
                     body.extend_from_slice(&chat_bytes(&text));
@@ -3040,7 +3041,7 @@ impl Session<'_> {
             body[17] = (s.ground_mode as u8) << 2;
             // FUN_10096c00: @0x16 the current target's ActIndex (FUN_10152f20).
             body[18..20].copy_from_slice(&s.target.to_le_bytes());
-            if sends_position(&s) {
+            if sends_position(&s, crossing) {
                 add_position(&mut self.queue, build(0x015, &body), s.moving);
             }
             // A batch holding an id a mod hooks goes to the main thread and comes back as SendBatch.
@@ -3093,14 +3094,26 @@ mod tests {
         assert_eq!(sub_id(&[0x15, 0x01]), 0x115);
     }
 
+    #[test]
+    fn chat_never_splits_phrase_or_double_byte_text() {
+        for unit in [super::super::fep::block([2, 2, 1, 1]), super::super::fep::block([7, 2, 16, 1]), "魚".to_owned()] {
+            let bytes = chat_bytes(&unit);
+            assert!(bytes.len() > 1);
+            let n = super::super::fep::MAX - bytes.len();
+            let exact = chat_bytes(&format!("{}{unit}", "a".repeat(n)));
+            assert_eq!(&exact[n..], bytes.as_slice());
+            assert_eq!(chat_bytes(&format!("{}{unit}", "a".repeat(n+1))), vec![b'a'; n+1]);
+        }
+    }
+
     /// 0x0B6 is 4 × ceil((len + 0x15) / 4) bytes as retail's: 150 bytes of text give 172, and a NUL ends the text
     /// when the packet has room for it.
     #[test]
     fn tell_size() {
         let size = |p: &[u8]| (p[1] >> 1) as usize * 4;
-        for len in [0usize, 1, 2, 3, 4, 120, 150, 200] {
+        for len in [0usize, 1, 2, 3, 4, 120, 150, 200, 223, 224, 225, 300] {
             let p = tell_packet("Name", &"a".repeat(len));
-            let len = len.min(150);
+            let len = len.min(super::super::fep::MAX);
             assert_eq!((p.len(), size(&p)), ((len + 0x15).div_ceil(4) * 4, p.len()), "len {len}");
             assert_eq!(&p[6..10], b"Name");
             assert_eq!(p[4], 3);
@@ -3581,9 +3594,10 @@ mod tests {
     /// c2s 0x015 goes out unless we ride or the control lock is on (FUN_100983f0).
     #[test]
     fn position_gate() {
-        assert!(sends_position(&SelfState::default()));
-        assert!(!sends_position(&SelfState { locked: true, ..Default::default() }));
-        assert!(!sends_position(&SelfState { silent: true, ..Default::default() }));
+        assert!(sends_position(&SelfState::default(), false));
+        assert!(!sends_position(&SelfState::default(), true));
+        assert!(!sends_position(&SelfState { locked: true, ..Default::default() }, false));
+        assert!(!sends_position(&SelfState { silent: true, ..Default::default() }, false));
     }
 
     /// GP_CLI_COMMAND_EVENTEND: UniqueNo, EndPara, ActIndex, Mode, EventNum, EventPara.

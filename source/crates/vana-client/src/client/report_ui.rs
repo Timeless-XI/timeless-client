@@ -29,6 +29,10 @@ pub(super) struct Report {
     result: Option<Receiver<bool>>,
     id: u32,
     status: String,
+    resumed: bool,
+    // Only the last four zone IDs, method, result and milliseconds. No names or coordinates.
+    transitions: Vec<[u32; 5]>,
+    crossing: Option<Instant>,
     events: Vec<[u16; 3]>,
     start: Option<Instant>,
 }
@@ -57,11 +61,51 @@ fn receipt_fits_map_chat() {
 }
 
 impl Report {
+    pub fn departure(&mut self, from: u16, method: u32) {
+        if self.transitions.len() == 4 { self.transitions.remove(0); }
+        self.transitions.push([from.into(), 0, method, 0, 0]);
+        self.crossing = Some(Instant::now());
+    }
+    pub fn arrival(&mut self, from: u16, to: u16) {
+        if self.crossing.is_none() { self.departure(from, 0); }
+        if let Some(entry) = self.transitions.last_mut() { entry[1] = to.into(); }
+    }
+    pub fn transition_result(&mut self, result: u32) {
+        let Some(t) = self.crossing else {return};
+        let Some(entry) = self.transitions.last_mut() else {return};
+        if result == 1 && entry[1] == 0 {return}
+        entry[3] = if result == 1 && entry[3] == 2 {5} else {result};
+        entry[4] = t.elapsed().as_millis().min(600_000) as u32;
+        if result != 2 { self.crossing = None; }
+    }
+    fn close(&mut self, discard: bool) {
+        let keep = !discard && self.started.is_none()
+            && !(self.summary.is_empty() && self.what.is_empty() && self.steps.is_empty());
+        let mut next = Self {
+            events: std::mem::take(&mut self.events),
+            start: self.start,
+            crossing: self.crossing,
+            transitions: std::mem::take(&mut self.transitions),
+            resumed: keep,
+            ..Default::default()
+        };
+        if keep {
+            next.area = self.area;
+            next.logs = self.logs;
+            next.summary = std::mem::take(&mut self.summary);
+            next.what = std::mem::take(&mut self.what);
+            next.steps = std::mem::take(&mut self.steps);
+        }
+        *self = next;
+    }
     pub fn begin(&mut self) {
         if self.open {
             return;
         }
-        *self = Self { open: true, capture: true, attach: true, logs: true, ..Default::default() };
+        self.open = true;
+        self.capture = true;
+        self.attach = !self.resumed;
+        if !self.resumed { self.logs = true; }
     }
     pub fn tick(&mut self, zone: u16, dt: f32) {
         if self.open {
@@ -89,7 +133,7 @@ impl Report {
         self.id = id;
         let image = self.image.as_ref().filter(|_| self.attach && self.reviewed);
         let [w, h] = image.map(|i| i.size).unwrap_or_default();
-        let mut body=serde_json::to_vec(&serde_json::json!({"area":AREAS[self.area].0,"summary":self.summary,"what":self.what,"steps":self.steps,"version":env!("CARGO_PKG_VERSION"),"w":w,"h":h,"events":if self.logs{self.events.clone()}else{vec![]}})).unwrap();
+        let mut body=serde_json::to_vec(&serde_json::json!({"area":AREAS[self.area].0,"summary":self.summary,"what":self.what,"steps":self.steps,"version":env!("CARGO_PKG_VERSION"),"w":w,"h":h,"transitions":if self.logs{self.transitions.clone()}else{vec![]},"events":if self.logs{self.events.clone()}else{vec![]}})).unwrap();
         body.push(b'\n');
         if let Some(img) = image {
             for px in &img.pixels {
@@ -122,9 +166,7 @@ impl Report {
 }
 pub(super) fn begin(w: &mut World) {
     if !w.report.open {
-        let events = std::mem::take(&mut w.report.events);
         w.report.begin();
-        w.report.events = events;
     }
 }
 pub(super) fn draw(w: &mut World, ctx: &egui::Context, live: bool, skin: super::modern::pewter::Skin<'_>) {
@@ -146,6 +188,7 @@ pub(super) fn draw(w: &mut World, ctx: &egui::Context, live: bool, skin: super::
     if r.started.is_some_and(|t| t.elapsed() > Duration::from_secs(12)) && r.id == 0 {
         r.status = "No receipt. Check !bug list before submitting again.".into();
     }
+    let mut discard = false;
     let mut close = false;
     let mut request = None;
     pewter::dialog(ctx,egui::Id::unique("game bug report")).show(ctx,|ui|{
@@ -162,6 +205,7 @@ pub(super) fn draw(w: &mut World, ctx: &egui::Context, live: bool, skin: super::
  egui::ScrollArea::vertical().max_height((size.y-if skin.is_some(){96.}else{55.}).max(120.)).show(ui,|ui|{
  if skin.is_none(){ui.heading("Timeless XI  /  Report a bug");}
  ui.label(format!("Zone {}  ·  {}   ·   Visible in #bug-reports",w.pos_zone,env!("CARGO_PKG_VERSION")));
+ if r.resumed { ui.label("Draft restored. Review the current zone and select a new screenshot if needed."); }
  if !live {ui.label("Local preview. Discord delivery disabled.");}
  ui.add_enabled_ui(r.started.is_none(),|ui|{
  egui::ComboBox::from_label("Area").selected_text(AREAS[r.area].1).show_ui(ui,|ui|{for (i,(_,name)) in AREAS.iter().enumerate(){ui.selectable_value(&mut r.area,i,*name);}});
@@ -181,7 +225,7 @@ pub(super) fn draw(w: &mut World, ctx: &egui::Context, live: bool, skin: super::
  ui.checkbox(&mut r.reviewed,"I checked this image for chat, names and private information");
  }
  }else{ui.label("Screenshot unavailable. You can still submit text.");}
- ui.checkbox(&mut r.logs,"Staff only · recent zone and frame timing log");
+ ui.checkbox(&mut r.logs,"Staff only · recent zone transitions and frame times");
  ui.small("Character, job, position and target stay with staff. Keep private details out of the text and image.");
  let valid=r.summary.trim().chars().count()>=5&&r.what.trim().chars().count()>=15&&(!r.attach||r.image.is_none()||r.reviewed);
  if !live && ui.add_enabled(valid,egui::Button::new("Test submission")).clicked(){r.status="Form validated locally. Nothing was sent.".into();}
@@ -196,7 +240,11 @@ pub(super) fn draw(w: &mut World, ctx: &egui::Context, live: bool, skin: super::
  });
  ui.label(&r.status);
  if can_close {
- close|=ui.button(if r.started.is_none(){"Cancel"}else{"Close"}).clicked()||ctx.input(|i|i.key_pressed(egui::Key::Escape));
+ ui.horizontal(|ui| {
+     close|=ui.button(if r.started.is_none(){"Close and keep draft"}else{"Close"}).clicked()||ctx.input(|i|i.key_pressed(egui::Key::Escape));
+     if r.started.is_none() && ui.button("Discard draft").clicked() { discard=true; close=true; }
+ });
+ if r.started.is_none() { ui.small("Unsent text stays on this character until logout."); }
  }
  });
  });
@@ -205,6 +253,39 @@ pub(super) fn draw(w: &mut World, ctx: &egui::Context, live: bool, skin: super::
         let _ = w.net.commands.send(NetCommand::Chat { kind: 0, text });
     }
     if close {
-        w.report = Default::default();
+        w.report.close(discard);
     }
+}
+#[test]
+fn report_reopens_with_text_only_and_keeps_opt_out() {
+    let mut r=Report::default();
+    r.begin();
+    r.summary="Gate near the steps".into();
+    r.area=4;
+    r.reviewed=true;
+    r.logs=false;
+    r.close(false);
+    r.begin();
+    assert!(r.resumed && !r.attach && r.capture && !r.reviewed && !r.logs);
+    assert_eq!(r.area,4);
+    assert_eq!(r.summary,"Gate near the steps");
+    r.close(true);
+    r.begin();
+    assert!(r.summary.is_empty() && !r.resumed);
+    r.steps="done".into();
+    r.started=Some(Instant::now());
+    r.close(false);
+    assert!(r.steps.is_empty());
+}
+#[test]
+fn zone_history_is_bounded_and_distinguishes_recovery() {
+    let mut r=Report::default();
+    for z in 1..7 {
+        r.departure(z,2);
+        r.arrival(z,z+1);
+        r.transition_result(2);
+        r.transition_result(1);
+    }
+    assert_eq!(r.transitions.len(),4);
+    assert_eq!(&r.transitions[3][..4], &[6,7,2,5]);
 }

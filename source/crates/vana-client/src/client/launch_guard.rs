@@ -222,7 +222,8 @@ fn dialog(record: Option<&Record>, manual: bool, test: i32, cfg: &crate::config:
 }
 pub(super) fn requested() -> bool {
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_F8};
-    unsafe { GetAsyncKeyState(VK_F8 as i32) < 0 }
+    std::env::var_os("TIMELESS_STARTUP_HELP").as_deref()==Some(std::ffi::OsStr::new("1"))
+        || unsafe { GetAsyncKeyState(VK_F8 as i32) < 0 }
 }
 pub(super) fn begin(manual: bool, cfg: &mut crate::config::Config) -> bool {
     let path = crate::config::config_path().with_extension("startup");
