@@ -32,7 +32,7 @@ Keep the server, client and manager versions together for testing.
 - **/cmgr: Companion Manager.** (`/cm` is the game's own command.) Six tabs:
   - **Party:** Fill party, Two-hour: all and Dismiss all. Per companion: Keep, 2hr, Why and Dismiss. Downed
     companions show their time left, with Raise.
-  - **Call:** every job by role, ready or on cooldown, with the Everglass price where one applies.
+  - **Call:** every job by role, ready or on cooldown, with the Star Shards price where one applies.
   - **Kept:** bond rank and progress, where each companion is, and Call, Errand and Forget. Collect appears when
     someone is back from an errand.
   - **Presets:** load, edit, delete, save your party, or build a preset from jobs.

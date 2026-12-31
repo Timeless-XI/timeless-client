@@ -66,8 +66,8 @@ end
 
 local function request_call(name, cmd, wait, price)
   if wait > 0 and price > 0 then
-    confirm(("Spend %d Everglass to call %s now? Free in %s."):format(price, name, S.clock(wait)),
-      "Spend " .. price .. " Everglass", cmd, SLOW)
+    confirm(("Spend %d Star Shards to call %s now? Free in %s."):format(price, name, S.clock(wait)),
+      "Spend " .. price .. " Star Shards", cmd:gsub("^!companion ", "!companion paid " .. price .. " "), SLOW)
   else
     send(cmd, SLOW)
   end
@@ -276,7 +276,7 @@ function M.draw_call(c)
         local sub, ok, hint, sub_colour
         if wait > 0 and price > 0 then
           sub, ok, sub_colour = ("%d EG"):format(price), can, S.GOLD
-          hint = can and ("On cooldown for %s. %s for %d Everglass."):format(S.clock(wait), more, price) or why
+          hint = can and ("On cooldown for %s. %s for %d Star Shards."):format(S.clock(wait), more, price) or why
         elseif wait > 0 then
           sub, ok, hint = S.clock(wait), false, ("Ready again in %s."):format(S.clock(wait))
         else
@@ -312,7 +312,7 @@ M.ERRANDS = {
   { key = "harvest", label = "Harvest", tip = "Harvesting in a zone you've visited: plants and herbs." },
   { key = "excavate", label = "Excavate", tip = "Excavating in a zone you've visited." },
   { key = "dig", label = "Dig", tip = "Chocobo digging in a zone you've visited, at your digging rank." },
-  { key = "crew", label = "Crew", tip = "Help the expedition crew: their chance goes up and you earn Everglass now." },
+  { key = "crew", label = "Crew", tip = "Help the expedition crew: their chance goes up and you earn Star Shards when they return." },
 }
 
 -- A plan unfolds in its partner's row. Older servers provide no plan record.
@@ -597,7 +597,7 @@ function M.draw_kept(c)
       status, colour = S.clock(wait), S.MUTED
       if price > 0 then
         ok = can
-        hint = can and ("Their job is on cooldown for %s. Call %s now for %d Everglass."):format(S.clock(wait), k.name, price) or why
+        hint = can and ("Their job is on cooldown for %s. Call %s now for %d Star Shards."):format(S.clock(wait), k.name, price) or why
       else
         ok, hint = false, ("Their job is ready again in %s."):format(S.clock(wait))
       end
@@ -1119,7 +1119,7 @@ function M.refresh()
         local f=k.plan and k.plan.advanced
         if f and f.future=='0' and f.kit and f.adapt=='0' and not model().limits.battle then
           local rev=k.plan.rev
-          ui.prompt('Set up '..k.name..'? You can change this later in Kept.',{'Keep job defaults','Review tactics','Use adaptive rules'},function(i)
+          ui.prompt(k.name..' is ready. Change tactics anytime in Kept.',{'Keep job defaults','Review tactics','Use adaptive rules'},function(i)
             if not ui.is_open(M.WIN) or state.personal then return end
             if i==2 then
               state.tab=3

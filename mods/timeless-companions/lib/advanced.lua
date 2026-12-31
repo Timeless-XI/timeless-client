@@ -697,9 +697,9 @@ function A.draw(c,y,k,parent,locked,send,confirm,render,model)
         end
         local selected=rows[d.at]
         if not problem then
-            local lower,earlier=S.conflict(x)
+            local lower,earlier,reason=S.conflict(x)
             if lower then
-                row(1,1,'conflict','Row '..earlier..' may take priority over '..lower..' · Inspect '..lower,function() d.at=lower selection(d) d.details=true end)
+                row(1,1,'conflict','Row '..earlier..(reason=='duplicate' and ' duplicates row ' or ' may take priority over ')..lower..' · Inspect '..lower,function() d.at=lower selection(d) d.details=true end)
                 y=y+32
             end
         end
@@ -931,6 +931,7 @@ function A.draw(c,y,k,parent,locked,send,confirm,render,model)
         row(1,1,'history','Battle history · '..k.name,function() changePage(8) end)
         y=y+32
         local applied=S.decode(f.live)
+        if f.linkchange=='1' then line('Chain changed. A spell in progress may miss its burst.',Style.WARN) end
         if f.trace and #f.trace==12 and applied then
             line(k.name..' · Last decisions on applied rules · Newest first',Style.GOLD)
             for pos=1,12,3 do
@@ -940,7 +941,7 @@ function A.draw(c,y,k,parent,locked,send,confirm,render,model)
                     local r=applied.rows[n]
                     local label=r and (n..'   '..S.actions[r.action].label..' → '..S.targets[r.target]) or 'Job fallback'
                     local index=n>0 and n or skip
-                    row(1,1,'decision'..pos,label..' · Inspect row '..index,function()
+                    row(1,1,'decision'..pos,label..(index>0 and not d.dirty and rows[index] and ' · Inspect row '..index or ''),function()
                         d.at=index selection(d) d.details=true changePage(1)
                     end,index>0 and not d.dirty and rows[index]~=nil)
                     y=y+32

@@ -47,7 +47,7 @@ ok(H.take_sent()[1] == "sh on", "again at two minutes")
 
 -- The parser: labels with commas, unknown lines, partial shops
 local m = protocol.new_model()
-protocol.feed(m, "SH1|B|t=5,k=Odilo,i=0,r=hume,c=Everglass,b=10,n=1", 0)
+protocol.feed(m, "SH1|B|t=5,k=Odilo,i=0,r=hume,c=Star Shards,b=10,n=1", 0)
 protocol.feed(m, "SH1|S|1|Rare finds", 0)
 protocol.feed(m, "SH1|I|1.1|id=844,ic=0,g=,p=30,q=1,a=1,l=50 for 15,000 gil, today", 0)
 ok(m.shop == nil, "nothing until E")
@@ -56,7 +56,7 @@ ok(protocol.feed(m, "GA1|J|1|n=0", 0) == false and protocol.feed(m, "SH1|Q|x", 0
 
 -- Grizznix's stall: the goblin window
 local GOBLIN = {
-  "SH1|B|t=7,k=Grizznix,i=0,r=goblin,c=Everglass,b=50,n=2",
+  "SH1|B|t=7,k=Grizznix,i=0,r=goblin,c=Star Shards,b=50,n=2",
   "SH1|G|Hee hee! Youuu find Grizznix camp! Good nose. Want buy?",
   "SH1|S|1|Wares", "SH1|S|2|Mystery sack",
   "SH1|I|1.1|id=1130,ic=0,g=,p=12,q=2,a=1,l=Moon Orb",
@@ -103,14 +103,14 @@ ok(#s == 1 and s[1] == "sh buy 7 1 3", "sent: " .. table.concat(s, ","))
 ok(texts():find("...", 1, true), "waiting")
 
 -- The answer and the refreshed shop: the goblin's voice, the stock and balance, still on the axe
-feed({ "SH1|R|1|You obtain Bastokan Axe. (30 Everglass; 0 left)" })
+feed({ "SH1|R|1|You obtain Bastokan Axe. (30 Star Shards; 0 left)" })
 local said = W.speech()
 local okvoice = false
 for _, v in ipairs(themes.goblin.voice.buy) do if v == said then okvoice = true end end
 ok(okvoice, "the goblin says something about the trade: " .. said)
 local again = {}
 for _, l in ipairs(GOBLIN) do again[#again + 1] = l end
-again[1] = "SH1|B|t=8,k=Grizznix,i=0,r=goblin,c=Everglass,b=0,n=2"
+again[1] = "SH1|B|t=8,k=Grizznix,i=0,r=goblin,c=Star Shards,b=0,n=2"
 again[8] = "SH1|I|1.3|id=16594,ic=0,g=,p=30,q=0,a=0,l=Bastokan Axe"
 again[#again] = "SH1|E|t=8"
 feed(again)
@@ -123,7 +123,7 @@ ok(t:find("Bastokan Axe", 1, true), "the axe is still shown")
 H.click("shop", "shop", "item1")
 t = texts()
 ok(t:find("No shinies, no stuff", 1, true) or t:find("Pockets empty", 1, true), "can't afford: the goblin says so: " .. t)
-feed({ "SH1|R|0|That costs 12 Everglass; you have 0." })
+feed({ "SH1|R|0|That costs 12 Star Shards; you have 0." })
 local poor = false
 for _, v in ipairs(themes.goblin.voice.poor) do if v == W.speech() then poor = true end end
 ok(poor, "a refused buy for money: the poor line")
@@ -146,7 +146,7 @@ H.run(0.1)
 ok(H.take_sent()[1] == "sh close" and not ui.is_open("shop"), "Close tells the server")
 
 -- A quartermaster: no race from the server; the client reads the keeper's (an Elvaan)
-feed({ "SH1|B|t=9,k=Gaudierre,i=300,r=,c=Everglass,b=120,n=1", "SH1|T|Everglass Shop", "SH1|S|1|Hunting",
+feed({ "SH1|B|t=9,k=Gaudierre,i=300,r=,c=Star Shards,b=120,n=1", "SH1|T|Star Shard Shop", "SH1|S|1|Hunting",
   "SH1|I|1.1|id=0,ic=0,g=lure,p=12,q=-1,a=1,l=Champion lure 30m", "SH1|D|1.1|Champions are far more likely.", "SH1|E|t=9" })
 t = texts()
 ok(t:find("The House of Gaudierre", 1, true) and t:find("Elvaan purveyor", 1, true), "an Elvaan's house: " .. t)
@@ -154,12 +154,12 @@ ok(W.state.voice and W.speech() ~= "", "an Elvaan greeting")
 H.check_draws("shop")
 
 -- !shop with no keeper: the guild
-feed({ "SH1|B|t=10,k=Artisans Guild,i=0,r=guild,c=Everglass,b=120,n=1", "SH1|T|Everglass Shop", "SH1|S|1|Hunting",
+feed({ "SH1|B|t=10,k=Artisans Guild,i=0,r=guild,c=Star Shards,b=120,n=1", "SH1|T|Star Shard Shop", "SH1|S|1|Hunting",
   "SH1|I|1.1|id=0,ic=0,g=lure,p=12,q=-1,a=1,l=Champion lure 30m", "SH1|E|t=10" })
-ok(texts():find("Everglass Shop", 1, true) and texts():find("Artisans Guild", 1, true), "the guild's shop")
+ok(texts():find("Star Shard Shop", 1, true) and texts():find("Artisans Guild", 1, true), "the guild's shop")
 
 -- Many items: pages
-local many = { "SH1|B|t=11,k=Odilo,i=0,r=hume,c=Everglass,b=500,n=1", "SH1|S|1|Gear" }
+local many = { "SH1|B|t=11,k=Odilo,i=0,r=hume,c=Star Shards,b=500,n=1", "SH1|S|1|Gear" }
 for i = 1, 25 do many[#many + 1] = ("SH1|I|1.%d|id=1130,ic=0,g=,p=%d,q=1,a=1,l=Item number %d"):format(i, i, i) end
 many[#many + 1] = "SH1|E|t=11"
 feed(many)
@@ -225,7 +225,7 @@ do
   ok(H.printed[#H.printed]:find("^Grizznix: ") ~= nil, "a goodbye in chat: " .. tostring(H.printed[#H.printed]))
   feed(GOBLIN)
   ok(not texts():find("Good customer", 1, true), "no title yet")
-  feed({ "SH1|R|1|You obtain Moon Orb. (12 Everglass; 38 left)" })
+  feed({ "SH1|R|1|You obtain Moon Orb. (12 Star Shards; 38 left)" })
   ok(storage.character.shop_regulars.Grizznix == 3, "a purchase counts")
   ok(W.state.burst ~= nil, "a burst of coins")
   ok(H.sounds[#H.sounds] == "sounds/coins_buy.wav", "and the coins jingle")
@@ -248,7 +248,7 @@ do
   -- The time of day, for a keeper without a server greeting
   game.time = function() return { hour = 22, weekday = 0, moon_phase = 1, moon = 30 } end
   W.close(true)
-  feed({ "SH1|B|t=40,k=Bargrudd,i=0,r=galka,c=Everglass,b=50,n=1", "SH1|S|1|Gear", "SH1|I|1.1|id=1130,ic=0,g=,p=12,q=2,a=1,l=Moon Orb", "SH1|E|t=40" })
+  feed({ "SH1|B|t=40,k=Bargrudd,i=0,r=galka,c=Star Shards,b=50,n=1", "SH1|S|1|Gear", "SH1|I|1.1|id=1130,ic=0,g=,p=12,q=2,a=1,l=Moon Orb", "SH1|E|t=40" })
   ok(W.speech() == flavor.galka.night[1], "a Galka at night: " .. W.speech())
   game.time = nil
 

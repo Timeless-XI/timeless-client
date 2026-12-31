@@ -53,7 +53,7 @@ function P.feed(model, line, now)
     local f = fields(rest)
     model.pending = {
       token = tonumber(f.t) or 0, keeper = f.k or "Merchant", index = tonumber(f.i) or 0, race = f.r or "",
-      currency = f.c or "Everglass", balance = tonumber(f.b) or 0, sections = {}, title = nil, greeting = nil,
+      currency = f.c or "Star Shards", balance = tonumber(f.b) or 0, sections = {}, title = nil, greeting = nil,
     }
   elseif kind == "T" and shop then
     shop.title = rest
@@ -93,7 +93,7 @@ function P.feed(model, line, now)
   return true
 end
 
--- Whether the player can buy it now: the server says yes and they have the Everglass.
+-- Whether the player can buy it now: the server says yes and they have the Star Shards.
 function P.affordable(shop, item)
   return item ~= nil and item.can and shop.balance >= item.price
 end

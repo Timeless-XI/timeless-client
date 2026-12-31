@@ -180,15 +180,15 @@ H.run(0.1)
 check(link.cm.messages[#link.cm.messages].text == "Brokk has left the party.", "answer kept")
 if OUT then H.dump(manager.WIN, 1, OUT .. "/cm_party_msg.json") end
 
--- Call: a ready job, a job on cooldown with an Everglass price, one on cooldown without
+-- Call: a ready job, a job on cooldown with a Star Shard price, one on cooldown without
 H.event(manager.WIN, { kind = "set", id = "tabs", index = 2 })
 H.run(0.1)
 H.click(manager.WIN, "call", "call12")
 H.run(0.6)
 check(H.take_sent()[1] == "sam", "call SAM")
-check(H.region(manager.WIN, "call", "call4").enabled, "BLM on cooldown, callable for Everglass")
+check(H.region(manager.WIN, "call", "call4").enabled, "BLM on cooldown, callable for Star Shards")
 H.click(manager.WIN, "call", "call4")
-check(H.prompts[#H.prompts].text:find("Everglass") and H.prompts[#H.prompts].buttons[1]=="Cancel","price and safe default before paid call")
+check(H.prompts[#H.prompts].text:find("Star Shards") and H.prompts[#H.prompts].buttons[1]=="Cancel","price and safe default before paid call")
 H.prompts[#H.prompts].handler(1)
 H.run(0.6)
 check(#H.take_sent()==0,"cancel paid job without sending")
@@ -206,7 +206,7 @@ H.click(manager.WIN, "kept", "kcall3")
 check(H.prompts[#H.prompts].text:find("Vex") and #H.take_sent()==0,"paid recall waits for consent")
 H.prompts[#H.prompts].handler(2)
 H.run(0.6)
-check(H.take_sent()[1] == "call Vex", "call a kept companion on cooldown for Everglass")
+check(H.take_sent()[1] == "paid 5 call Vex", "call a kept companion on cooldown for Star Shards")
 check(not H.region(manager.WIN, "kept", "errand4").enabled, "no errand while away")
 H.click(manager.WIN, "kept", "errand3")
 check(#H.menus == 1 and #H.menus[1].items == 6, "errand menu")
@@ -499,6 +499,14 @@ do
     local shadow=S.blank()
     shadow.rows={{target=3,action=4,first=P.condition('HP below 80%'),second=1},{target=3,action=6,first=P.condition('HP below 30%'),second=1}}
     check(S.conflict(shadow)==2,'heal overlap warning')
+    local repeated={rows={{target=3,action=4,first=2,second=3,any=true},{target=3,action=4,first=2,second=3,any=true}}}
+    local lower,first,reason=S.conflict(repeated)
+    check(lower==2 and first==1 and reason=='duplicate','duplicate alternatives')
+    repeated.rows[1].timer=2
+    check(not S.conflict(repeated),'timer fallback')
+    repeated.rows[1].timer=0
+    repeated.rows[1].off=true
+    check(not S.conflict(repeated),'disabled alternative')
     shadow.rows[1].third=P.condition('HP at least 85%')
     check(S.validate(shadow)~=nil,'detect impossible third clause')
     press('page2')

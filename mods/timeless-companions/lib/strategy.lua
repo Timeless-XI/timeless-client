@@ -276,6 +276,18 @@ function S.test(id,s,t)
     return v==c.value
 end
 function S.conflict(x)
+    -- Match advanced rows too. A timed rule can deliberately leave room for fallback.
+    for i,r in ipairs(x.rows) do
+        if not r.off then
+            for j=1,i-1 do
+                local b=x.rows[j]
+                if not b.off and (b.timer or 0)==0 and b.target==r.target and b.action==r.action and
+                    b.first==r.first and b.second==r.second and S.extra(b)==S.extra(r) then
+                    return i,j,'duplicate'
+                end
+            end
+        end
+    end
     for i,r in ipairs(x.rows) do
         if not r.off and not r.any and (r.neg or 0)==0 then
             for j=1,i-1 do

@@ -3594,8 +3594,8 @@
         {
           "path": "lib/advanced.lua",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-companions/lib/advanced.lua",
-          "sha256": "969bc699b8abe1f3afd778aad2d431e8e3824cbffa65d6f2df7f2f24fe567ae8",
-          "size": 54257
+          "sha256": "9f97199a2fad61de58b8577daaccb956edf8c3b5c1bf85ead2439c8be2b30b1a",
+          "size": 54476
         },
         {
           "path": "lib/canvas.lua",
@@ -3612,8 +3612,8 @@
         {
           "path": "lib/feed_cm.lua",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-companions/lib/feed_cm.lua",
-          "sha256": "7abd9ed4c0accff7aed2fb4497389a43e4fd9554d2ba86ab4be8a6ffb6aefd2c",
-          "size": 10743
+          "sha256": "bfffe6b7cc1971807b0aa43885d31a8e011ad8812c37691a5bc6aa5b56a6871d",
+          "size": 10745
         },
         {
           "path": "lib/feed_cv.lua",
@@ -3642,8 +3642,8 @@
         {
           "path": "lib/manager.lua",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-companions/lib/manager.lua",
-          "sha256": "2cfdc5ee0cceeb2d190bb951cbf3c6940f1dca74dc7addf841dfb40e25378459",
-          "size": 53573
+          "sha256": "e5b5e8585afbf0b234cd7b7e05406dade26862bd0116f716b64bbf5be2472a94",
+          "size": 53648
         },
         {
           "path": "lib/personal.lua",
@@ -3672,8 +3672,8 @@
         {
           "path": "lib/strategy.lua",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-companions/lib/strategy.lua",
-          "sha256": "de0fd0ebc1e65190c94db4f654c35ae7a3e798d66e1ca205a7eb494c251743cc",
-          "size": 15288
+          "sha256": "6a5f73bc179f0a7d955aa9b26037585f522273117f48ea5a355ac5b1d02c0841",
+          "size": 15787
         },
         {
           "path": "lib/style.lua",
@@ -3702,8 +3702,8 @@
         {
           "path": "README.md",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-companions/README.md",
-          "sha256": "c5cfb06b7db48f588a88c100c551f746e11a18a0a0c21aa05b62ac5333941f84",
-          "size": 7538
+          "sha256": "88257df73a46ddcb68a2b13b76c7200f98ff7fd4c351e5158fd4f6055b8564b7",
+          "size": 7540
         }
       ],
       "required": true,
@@ -4106,7 +4106,7 @@
       "id": "timeless-menu",
       "name": "Timeless Menu",
       "kind": "lua",
-      "version": "1.1.10",
+      "version": "1.1.11",
       "authors": [
         "Timeless XI"
       ],
@@ -4133,8 +4133,8 @@
         {
           "path": "lib/menu.lua",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-menu/lib/menu.lua",
-          "sha256": "1c7df395e7fc22f6594bd1473e3dcad0bc666e73bc3ae9f222d12b172bbc422c",
-          "size": 21338
+          "sha256": "a120a1f0a017713d2d7a38785ef031562945967386b34f007a9219725aa127cc",
+          "size": 21340
         },
         {
           "path": "lib/style.lua",
@@ -4145,7 +4145,7 @@
         {
           "path": "mod.toml",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-menu/mod.toml",
-          "sha256": "72be5e29c5e2f96ab3875ed712600b8d4fdd38c3f814f7b9ca13663900612b0c",
+          "sha256": "afeb11bfd99bb663e95e8385718ec10aace1581f18b2f5cb5e31244bebb10f8c",
           "size": 692
         }
       ],
@@ -4797,17 +4797,17 @@
       "id": "timeless-shop",
       "name": "Timeless Shop",
       "kind": "lua",
-      "version": "1.1.4",
+      "version": "1.1.5",
       "authors": [
         "Timeless XI"
       ],
-      "description": "The Goblin Bazaar, the Wandering Merchant and the Everglass Shop as real shop windows with item previews, dressed for the shopkeeper's race: a goblin's patched sack, a moogle's pom-pom, Elvaan gilt, Tarutaru stars... Each keeper has their own voice, sounds and remarks, and remembers their regulars.",
+      "description": "The Goblin Bazaar, the Wandering Merchant and the Star Shard Shop as real shop windows with item previews, dressed for the shopkeeper's race: a goblin's patched sack, a moogle's pom-pom, Elvaan gilt, Tarutaru stars... Each keeper has their own voice, sounds and remarks, and remembers their regulars.",
       "files": [
         {
           "path": "init.lua",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-shop/init.lua",
-          "sha256": "b268d51adb7e9a789aaef90a5e34e43cec13cbff5a1131024f2146d436568d42",
-          "size": 7435
+          "sha256": "674fd4399b2b0ca93594b9059666d8215b5c6a8b2b4233b330d5eba7b5a8122c",
+          "size": 7443
         },
         {
           "path": "lib/action.lua",
@@ -4824,14 +4824,14 @@
         {
           "path": "lib/flavor.lua",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-shop/lib/flavor.lua",
-          "sha256": "6dbdf8cd5a81557476ba7a9486b1e656dc7d3674e5956e238ad8e9773fff9842",
-          "size": 16381
+          "sha256": "6a8bf9ff34d717962e99dcad423da1968a1fe0d9254a365de81dc8c973c7268c",
+          "size": 16384
         },
         {
           "path": "lib/protocol.lua",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-shop/lib/protocol.lua",
-          "sha256": "709f48b4169f5e1ebd8f16a037bbbfaea738e53d69939cc9bd8c6f6b4e99d2f3",
-          "size": 3646
+          "sha256": "b0489147df8f611b72bd3c223960dd1f5d3ce7afeab984848eba19be10dcd581",
+          "size": 3650
         },
         {
           "path": "lib/style.lua",
@@ -4842,20 +4842,20 @@
         {
           "path": "lib/themes.lua",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-shop/lib/themes.lua",
-          "sha256": "1e67ef77a37d933e42b603c5f5dda7bc54a5ae716f6830bec05c4b46a63ca4f8",
-          "size": 22925
+          "sha256": "d4a9fe5bbbf057c3965e57ce40eb660c2e37e602fb43fb2d63f3978cc9c9c4ac",
+          "size": 22939
         },
         {
           "path": "lib/window.lua",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-shop/lib/window.lua",
-          "sha256": "40543e8f308401c44bc2f8324358c7332868a632fc5dabae1d1fc8a98e00004d",
-          "size": 20475
+          "sha256": "836bb0c7f1bffa8899914a9561f3a5a59e7d1537fd3759e02126727d98e69be0",
+          "size": 20718
         },
         {
           "path": "mod.toml",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-shop/mod.toml",
-          "sha256": "218703e50867db4846f78450c004aff25aece339ec7b486b26f269111aabe931",
-          "size": 861
+          "sha256": "d9e0cdcadccb2dc04d5a08fc074d426fbc02ca9e3a2b1463b83c1d7e9808251f",
+          "size": 862
         },
         {
           "path": "sounds/anvil_buy.wav",

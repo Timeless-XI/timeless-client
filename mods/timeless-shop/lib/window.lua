@@ -1,3 +1,10 @@
+local function currency(amount, unit)
+  if unit == "Everglass" or unit == "Star Shards" then
+    return amount == 1 and "Star Shard" or "Star Shards"
+  end
+  return unit
+end
+
 -- The shop window: a header dressed for the shopkeeper's race, what they say, the shop's sections on the left, the
 -- items of the chosen section as cards, and a preview of the chosen item (its icon, the game's description, level
 -- and jobs, stock, why it can't be bought) with the price and a Buy button. Buy asks once more before it buys.
@@ -183,7 +190,7 @@ function W.draw_bubble(c, t)
   c:text(22, y + 7, "\"" .. W.speech() .. "\"", { size = 0.92, colour = col.text, w = W.CW - 250 })
   local shop = W.model.shop
   if shop then
-    local money = t.money(shop.balance, shop.currency)
+    local money = t.money(shop.balance, currency(shop.balance, shop.currency))
     c:text(W.CW - 14, y + 2, "You have", { size = 0.75, align = "right", colour = col.muted })
     c:text(W.CW - 14, y + 14, money, { size = 1.0, align = "right", bold = true, colour = col.price, w = 190 })
   end
@@ -240,7 +247,7 @@ function W.draw_grid(c, t)
     draw_icon(c, item, x + 6, y + 6, 32, t)
     local fade = item.can and 1 or 0.5
     c:text(x + 44, y + 7, item.label, { size = 0.82, bold = true, colour = S.fade(col.text, fade), w = cw - 50 })
-    c:text(x + 44, y + 24, t.money(item.price, shop.currency, true), { size = 0.76, colour = okbuy and col.price or S.fade(col.price, 0.55), w = cw - 84 })
+    c:text(x + 44, y + 24, t.money(item.price, currency(item.price, shop.currency), true), { size = 0.76, colour = okbuy and col.price or S.fade(col.price, 0.55), w = cw - 84 })
     if item.left >= 0 then
       c:text(x + cw - 6, y + 25, item.left == 0 and "sold out" or (item.left .. " left"), { size = 0.7, align = "right",
         colour = item.left == 0 and col.bad or col.muted })
@@ -300,7 +307,7 @@ function W.draw_preview(c, t)
   elseif item.can and shop.balance < item.price then
     c:para(x + 12, bottom - 66, w - 24, themes.say(t, "poor", 1), { size = 0.78, colour = col.bad })
   end
-  c:text(x + 12, bottom - 30, t.money(item.price, shop.currency), { size = 1.05, bold = true, colour = col.price, w = w - 24 })
+  c:text(x + 12, bottom - 30, t.money(item.price, currency(item.price, shop.currency)), { size = 1.05, bold = true, colour = col.price, w = w - 24 })
   local can = protocol.affordable(shop, item) and not W.state.waiting
   local key = item.s .. "." .. item.i
   local confirming = W.state.confirm == key
