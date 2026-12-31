@@ -187,17 +187,49 @@ end
 -- A party preview and its server rebuild use the same ordered slots.
 function P.team(team,plan,goal)
     local hands={}
+    local route,opener,closer
     for _,v in ipairs(team) do
+        v.role=nil -- A previous preview must not assign roles in a different plan.
         v.profile=v.profile or P.recommend(v.mask)
         if P.known(v.mask,P.action('Close Light')) then hands[#hands+1]=v end
     end
     if plan==2 and #hands>0 then
-        hands[1].role=3
-        if hands[2] then hands[2].role=2 end
+        -- Preview and server use the same ordered, era-checked weapon skill pairs.
+        for _,r in ipairs(require('lib.routes')) do
+            if goal==0 or S.chains[goal]==r[3] then
+                for _,a in ipairs(hands) do
+                    if P.known(a.mask,P.action(r[1])) then
+                        for _,b in ipairs(hands) do
+                            if a~=b and P.known(b.mask,P.action(r[2])) then
+                                route,opener,closer=r,a,b
+                                break
+                            end
+                        end
+                    end
+                    if route then break end
+                end
+            end
+            if route then break end
+        end
+        closer=closer or hands[1]
+        opener=opener or hands[2]
+        closer.role=3
+        if opener then opener.role=2 end
     end
     local token=tostring(plan)..tostring(goal)
     for _,v in ipairs(team) do
-        v.x=P.profile(v.mask,plan,v.profile,v.role or 1,goal)
+        local finish=goal
+        if route and v==closer then
+            for i,label in ipairs(S.chains) do if label==route[3] then finish=i end end
+        end
+        v.x=P.profile(v.mask,plan,v.profile,v.role or 1,finish)
+        if route and v==opener then
+            for _,row in ipairs(v.x.rows) do
+                if row.action==P.action('Allow weapon skill') and row.first==P.condition('No chain window') then
+                    row.action=P.action(route[1])
+                end
+            end
+        end
         local n=0
         local raw=v.mask..S.encode(v.x)
         for i=1,#raw do n=(n*31+raw:byte(i))%16777213 end
@@ -226,7 +258,7 @@ function P.paths(team,goal)
 end
 
 -- Count each partner once per duty. Players and unsummoned allies are outside the feed.
-function P.readiness(team)
+function P.readiness(team,plan)
     local heals,tanks,clean,dispel,close,damage=0,0,0,0,0,0
     for _,v in ipairs(team) do
         local seen={}
@@ -245,6 +277,9 @@ function P.readiness(team)
     local notes={'Kits · Cure '..heals..'   Provoke '..tanks..'   Status removal '..clean..'   WS or magic '..damage}
     if heals==0 then notes[#notes+1]='Plan for healing from a player or another partner.'
     elseif heals==1 then notes[#notes+1]='One healer available. Consider backup for difficult fights.' end
+    if tanks==0 then notes[#notes+1]='No Provoke here. Choose who will hold the foe before pulling.' end
+    if plan==4 and clean==0 then notes[#notes+1]='No status removal here. Bring medicine or a healer with the right spell.' end
+    if plan==2 and close==0 then notes[#notes+1]='No closer selected. Check your party’s weapon skills.' end
     if close>1 then notes[#notes+1]='Several closers may spend TP together.' end
     if dispel>1 then notes[#notes+1]='Dispel overlaps. Consider saving one partner’s MP.' end
     return notes

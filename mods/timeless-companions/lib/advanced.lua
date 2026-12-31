@@ -502,11 +502,16 @@ function A.draw(c,y,k,parent,locked,send,confirm,render,model)
         else line('Shared memory is off. Turn it on under Tactics to remember victories.') end
     elseif d.page==7 then
         d.assign=d.assign or {}
-        local team={}
+        local team,protected={},0
         for _,other in ipairs(model.kept) do
             local feed=other.plan and other.plan.advanced
             if feed and feed.kit then
-                table.insert(team,{slot=other.slot,mask=feed.kit,name=other.name,profile=d.assign[other.slot]})
+                local saved=S.decode(feed.live)
+                if not saved or (#saved.rows>0 and feed.adapt~='1' and not d.includeSaved) then
+                    protected=protected+1
+                else
+                    table.insert(team,{slot=other.slot,mask=feed.kit,name=other.name,profile=d.assign[other.slot]})
+                end
             end
         end
         if #team>1 and d.plan==2 then
@@ -515,11 +520,12 @@ function A.draw(c,y,k,parent,locked,send,confirm,render,model)
         local token=P.team(team,d.plan,d.goal)
         row(1,1,'chainLab','Plan a 3-step skillchain with your party',function() changePage(10) end)
         y=y+32
-        local replacing=0
-        for _,other in ipairs(model.kept) do
-            local data=other.plan and other.plan.advanced
-            local live=data and data.kit and S.decode(data.live)
-            if live and #live.rows>0 then replacing=replacing+1 end
+        if protected>0 or d.includeSaved then
+            row(1,1,'protectLists',d.includeSaved and 'Include saved lists · Switch to protect' or 'Protect saved lists ('..protected..') · Include in plan',function()
+                d.includeSaved=not d.includeSaved
+                d.member=1 d.teamPage=1 d.rotate=0
+            end)
+            y=y+32
         end
         row(4,1,'encounter1','Long fights',function() d.plan=6 d.teamPage=1 end,true,d.plan==6,'Conserve MP and avoid spending TP on a nearly defeated foe.')
         row(4,2,'encounter2','Ailments',function() d.plan=4 d.teamPage=1 end,true,d.plan==4,'Favor cleansing on support profiles.')
@@ -529,9 +535,9 @@ function A.draw(c,y,k,parent,locked,send,confirm,render,model)
         row(2,1,'partyGoal','Party · '..S.plans[d.plan],function() d.plan=d.plan%7+1 d.teamPage=1 end)
         row(2,2,'finishGoal','Finish · '..(S.chains[d.goal] or 'Auto'),function() d.goal=(d.goal+1)%7 end,d.plan==2)
         y=y+33
-        line(replacing>0 and (replacing..' existing lists will be replaced. Save favorites first.') or 'Review each draft. Only listed kept partners change.',Style.GOLD)
+        line(d.includeSaved and 'Applying replaces listed tactics. Save favorites first.' or 'Only listed partners change. Applying freezes adaptive rules.',Style.GOLD)
         if #team>0 then
-            for _,text in ipairs(P.readiness(team)) do line(text,Style.BOND) end
+            for _,text in ipairs(P.readiness(team,d.plan)) do line(text,Style.BOND) end
         end
         if d.plan==2 then
             row(1,1,'rotate','Change opener and closer',function()
@@ -575,9 +581,9 @@ function A.draw(c,y,k,parent,locked,send,confirm,render,model)
                 confirm('Replace tactics for '..#team..' listed partners? Undo separately per partner.','Apply',cmd('p'..token),0)
             end,can and not d.dirty and #team<=5,true)
             y=y+33
-        else line('Call a kept companion to begin.',Style.WARN) end
+        else line(protected>0 and 'All lists protected. Include saved lists to preview changes.' or 'Call a kept companion to begin.',Style.WARN) end
     elseif d.page==6 then
-        row(1,1,'wholeParty','Set up the whole party',function() d.teamFrom=d.page changePage(7) end,not d.dirty)
+        row(1,1,'wholeParty','Set up the whole party',function() d.includeSaved=false d.teamFrom=d.page changePage(7) end,not d.dirty)
         y=y+32
         local kit=d.mask
         local profile=d.profile
@@ -906,7 +912,7 @@ function A.draw(c,y,k,parent,locked,send,confirm,render,model)
             line('Select a name to preview. Undo restores active rules only.')
         end
     else
-        row(1,1,'team','Choose party strategy',function() d.teamFrom=d.page changePage(7) end,not d.dirty)
+        row(1,1,'team','Choose party strategy',function() d.includeSaved=false d.teamFrom=d.page changePage(7) end,not d.dirty)
         y=y+32
         line('Kept partners · Applied tactics from the last refresh',Style.GOLD)
         local closers=0

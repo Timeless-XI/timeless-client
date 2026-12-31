@@ -3594,8 +3594,8 @@
         {
           "path": "lib/advanced.lua",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-companions/lib/advanced.lua",
-          "sha256": "6cfaa6cb9c7195e66b353c90dbca0d7440bf3148a3c9548e925bb47c9ca694ca",
-          "size": 53793
+          "sha256": "969bc699b8abe1f3afd778aad2d431e8e3824cbffa65d6f2df7f2f24fe567ae8",
+          "size": 54257
         },
         {
           "path": "lib/canvas.lua",
@@ -3642,8 +3642,8 @@
         {
           "path": "lib/manager.lua",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-companions/lib/manager.lua",
-          "sha256": "5b6e7aafec48d3bfe4b3d565a4a1d9914814121b590812a5c5910bd53a41cad4",
-          "size": 52784
+          "sha256": "2cfdc5ee0cceeb2d190bb951cbf3c6940f1dca74dc7addf841dfb40e25378459",
+          "size": 53573
         },
         {
           "path": "lib/personal.lua",
@@ -3654,8 +3654,8 @@
         {
           "path": "lib/planner.lua",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-companions/lib/planner.lua",
-          "sha256": "5e165fe97d30dbff62e7d7a9a68b353fbea2cd6d34aa7133bb19e60f617b76a6",
-          "size": 19035
+          "sha256": "0b2047bd34f36b6c151d9fee510e6e2b8df41ced77bfa570c0356b6a1d2f0f7e",
+          "size": 20743
         },
         {
           "path": "lib/resonance.lua",

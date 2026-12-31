@@ -64,6 +64,15 @@ local function confirm(text, yes, cmd, delay)
   end)
 end
 
+local function request_call(name, cmd, wait, price)
+  if wait > 0 and price > 0 then
+    confirm(("Spend %d Everglass to call %s now? Free in %s."):format(price, name, S.clock(wait)),
+      "Spend " .. price .. " Everglass", cmd, SLOW)
+  else
+    send(cmd, SLOW)
+  end
+end
+
 -- Kept companions using a slot (legends have their own).
 function M.kept_count()
   local n = 0
@@ -279,7 +288,7 @@ function M.draw_call(c)
         hint = ("%s\n%s"):format(subText, hint)
         if keptByJob[id] then hint = hint .. ("\n%s answers (kept)."):format(keptByJob[id]) end
         local hot = c:region(cx, cy, tw, th, { key = "call" .. id, enabled = ok, title = S.job_long(id), tip = hint,
-          on = function() send("!companion " .. job.cmd, SLOW) end })
+          on = function() request_call(S.job_long(id), "!companion " .. job.cmd, wait, price) end })
         local k = ok and 1 or 0.5
         c:rect(cx, cy, tw, th, S.fade(hot and S.CARD_HI or S.CARD, ok and 1.4 or 0.8), { round = 7 })
         c:rect(cx, cy, tw, th, S.fade(hot and S.EDGE_HI or S.EDGE, k), { round = 7, line = hot and 1.5 or 1 })
@@ -317,6 +326,17 @@ local explanations = {
   mp = "Holding offensive magic to protect the MP reserve.",
   waittp = "A gambit is holding weapon skills. See Gambits for priority.",
   waitmp = "A gambit is holding offensive magic.",
+  hate = "Waiting for the tank to secure the target.",
+  player = "Saving TP for your weapon skill.",
+  opener = "Waiting for the closer to build TP.",
+  burst = "Preparing a Magic Burst.",
+  chain0 = "Saving TP for a skillchain.",
+  chain1 = "Saving TP for Light.",
+  chain2 = "Saving TP for Darkness.",
+  chain3 = "Saving TP for Distortion.",
+  chain4 = "Saving TP for Fusion.",
+  chain5 = "Saving TP for Fragmentation.",
+  chain6 = "Saving TP for Gravitation.",
   tp = "Saving TP because the enemy is nearly defeated.",
   fight = "In battle. Change tactics after combat.",
 }
@@ -562,6 +582,8 @@ function M.draw_kept(c)
 
     -- Where they are
     local wait = remaining(k.wait)
+    local job = m.jobs[k.job]
+    local price = job and job.egp or 0
     local status, colour, ok, hint
     if k.where == "party" then
       status, colour, ok, hint = "with you", S.GOOD, false, "Already in your party."
@@ -573,8 +595,6 @@ function M.draw_kept(c)
       status, colour, ok, hint = "back!", S.GOLD, false, "Back from an errand: Collect what they brought first."
     elseif wait > 0 then
       status, colour = S.clock(wait), S.MUTED
-      local job = m.jobs[k.job]
-      local price = job and job.egp or 0
       if price > 0 then
         ok = can
         hint = can and ("Their job is on cooldown for %s. Call %s now for %d Everglass."):format(S.clock(wait), k.name, price) or why
@@ -587,7 +607,7 @@ function M.draw_kept(c)
     c:text(374, y + 17, status, { size = 0.9, colour = colour, align = "center", w = 70 })
 
     c:button(412, y + 13, 50, 26, "Call", { style = "primary", key = "kcall" .. k.slot, enabled = ok, tip = hint, size = 0.85,
-      on = function() send("!companion call " .. k.name, SLOW) end })
+      on = function() request_call(k.name, "!companion call " .. k.name, wait, price) end })
     local home = k.where ~= "errand" and k.where ~= "back" and k.where ~= "down"
     c:button(466, y + 13, 62, 26, "Errand", { key = "errand" .. k.slot, enabled = home, size = 0.85,
       tip = home and ("Send %s away for an hour to gather, dig or help the expedition crew."):format(k.name)
