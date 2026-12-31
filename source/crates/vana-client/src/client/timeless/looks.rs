@@ -375,6 +375,87 @@ fn healed(skin: [f32; 3], cover: f32, level: f32, relief: f32) -> [f32; 3] {
     })
 }
 
+// Atlas positions on the visible skin of each specific head. The source
+// UV runs from 0 to 1 across the full face texture regardless of HD scale.
+// The taper terminates at the brow. Never change the user's side or level.
+#[derive(Clone, Copy)]
+struct BrowStroke {
+    slot: usize,
+    origin: [f32; 2],
+    delta: [f32; 2],
+    radius: f32,
+    inv_len2: f32,
+}
+
+fn brow_stroke(style: u8) -> Option<BrowStroke> {
+    // One unit is 1/255 of a full atlas. Left and right use the same
+    // surface coordinates and separate, existing material passes.
+    let (slot, x, y, x1, y1, radius): (usize, f32, f32, f32, f32, f32) = match style {
+        14 => (13, 12., 136.5, 17.8, 149., 1.43),
+        38 => (19, 54., 99., 44., 118., 1.29),
+        44 => (19, 26., 114., 17., 128., 1.5),
+        45 => (19, 50., 89.3, 39.5, 97., 1.23),
+        48 => (19, 25., 111., 34., 125., 1.37),
+        64 => (14, 26., 117., 18.3, 132., 1.5),
+        68 => (14, 29., 118., 22., 133., 1.12),
+        71 => (27, 78., 81., 66., 112., 1.95),
+        72 => (27, 85., 84., 72., 110., 1.96),
+        73 => (27, 57., 96., 46., 114.5, 2.05),
+        83 => (22, 40., 62., 32., 84., 1.53),
+        85 => (22, 74., 83., 56., 100., 1.65),
+        _ => return None,
+    };
+    let delta = [x1 - x, y1 - y];
+    Some(BrowStroke {
+        slot,
+        origin: [x, y],
+        delta,
+        radius,
+        inv_len2: 1. / (delta[0] * delta[0] + delta[1] * delta[1]),
+    })
+}
+
+impl BrowStroke {
+    fn coverage(self, u: f32, v: f32) -> f32 {
+        let x = 255. * u - self.origin[0];
+        let y = 255. * v - self.origin[1];
+        if x.abs() > self.delta[0].abs() + 3. || y.abs() > self.delta[1].abs() + 3. {
+            return 0.;
+        }
+        let [dx, dy] = self.delta;
+        let t = (x * dx + y * dy) * self.inv_len2;
+        if t <= 0. || t >= 1. {
+            return 0.;
+        }
+        let taper = smoothstep(0., 0.31, t) * (1. - smoothstep(0.63, 1., t));
+        let bend = 0.24 * (t * 8. - 0.85).sin() * taper;
+        let width = self.radius * (0.44 + 0.56 * taper);
+        let d = ((x * dy - y * dx) * self.inv_len2.sqrt() - bend).abs();
+        0.94 * taper * (1. - smoothstep(width - 0.42, width + 0.42, d))
+    }
+}
+
+#[test]
+fn fringe_brow_strokes_reach_only_their_scar_slot() {
+    let mut n = 0;
+    for r in 1..=8u8 {
+        for cut in 1..=8u8 {
+            let Some(line) = brow_stroke(r * 10 + cut) else { continue };
+            n += 1;
+            let face = layers_of(r, u16::from(cut - 1) * 2);
+            assert_eq!(face.detail(line.slot), Some(Kind::Scar));
+            let at = |t: f32| line.coverage((line.origin[0] + t * line.delta[0]) / 255.,
+                                           (line.origin[1] + t * line.delta[1]) / 255.);
+            assert_eq!(at(-0.1), 0.);
+            assert_eq!(at(1.1), 0.);
+            assert!(at(0.5) > 0.8);
+            assert_eq!(line.coverage(0., 0.), 0.);
+        }
+    }
+    assert_eq!(n, 12);
+}
+
+
 // Cache only signed relief for the scar slots. Each face has at most
 // seven. Mirrored and unmirrored assets share the same left/right test.
 fn scar_relief(marks: &mut [(u32,[u8;32],[i8;7])], race:u8, w:usize, h:usize) {
@@ -1162,6 +1243,7 @@ impl Prep {
                 sky[index&0xfffff]=[record[4],record[5],record[6],record[7],(index>>20) as u8,0];
             }
             under_fringe(style,&mut sky);
+            let brow = brow_stroke(style);
             let sky_at=|x:usize,y:usize,ch:usize| {
                 let u=((x as f32+0.5)*512./w as f32-0.5).clamp(0.,511.);
                 let v=((y as f32+0.5)*512./h as f32-0.5).clamp(0.,511.);
@@ -1193,6 +1275,11 @@ impl Prep {
                             }
                         }
                     }
+                }
+                if let Some(stroke) = brow {
+                    let u = (x as f32 + 0.5) / w as f32;
+                    let v = (y as f32 + 0.5) / h as f32;
+                    left[stroke.slot] = q(stroke.coverage(u, v));
                 }
                 if style==75 && w==1024 && h==1024 {
                     // The old nick was outside the tail of the eyebrow.
