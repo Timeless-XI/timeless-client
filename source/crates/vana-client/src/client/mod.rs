@@ -7066,6 +7066,41 @@ fn near_fade_tail(f: f32, led: bool, fishing: Option<f32>, half: bool) -> f32 {
     if half { 0.5 } else { f.min(1.0) }
 }
 
+// Project a party member onto the segment from the camera to the player's torso.
+// The world uses negative Y for height. Leave actors on other floors alone.
+fn party_sightline(eye: Vec3, player: Vec3, feet: Vec3) -> f32 {
+    let axis = (player - eye).with_y(0.0);
+    let len = axis.length();
+    if len < 0.25 {
+        return 1.0;
+    }
+    let along = (feet - eye).dot(axis) / len;
+    if along <= 0.0 || along >= len {
+        return 1.0;
+    }
+    let at = eye.lerp(player - Vec3::Y, along / len);
+    let lateral = (feet - at).with_y(0.0).length();
+    let height = feet.y - at.y;
+    let edge = ((lateral - 0.32) / 0.5)
+        .max((height - 2.0) / 0.5)
+        .max(-height / 0.4)
+        .max(1.0 - (len - along) / 0.45)
+        .max(1.0 - along / 0.25)
+        .clamp(0.0, 1.0);
+    0.18 + 0.82 * edge
+}
+
+#[test]
+fn party_sightline_keeps_clear_actors_opaque() {
+    let fade = |x, y, z| party_sightline(Vec3::new(0.0, -1.0, -4.0), Vec3::ZERO, Vec3::new(x, y, z));
+    assert!(fade(0.0, 0.0, -2.0) < 0.2);
+    assert!(fade(0.6, 0.0, -2.0) > fade(0.4, 0.0, -2.0));
+    for point in [(1.0, 0.0, -2.0), (0.0, 4.0, -2.0), (0.0, -4.0, -2.0), (0.0, 0.0, 1.0), (0.0, 0.0, -5.0)] {
+        assert_eq!(fade(point.0, point.1, point.2), 1.0);
+    }
+    assert_eq!(party_sightline(Vec3::ZERO, Vec3::ZERO, Vec3::ZERO), 1.0);
+}
+
 /// FUN_100cd040 with R 0.5 / r 0.2 (the 0x5e-chunk radii of a few large models are not kept): the eye's horizontal
 /// distance h from point `p`; 0 within 0.2, linear to 1 at 0.5; no fade with the eye more than 0.5 above the point.
 fn near_camera_fade(p: Vec3, eye: Vec3) -> f32 {
@@ -24335,6 +24370,15 @@ fn pose_actors(gfx: &Gfx, fg: &mut FrameGpu, w: &mut World, r: &mut ZoneRenderer
             } else {
                 near_camera_fade(at(&a.bones), eye)
             }
+        };
+        // Keep the player visible when a party trust crosses the camera line.
+        let cam_fade = if !in_event && !fish && !w.camst.first && *id != w.my_id
+            && w.entities.get(id).is_some_and(|e| e.index >= 0x700)
+            && w.party.party().any(|m| m.id == *id)
+        {
+            cam_fade.min(party_sightline(eye, my_pos, pos))
+        } else {
+            cam_fade
         };
         let cam_fade = if w.entities.get(id).is_some_and(|e| e.no_near_fade) {
             1.0

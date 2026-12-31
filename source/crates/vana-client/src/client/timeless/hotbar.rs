@@ -1528,6 +1528,13 @@ fn cross_take(w: &mut World, held: u64, menu: bool) -> u64 {
         w.tl_bar.cross_first = None;
     }
     let guide=w.tour.page==Some(1) && !w.tour.topics;
+    // A spell may open a subtarget while both triggers are still down.
+    // Keep the triggers off the macro palette, but give fresh presses to targeting.
+    if c.on && active(w) && (w.prompt.is_some() || w.party_cursor.is_some()) {
+        w.tl_bar.cross_set = None;
+        w.tl_bar.cross_dbl = None;
+        return held & (lt | rt);
+    }
     let blocked = w.padcfg.open || w.config.is_some() || w.settings.is_some() || w.lua.journey_recipe_open() || w.master.is_some() || w.tlmap.book.open || (w.tour.page.is_some() && !guide)
         || !active(w)
         || !c.on
@@ -2664,6 +2671,18 @@ mod tests {
     }
 
     #[test]
+    fn expanded_targeting_waits_for_release_then_accepts_new_presses() {
+        use super::super::super::gamepad::{bit, slot};
+        let triggers = bit(slot::MACRO_CTRL) | bit(slot::MACRO_ALT);
+        let confirm = bit(slot::CONFIRM);
+        let (_, held) = keep_taken(0, triggers | confirm, triggers | confirm);
+        let (taken, held) = keep_taken(held, triggers, triggers | confirm);
+        assert_eq!(taken, triggers | confirm);
+        let (_, held) = keep_taken(held, triggers, triggers);
+        assert_eq!(keep_taken(held, triggers, triggers | confirm).0, triggers);
+    }
+
+    #[test]
     fn cross_views_follow_the_triggers() {
         // One trigger: its own eight.
         assert_eq!(view_of(true, false, Some(0), None, 0), 0);
@@ -2757,6 +2776,23 @@ mod review68 {
         assert!(!h.queued.as_ref().unwrap().matches_slot(&h, Some(&spell(1))));
         h.set_job(3);
         assert!(h.queued.is_none());
+    }
+
+    #[test]
+    fn last_keyboard_and_expanded_slots_keep_party_subtargets() {
+        let mut h = bars();
+        let action = Slot::Spell { id: 1, to: Some("<stpt>".into()) };
+        h.set(2, SLOTS - 1, Some(action.clone()));
+        for first in 0..=1 {
+            let view = view_of(true, true, Some(first), None, 0);
+            h.pad_job().put(view, 7, Some(action.clone()));
+        }
+        let mut restored = bars();
+        restored.load(serde_json::from_str(&serde_json::to_string(&h.file()).unwrap()).unwrap());
+        assert_eq!(restored.bars[2][SLOTS - 1].as_ref(), Some(&action));
+        for view in [2, 3] {
+            assert_eq!(restored.pad_job().get(view, 7), Some(&action));
+        }
     }
 
     #[test]
