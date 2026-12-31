@@ -421,7 +421,7 @@ pub fn draw(p: &mut Panels, w: &mut World) {
                 if w.tl_bar.unsaved() {
                     painter.circle_filled(gr.right_top(),4.,m.theme.color("hp"));
                     if strip.right()-gr.right()>110. {
-                        painter.text(gr.right_center()+vec2(10.,0.),Align2::LEFT_CENTER,"Save failed",FontId::proportional(12.),m.theme.color("hp"));
+                        painter.text(gr.right_center()+vec2(10.,0.),Align2::LEFT_CENTER,if w.tl_bar.layout_read_only() { "Read only" } else { "Save failed" },FontId::proportional(12.),m.theme.color("hp"));
                     }
                 } else if strip.right()-gr.right()>82. && w.tl_bar.can_undo() {
                     let ur=Rect::from_min_size(gr.right_top()+vec2(8.,0.),vec2(64.,gr.height()));
@@ -1875,7 +1875,8 @@ fn layout(p: &mut Panels, w: &mut World) {
         ui.checkbox(&mut fade, "Fade the bars while not fighting");
         ui.checkbox(&mut confirm_sp, "Two-hours need a double press");
         // Timeless XI: the controller's own slots (its options are in Config, Input, Controller Options).
-        ui.label(format!("Controller set {} · Ctrl → LT, Alt → RT", dest + 1));
+        let buttons = super::super::timeless::padx::names(w);
+        ui.label(format!("Controller set {} · Ctrl → {}, Alt → {}", dest + 1, buttons.lt, buttons.rt));
         ui.horizontal_wrapped(|ui| {
             let enabled = !locked && pad_job != 0;
             if ui.add_enabled(enabled && empty > 0, egui::Button::new(format!("Fill {empty} empty slots")))
@@ -1906,7 +1907,10 @@ fn layout(p: &mut Panels, w: &mut World) {
         if w.tl_bar.can_undo() && lib.preview.is_none() && ui.button("Undo last keyboard edit").clicked() {
             share=Some(library_ui::Action::Undo);
         }
-        if w.tl_bar.unsaved() {
+        if let Some(message) = w.tl_bar.recovery_note {
+            ui.colored_label(m.theme.color("gold"), message);
+        }
+        if w.tl_bar.unsaved() && !w.tl_bar.layout_read_only() {
             ui.colored_label(m.theme.color("hp"), "Changes have not been saved.");
             if ui.button("Retry save").clicked() {share=Some(library_ui::Action::Retry);}
         }

@@ -360,6 +360,8 @@ pub struct Hotbar {
     pub assigning: Option<(Slot,usize)>,
     undo_slots: Option<(Box<Bars>,Box<Bars>)>,
     pub(in crate::client) pad_guard: Option<(Instant,usize,usize,Option<Slot>,Option<Slot>)>,
+    read_only: bool,
+    pub recovery_note: Option<&'static str>,
     unsaved: std::sync::atomic::AtomicBool,
     /// The main job the shown bars are for (0 before the stats come).
     pub job: u8,
@@ -576,20 +578,59 @@ impl Hotbar {
             ..Default::default()
         };
         let p = path(name);
-        let Ok(text) = std::fs::read_to_string(&p) else { return };
-        match serde_json::from_str::<SaveFile>(&text) {
-            Ok(f) => {
+        self.read_layout(&p, || backups(name));
+    }
+
+    fn read_layout(&mut self, p: &std::path::Path, history: impl FnOnce() -> Vec<(PathBuf, u64)>) {
+        let bytes = match std::fs::read(p) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
+            Err(_) => {
+                self.protect_layout("Cannot read your hotbars. Check file access and restart. Saving paused.");
+                return;
+            }
+        };
+        match serde_json::from_slice::<SaveFile>(&bytes) {
+            Ok(f) if (1..=5).contains(&f.version) => {
                 self.load(f);
-                // A backup at most every six hours of play, so a bad change can be undone.
-                if backups(name).first().is_none_or(|b| now_secs().saturating_sub(b.1) > 6 * 3600) {
+                if history().first().is_none_or(|b| now_secs().saturating_sub(b.1) > 6 * 3600) {
                     self.backup();
                 }
             }
-            Err(e) => {
-                log::error!("{}: {e}; the hotbars start empty (the file is kept as .bad)", p.display());
-                let _ = std::fs::rename(&p, p.with_extension("json.bad"));
+            Ok(_) => self.protect_layout("Unsupported hotbar version. Update the client. Saving paused."),
+            Err(_) => {
+                // Keep the damaged original until we have a readable snapshot and a verified copy.
+                let Some(f) = history().into_iter().find_map(|(file, _)| {
+                    let f = serde_json::from_slice::<SaveFile>(&std::fs::read(file).ok()?).ok()?;
+                    (1..=5).contains(&f.version).then_some(f)
+                }) else {
+                    self.protect_layout("No readable hotbar backup. Your original file is safe. Saving paused.");
+                    return;
+                };
+                use std::io::Write;
+                let copy = p.with_extension(format!("json.bad-{}", now_secs()));
+                let saved = std::fs::OpenOptions::new().create_new(true).write(true).open(&copy)
+                    .and_then(|mut out| { out.write_all(&bytes)?; out.sync_all() });
+                self.load(f);
+                if saved.is_err() || std::fs::read(&copy).ok().as_ref() != Some(&bytes) {
+                    self.protect_layout("Using a backup. Could not preserve the damaged file. Saving paused.");
+                    return;
+                }
+                self.recovery_note = Some("Recovered the latest readable backup. Check shortcuts before combat.");
+                if !self.write_layout(p) {
+                    self.unsaved.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
             }
         }
+    }
+
+    pub fn layout_read_only(&self) -> bool { self.read_only }
+
+    fn protect_layout(&mut self, reason: &'static str) {
+        self.read_only = true;
+        self.recovery_note = Some(reason);
+        self.unsaved.store(true, std::sync::atomic::Ordering::Relaxed);
+        log::warn!("{reason}");
     }
 
     fn load(&mut self, f: SaveFile) {
@@ -805,6 +846,7 @@ impl Hotbar {
 
     /// A copy of the bars as saved now, kept beside the save file (the newest few).
     pub fn backup(&self) -> bool {
+        if self.read_only { return false; }
         if self.owner.is_empty() { return true; }
         let mut at = now_secs();
         // Two in one second: the next second's name.
@@ -865,6 +907,7 @@ impl Hotbar {
     }
 
     pub(in crate::client) fn save(&self) {
+        if self.read_only { return; }
         if !self.owner.is_empty() {
             self.unsaved.store(!self.write_layout(&path(&self.owner)), std::sync::atomic::Ordering::Relaxed);
         }
@@ -2335,6 +2378,36 @@ impl Slot {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn damaged_layout_recovers_only_from_supported_backups() {
+        let dir = std::env::temp_dir().join(format!("tx68-layout-{}-{}", std::process::id(), now_secs()));
+        std::fs::create_dir(&dir).unwrap();
+        let p = dir.join("layout.json");
+        let future = dir.join("future.json");
+        let previous = dir.join("previous.json");
+        std::fs::write(&p, b"{").unwrap();
+        std::fs::write(&future, br#"{"version":99}"#).unwrap();
+        std::fs::write(&previous, br#"{"version":5,"locked":true}"#).unwrap();
+        let mut h = Hotbar::default();
+        h.read_layout(&future, || panic!());
+        assert!(h.layout_read_only() && h.unsaved() && !h.backup());
+        let mut h = Hotbar::default();
+        h.read_layout(&p, Vec::new);
+        assert!(h.layout_read_only());
+        let mut h = Hotbar::default();
+        h.read_layout(&p, || vec![(future.clone(), 2), (previous.clone(), 1)]);
+        assert!(h.locked && !h.unsaved() && h.recovery_note.is_some());
+        assert!(serde_json::from_slice::<SaveFile>(&std::fs::read(&p).unwrap()).unwrap().locked);
+        for e in std::fs::read_dir(&dir).unwrap() {
+            let file = e.unwrap().path();
+            if file.extension().unwrap().to_string_lossy().starts_with("bad-") {
+                assert_eq!(std::fs::read(&file).unwrap(), b"{");
+            }
+            std::fs::remove_file(file).unwrap();
+        }
+        std::fs::remove_dir(dir).unwrap();
+    }
 
     #[test]
     fn macros_save_update_their_slots_and_round_trip() {

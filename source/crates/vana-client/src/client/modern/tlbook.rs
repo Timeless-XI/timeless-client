@@ -501,7 +501,8 @@ fn assign_panel(p: &mut Panels, w: &mut World) {
                     }
                 });
             } else {
-                ui.label("Expanded slots are shared by all four sets for this job.");
+                let (first, next) = if view == 2 { (n.lt, n.rt) } else { (n.rt, n.lt) };
+                ui.label(format!("Hold {first}, then {next}. Shared across all four sets for this job."));
             }
             ui.separator();
             for i in 0..4 {
@@ -531,7 +532,10 @@ fn assign_panel(p: &mut Panels, w: &mut World) {
                 });
             }
             ui.separator();
-            ui.label("Select an empty slot once. Confirm twice to replace an action.");
+            if view < 2 {
+                ui.label(format!("In combat, hold {} and press the assigned button.", labels[view]));
+            }
+            ui.label("Select once to assign. Confirm twice to replace.");
             if let Some((message, t)) = &w.tl_bar.pad_note
                 && t.elapsed().as_secs() < 3
             {
