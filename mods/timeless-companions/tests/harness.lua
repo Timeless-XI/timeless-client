@@ -283,7 +283,7 @@ function H.dump(win, page, path)
   for _, e in ipairs(w.spec.elements) do
     local live = w.el[e.id] or e
     if live.page == nil or live.page == page then
-      items[#items + 1] = { type = live.type, id = live.id, w = live.w, h = live.h, draw = live.draw, label = live.label,
+      items[#items + 1] = { type = live.type, id = live.id, w = live.w, h = live.h, draw = live.draw, nav = live.nav, label = live.label,
         items = live.items, text = live.text, at = live.at }
     end
   end

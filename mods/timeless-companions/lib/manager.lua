@@ -13,6 +13,7 @@ local feed = require("lib.feed_cm")
 local live = require("lib.live")
 local jobicons = require("lib.jobicons")
 
+local Personal = require("lib.personal")
 local M = {}
 
 M.WIN = "companion_manager"
@@ -22,7 +23,7 @@ M.MESSAGE_SECONDS = 30
 M.open_view = function() end -- set by init.lua
 
 M.TABS = { "party", "call", "kept", "presets", "tactics", "settings" }
-M.TAB_LABELS = { "Party", "Call", "Kept", "Presets", "Tactics", "Settings" }
+M.TAB_LABELS = { "Party", "Call", "Kept", "Presets", "Job rules", "Settings" }
 
 local state = { tab = 1, build = { jobs = {} }, save_name = "", build_name = "", tactics_job = nil, note = nil }
 M.state = state
@@ -55,8 +56,11 @@ end
 
 -- Asks before an action that can't be taken back.
 local function confirm(text, yes, cmd, delay)
-  ui.prompt(text, { yes, "Cancel" }, function(i)
-    if i == 1 then send(cmd, delay) end
+  -- Repeated A/Enter should back out, never confirm the destructive action.
+  ui.prompt(text, { "Cancel", yes }, function(i)
+    if i == 2 then send(cmd, delay) end
+    -- Restore controller focus only when the owner window is still visible.
+    if ui.is_open(M.WIN) then ui.open(M.WIN) end
   end)
 end
 
@@ -90,6 +94,17 @@ function M.draw_head(c)
   local y = 34
   local shown, now = 0, os.time()
   local msgs = model().messages or {}
+  -- Keep the Kept controls still while successive server confirmations arrive.
+  if state.tab == 3 then
+    local m = msgs[#msgs]
+    if m and now - m.at <= M.MESSAGE_SECONDS then
+      c:text(0, y, m.text, { colour=S.GOLD, size=0.88, w=CW })
+    else
+      c:text(0, y, "Select Tactics beside a kept partner. Changes apply only to them.", { colour=S.MUTED, size=0.88, w=CW })
+    end
+    c:grow(y+22)
+    return
+  end
   for i = #msgs, 1, -1 do
     local m = msgs[i]
     if now - m.at <= M.MESSAGE_SECONDS and shown < 3 then
@@ -131,9 +146,11 @@ function M.draw_party(c)
     y = y + 20
   end
 
-  y = c:heading(0, y + 4, CW, "With you")
+  y = c:heading(0, y + 4, CW, "Your companions")
   if #m.party == 0 then
-    c:text(0, y, "No companions in your party. Use Fill party, the Call tab, a preset or a kept companion.",
+    local hint = can and "Use Fill party to get started, or choose a job in Call."
+      or "Only companions you called appear here."
+    c:text(0, y, hint,
       { colour = S.MUTED, size = 0.9, w = CW })
     y = y + 22
   end
@@ -176,7 +193,7 @@ function M.draw_party(c)
       c:button(366, by, 78, 26, "Keep", { key = "keep" .. p.id, enabled = not full,
         tip = full and "You keep as many companions as you can. Forget one first (Kept tab)."
           or ("Keep %s: they answer every call for a %s from now on and earn bond."):format(p.name, S.job_long(p.job)),
-        on = function() send("!companion keep " .. p.name, FAST) end })
+        on = function() state.welcome=p.name send("!companion keep " .. p.name, FAST) end })
     end
     c:button(450, by, 40, 26, "2hr", { key = "2hr" .. p.id, size = 0.85,
       tip = ("%s uses their two-hour ability now."):format(p.name), on = function() send("!companion 2hr " .. p.name, FAST) end })
@@ -189,6 +206,17 @@ function M.draw_party(c)
     y = y + 62
   end
 
+  if #m.party>0 then
+    c:button(0,y,288,26,state.orders and 'Hide battle orders' or 'Battle orders',{key='orders',on=function() state.orders=not state.orders M.render_all() end})
+    c:button(298,y,288,26,'Tactical view',{key='compact',on=function() M.toggle_watch() end})
+    y=y+32
+    if state.orders then
+      for i,v in ipairs(M.orders) do
+        c:button((i-1)%4*148,y,144,26,v[2],{key='order_'..v[1],tip=v[3],on=function() send('!companion order '..v[1],0) end})
+        if i%4==0 then y=y+32 end
+      end
+    end
+  end
   if #m.downed > 0 then
     y = c:heading(0, y + 6, CW, "Downed")
     for i, d in ipairs(m.downed) do
@@ -278,7 +306,203 @@ M.ERRANDS = {
   { key = "crew", label = "Crew", tip = "Help the expedition crew: their chance goes up and you earn Everglass now." },
 }
 
+-- A plan unfolds in its partner's row. Older servers provide no plan record.
+local explanations = {
+  away = "Saved for the next call. Job uses the usual settings.",
+  down = "Waiting for a raise. Change tactics when safe.",
+  order = "Following a direct order. Saved settings stay in place.",
+  hold = "Holding back while the party gets into position.",
+  healer = "Adjusting healing to conserve party MP.",
+  ready = "Ready. Choose Job to use the normal setting.",
+  mp = "Holding offensive magic to protect the MP reserve.",
+  waittp = "A gambit is holding weapon skills. See Gambits for priority.",
+  waitmp = "A gambit is holding offensive magic.",
+  tp = "Saving TP because the enemy is nearly defeated.",
+  fight = "In battle. Change tactics after combat.",
+}
+local function switchTactics(k,selected,setup)
+  local prior=state.personal
+  local function switch()
+    state.personal = nil
+    if selected then state.plan, state.plan_name = nil, nil
+    else state.plan, state.plan_name = k.slot, k.name end
+    if setup then
+      local d={name=k.name,slot=k.slot,job=k.job,page=1,scene=1,report="F",cursor=1}
+      Personal.advanced.open(d,k.plan.advanced,k.plan.rev)
+      d.pro.page=6
+      d.pro.fromQuick=true
+      d.pro.closeSetup=function()
+        if state.personal==d then state.personal=nil state.plan=nil state.plan_name=nil end
+      end
+      state.personal=d
+    end
+    M.render_all()
+  end
+  if prior and prior.dirty then
+    ui.prompt("Discard "..prior.name.."'s unapplied gambits?", {"Cancel","Discard"}, function(i)
+      if i==2 and state.personal==prior then switch() end
+      if ui.is_open(M.WIN) then ui.open(M.WIN) end
+    end)
+  else switch() end
+end
+
+local function personal_tactics(c, y, k)
+  local p = k.plan
+  if not p then return y end
+  local id = tostring(k.slot)
+  local locked = model().limits.battle or p.why == "down"
+  local selected = state.plan == k.slot and state.plan_name == k.name
+  local function command(field, n)
+    return ("!companion plan %s %s s%dr%d %s"):format(field, tostring(n), k.slot, p.rev, k.name)
+  end
+  local details = {}
+  if p.ws > 0 then details[#details+1] = "Hold TP at foe HP < " .. p.ws .. "%" end
+  if p.mp > 0 then details[#details+1] = "MP " .. p.mp .. "%" end
+  local cure = p.extra and Personal.cure(p.extra) or p.cure
+  if cure > 0 then details[#details+1] = "Cure < " .. cure .. "%" end
+  if p.first == 1 then details[#details+1] = "Dispel first" end
+  if p.extra and p.extra.ga ~= 0 then details[#details+1] = "Gambits" end
+  local advanced=p.advanced and require("lib.strategy").decode(p.advanced.live)
+  if advanced and advanced.enabled then details={"Advanced",#advanced.rows..(#advanced.rows==1 and " rule" or " rules")} end
+  local summary = #details == 0 and "Job tactics" or table.concat(details,"   ·   ")
+  if not selected and #details == 0 and p.recall > 0 and p.win ~= "" then
+    summary = "Last win together   ·   " .. p.win
+  end
+  c:button(9, y, 122, 26, selected and "Close tactics" or "Tactics", {
+    key="plan"..id, style=selected and "primary" or "plain",
+    tip="Adjust this partner's battle priorities and private memories.",
+    on=function()
+      switchTactics(k,selected)
+    end })
+  if not selected and advanced and p.extra and p.advanced.kit then
+    c:button(141,y,124,26,"Quick setup",{
+      key="setup"..id,style=not advanced.enabled and "primary" or "plain",
+      tip="Preview ready-to-use tactics for this partner or the entire party.",
+      on=function() switchTactics(k,false,true) end})
+    local profile=require("lib.strategy").profiles[(advanced.profile or 0)+1]
+    local short=advanced.enabled and (profile.." · "..#advanced.rows..(#advanced.rows==1 and " rule" or " rules")) or "Quick rules · "..S.job_short(k.job)
+    c:text(275,y+5,short,{colour=S.MUTED,size=0.83,w=CW-282})
+  else
+    c:text(141,y+5,summary,{colour=S.MUTED,size=0.83,w=CW-148})
+  end
+  y = y+34
+  if not selected then return y end
+  if p.extra then
+    local done
+    y, done = Personal.draw(c, y, k, state, locked, command, send, confirm, M.render_all, model())
+    if done then return y + 12 end
+  end
+
+  local editing = state.personal and state.personal.dirty
+  local function row(field, label, values, tip)
+    if p[field] < 0 then return end
+    c:text(12,y+5,label,{bold=true, size=0.88, w=172})
+    local width = math.floor((CW-194)/#values)
+    for i, n in ipairs(values) do
+      local text = n == 0 and "Job" or (n.."%")
+      if field == "first" then text = n == 0 and "Interrupt" or "Dispel" end
+      local active = n == p[field]
+      c:button(186+(i-1)*width,y,width-4,26,text,{
+        key="plan"..id..field..n, enabled=not locked and not editing, style=active and "primary" or "plain",
+        size=0.85,tip=tip,on=function() if not active then send(command(field,n),FAST) end end })
+    end
+    y=y+31
+  end
+  local reason = explanations[p.why] or "Change tactics out of combat. Job uses the usual settings."
+  if locked and p.why ~= "down" then
+    reason = (p.why == "ready" or p.why == "away" or p.why == "fight") and "Your party is in battle. Change tactics after combat." or ("In battle. " .. reason)
+  end
+  c:text(12,y,reason,{colour=locked and S.WARN or S.MUTED,size=0.85,w=CW-24})
+  y=y+23
+  row("ws","Hold TP below foe HP",{0,10,15,20},"Save weapon skills when enemy HP falls below this amount. Job uses the normal finish threshold.")
+  if p.extra and Personal.cure(p.extra) then
+    c:text(12,y+4,"Routine Cure set in Gambits. Emergency and tank care still take priority.",{size=0.86,w=CW-20})
+    y=y+31
+  else
+    row("cure","Party Cure below",{0,55,65,75,85},"Only adjusts routine party Cures when your partner has that role. Tank, emergency and low MP rules stay in place.")
+  end
+  row("mp","Keep MP for support",{0,20,35,50},"Hold offensive spells below this MP level. Higher job reserves and direct orders take priority.")
+  row("first","When both are ready",{0,1},"Pick which reaction to try first. Deadly moves still take priority. Requires the appropriate skills and enabled job rules.")
+  c:button(186,y,115,26,"Undo change",{key="undo"..id,enabled=not locked and not editing and p.undo==1,
+    on=function() send(command("undo",1),FAST) end})
+  c:button(307,y,161,26,"Use job tactics",{key="reset"..id,enabled=not locked and not editing and #details>0,
+    on=function() confirm("Reset only "..k.name.."'s tactics? Memories stay.","Reset tactics",command("reset",1),FAST) end})
+  y=y+39
+  if p.extra and p.extra.moment and p.extra.moment ~= "" then
+    c:text(12,y,p.extra.moment,{bold=true,colour=S.GOLD,w=CW-24})
+    y=y+23
+  end
+  c:text(12,y,"Shared memory",{bold=true,colour=S.BOND})
+  local note = "Last milestone, latest notable win and up to five Atlas foes."
+  if p.recall > 0 then
+    note = p.win~="" and p.win or "Waiting for an NM or Champion win that earns bond."
+    if p.act == 2 then note=note.."  ·  Tried to interrupt" end
+    if p.act == 3 then note=note.."  ·  Tried to dispel" end
+  end
+  c:text(140,y,note,{size=0.84,w=CW-146})
+  y=y+24
+  if p.recall==0 then
+    c:button(12,y,170,26,"Remember victories",{key="remember"..id,
+      on=function() send(command("recall",1),FAST) end})
+    c:text(193,y+5,"Off until you choose. Bond history stays separate.",{colour=S.MUTED,size=0.85})
+  else
+    c:button(12,y,170,26,p.recall==2 and "Resume greetings" or "Quiet travel",{
+      key="quiet"..id,tip="Silence return greetings while keeping the latest win.",
+      on=function() send(command("recall",p.recall==2 and 1 or 2),FAST) end})
+    c:button(188,y,188,26,"Forget and turn off",{key="erase"..id,
+      on=function() confirm("Erase recent memory, milestones and Atlas wins and stop recording? Your bond and battle record stay.","Erase memory",command("recall",0),FAST) end})
+    c:text(388,y+5,p.recall==2 and "Greetings paused" or "Private greetings on",{colour=S.MUTED,size=0.82})
+  end
+  if p.recall>0 and p.wins then
+    local wins={}
+    for i=1,5 do
+      if p.wins[i] and p.wins[i]~=p.win then wins[#wins+1]=p.wins[i] end
+    end
+    if #wins>0 then
+      state.revisit=state.revisit or {}
+      local open=state.revisit[k.slot]==k.name
+      y=y+34
+      c:button(12,y,188,26,open and "Hide shared hunts" or "Past hunts together",{
+        key="revisit"..id,on=function()
+          if open then state.revisit[k.slot]=nil else state.revisit[k.slot]=k.name end
+          M.render_all()
+        end})
+      if open then
+        for _,name in ipairs(wins) do
+          y=y+23
+          c:text(26,y+6,name,{w=CW-50,size=0.88,colour=S.BOND})
+        end
+      end
+    end
+  end
+  -- A prompt is not an automatic reorder. It uses the same choice as the row above.
+  if not editing and not locked and p.first >= 0 and p.recall == 1 and p.win ~= "" and
+    ((p.act == 3 and p.first == 0) or (p.act == 2 and p.first == 1)) then
+    local value = p.act == 3 and 1 or 0
+    local label = value == 1 and "Dispel" or "Interrupt"
+    y = y + 32
+    c:text(12,y+5,"For the next fight, try that response first?",{size=0.86,w=332})
+    c:button(350,y,192,26,"Prefer "..label,{key="suggest"..id,
+      tip="Changes just the reaction above. Undo change reverses it.",
+      on=function() send(command("first",value),FAST) end})
+  end
+  return y+42
+end
+
 function M.draw_kept(c)
+  -- Keep the selected partner in view even at the bottom of a full roster.
+  -- Never let a recycled slot inherit another partner's draft.
+  local d=state.personal
+  if d and d.pro then
+    for _,k in ipairs(model().kept) do
+      if k.slot==state.plan and k.name==state.plan_name and k.name==d.name and k.job==d.job and k.plan and k.plan.extra then
+        c:text(9,3,k.name.."   ·   "..S.job_short(k.job).."   ·   Companion Tactics",{bold=true,colour=S.BOND,w=CW-18})
+        local bottom=personal_tactics(c,26,k)
+        c:grow(math.max(654,bottom))
+        return
+      end
+    end
+  end
   local m, L = model(), model().limits
   local can, why = call_state()
   local legends = #m.kept - M.kept_count()
@@ -299,7 +523,10 @@ function M.draw_kept(c)
   local y = 34
 
   if #m.kept == 0 then
-    c:text(0, y, "You keep no companions yet. Press Keep next to one in the Party tab.", { colour = S.MUTED, size = 0.9 })
+    local can, why = call_state()
+    local hint = #m.party > 0 and "Choose Keep beside one of your companions in Party."
+      or (can and "Call a companion, then choose Keep in Party." or why)
+    c:text(0, y, hint, { colour = S.MUTED, size = 0.9, w = CW })
     c:grow(y + 20)
     return
   end
@@ -309,28 +536,28 @@ function M.draw_kept(c)
     c:card(0, y, CW, 52)
     c:rect(1, y + 8, 3, 36, role.colour, { round = 1 })
     jobicons.draw(c, 9, y + 9, 34, k.job, { role = role })
-    c:text(49, y + 8, k.name, { bold = true, colour = role.colour, w = 86 })
-    c:tip(9, y + 4, 126, 44, k.name, ("%s%s%s"):format(
+    c:text(49, y + 8, k.name, { size = 0.92, bold = true, colour = role.colour, w = 124 })
+    c:tip(9, y + 4, 164, 44, k.name, ("%s%s%s"):format(
       (k.lg or 0) > 0 and "Legendary companion: has a place of their own, not one of your kept slots.\n" or "",
       (k.pe or "") ~= "" and ("Personality: " .. k.pe .. "\n") or "",
       ("%d monsters defeated together."):format(k.kl or 0)))
-    c:text(49, y + 27, S.job_short(k.job) .. ((k.lg or 0) > 0 and "  ·  Legend" or ""), { size = 0.85, colour = S.MUTED, w = 86 })
+    c:text(49, y + 27, S.job_short(k.job) .. ((k.lg or 0) > 0 and "  ·  Legend" or ""), { size = 0.85, colour = S.MUTED, w = 124 })
 
     -- Bond: rank, and progress within it to the next
-    c:text(140, y + 7, k.rank or "", { bold = true, colour = S.BOND, size = 0.9 })
+    c:text(180, y + 2, k.rank or "", { bold = true, colour = S.BOND, size = 0.9 })
     local points = k.points or 0
     if (k.next or "") ~= "" and (k.nextat or 0) > 0 then
       local from = math.min(k.at or 0, points)
       local need = math.max(1, k.nextat - from)
       local done = math.min(points - from, need)
-      c:text(300, y + 8, ("%d/%d to %s"):format(done, need, k.next), { size = 0.75, align = "right", colour = S.MUTED })
-      c:bar(140, y + 30, 160, 6, done / need, S.BOND)
-      c:tip(140, y, 160, 52, "Bond", ("%d bond in all. %s at %d.\nBond grows with every monster you defeat together.")
+      c:text(180, y + 18, ("%d/%d to %s"):format(done, need, k.next), { size = 0.8, colour = S.MUTED, w = 150 })
+      c:bar(180, y + 37, 144, 6, done / need, S.BOND)
+      c:tip(180, y, 144, 52, "Bond", ("%d bond in all. %s at %d.\nBond grows with every monster you defeat together.")
         :format(points, k.next, k.nextat))
     else
-      c:text(300, y + 8, ("%d, top rank"):format(points), { size = 0.75, align = "right", colour = S.MUTED })
-      c:bar(140, y + 30, 160, 6, 1, S.BOND)
-      c:tip(140, y, 160, 52, "Bond", "The top rank. They use their two-hour by themselves in an emergency.")
+      c:text(180, y + 18, ("%d, top rank"):format(points), { size = 0.8, colour = S.MUTED, w = 150 })
+      c:bar(180, y + 37, 144, 6, 1, S.BOND)
+      c:tip(180, y, 144, 52, "Bond", "The top rank. They use their two-hour by themselves in an emergency.")
     end
 
     -- Where they are
@@ -374,8 +601,8 @@ function M.draw_kept(c)
       end })
     c:button(532, y + 13, CW - 532 - 6, 26, "Forget", { style = "danger", key = "forget" .. k.slot, size = 0.85,
       tip = ("Stop keeping %s. Their bond is lost."):format(k.name),
-      on = function() confirm(("Stop keeping %s? Their bond is lost."):format(k.name), "Forget", "!companion forget " .. k.name, FAST) end })
-    y = y + 58
+      on = function() confirm(("Stop keeping %s? This erases their bond, tactics and history."):format(k.name), "Forget", "!companion forget " .. k.name, FAST) end })
+    y = personal_tactics(c, y+58, k)
   end
   c:grow(y)
 end
@@ -759,16 +986,37 @@ function M.define()
   ui.window(M.WIN, {
     title = "Companion Manager",
     width = M.WIDTH,
-    help = "Call, keep, save and set up your companions. Buttons act at once; the server answers at the top.",
+    help = "Party to keep a companion · Kept for tactics · Replies appear above the tabs.",
     elements = elements(),
   })
 end
 
 local function on_event(win, e)
+  if state.personal and (e.kind=="close" or (e.kind=="set" and e.id=="tabs")) then
+    state.personal.drag,state.personal.over=nil,nil
+    local pro=state.personal.pro
+    if pro then pro.drag,pro.over=nil,nil end
+  end
+  if e.kind=="press" and e.id=="back_tactics" and state.tab==3 and state.personal then
+    local d=state.personal
+    if d.pro then
+      Personal.advanced.back(d,M.render_all)
+    elseif d.page==2 and d.edit then
+      d.edit,d.error=nil,nil
+    elseif d.page==4 and d.inspect then
+      d.inspect=nil
+    else
+      switchTactics(d,true)
+      return
+    end
+    M.render_all()
+    return
+  end
   if e.kind == "close" and ui.is_open("companion_view") then
     ui.open("companion_view")
     return
   end
+  if Personal.drag(state,e,M.render_all) then return end
   if Canvas.event(win, e) then return end
   if e.kind == "set" and e.id == "tabs" then
     state.tab = e.index
@@ -795,7 +1043,35 @@ local function on_event(win, e)
   end
 end
 
+M.orders={
+  {'holdtp','Hold TP','Delay weapon skills.'},{'usetp','Release TP','Allow normal weapon skills.'},
+  {'savemp','Conserve MP','Keep MP for emergencies.'},{'freemp','Release MP','Return to normal MP rules.'},
+  {'hold','Hold attackers','Pause damage dealers.'},{'go','Resume','Let attackers follow you into combat again.'},
+  {'heal','Cure me','Ask one available companion to cure you.'},{'run','Disengage','Break off combat. Healers can still help.'},
+}
+local watch='companion_watch'
+function M.toggle_watch()
+  if ui.is_open(watch) then ui.close(watch) else ui.open(watch) Canvas.render(watch,'body') end
+end
+function M.watch_refresh()
+  if ui.is_open(watch) then Canvas.render(watch,'body') end
+end
 function M.setup()
+  ui.window(watch,{title='Tactical view',width=270,elements={{type='canvas',id='body',w=246,h=60,draw={}}}})
+  Canvas.add(watch,'body',246,function(c)
+    local y=0
+    for _,v in ipairs(live.members()) do
+      if v.companion and v.in_zone~=false then
+        c:text(0,y,v.name,{w=128,bold=true,colour=S.BOND})
+        c:text(242,y,'TP '..(v.tp or 0),{align='right',colour=(v.tp or 0)>=1000 and S.GOLD or S.MUTED})
+        c:text(0,y+19,live.activity(v.id,v.entity) or 'Ready',{w=242,size=0.87})
+        y=y+43
+      end
+    end
+    if y==0 then c:text(0,y,'No companions nearby.',{colour=S.MUTED}) y=24 end
+    c:grow(y)
+  end)
+  ui.on(watch,function(win,e) Canvas.event(win,e) end)
   M.define()
   Canvas.add(M.WIN, "head", CW, M.draw_head)
   Canvas.add(M.WIN, "waiting", CW, waiting_draw)
@@ -815,6 +1091,27 @@ function M.refresh()
   M.define()
   if was_open and not ui.is_open(M.WIN) then ui.show(M.WIN) end
   M.render_all()
+  if not was_open or state.tab~=1 then state.welcome=nil end
+  if state.welcome and model().loaded then
+    for _,k in ipairs(model().kept or {}) do
+      if k.name==state.welcome then
+        state.welcome=nil
+        local f=k.plan and k.plan.advanced
+        if f and f.future=='0' and f.kit and f.adapt=='0' and not model().limits.battle then
+          local rev=k.plan.rev
+          ui.prompt('Set up '..k.name..'? You can change this later in Kept.',{'Keep job defaults','Review tactics','Use adaptive rules'},function(i)
+            if not ui.is_open(M.WIN) or state.personal then return end
+            if i==2 then
+              state.tab=3
+              ui.update(M.WIN,'tabs',{at=3})
+              switchTactics(k,false,true)
+            elseif i==3 then send('!companion ct2 '..k.slot..' '..rev..' r1', FAST) end
+          end)
+        end
+        break
+      end
+    end
+  end
 end
 
 function M.is_open() return ui.is_open(M.WIN) end

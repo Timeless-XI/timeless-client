@@ -3573,23 +3573,17 @@
       "id": "timeless-companions",
       "name": "Timeless Companions",
       "kind": "lua",
-      "version": "1.5.6",
+      "version": "1.6.0",
       "authors": [
         "Timeless XI"
       ],
       "description": "Timeless XI companions, live: Companion View (/cv) for gear, stats and role, Companion Manager (/cmgr) to call, keep, save and set them up; role-colored name plates, rings and speech bubbles in the world.",
       "files": [
         {
-          "path": "README.md",
-          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-companions/README.md",
-          "sha256": "69d9b8f1e306ee38721c12b4e9184b774f0961855bd9a972c83b63b76156cb51",
-          "size": 4803
-        },
-        {
           "path": "init.lua",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-companions/init.lua",
-          "sha256": "ce1229e7666fde1e6cc9625a8227bfd436d37f9e8dfe6672175e0855d8ca65da",
-          "size": 5448
+          "sha256": "be98f2b2f64cca6da8c0df4258d69b67fd6b1b263bd14589b908066d35dc39e5",
+          "size": 5664
         },
         {
           "path": "lib/action.lua",
@@ -3598,16 +3592,28 @@
           "size": 1361
         },
         {
+          "path": "lib/advanced.lua",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-companions/lib/advanced.lua",
+          "sha256": "8421ed41f43d4e6143dc3777a52de2b302b377f0c97ffbc0afd977f441f1883d",
+          "size": 53792
+        },
+        {
           "path": "lib/canvas.lua",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-companions/lib/canvas.lua",
           "sha256": "7705aadd5d378dec464e4c8ff7ed9ea378c7593f7e28baed26d468feb3685e1d",
           "size": 10101
         },
         {
+          "path": "lib/decisions.lua",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-companions/lib/decisions.lua",
+          "sha256": "177df4634532d306016328cf0c9addacd571821faf9da183ede7ac1b49602b0f",
+          "size": 6958
+        },
+        {
           "path": "lib/feed_cm.lua",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-companions/lib/feed_cm.lua",
-          "sha256": "dc8e0aac489c19bd5a91ea6f4553e5de0781783545d02f7add08473a7aebca00",
-          "size": 8455
+          "sha256": "7abd9ed4c0accff7aed2fb4497389a43e4fd9554d2ba86ab4be8a6ffb6aefd2c",
+          "size": 10743
         },
         {
           "path": "lib/feed_cv.lua",
@@ -3624,8 +3630,8 @@
         {
           "path": "lib/link.lua",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-companions/lib/link.lua",
-          "sha256": "2041d25bc78279a04afce285f0b6b997aea97f0d08af98a432ec58806de1bb59",
-          "size": 4555
+          "sha256": "8fc303c81eae7ed7470da97f0a3fbd1985da116df0e249b59610f9cc765356ab",
+          "size": 4817
         },
         {
           "path": "lib/live.lua",
@@ -3636,8 +3642,38 @@
         {
           "path": "lib/manager.lua",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-companions/lib/manager.lua",
-          "sha256": "76382491a13b422d3f1f043b96cebed16672ab7b4ebce094b59614ccbaa55daf",
-          "size": 38576
+          "sha256": "5b6e7aafec48d3bfe4b3d565a4a1d9914814121b590812a5c5910bd53a41cad4",
+          "size": 52784
+        },
+        {
+          "path": "lib/personal.lua",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-companions/lib/personal.lua",
+          "sha256": "4318bd6081fc8fe9eaf885ec9bb4c8fca49fda3f0190b08c6ffca49f475cd787",
+          "size": 17260
+        },
+        {
+          "path": "lib/planner.lua",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-companions/lib/planner.lua",
+          "sha256": "5e165fe97d30dbff62e7d7a9a68b353fbea2cd6d34aa7133bb19e60f617b76a6",
+          "size": 19035
+        },
+        {
+          "path": "lib/resonance.lua",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-companions/lib/resonance.lua",
+          "sha256": "3e88a8ec9562aef67f1dc1c78abbd9eb93546b191e3b3c2cfb6f35b51bfa312e",
+          "size": 2489
+        },
+        {
+          "path": "lib/routes.lua",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-companions/lib/routes.lua",
+          "sha256": "a15edaf95e420b63e823132e5c867acac982ffbfca0e2f66eff85f977e41a3ab",
+          "size": 3983
+        },
+        {
+          "path": "lib/strategy.lua",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-companions/lib/strategy.lua",
+          "sha256": "de0fd0ebc1e65190c94db4f654c35ae7a3e798d66e1ca205a7eb494c251743cc",
+          "size": 15288
         },
         {
           "path": "lib/style.lua",
@@ -3660,8 +3696,14 @@
         {
           "path": "mod.toml",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-companions/mod.toml",
-          "sha256": "9dfa06c14d9ab9126b54884665031bcf6a9d156831575a554c68cdb83890e26f",
-          "size": 1805
+          "sha256": "13ca35d2fc7d2780ee81db70cf5512ce3fb92283c7be5cfee0a1258a5a57353a",
+          "size": 2006
+        },
+        {
+          "path": "README.md",
+          "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-companions/README.md",
+          "sha256": "c5cfb06b7db48f588a88c100c551f746e11a18a0a0c21aa05b62ac5333941f84",
+          "size": 7538
         }
       ],
       "required": true,
@@ -3687,6 +3729,14 @@
             {
               "args": "update",
               "help": "Asks the server for fresh data now."
+            },
+            {
+              "args": "watch",
+              "help": "Toggle a compact TP and activity window."
+            },
+            {
+              "args": "holdtp|usetp|savemp|freemp|hold|go|heal|run",
+              "help": "Give your companions a private battle order."
             }
           ]
         }

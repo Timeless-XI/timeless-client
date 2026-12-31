@@ -74,6 +74,11 @@ function L.on_line(text)
     if cm_feed.feed(L.cm, line, os.time()) then
       L.waiting.cm = nil
       L.updated.cm = os.time()
+      L.cmRetry=false
+    elseif L.cm.incomplete and not L.cmRetry and L.is_open.cm() then
+      L.waiting.cm=nil
+      L.cmRetry=true
+      L.ask_later("cm",1)
     end
     if msg then L.dirty.messages = true end
     L.dirty.cm = true
@@ -121,6 +126,7 @@ function L.status(kind)
     return "Can't reach the server: allow Send packets for Timeless Companions (Config > Extras).", true
   end
   if L.waiting[kind] then return "Updating...", false end
+  if kind=="cm" and L.cm.incomplete then return "Incomplete update. Refresh to try again.", true end
   if L.updated[kind] then return "Updated " .. os.date("%I:%M:%S %p", L.updated[kind]):gsub("^0", ""), false end
   return "", false
 end

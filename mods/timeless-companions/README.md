@@ -1,8 +1,8 @@
 # Timeless Companions (vana-client mod)
 
 Timeless XI's companions for vana-client, live. The two windows replace the Ashita addons companionview and
-companionmanager and talk to the server the same way, so the server needs no change. The world touches are things
-only vana-client can do.
+companionmanager. Companion Tactics requires the corresponding Build 68 server updates and client navigation.
+Keep the server, client and manager versions together for testing.
 
 - **In the world:**
   - companions' name plates in their role's colour (blue tank, green healer, violet support, red damage);
@@ -36,8 +36,41 @@ only vana-client can do.
   - **Kept:** bond rank and progress, where each companion is, and Call, Errand and Forget. Collect appears when
     someone is back from an errand.
   - **Presets:** load, edit, delete, save your party, or build a preset from jobs.
-  - **Tactics:** each job's rules.
+  - **Job rules** controls the defaults for each job. The existing shortcut stays `/cmgr tactics`.
   - **Settings:** engage, Treasure Hunter, nuke mode, party chat, roles, sub jobs, and the in-chat reports.
+
+### Companion Tactics
+
+Open `/cmgr kept` and choose **Tactics** on one partner. Existing partners keep their job behavior by default.
+
+1. **Basics** changes the active partner settings immediately. To keep a private history, choose **Remember victories**.
+   **Quiet travel** pauses greetings. **Forget and turn off** erases those memories while preserving bond progress.
+2. **Gambits** lets you start from Explore, Protect, Chain or Conserve. Drag or use the move buttons to order up
+   to eight rules. The first match of each type wins. Check the draft before choosing **Apply gambits**.
+3. **Rehearse** shows what your draft prefers in five editable situations. It costs nothing. Actual actions depend
+   on learned abilities, your orders, party safety, range and recasts. An Allow rule hands the decision back to the job.
+4. **Saved sets** holds three copies of applied Basics and gambits per partner. Preview a set before loading it.
+   Undo in Basics restores your previous active setup. It cannot restore erased memories or erased sets.
+5. **Report** shows partner results for the latest fight or current session on this map process. Personal tactics
+   and saved sets follow the partner between areas. Combat counters can start over on another process.
+
+### Advanced rules
+
+Select **Advanced** from Basics or Gambits. **Quick** takes you back to the original editor.
+Switch Advanced off in **Rules** and choose **Apply rules** to resume the partner's Quick gambits.
+Changing editors alone never changes combat behavior. Each partner retains both lists.
+
+- **Guided** builds a draft from the current kit. Choose the strategy, healing threshold, reserve and
+  skillchain preferences. **Use as draft** leaves the applied list untouched.
+- **Rules** holds up to 16 rows. Choose who, when, a second condition if useful, and what to do.
+  Both conditions must match the same candidate. Drag or use Move up and Move down.
+  Lower priority rows get a turn if the preferred action is unavailable. Basic job behavior still runs.
+- **Rehearse** tries the draft on a local example. Real enemies, cast times, interruptions and equipment
+  can change what actually happens. A preferred chain needs an eligible weapon skill and a legal window.
+- **Sets** keeps six separate Advanced lists. Select a name to inspect it. Replacing or erasing requires
+  confirmation. Undo restores the last applied list, never an erased save.
+- **Party** shows active kept partners, recent decisions on the selected partner's applied list and optional
+  suggestions. The short decision history stays on this summon. Changing tactics or dismissing clears it.
 
 The server's answers to buttons show at the top of the manager for 30 seconds. Dismiss, Forget and Delete ask first.
 

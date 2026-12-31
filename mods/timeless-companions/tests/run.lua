@@ -60,7 +60,9 @@ local function cm_lines()
   l[#l + 1] = "CM1|P|1802|name=Shantotto Junior,job=6,lv=75,sjob=13,slv=37,hpp=100,mpp=0,kept=0,bond=,pe=Cheeky"
   l[#l + 1] = "CM1|P|1803|name=Mira,job=3,lv=75,sjob=5,slv=37,hpp=92,mpp=81,kept=2,bond=Sworn,pe=Gentle"
   l[#l + 1] = "CM1|K|1|name=Brokk,job=7,race=8,points=320,rank=Trusted,at=300,next=Veteran,nextat=700,where=party,wait=0,pe=Stalwart,kl=212,lg=0"
+  l[#l + 1] = "CM1|G|1|rev=0,ws=0,mp=-1,cure=-1,first=-1,recall=0,undo=0,win=,act=0"
   l[#l + 1] = "CM1|K|2|name=Mira,job=3,race=7,points=2400,rank=Sworn,at=2000,next=,nextat=0,where=party,wait=0,pe=Gentle,kl=980,lg=0"
+  l[#l + 1] = "CM1|G|2|rev=123,ws=10,mp=-1,cure=65,first=-1,recall=1,undo=1,win=Leaping Lizzy,act=2"
   l[#l + 1] = "CM1|K|3|name=Vex,job=4,race=3,points=40,rank=Acquainted,at=0,next=Friendly,nextat=100,where=wait,wait=300,pe=Fiery,kl=31,lg=0"
   l[#l + 1] = "CM1|K|4|name=Talo,job=11,race=1,points=150,rank=Friendly,at=100,next=Trusted,nextat=300,where=errand,wait=1800,pe=Quiet,kl=77,lg=0"
   l[#l + 1] = "CM1|K|5|name=Iroha,job=12,race=2,points=5000,rank=Legend,at=0,next=,nextat=0,where=back,wait=0,pe=Noble,kl=9,lg=1"
@@ -153,11 +155,11 @@ sent = H.take_sent()
 check(sent[1] == "keep Shantotto Junior", "keep: " .. tostring(sent[1]))
 H.click(manager.WIN, "party", "rel1801")
 check(#H.prompts == 1 and H.prompts[1].text:find("Brokk", 1, true), "dismiss asks first")
-H.prompts[1].handler(2)
+H.prompts[1].handler(1)
 H.run(0.6)
 check(#H.take_sent() == 0, "cancel sends nothing")
 H.click(manager.WIN, "party", "rel1801")
-H.prompts[2].handler(1)
+H.prompts[2].handler(2)
 H.run(0.6)
 sent = H.take_sent()
 check(sent[1] == "release Brokk", "release: " .. tostring(sent[1]))
@@ -207,6 +209,406 @@ check(H.take_sent()[1] == "errand Vex dig", "errand dig")
 H.click(manager.WIN, "kept", "collect")
 H.run(0.6)
 check(H.take_sent()[1] == "collect", "collect")
+
+-- Companion Tactics in the Kept tab. The peer must send a matching G record.
+check(not H.region(manager.WIN,"kept","plan3"),"legacy row has no plan")
+H.click(manager.WIN,"kept","plan2")
+H.run(0.2)
+H.check_draws(manager.WIN)
+check(H.region(manager.WIN,"kept","plan2cure85")~=nil,"healer can choose the 85% rule")
+check(not H.region(manager.WIN,"kept","plan2mp35"),"unavailable rules hidden")
+check(#H.take_sent()==0,"opening a plan changes nothing")
+if OUT then H.dump(manager.WIN,3,OUT.."/plan.json") end
+H.click(manager.WIN,"kept","plan2cure85")
+H.run(0.6)
+check(H.take_sent()[1]=="plan cure 85 s2r123 Mira","only the selected partner")
+H.click(manager.WIN,"kept","erase2")
+local prompt = H.prompts[#H.prompts]
+check(prompt and prompt.text:find("recent memory"),"confirm erasure")
+check(prompt.buttons[1]=="Cancel" and prompt.buttons[2]=="Erase memory","default choice protected")
+prompt.handler(1)
+H.run(0.5)
+check(#H.take_sent()==0,"erasure cancelled")
+H.click(manager.WIN,"kept","plan1")
+H.run(0.2)
+check(not H.region(manager.WIN,"kept","erase2"),"one plan expanded")
+H.click(manager.WIN,"kept","remember1")
+H.run(0.6)
+check(H.take_sent()[1]=="plan recall 1 s1r0 Brokk","remember is opt in")
+H.click(manager.WIN,"kept","plan1")
+H.run(0.2)
+
+-- A stale combat snapshot can never apply a suggested priority automatically.
+local function plan_snapshot(battle, recall)
+  for _, l in ipairs(cm_lines()) do
+    l = l:gsub("battle=0", "battle="..battle)
+    if l:find("CM1|G|2|",1,true) then
+      l = "CM1|G|2|rev=448,why=mp,ws=20,mp=35,cure=85,first=1,recall="..recall..",undo=1,win=Daggerclaw Dracos,act=2"
+    end
+    H.line(l)
+  end
+  H.run(0.3)
+end
+plan_snapshot(1,1)
+H.click(manager.WIN,"kept","plan2")
+H.run(0.2)
+check(not H.region(manager.WIN,"kept","plan2ws10").enabled,"tactics locked during party combat")
+check(not H.region(manager.WIN,"kept","undo2").enabled,"undo locked in battle")
+check(H.region(manager.WIN,"kept","erase2").enabled,"privacy still available in combat")
+check(not H.region(manager.WIN,"kept","suggest2"),"no prompts during combat")
+plan_snapshot(0,2)
+check(not H.region(manager.WIN,"kept","suggest2"),"no prompts during quiet travel")
+plan_snapshot(0,1)
+H.check_draws(manager.WIN)
+check(H.region(manager.WIN,"kept","suggest2")~=nil,"one relevant suggestion")
+check(#H.take_sent()==0,"no silent change")
+H.click(manager.WIN,"kept","suggest2")
+H.run(0.6)
+check(H.take_sent()[1]=="plan first 0 s2r448 Mira","explicit suggestion, bound to snapshot")
+H.click(manager.WIN,"kept","plan2")
+-- Exercise the complete Companion Tactics canvas, including logical command length.
+do
+  local priorRefresh,start=link.later,H.clock
+  link.later={} -- isolate requests already scheduled by the earlier party tests
+  local function snapshot(rev,a,b,battle)
+    for _,l in ipairs(cm_lines()) do
+      H.line(l:gsub("battle=0","battle="..battle):gsub("rev=123","rev="..rev))
+      if l:find("CM1|G|2|",1,true) then
+        H.line(("CM1|U|2|ga=%d,gb=%d,kits=wcspa,known=wcsp,sets=5,chosen=0,moment=Our first NM,closer=0"):format(a,b))
+        H.line("CM1|V|2|set1=00002827000000001005010,set3=00000000000000000000000")
+        H.line("CM1|N|2|nm1=Leaping Lizzy,nm2=Daggerclaw Dracos")
+        H.line("CM1|N|2|nm4=Argus,nm5=Valkurm Emperor")
+        H.line("CM1|F|2|dmg=1500,heal=123,skills=3,chains=1,bursts=0,falls=0,age=9")
+        H.line("CM1|S|2|dmg=5500,heal=9876,skills=5,chains=3,bursts=2,falls=1,age=1")
+      end
+    end
+    H.run(0.3)
+    H.check_draws(manager.WIN)
+  end
+  local function control(id)
+    return id=="page1" and "tactics_home" or id=="cancel" and "tactics_return" or "ct2"..id
+  end
+  local function back()
+    H.event(manager.WIN,{kind="press",id="back_tactics"})
+    H.run(0.1)
+  end
+  local function hit(id)
+    H.click(manager.WIN,"kept",control(id))
+    H.run(0.4)
+    H.check_draws(manager.WIN)
+  end
+  local function enabled(id)
+    local r=H.region(manager.WIN,"kept",control(id))
+    return r and r.enabled
+  end
+  local function proof(name)
+    if OUT then H.dump(manager.WIN,3,OUT.."/ct-"..name..".json") end
+  end
+  snapshot(410,0,0,0)
+  H.click(manager.WIN,"kept","plan2")
+  H.click(manager.WIN,"kept","revisit2")
+  proof("memory")
+  check(link.cm.kept[2].plan.wins[5]=="Valkurm Emperor","continued memory rows")
+  hit("page2")
+  check(not enabled("apply"),"no empty saves")
+  hit("style4")
+  for _,id in ipairs(manager.state.personal.rows) do check(id~=30,"preset skips unavailable spell") end
+  H.click(manager.WIN,"kept","plan2")
+  local discard=H.prompts[#H.prompts]
+  check(discard.buttons[1]=="Cancel" and discard.buttons[2]=="Discard","protected draft")
+  discard.handler(1)
+  check(manager.state.personal.dirty,"cancel retains draft")
+  hit("page1")
+  check(not H.region(manager.WIN,"kept","plan2ws15").enabled,"draft protects Basics")
+  hit("page2") hit("reload")
+  hit("add") hit("next") hit("pick9") hit("edit")
+  check(enabled("pick9") and enabled("prev"),"edit lands on matching page")
+  back()
+  check(not manager.state.personal.edit and manager.state.personal.dirty,"Back returns to draft")
+  hit("reload")
+  hit("add") hit("groupcare")
+  proof("picker")
+  check(not enabled("pick30"),"unknown spell disabled")
+  hit("pick28") hit("add") hit("groupcare") hit("pick27")
+  hit("up")
+  check(not enabled("up") and enabled("down"),"cursor stays with moved row")
+  local function drag(i,j,outside)
+    local r=H.region(manager.WIN,"kept","ct2row"..i)
+    local t=H.region(manager.WIN,"kept","ct2row"..j)
+    H.event(manager.WIN,{id="kept",kind="drag_start",x=50,y=r.y+12})
+    H.event(manager.WIN,{id="kept",kind="drag",x=50,y=t.y+12})
+    H.event(manager.WIN,{id="kept",kind="drag_end",x=outside and -2 or 50,y=t.y+12})
+  end
+  drag(1,2,true)
+  check(manager.state.personal.rows[1]==27,"outside drop cancelled")
+  drag(1,2)
+  check(manager.state.personal.rows[1]==28,"drag down")
+  drag(2,1)
+  check(manager.state.personal.rows[1]==27,"drag up")
+  proof("rows")
+  hit("page3")
+  for i=1,5 do hit("scene"..i) end
+  proof("sample")
+  for i=1,5 do hit("stat"..i) end
+  hit("flagwindow") hit("flagburst")
+  check(manager.state.personal.custom.burst and not manager.state.personal.custom.window,"exclusive windows")
+  hit("flagsilence")
+  hit("scene1")
+  check(not manager.state.personal.custom,"sample reset")
+  hit("page2")
+  local sent=H.take_sent()
+  check(#sent==0,"draft and rehearsal send nothing "..table.concat(sent,","))
+  hit("apply")
+  check(H.take_sent()[1]=="plan order 0000282700000000 s2r410 Mira","whole-list command with leading zeros")
+  snapshot(411,2827,0,0)
+  check(not enabled("apply"),"fresh server acknowledgement")
+  hit("page1")
+  check(not H.region(manager.WIN,"kept","plan2cure85"),"no hidden Cure override")
+  hit("page2") hit("row1") hit("edit") hit("pick28")
+  check(enabled("cancel"),"duplicate stays in editor")
+  hit("cancel") hit("remove")
+  snapshot(412,2827,0,0)
+  check(not enabled("apply") and enabled("reload"),"intervening edit blocks apply")
+  hit("reload") hit("page4")
+  check(enabled("load1") and not enabled("load2") and enabled("load3"),"set occupancy")
+  hit("inspect1")
+  proof("sets")
+  check(manager.state.personal.inspect==1 and #H.take_sent()==0,"preview set privately")
+  back()
+  check(not manager.state.personal.inspect and manager.state.personal.page==4,"Back closes preview first")
+  hit("store1")
+  local prompt=H.prompts[#H.prompts]
+  check(prompt.buttons[1]=="Cancel","no destructive default")
+  prompt.handler(1)
+  H.run(0.5)
+  check(#H.take_sent()==0,"cancel overwrite")
+  hit("store2")
+  check(H.take_sent()[1]=="plan store 2 s2r412 Mira","store applied tactics")
+  hit("page5") hit("session") proof("report") hit("chat")
+  check(H.take_sent()[1]==">report session","session totals")
+  snapshot(413,2827,0,1)
+  hit("page4")
+  check(not enabled("erase1") and not enabled("store2"),"no saved changes in combat")
+  hit("page2")
+  check(not enabled("edit") and not enabled("add"),"combat read only")
+  hit("page3") hit("scene5")
+  check(#H.take_sent()==0,"safe combat rehearsal")
+  do
+    local S=require('lib.strategy')
+    local P=require('lib.planner')
+    local function press(id)
+      H.click(manager.WIN,'kept','adv2'..id)
+      H.run(0.4)
+      H.check_draws(manager.WIN)
+    end
+    local function can(id)
+      local r=H.region(manager.WIN,'kept','adv2'..id)
+      return r and r.enabled
+    end
+    local function update(rev,raw,book,battle)
+      for _,l in ipairs(cm_lines()) do
+        H.line(l:gsub("battle=0","battle="..(battle or 0)):gsub("rev=123","rev="..rev))
+        if l:find('CM1|G|2|',1,true) then
+          H.line('CM1|U|2|ga=0,gb=0,kits=wcspa,known=wcspa,sets=0,chosen=0,moment=First chain,closer=0')
+          H.line('CM1|A|2|live='..raw..',mute2=0,undo2=1')
+          H.line('CM1|A|2|kit='..string.rep('1',#S.actions)..',pick=3,skip=1,why2=4')
+          H.line('CM1|S|2|dmg=150,heal=990,skills=5,chains=0,bursts=0,falls=1,age=5')
+          if book then H.line('CM1|A|2|book1='..book..',title1=32') end
+        end
+      end
+      H.run(0.4)
+      H.check_draws(manager.WIN)
+    end
+    local cm=require('lib.feed_cm')
+    local sample=cm.new_model()
+    local function feed(s) return cm.feed(sample,'CM1|'..s,0) end
+    feed('B|0|count=0') feed('K|2|name=First')
+    check(feed('Z|0|count=0,lines=3') and sample.kept[1].name=='First','line count accepted')
+    feed('B|0|count=0') feed('K|2|name=Lost')
+    check(not feed('Z|0|count=0,lines=4') and sample.kept[1].name=='First','missing middle line rejected')
+    feed('B|0|count=0') feed('K|2|name=Legacy')
+    check(feed('Z|0|count=0') and sample.kept[1].name=='Legacy','previous server without count accepted')
+    local blank=S.encode(S.blank())
+    update(414,blank)
+    hit('page1')
+    H.click(manager.WIN,'kept','plan2') H.run(0.5)
+    H.click(manager.WIN,'kept','setup2') H.run(0.5)
+    check(manager.state.personal.pro.page==6 and can('useProfile'),'one step from roster')
+    back()
+    check(not manager.state.personal and not manager.state.plan,'setup back to roster')
+    H.click(manager.WIN,'kept','plan2') H.run(0.5)
+    hit('advanced')
+    local d=manager.state.personal.pro
+    check(d and not d.dirty,'advanced opens clean')
+    press('profiles')
+    for i=1,7 do press('plan'..i) end
+    for i=1,8 do press('profile'..i) end
+    press('wholeParty') press('assign1') press('review1')
+    check(can('applyParty') and not d.dirty,'team preview ready without changes')
+    press('page5') press('history')
+    check(d.page==8,'history')
+    back()
+    check(d.page==5,'history returns to party')
+    press('page1')
+    local mask=string.rep('1',#S.actions)
+    local team={{name='One',slot=1,mask=mask},{name='Two',slot=2,mask=mask}}
+    P.team(team,2,0)
+    check(#P.paths(team,0)==80 and #P.paths(team,1)>0,'verified chain table')
+    for i=1,8 do
+        for j=1,7 do
+            local x=P.profile(mask,j,i)
+            check(x.enabled and not S.validate(x) and S.decode(S.encode(x)).profile==i,'playable profile '..i..' goal '..j)
+        end
+    end
+    local demo=P.profile(mask,1,3)
+    local code=P.export(demo)
+    check(S.encode(P.import(code,mask))==S.encode(demo),'portable strategy')
+    check(not P.import(code..'a',mask) and not P.import('!companion dismiss',mask),'reject non-strategy')
+    local r={first=2,second=1,third=P.condition('HP below 60%'),fourth=P.condition('My MP at least 50%'),any=true,neg=8}
+    check(S.matches(r,{mp=30},{hp=90}) and not S.matches(r,{mp=70},{hp=90}),'any test, negated fourth')
+    press('page1')
+    local long=S.blank()
+    for i=1,16 do
+      long.rows[i]={target=7,first=1+i,second=1,third=P.condition('Enemy casting'),fourth=P.condition('Owner elsewhere'),
+          neg=4,any=true,timer=7,action=P.action('Hold TP')}
+    end
+    long.enabled=true
+    local rawLong=S.encode(long)
+    check(#rawLong==196 and S.encode(S.decode(rawLong))==rawLong,'all sixteen extended rows roundtrip')
+    feed('B|0|count=0') feed('K|2|name=Full')
+    feed('G|2|ws=0,cure=0,mp=0,first=0,recall=1,win=ok,rev=12,undo=0,act=0')
+    feed('A|2|morelive='..rawLong:sub(100))
+    feed('A|2|live='..rawLong:sub(1,99)..'x')
+    feed('Z|0|count=0,lines=6')
+    check(sample.kept[1].plan.advanced.live==rawLong,'long feed assembled')
+    local shadow=S.blank()
+    shadow.rows={{target=3,action=4,first=P.condition('HP below 80%'),second=1},{target=3,action=6,first=P.condition('HP below 30%'),second=1}}
+    check(S.conflict(shadow)==2,'heal overlap warning')
+    shadow.rows[1].third=P.condition('HP at least 85%')
+    check(S.validate(shadow)~=nil,'detect impossible third clause')
+    press('page2')
+    for i=1,#P.styles do
+      press('style'..i)
+      local draft=P.guide(d.mask,i)
+      check(d.style==i and not S.validate(draft) and #P.summary(draft,i)>0,'guided style '..i)
+    end
+    local rescue=P.guide(d.mask,8)
+    check(P.summary(rescue,8):find('wake sleepers') and not P.summary(P.guide('',8),8):find('wake'),'kit aware rescue')
+    check(not d.dirty,'styles leave the applied plan untouched')
+    press('style6') press('goal')
+    check(P.guide(d.mask,6,65,1,25,3,d.goal).role==3 and d.goal==1,'guided preferred finish')
+    press('style5') press('hp6') press('clean')
+    proof('guided')
+    press('draft')
+    check(d.dirty and d.x.enabled and #d.x.rows>6,'guided draft')
+    proof('advanced')
+    local before=S.encode(d.x)
+    press('row1') press('copy')
+    check(d.r~=d.x.rows[1] and S.pack(d.r)==S.pack(d.x.rows[1]),'independent copy')
+    back()
+    press('try') press('scene1') press('compare')
+    check(d.page==3 and d.compare,'compare applied rules')
+    press('block')
+    local chosen,_,why=P.preview(d.x,d.mask,d.scene)
+    check(d.scene.block and (not chosen or d.x.rows[chosen].action~=d.scene.block),'simulate recast across rows')
+    press('resetScene')
+    check(not d.scene.block and before==S.encode(d.x),'rehearsal leaves draft intact')
+    press('compare') press('page1')
+    local function proDrag(i,j,x)
+      local r=H.region(manager.WIN,'kept','adv2row'..i)
+      local t=H.region(manager.WIN,'kept','adv2row'..j)
+      H.event(manager.WIN,{id='kept',kind='drag_start',x=50,y=r.y+12})
+      H.event(manager.WIN,{id='kept',kind='drag',x=50,y=t.y+12})
+      H.event(manager.WIN,{id='kept',kind='drag_end',x=x,y=t.y+12})
+    end
+    proDrag(1,3,-1)
+    check(S.encode(d.x)==before,'cancel advanced drag outside')
+    proDrag(1,3,50)
+    check(S.encode(d.x)~=before and d.at==3,'drag and keep advanced selection')
+    proDrag(3,1,50)
+    check(S.encode(d.x)==before,'restore original draft')
+    local row=H.region(manager.WIN,'kept','adv2row1')
+    H.event(manager.WIN,{id='kept',kind='drag_start',x=50,y=row.y+12})
+    H.event(manager.WIN,{id='tabs',kind='set',index=1})
+    H.event(manager.WIN,{id='tabs',kind='set',index=3})
+    check(not d.drag and not d.over and d==manager.state.personal.pro,'tab change preserves draft and cancels drag')
+    press('later') press('up') press('down') press('earlier') press('row1')
+    press('off') check(d.x.rows[1].off,'toggle rule')
+    press('off') press('edit')
+    proof('editor')
+    press('target') press('pick4')
+    press('first') press('cat2') press('pick8')
+    press('second') press('cat3') press('next')
+    press('pick'..P.condition('My MP at least 25%'))
+    press('action') press('cat1') press('pick5')
+    proof('compound')
+    press('done')
+    check(d.x.rows[1].action==5 and d.x.rows[1].target==4,'tank Cure IV')
+    press('edit') press('action')
+    back() check(not d.picker and d.edit,'back to edit')
+    back() check(not d.edit,'cancel row')
+    press('page3')
+    for i=1,5 do press('scene'..i) end
+    for i=1,6 do press('stat'..i) end
+    for i=1,8 do press('flag'..i) end
+    press('hurt') press('ailment') press('scene1')
+    for i=1,3 do press('world'..i) end
+    check(d.scene.day==2 and d.scene.weather==1 and d.scene.favored==1,'element and weather simulation')
+    press('affected') press('threat') press('nm')
+    check(d.scene.ailmentOn==2 and d.scene.nm and not d.scene.threat,'custom encounter')
+    press('affected') press('affected') press('threat') press('nm')
+    press('flag1')
+    check(not d.scene.assist and not d.scene.ready,'cannot ready on a different target')
+    press('flag2')
+    check(d.scene.assist and d.scene.ready,'owner opener implies same target')
+    press('flag2')
+    proof('inspector')
+    check(#H.take_sent()==0,'no network action from guided or advanced rehearsal')
+    back()
+    local raw=S.encode(d.x)
+    check(can('apply'),'ready to submit')
+    press('apply')
+    local packet=H.take_sent()[1]
+    check(packet=='ct2 2 414 a'..S.code(#d.x.rows,1)..raw and #packet<=120,'one manager packet')
+    update(415,raw,raw)
+    check(not d.dirty and not can('apply'),'authoritative reply')
+    press('page4') press('prefix') press('suffix')
+    proof('books')
+    press('inspect1') back()
+    check(not d.inspect,'leave saved preview')
+    press('store1')
+    local prompt=H.prompts[#H.prompts]
+    check(prompt.buttons[1]=='Cancel','safe replacement')
+    prompt.handler(1)
+    press('store6')
+    check(H.take_sent()[1]=='ct2 2 415 s6'..S.code(17,2),'named sixth slot')
+    press('page5')
+    proof('party')
+    press('quiet')
+    check(H.take_sent()[1]=='ct2 2 415 q1','opt out of hints')
+    back() press('role') press('wait') press('reserve')
+    update(416,raw,raw)
+    check(not can('apply') and can('reload'),'stale advanced draft')
+    press('reload')
+    press('edit') press('first') press('cat2')
+    update(417,raw,raw)
+    check(d.edit and d.picker and d.rev==416,'draft survives an external refresh')
+    back() back()
+    update(418,raw,raw,1)
+    check(not can('apply') and not can('edit') and not can('add'),'locked while fighting')
+    press('page4')
+    check(not can('erase1') and not can('load1'),'saved sets locked')
+    back() back()
+    check(not manager.state.personal.pro,'returns to Quick')
+  end
+
+  back()
+  check(not manager.state.personal and not manager.state.plan,"Back returns to Kept")
+  for k,t in pairs(priorRefresh) do priorRefresh[k]=t+(H.clock-start) end
+  link.later=priorRefresh
+end
+for _, l in ipairs(cm_lines()) do H.line(l) end
+H.run(0.2)
 
 -- Presets: load, edit into the builder, build and save, save the party with a bad and a good name
 H.event(manager.WIN, { kind = "set", id = "tabs", index = 4 })
@@ -408,6 +810,16 @@ H.click(view.WIN, "body", "target")
 check(H.targeted == 0x1000701, "Target button")
 H.check_draws(view.WIN)
 if OUT then H.dump(view.WIN, nil, OUT .. "/view_live.json") end
+
+do
+    local planner=require('lib.planner')
+    local chain=planner.sequence({'Tachi: Enpi','Fast Blade','Evisceration'})
+    check(chain[1]=='Distortion' and chain[2]=='Darkness','three-step resonance')
+    check(#planner.sequence({'unknown','Fast Blade'})==0,'no unknown opener')
+    for _,pair in ipairs(require('lib.routes')) do
+        check(planner.sequence(pair)[1]==pair[3],'chain drift '..pair[1]..' '..pair[2])
+    end
+end
 
 check(#H.log == 0, "no render errors: " .. table.concat(H.log, " | "))
 print(("ok: %d checks"):format(passed))
