@@ -7,7 +7,13 @@ pub(super) fn thumb(ui: &Ui, m: &Modern, race: usize, style: usize) -> Option<eg
     }
     let key = format!("tl face {}-{}", race, style);
     m.texture(ui.ctx(), &key, || {
-        let dir = std::path::PathBuf::from(std::env::var_os("TIMELESS_STYLE_SHEET")?);
+        // A local portrait pack can ship alongside the client without
+        // changing player settings. QA can still substitute its own pack.
+        let dir = if let Some(dir) = std::env::var_os("TIMELESS_STYLE_SHEET") {
+            std::path::PathBuf::from(dir)
+        } else {
+            std::env::current_exe().ok()?.parent()?.join("StyleCards")
+        };
         let path = dir.join(format!("{}{}.rgba", race + 1, style + 1));
         if std::fs::metadata(&path).ok()?.len() != 192 * 192 * 4 {
             return None;

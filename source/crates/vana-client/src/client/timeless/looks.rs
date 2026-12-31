@@ -357,12 +357,15 @@ fn healed(skin: [f32; 3], cover: f32, level: f32, relief: f32) -> [f32; 3] {
     if level <= 0. || cover <= 0. {return skin;}
     let lum = luma(skin).clamp(0.,1.);
     let depth = 0.61 * level.min(1.) + 0.39 * ((level - 1.).max(0.) * 0.5).sqrt();
-    let mix_in = depth * cover.clamp(0.,1.);
+    // Hold the soft edge of narrow strokes through the first two mips.
+    // Leave the original contour and completely clear texels alone.
+    let ink = cover.clamp(0.,1.);
+    let mix_in = depth * (ink + 0.76 * ink * (1. - ink));
     // A narrow line of desaturated healed tissue with a warm undertone.
     // The scar follows the original pores even at maximum intensity.
-    let lift = (0.047 + 0.12*lum) * (1. - 0.68*smoothstep(0.54,0.98,lum));
-    let light = (lift + 0.067*relief.clamp(-1.,1.)*lum.sqrt()) * smoothstep(0.,0.09,lum);
-    let warmth = [0.047, -0.031, -0.008];
+    let lift = (0.078 + 0.143*lum) * (1. - 0.68*smoothstep(0.54,0.98,lum));
+    let light = (lift + 0.109*relief.clamp(-1.,1.)*lum.sqrt()) * smoothstep(0.,0.09,lum);
+    let warmth = [0.052, -0.039, -0.009];
     std::array::from_fn(|j| {
         let v = skin[j];
         let delta = light + warmth[j]*(0.22+0.94*lum) + 0.115*(lum-v);
@@ -390,8 +393,30 @@ fn scar_relief(marks: &mut [(u32,[u8;32],[i8;7])], race:u8, w:usize, h:usize) {
             let slope=(plane[i+w*d] as f32-plane[i-w*d] as f32)/255.;
             // A shallow trough where the mask peaks, a soft rim either side.
             let rim=4.*(centre/255.)*(1.-centre/255.);
-            let height=0.50*rim+(avg-centre)/220.+0.26*slope;
+            let flank=(plane[i+d] as f32-plane[i-d] as f32)/255.;
+            let height=0.39*rim+(avg-centre)/168.+0.54*slope+0.30*flank;
             relief[id]=(127.*height.clamp(-1.,1.)).round() as i8;
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn scar_edges_do_not_leak_on_to_unmarked_skin() {
+    let mut marks = vec![(12u32,[0u8;32],[0i8;7]), (13,[0;32],[0;7]), (18,[0;32],[0;7])];
+    marks[0].1[13] = 255;
+    marks[1].1[13] = 91;
+    scar_relief(&mut marks,1,5,5);
+    assert!(marks[0].2[0]<0 && marks[1].2[0]>marks[0].2[0]);
+    assert_eq!(marks[2].2,[0;7]);
+    assert_eq!(&marks[0].2[1..], &[0i8;6]);
+    for skin in [[0.,0.,0.], [0.35,0.2,0.14], [0.91,0.81,0.7]] {
+        for edge in [-1.,0.,1.] {
+            assert_eq!(healed(skin,0.,3.,edge),skin);
+            assert_eq!(healed(skin,0.25,0.,edge),skin);
+            for level in [0.1,0.5,1.,2.,3.] {
+                assert!(healed(skin,0.3,level,edge).iter().all(|v| (0.0..=1.0).contains(v)));
+            }
         }
     }
 }
@@ -1176,7 +1201,7 @@ impl Prep {
                     let mid=187.-28.*phase+0.9*(phase*8.).sin();
                     let d=(x as f32-mid).abs();
                     let taper=smoothstep(0.,0.34,phase)*(1.-smoothstep(0.66,1.,phase));
-                    let width=1.25+2.55*taper;
+                    let width=1.4+2.95*taper;
                     left[27]=q((1.-smoothstep(width-1.1,width+1.2,d))*taper*0.93);
                 }
                 let slot=if f.race==7 {22} else {11};
@@ -1685,7 +1710,11 @@ fn marks_pass(p: &Prep, out: &mut [u8], s: &Settings, side: u8) {
                 && sides[j] & here != 0
             {
                 if let Some(id)=sculpt[j] {
-                    c=healed(c,*v as f32/255.,lv[j],relief[id] as f32/127.);
+                    // Broad Galka weathering already covers more skin than
+                    // an eyelid nick. Retain the softer mark on those faces.
+                    let cover=*v as f32/255.;
+                    let coverage=if f.race==8 {cover*0.78} else {cover};
+                    c=healed(c,coverage,lv[j],relief[id] as f32/127.);
                     continue;
                 }
                 let mcj = cols[j].map(|x| (x * sk).min(1.0));
