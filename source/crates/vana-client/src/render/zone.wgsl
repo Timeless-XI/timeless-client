@@ -2134,6 +2134,92 @@ fn layer_light(in:VertexOut, key:vec3<f32>, hair:f32, footprint:f32)->f32 {
     let up=240.-400.*in.tsl.x;
     let back=440.*in.tsl.y-215.;
     let side=456.*abs(in.tsl.z-.5);
+    // On blunt crops a single continuous ridge reads like a band.
+    // Lose the contact gradually between groups of tips on the nape.
+    let lateral=456.*(in.tsl.z-.5);
+    if id==11u || id==12u || id==14u || id==24u || id==41u {
+        let bias=select(1.,.73,id==12u);
+        let bend=side+.115*up+3.*sin(.067*up);
+        let gaps=.5+.5*sin(.23*bend+cos(.17*lateral));
+        let comb=smoothstep(6.,50.,back);
+        let f=select(1.,1.-.48*smoothstep(14.,62.,side),id==12u);
+        fold*=bias*f*mix(1.,.42+.34*gaps,comb);
+    }
+    if id==22u {
+        // The long tail is wider than the nape. Separate each lateral
+        // fold from the middle fan, and leave the visible ear uncovered.
+        let tail=smoothstep(78.,121.,back);
+        let spread=45.-.149*up+.021*min(0.,up);
+        let u=lateral/spread;
+        let edge=abs(u+.024*sin(up*.041));
+        let ring=exp2(-pow(abs(up-128.)/16.,2.));
+        let turn=smoothstep(32.,122.,up);
+        let flank=smoothstep(.56,1.38,edge);
+        let wave=.082*sin(.033*up+u*1.55);
+        let left_fold=exp2(-pow(abs(u+.42+wave)/.103,2.))*smoothstep(-109.,42.,up);
+        let right_fold=exp2(-pow(abs(u-.53+.54*wave)/.137,2.))*(1.-smoothstep(36.,134.,up));
+        let fan=exp2(-pow(abs(u-.12+wave)/.38,2.));
+        let cap=smoothstep(44.,77.,back)*(1.-smoothstep(79.,105.,back));
+        let cast=cap*(1.-smoothstep(26.,68.,side))*(1.-smoothstep(82.,137.,up));
+        fold+=tail*((.064+.143*sun)*fan-(.24-.076*sun)*(left_fold+right_fold)
+             -flank*(.25-.071*sun)+turn*.039-ring*.245);
+        fold-=cast*(.438-.152*sun);
+    }
+    if id==53u || id==57u {
+        // A floating brush above the tie, with the cap visible through
+        // the two lateral gaps. Do not throw a stripe around the head.
+        let h=480.-760.*in.tsl.x;
+        let fan=1.-smoothstep(24.,87.,side);
+        let pocket=exp2(-pow(abs(h-195.-.17*side)/26.,2.));
+        let fall=smoothstep(80.,149.,back)*(1.-smoothstep(176.,211.,back));
+        let ring=exp2(-pow(abs(h-222.)/15.,2.))*smoothstep(158.,204.,back);
+        fold-=fan*(pocket*fall*(.39-.12*sun)+ring*.145);
+        fold+=fan*smoothstep(225.,302.,h)*(.035+.113*sun);
+    }
+    if id==54u || id==58u {
+        let h=480.-760.*in.tsl.x;
+        let gather=exp2(-pow(abs(h+60.+side*.26)/22.,2.));
+        let behind=smoothstep(78.,133.,back)*(1.-smoothstep(33.,76.,side));
+        fold-=behind*gather*(.34-.13*sun);
+    }
+    if id==63u || id==67u {
+        // Lose the pinched centre of the part below the curled bunches.
+        let h=480.-760.*in.tsl.x;
+        let backcomb=smoothstep(54.,136.,back);
+        let root=exp2(-pow(abs(h-205.-.34*(side-85.))/36.,2.));
+        let sidecap=smoothstep(51.,103.,side)*(1.-smoothstep(111.,148.,side));
+        fold*=1.-.51*backcomb*(1.-smoothstep(25.,96.,side));
+        fold-=sidecap*backcomb*root*(.214-.085*sun);
+    }
+    if id==22u {
+        // Two tension folds widen as they approach the roots and gather
+        // into the high tie. Stop inside the hair above the ear.
+        let panel=smoothstep(-52.,-14.,back)*(1.-smoothstep(48.,84.,back))
+             *smoothstep(27.,51.,side)*smoothstep(49.,64.,up);
+        let t=clamp((back+21.)/92.,0.,1.);
+        let pinch=32.*t*t;
+        let ridge=up-76.-pinch-.065*back;
+        let higher=ridge-26.+14.*t;
+        let drop=exp2(-pow(abs(ridge)/(8.1-3.1*t),2.))
+                +.73*exp2(-pow(abs(higher)/(7.-2.*t),2.));
+        let turn=exp2(-pow(abs(ridge-11.+4.*t)/8.,2.));
+        fold+=panel*(turn*(.083+.082*sun)-drop*(.245-.074*sun));
+    }
+    if id==71u || id==72u || id==73u {
+        // Loose ends on these bobs turn away from the face. Avoid
+        // drawing a dark belt across the back of the cut.
+        let panel=select(smoothstep(13.,53.,back),smoothstep(-34.,-1.,back),id==73u);
+        fold*=1.-panel*(.40+.17*sin(.195*lateral+.062*up));
+    }
+    if id==78u {
+        // The metal fillet rests on short swept sections over both
+        // brows. Shade the small exposed fans just under its edge.
+        let temple=(1.-smoothstep(-84.,-56.,back))*smoothstep(11.,22.,side)
+            *(1.-smoothstep(39.,56.,side));
+        let line=up-73.+.028*(side-18.);
+        let flap=(1.-smoothstep(-1.,2.,line))*exp2(-pow(abs(line+1.)/6.7,2.));
+        fold-=temple*flap*(.35-.11*sun);
+    }
     if id==42u {
         // The plait continues from the crown down behind both ears.
         // Alternate the two rows so the lower arch tucks back under.
@@ -2168,7 +2254,7 @@ fn layer_light(in:VertexOut, key:vec3<f32>, hair:f32, footprint:f32)->f32 {
         let lift=exp2(-pow(abs(step1-12.)/23.,2.));
         let low=1.-smoothstep(6.,113.,h);
         let rear=smoothstep(-34.,66.,back);
-        fold+=rear*(lift*(.114+.096*sun)-recess*(.28-.11*sun)-low*.20);
+        fold+=rear*(lift*(.078+.076*sun)-recess*(.18-.064*sun)-low*.15);
         let root=exp2(-pow(abs(h-279.)/21.,2.));
         fold-=root*(1.-smoothstep(21.,76.,side))*.24;
     }
