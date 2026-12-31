@@ -62,21 +62,38 @@ impl Hall {
 
 pub struct Body {
     want: Want,
+    // The request remains the cache key. The texture worker must receive
+    // the same face ID as the geometry, including on a staged swap.
+    surface_face: u16,
     model: Model,
     anims: Vec<Animation>,
     skirtless: bool,
     height: f32,
+    head_axis: Vec3,
     /// The custom look already made for this model on its loading thread (so it shows in the player's colours from
     /// its first frame).
     look: Option<Premade>,
 }
 
+// Selection, world actors and the preview use the same HD geometry.
+// The requested variant still supplies the player's starting palette.
+// Leave raw and retail previews on their original files.
+fn studio_face(race: u8, face: u16, settings: Option<&Settings>) -> u16 {
+    if settings.is_some_and(|s| s.on && !s.retail) && super::looks::supported(race, face) {
+        super::looks::model_face(race, face)
+    } else {
+        face
+    }
+}
+
 impl Body {
     pub fn load(index: &DatIndex, want: &Want, look: Option<&Settings>) -> Result<Self> {
         let t0 = std::time::Instant::now();
-        let model = load_character(index, &want.look).context("the new character's model")?;
+        let mut surface = want.look.clone();
+        surface.face = studio_face(surface.race, surface.face, look);
+        let model = load_character(index, &surface).context("the new character's model")?;
         let t1 = t0.elapsed();
-        let look = look.and_then(|s| super::looks::premake(&model, want.look.race, want.look.face, s));
+        let look = look.and_then(|s| super::looks::premake(&model, surface.race, surface.face, s));
         log::info!(
             "create character: loaded race {} face {} in {:?} (model {:?}, look {:?})",
             want.look.race, want.look.face, t0.elapsed(), t1, t0.elapsed() - t1
@@ -84,7 +101,41 @@ impl Body {
         let idle: Vec<_> = model.find_animations("idl").into_iter().map(|a| (a, 0.0)).collect();
         let rest = crate::render::character::pose_character(&model, &idle);
         let height = ((rest.max.y - rest.min.y) * model.scale(want.size)).clamp(0.6, 4.0);
+        // A number of the idle stances lean away from the character origin.
+        // Estimate the head pivot only once from the posed face. Use the lateral
+        // median to ignore stray wisps and ear tips. Do not follow breathing.
+        let head_axis = model.face_texture.as_ref().and_then(|name|{
+            // Additional strands should not change the centre of the portrait.
+            let base_corner = |v: &&[f32; 8]| {
+                if matches!(want.look.race, 2|3|6|7|8) && (3.5..5.5).contains(&v[6]) && (3.5..5.5).contains(&v[7]) {
+                    return false;
+                }
+                if matches!(want.look.race, 6|7) && (6.0..7.0).contains(&v[6]) && (6.0..8.0).contains(&v[7]) {
+                    return false;
+                }
+                match want.look.race {
+                3 => !((64.0..161.0).contains(&v[6]) && (320.0..576.0).contains(&v[7])),
+                8 => v[6] < 8. || v[7] < 8.,
+                7 => !((32.0..41.0).contains(&v[6]) && (32.0..2080.0).contains(&v[7]))
+                    && !((64.0..161.0).contains(&v[6]) && (320.0..576.0).contains(&v[7])),
+                _ => true,
+                }
+            };
+            let mut coords:Vec<_>=rest.batches.iter().filter(|(tex,_,_)|tex==name)
+                .flat_map(|(_,_,verts)|verts.iter().filter(base_corner).map(|v|v[2])).filter(|x|x.is_finite()).collect();
+            let n=coords.len();
+            if n<12{return None;}
+            let z=*coords.select_nth_unstable_by(n/2,f32::total_cmp).1;
+            let mut xs:Vec<_>=rest.batches.iter().filter(|(tex,_,_)|tex==name)
+                .flat_map(|(_,_,verts)|verts.iter().filter(base_corner).map(|v|v[0])).filter(|x|x.is_finite()).collect();
+            let n=xs.len();
+            if n<12{return None;}
+            let x=*xs.select_nth_unstable_by(n/2,f32::total_cmp).1;
+            Some((Vec3::new(x,0.,z)*model.scale(want.size)).clamp_length_max(0.14*height))
+        }).unwrap_or(Vec3::ZERO);
         Ok(Self {
+            head_axis,
+            surface_face: surface.face,
             want: want.clone(),
             anims: model.animations.clone(),
             skirtless: model.pc.as_ref().is_some_and(|pc| pc.skirt == 0),
@@ -118,14 +169,15 @@ fn ease(from: &mut f32, to: f32, dt: f32, secs: f32) {
     *from += (to - *from) * (1.0 - (-dt / secs).exp());
 }
 
-/// The camera's framing at zoom `z` (0 the whole body .. 1 the face) for one `h` tall: (lens, span, mid, eye), the
+/// The camera's framing at zoom `z` (0 the whole body .. 1 the face .. 1.25 detail) for one `h` tall: (lens, span, mid, eye), the
 /// last three in fractions of the height (as ring.rs's close-up). Tarutaru's faces are half their height.
 /// Below 0, out past the whole body to -1 (the platform round them).
 fn framing_at(z: f32, taru: bool) -> (f32, f32, f32, f32) {
     let far = (300.0, 2.6, 0.45, 0.55);
     let full = (420.0, 1.45, 0.5, 0.6);
-    let face = if taru { (900.0, 0.56, 0.66, 0.68) } else { (900.0, 0.42, 0.85, 0.86) };
-    let (a, b, t) = if z < 0.0 { (full, far, -z.max(-1.0)) } else { (full, face, z.min(1.0)) };
+    let face = if taru { (900.0, 0.69, 0.721, 0.736) } else { (900.0, 0.385, 0.873, 0.883) };
+    let close = if taru { (1060.,0.573,0.776,0.784) } else { (1060.,0.269,0.912,0.918) };
+    let (a, b, t) = if z > 1. { (face,close,((z-1.)*4.).min(1.)) } else if z < 0.0 { (full, far, -z.max(-1.0)) } else { (full, face, z.min(1.0)) };
     let k = t * t * (3.0 - 2.0 * t);
     let l = |x: f32, y: f32| x + (y - x) * k;
     (l(a.0, b.0), l(a.1, b.1), l(a.2, b.2), l(a.3, b.3))
@@ -159,8 +211,10 @@ fn ring_tris(centre: Vec3, r: f32, profile: &[(f32, f32)], colour: [f32; 3], alp
 }
 
 /// The stage: the hall (loaded once), the character (a new model loads behind the shown one and swaps in).
+#[path="workbench.rs"] pub(crate) mod workbench;
 #[derive(Default)]
 pub struct Studio {
+    pub(crate) session:workbench::Session,
     files: Option<(Arc<DatIndex>, Arc<zone::Keys>)>,
     hall: Option<Hall>,
     hall_loading: Option<Receiver<Result<Hall>>>,
@@ -189,6 +243,8 @@ pub struct Studio {
     look: ActorLook,
     settings: Option<Settings>,
     /// 0 the whole body .. 1 the face: wanted and eased.
+    /// Only set by the offscreen studio-shot tool, in radians.
+    shot_elevation: f32,
     zoom_want: f32,
     zoom: f32,
     /// The character's turn from facing the camera (degrees): wanted and eased.
@@ -277,7 +333,7 @@ impl Studio {
         let mut set: Vec<Want> = Vec::new();
         for style in 0..8u16 {
             let mut w2 = w.clone();
-            w2.look.face = style * 2;
+            w2.look.face = style * 2 | (w.look.face & (1 | crate::dat::character::RETAIL_FACE));
             set.push(w2);
         }
         for race in 1..=8u8 {
@@ -289,7 +345,14 @@ impl Studio {
         // The model just picked stays too: `want` takes it from here right after (owner 2026-12-01: every style
         // change still lagged, as this dropped the very model the click wanted and loaded it again).
         self.ready.retain(|b| set.contains(&b.want) || &b.want == w);
-        let todo: Vec<Want> = set.into_iter().filter(|x| !self.ready.iter().any(|b| &b.want == x)).collect();
+        let todo: Vec<_> = set.into_iter().filter(|x| !self.ready.iter().any(|b| &b.want == x))
+            .map(|x|{
+                let (r,f)=(x.look.race,x.look.face);
+                let look=if f & crate::dat::character::RETAIL_FACE != 0 { None } else {
+                    self.session.restore(r,f).or_else(||super::looks::start_for(r,f))
+                };
+                (x,look)
+            }).collect();
         let (tx, rx) = channel();
         self.pre_rx = Some(rx);
         if todo.is_empty() {
@@ -297,8 +360,7 @@ impl Studio {
         }
         let index = index.clone();
         std::thread::spawn(move || {
-            for w2 in todo {
-                let look = super::looks::start_for(w2.look.race, w2.look.face);
+            for (w2,look) in todo {
                 // A newer set replaced this one (its receiver is gone): stop.
                 if tx.send(Body::load(&index, &w2, look.as_ref())).is_err() {
                     return;
@@ -312,9 +374,9 @@ impl Studio {
         self.settings = s;
     }
 
-    /// 0 the whole body .. 1 the face.
+    /// 0 the whole body .. 1 the face .. 1.25 detail.
     pub fn set_zoom(&mut self, z: f32) {
-        self.zoom_want = z.clamp(-1.0, 1.0);
+        self.zoom_want = z.clamp(-1.0, 1.25);
     }
 
     pub fn zoom_wanted(&self) -> f32 {
@@ -342,6 +404,14 @@ impl Studio {
     }
 
     /// Back to facing the camera, the shortest way round.
+    pub fn view_index(&self) -> usize {
+        [0.,36.,90.,-90.,180.].iter().position(|&a|
+            ((self.turn_want-a+180.).rem_euclid(360.)-180.).abs()<0.5
+        ).map_or(0, |i| i+1)
+    }
+    pub fn view_angle(&mut self,angle:f32) {
+        self.turn_want=self.turn + (angle-self.turn+180.).rem_euclid(360.)-180.;
+    }
     pub fn face_front(&mut self) {
         self.turn -= (self.turn / 360.0).round() * 360.0;
         self.turn_want = 0.0;
@@ -450,7 +520,7 @@ impl Studio {
         }
         let ready = match &self.settings {
             Some(s) if s.on => {
-                look.update(gpu, zone, a, &b.model, b.want.look.race, b.want.look.face, s);
+                look.update(gpu, zone, a, &b.model, b.want.look.race, b.surface_face, s);
                 look.shown() || *age > 1.5
             }
             _ => true,
@@ -508,13 +578,26 @@ impl Studio {
         let h = self.cam_h.max(0.6);
         let taru = matches!(b.want.look.race, 5 | 6);
         let (lens, span, mid, up) = framing_at(self.zoom, taru);
-        let lift = (self.time * 0.33).sin() * 0.01 * h;
+        let lift = (self.time * 0.33).sin() * 0.01 * h * (1. - 0.8*self.zoom.max(0.));
         let dist = (span * h * 0.5) / (192.0 / lens);
         // A slow breath of drift round them, less as the camera closes in.
         let sway = (self.time * 0.19).sin() * 2.0 * (1.0 - self.zoom * 0.7);
         let d = dir_of(ANGLE + sway);
-        let eye = hall.feet - d * dist - Vec3::Y * (up * h + lift);
-        let target = hall.feet - Vec3::Y * (mid * h + lift);
+        let k=((self.zoom-0.35)/0.65).clamp(0.,1.);
+        let facing=dir_of(ANGLE+180.+self.turn);
+        let axis=placement(Vec3::ZERO,facing,1.).transform_vector3(b.head_axis);
+        let tangent=Vec3::Y.cross(d);
+        let rise=if taru {0.}else{match b.want.look.race {7=>-0.008,8=>-0.008,_=>0.}};
+        let base=hall.feet+(tangent*tangent.dot(axis)-Vec3::Y*rise*h)*(k*k*(3.-2.*k));
+        let eye = base - d * dist - Vec3::Y * (up * h + lift);
+        let target = base - Vec3::Y * (mid * h + lift);
+        let (eye, target) = if self.shot_elevation > 0. {
+            let (sin, cos) = self.shot_elevation.sin_cos();
+            let t = target + d * d.dot(axis);
+            (t - (d * cos + Vec3::Y * sin) * dist, t)
+        } else {
+            (eye, target)
+        };
         Some(Camera { eye, target, up: Vec3::NEG_Y, fov_y: crate::dat::title::fov_y(lens) })
     }
 
@@ -617,7 +700,31 @@ impl Studio {
         let env = hall.weather.as_ref().and_then(|w| w.at(WEATHER, MINUTE));
         let lighting = env.map(|e| {
             let k = crate::dat::weather::clipping(e.draw_dist, 1.0, super::ring::ZONE).1;
-            Lighting::from_env_k(&e, MINUTE, k)
+            let mut light = Lighting::from_env_k(&e, MINUTE, k);
+            // Preview actor only. Hall leaves the stage lighting unmodified.
+            let selected=match self.session.light {1=>"hall",2=>"lamp",3=>"moon",4=>"sun",_=>"softbox"};
+            let override_rig=std::env::var("TL_ROOT_RIG");
+            let rig = match override_rig.as_deref().unwrap_or(selected) {
+                // Same test key at five azimuths. The camera, exposure and
+                // pose stay fixed. day90 uses the original study's daylight.
+                "day90" => Some(([0.52,0.82,-0.34],[0.83,0.75,0.64],[0.43,0.45,0.49])),
+                pos @ ("key0"|"key1"|"key2"|"key3"|"key4"|"key5"|"key6"|"key7"|"key8") => {
+                    let angle=((pos.as_bytes()[3]-b'0') as f32-4.)*0.31;
+                    Some(([angle.sin(),0.50,angle.cos()],[0.89,0.86,0.815],[0.43,0.445,0.48]))
+                }
+                "portrait" => Some(([0.35,0.48,0.80],[0.78,0.755,0.72],[0.545,0.545,0.58])),
+                "softbox" => Some(([0.18,0.38,0.91],[0.766,0.754,0.735],[0.586,0.581,0.642])),
+                "sun" => Some(([0.55,0.75,0.37],[0.92,0.824,0.74],[0.59,0.615,0.69])),
+                "lamp" => Some(([-0.70,0.42,0.59],[0.81,0.59,0.40],[0.445,0.37,0.34])),
+                "moon" => Some(([0.23,0.61,0.76],[0.25,0.32,0.47],[0.18,0.22,0.31])),
+                _ => None,
+            };
+            if let Some((d,c,a))=rig {
+                light.actor_dir=glam::Vec3::from_array(d).normalize();
+                light.actor_diffuse=glam::Vec3::from_array(c);
+                light.actor_ambient=glam::Vec3::from_array(a);
+            }
+            light
         });
         let reach = crate::dat::weather::clipping(env.map_or(100.0, |e| e.draw_dist), 1.0, super::ring::ZONE).0;
         let far = (draw_distance != 100).then_some(reach).filter(|d| *d > 0.0);
@@ -642,9 +749,12 @@ impl Studio {
         // No tint: the character as the game draws them (`VANA_STUDIO_TINT` tries a lift).
         let tint = std::env::var("VANA_STUDIO_TINT").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(1.0);
         actor.tint = [tint; 3];
-        match &self.settings {
-            Some(s) => self.look.update(gpu, zone, actor, &b.model, b.want.look.race, b.want.look.face, s),
-            None => self.look.forget(),
+        // While the new body loads, keep the last body in its own colors.
+        if self.wanted.as_ref()==Some(&b.want) {
+            match &self.settings {
+                Some(s) => self.look.update(gpu, zone, actor, &b.model, b.want.look.race, b.surface_face, s),
+                None => self.look.forget(),
+            }
         }
         zone.set_camera_list(gpu, 0, far);
         let actors: Vec<&ActorGpu> = self.actor.iter().collect();
@@ -697,6 +807,7 @@ impl Studio {
     /// Off the Create Character screen: everything goes (the stops for its voices returned).
     pub fn clear(&mut self) -> Vec<crate::fx::sound::SoundCmd> {
         if self.wanted.is_none() && self.hall.is_none() && self.hall_loading.is_none() {
+            self.session=Default::default();
             return Vec::new();
         }
         let mut out = std::mem::take(&mut self.sounds);
@@ -736,11 +847,24 @@ pub fn shot(
     let index = Arc::new(DatIndex::open(&cfg.ffxi_dir())?);
     let keys = Arc::new(zone::Keys::from_ffximain(&std::fs::read(crate::dat::ffximain(&cfg.ffxi_dir()))?)?);
     let mut s = Studio::default();
+    s.shot_elevation = std::env::var("TL_STUDIO_SHOT_ELEVATION").ok()
+        .and_then(|v| v.parse::<f32>().ok()).filter(|v| (0.0..=84.0).contains(v))
+        .unwrap_or(0.0).to_radians();
     s.install_hall(Hall::load(&index, &keys)?);
     s.effects = None;
     s.wanted = Some(want.clone());
     s.install_body(Body::load(&index, want, look.as_ref())?);
     s.set_look(look);
+    // Offline QA with the same region queue and skinned meshes as the
+    // creator. An explicit motion holds the angle steady during playback.
+    let qa_motion=std::env::var("TL_HF8_MOTION").ok();
+    if let Some(name)=qa_motion.as_deref() {
+        anyhow::ensure!(matches!(name,"idl"|"wlk"|"run"),"unknown studio motion");
+        let body=s.body.as_ref().unwrap();
+        anyhow::ensure!(play(&mut s.queue,&body.anims,name,body.skirtless,1.,1.),
+            "requested animation {name} unavailable: {:?}",body.anims.iter().map(|a| &a.name).collect::<Vec<_>>());
+        log::info!("QA motion {name} active, head model {}, angle {turn}",want.look.head);
+    }
     (s.zoom_want, s.zoom, s.turn_want, s.turn) = (zoom, zoom, turn, turn);
     let mut swap_at = swap_at.map(|(t, w)| (t, Body::load(&index, &w, s.settings.as_ref()).map(|b| (w, b))));
     let gpu = Gpu::headless()?;
@@ -766,6 +890,11 @@ pub fn shot(
     let mut t = 0.0f32;
     let mut shots = shots.to_vec();
     shots.sort_by(f32::total_cmp);
+    // Offline QA only. Render several looks with the same camera, pose,
+    // light and head mesh. Each entry goes through the live appearance worker.
+    let series=std::env::var("VANA_STUDIO_SERIES").ok()
+        .map(|v|serde_json::from_str::<Vec<Settings>>(&v)).transpose()?.unwrap_or_default();
+    anyhow::ensure!(series.len()<=32 && series.iter().all(|v|v.on && !v.retail),"invalid studio series");
     for at in shots {
         while t + dt <= at {
             if swap_at.as_ref().is_some_and(|(st, _)| t >= *st)
@@ -777,8 +906,21 @@ pub fn shot(
             s.advance(dt);
             t += dt;
         }
-        // The look is made on a thread: give it a moment, frame by frame, as the game would.
-        for _ in 0..40 {
+        if let Some(name)=qa_motion.as_deref() {
+            s.turn=turn;
+            s.turn_want=turn;
+            let mut layers=Vec::new();
+            s.queue.layers(&mut layers);
+            let anims=&s.body.as_ref().unwrap().anims;
+            let frame=layers.iter().find(|l|anims[l.anim].name.starts_with(name) && l.weight>0.);
+            anyhow::ensure!(frame.is_some(),"inactive animation {name}");
+            log::info!("QA sample {at} {name} frame {:.3}",frame.unwrap().frame);
+        }
+        let batch = series.len().max(1);
+        for pass in 0..batch {
+        if !series.is_empty(){s.set_look(Some(series[pass].clone()));}
+        // Wait for the completed texture and its mip chain before reading back.
+        for _ in 0..if series.is_empty(){40}else{240} {
             let mut enc = gpu.device.create_command_encoder(&Default::default());
             s.render(&gpu, format, &mut enc, (&view, Some(&target), size), &depth, w as f32 / h as f32, None, 100);
             gpu.queue.submit([enc.finish()]);
@@ -786,8 +928,9 @@ pub fn shot(
             if s.settings.is_none() || s.look.shown() {
                 break;
             }
-            std::thread::sleep(std::time::Duration::from_millis(150));
+            std::thread::sleep(std::time::Duration::from_millis(if series.is_empty(){150}else{25}));
         }
+        anyhow::ensure!(series.is_empty() || s.look.shown(),"incomplete look at pass {}",pass);
         let mut enc = gpu.device.create_command_encoder(&Default::default());
         s.render(&gpu, format, &mut enc, (&view, Some(&target), size), &depth, w as f32 / h as f32, None, 100);
         let readback = gpu.device.create_buffer(&wgpu::BufferDescriptor {
@@ -821,13 +964,16 @@ pub fn shot(
         for px in img.chunks_mut(4) {
             px[3] = 255;
         }
-        let path = out_dir.join(format!("studio_{:05.1}.png", at));
+        let dir=if series.is_empty(){out_dir.to_owned()}else{out_dir.join(format!("{pass:02}"))};
+        std::fs::create_dir_all(&dir)?;
+        let path = dir.join(format!("studio_{:05.1}.png", at));
         let f = std::fs::File::create(&path)?;
         let mut e = png::Encoder::new(std::io::BufWriter::new(f), w, h);
         e.set_color(png::ColorType::Rgba);
         e.set_depth(png::BitDepth::Eight);
         e.write_header()?.write_image_data(&img)?;
         println!("{}", path.display());
+        }
     }
     Ok(())
 }
@@ -843,5 +989,13 @@ mod tests {
         assert!(lens1 > lens0 && span1 < span0);
         let (_, taru_span, ..) = framing_at(1.0, true);
         assert!(taru_span > span1);
+        for taru in [true,false] {
+            let mut last=3.0;
+            for j in -100..=125 {
+                let (lens,span,mid,up)=framing_at(j as f32/100.,taru);
+                assert!(lens>=300. && span>0. && span<=last+0.0001 && up>=mid);
+                last=span;
+            }
+        }
     }
 }

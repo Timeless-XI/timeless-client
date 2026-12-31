@@ -338,6 +338,11 @@ fn part_matrix(slot: u32) -> mat4x4<f32> {
     let tr = mat4x4<f32>(vec4<f32>(1.0, 0.0, 0.0, 0.0), vec4<f32>(0.0, 1.0, 0.0, 0.0), vec4<f32>(0.0, 0.0, 1.0, 0.0), vec4<f32>(t, 1.0));
     return tr * rx * ry * rz;
 }
+@group(1) @binding(5) var lock_field: texture_3d<f32>;
+@group(1) @binding(4) var fringe: texture_2d<f32>;
+@group(1) @binding(3) var fibre_axis: texture_2d<f32>;
+struct FaceMaterial { flags:vec4<u32>,first:vec4<f32>,second:vec4<f32>,params:vec4<f32>,root:vec4<f32>,end_tone:vec4<f32>,sweep:vec4<f32>, }
+@group(1) @binding(2) var<uniform> iris_data:FaceMaterial;
 @group(1) @binding(0) var tex: texture_2d<f32>;
 @group(1) @binding(1) var samp: sampler;
 
@@ -925,7 +930,9 @@ fn vs_main(v: VertexIn) -> VertexOut {
     }
     // FUN_10175ac0 binds position buffer trunc((N - 1) s) = pos + k delta (render/sway.rs writes k).
     var pos = v.pos;
-    let di = v.flags >> 8u;
+    // CPU-posed head corners reuse the scenery-only delta slot.
+    let mane = (v.flags & 0x80000040u) == 0x80000040u;
+    let di = select(v.flags >> 8u,0u,mane);
     let bumped = (v.flags & 2u) != 0u;
     if (di != 0u && !bumped) {
         pos = pos + bitcast<f32>(v.area.y) * deltas[di - 1u].xyz;
@@ -1048,6 +1055,38 @@ fn vs_main(v: VertexIn) -> VertexOut {
     }
     out.lights = v.lights;
     let ev10 = u32(u.area_info.x);
+    if mane {
+        // The CPU face batches carry head coordinates in the flag word.
+        // Record that fact separately. Bit 8 also controls skin lighting
+        // and must keep its existing value for studio portraits.
+        out.piece=512u;
+        out.tsl=vec3<f32>(f32((v.flags>>8u)&255u)/255.,f32((v.flags>>16u)&255u)/255.,f32((v.flags>>24u)&127u)/127.);
+    }
+    // Fitted Mithra 5 fibres and Galka fur use disjoint UV tiles. Blue and
+    // normal scale are unused in actor lighting. Interpolate across and
+    // along the strip without another attribute or material pass.
+    // Subdivided shell samples share the underlying UV space. The
+    // integer offset keeps them out of the portrait pivot estimate.
+    if mane && v.uv.x>=6. && v.uv.x<7. && v.uv.y>=6. && v.uv.y<8. {
+        out.uv=fract(v.uv);
+        out.nscale=148.+floor(v.uv.y)-6.;
+    } else if mane && all(v.uv>=vec2<f32>(3.5)) && all(v.uv<vec2<f32>(5.5)) {
+        out.uv=v.uv-vec2<f32>(4.);
+    } else if mane && v.uv.x>=64. && v.uv.x<161. && v.uv.y>=64. && v.uv.y<576. {
+        out.uv=fract(v.uv);
+        out.color.b=(floor(v.uv.x)-64.)/96.;
+        out.nscale=140.+f32((u32(v.uv.y)-64u)&255u)/255.;
+    } else if mane && v.uv.x>=32. && v.uv.x<41. && v.uv.y>=32. && v.uv.y<2080. {
+        let marker=u32(v.uv.y)-32u;
+        out.uv=fract(v.uv);
+        out.color.b=(floor(v.uv.x)-32.)*.125;
+        out.nscale=4.+2.*f32(marker>>5u)+f32(marker&31u)/31.;
+    } else if mane && v.uv.x>=8. && v.uv.y>=8. {
+        let tile=u32(v.uv.x)-8u;
+        out.uv=fract(v.uv);
+        out.color.b=f32(tile&1u);
+        out.nscale=-1.-2.*f32(tile>>1u)-(floor(v.uv.y)-8.)/3.;
+    }
     out.area = select(v.area.x, ev10 | 0x8000u, (v.flags & 1u) != 0u && ev10 != 0u);
     // FUN_1017c9c0's LOD pick: an instance outside its band collapses to nothing.
     let origin = select(v.m3.xyz, (u.voyage * v.m3).xyz, voyaged);
@@ -1093,7 +1132,9 @@ fn skin(v: SkinIn) -> VertexOut {
     var p = qrot(pose[a], pose[a + 2u].xyz * v.p0) + pose[a + 1u].xyz * v.w.x + qrot(pose[b], pose[b + 2u].xyz * v.p1) + pose[b + 1u].xyz * v.w.y;
     var n = qrot(pose[a], v.n0) + qrot(pose[b], v.n1);
     // A cloth particle (client/cloth.rs): the simulation's normal, and its position when free (w 1 = set).
-    let c = v.cloth & 0x00ffffffu;   // bits 24-29: the texture's number (Timeless XI debug colours), 30: the face texture
+    // Non-simulated head corners carry a rest-space coat coordinate.
+    let coat = (v.cloth & 0x00800000u) != 0u;
+    let c = select(v.cloth & 0x007fffffu,0u,coat);   // bits 24-29: the texture's number (Timeless XI debug colours), 30: the face texture
     if (c != 0u) {
         let cp = pose[c];
         let cn = pose[c + 1u];
@@ -1114,6 +1155,10 @@ fn skin(v: SkinIn) -> VertexOut {
     // 0x80 = opaque.
     out.color = vec4<f32>(round(v.mat.x * 128.0) / 255.0, v.mat.y, 128.0 / 255.0, round(pose[4].x * 128.0) / 255.0);
     out.uv = v.uv;
+    if coat {
+        out.tsl = vec3<f32>(f32(v.cloth & 255u)/255., f32((v.cloth>>8u)&255u)/255.,
+                           f32((v.cloth>>16u)&127u)/127.);
+    }
     out.world = world.xyz;
     out.normal = normalize((model * vec4<f32>(nn, 0.0)).xyz);
     out.depth = out.clip.w;
@@ -1127,6 +1172,31 @@ fn skin(v: SkinIn) -> VertexOut {
     out.tint = pose[5].yzw;
     out.nscale = 1.0;
     // bits 24-29: the texture's number; bit 30: the face texture (Timeless XI, SkinMesh::build) -> piece bit 8.
+    // Fitted Mithra 5 fibres and Galka fur use disjoint UV tiles. Blue and
+    // normal scale are unused in actor lighting. Interpolate across and
+    // along the strip without another attribute or material pass.
+    // Subdivided shell samples share the underlying UV space. The
+    // integer offset keeps them out of the portrait pivot estimate.
+    if coat && v.uv.x>=6. && v.uv.x<7. && v.uv.y>=6. && v.uv.y<8. {
+        out.uv=fract(v.uv);
+        out.nscale=148.+floor(v.uv.y)-6.;
+    } else if coat && all(v.uv>=vec2<f32>(3.5)) && all(v.uv<vec2<f32>(5.5)) {
+        out.uv=v.uv-vec2<f32>(4.);
+    } else if coat && v.uv.x>=64. && v.uv.x<161. && v.uv.y>=64. && v.uv.y<576. {
+        out.uv=fract(v.uv);
+        out.color.b=(floor(v.uv.x)-64.)/96.;
+        out.nscale=140.+f32((u32(v.uv.y)-64u)&255u)/255.;
+    } else if coat && v.uv.x>=32. && v.uv.x<41. && v.uv.y>=32. && v.uv.y<2080. {
+        let marker=u32(v.uv.y)-32u;
+        out.uv=fract(v.uv);
+        out.color.b=(floor(v.uv.x)-32.)*.125;
+        out.nscale=4.+2.*f32(marker>>5u)+f32(marker&31u)/31.;
+    } else if coat && v.uv.x>=8. && v.uv.y>=8. {
+        let tile=u32(v.uv.x)-8u;
+        out.uv=fract(v.uv);
+        out.color.b=f32(tile&1u);
+        out.nscale=-1.-2.*f32(tile>>1u)-(floor(v.uv.y)-8.)/3.;
+    }
     out.piece = ((v.cloth >> 24u) & 0x3fu) | (((v.cloth >> 30u) & 1u) << 8u);
     return out;
 }
@@ -1453,23 +1523,1565 @@ fn warm(dif: f32, s: f32) -> vec3<f32> {
     return mix(vec3<f32>(1.0), vec3<f32>(1.0, 0.86 + 0.14 * dif, 0.80 + 0.20 * dif), s);
 }
 
+// A curved cornea in the projected eye plane. Inverting the local UV derivatives
+// keeps light direction consistent across mirrored and rotated atlas islands.
+fn cornea(v:VertexOut,key:vec3<f32>,radiance:vec3<f32>,wx:vec3<f32>,wy:vec3<f32>,ux:vec2<f32>,uy:vec2<f32>)->vec4<f32>{
+    let race=iris_data.params.x;
+    if (race<0.5) {return vec4<f32>(0.0);}
+    let dims=vec2<f32>(textureDimensions(tex,0));
+    let xy=fract(v.uv)*dims;
+    var rect=iris_data.first;
+    if (iris_data.second.z>0.0 && abs(xy.x-iris_data.second.x)<iris_data.second.z) {rect=iris_data.second;}
+    let q=(xy-rect.xy)/rect.zw;
+    let r2=dot(q,q);
+    if(r2>=0.94){return vec4<f32>(0.0);}
+    let dx=ux*dims/rect.zw;
+    let dy=uy*dims/rect.zw;
+    let det=dx.x*dy.y-dy.x*dx.y;
+    if(abs(det)<0.0000001){return vec4<f32>(0.0);}
+    let radius=inverseSqrt(abs(det));
+    let screen=vec2<f32>(q.x*dy.y-q.y*dy.x,q.y*dx.x-q.x*dx.y)/(det*radius);
+    let view=normalize(u.eye.xyz-v.world);
+    let tx=normalize(wx-dot(wx,view)*view);
+    let ty=normalize(wy-dot(wy,view)*view);
+    let face=actor_normal(v,true,1.0);
+    let front=select(face,-face,dot(view,face)<0.0);
+    let halfdir=normalize(view+key*0.78);
+    let delta=halfdir-0.46*front;
+    let shift=vec2<f32>(dot(delta,tx),dot(delta,ty));
+    let taru=race==5.0 || race==6.0;
+    let narrow=race==3.0 || (race==4.0 && iris_data.params.y==5.0);
+    let base=vec2<f32>(-0.19,select(-0.17,0.082,narrow));
+    let center=base+clamp(shift*vec2<f32>(0.68,select(0.53,0.24,narrow)),vec2<f32>(-0.32,-0.22),vec2<f32>(0.32,0.21));
+    // The Tarutaru eye has a UV fan. Its local inverse Jacobian jumps at
+    // triangle boundaries. Evaluate the lobe directly on the continuous iris.
+    var offset=screen-center;
+    if (taru) {
+        let right=normalize(cross(view,vec3<f32>(0.0,1.0,0.0))+vec3<f32>(0.00001,0.0,0.0));
+        let down=cross(right,view);
+        let projected=halfdir-0.28*front;
+        let motion=vec2<f32>(dot(projected,right),dot(projected,down));
+        let anchor=vec2<f32>(-0.177,-0.235)+clamp(motion*vec2<f32>(0.55,0.42),vec2<f32>(-0.28,-0.20),vec2<f32>(0.28,0.20));
+        offset=(vec2<f32>(q.x*sign(det),q.y)-anchor)*vec2<f32>(1.04,0.83);
+    }
+    // Broaden the Galka catchlight slightly under the heavy brow.
+    let galka=race==8.0;
+    // The clear cornea has a small bright centre surrounded by a
+    // broader reflection. Keep the shoulders connected in motion.
+    let width=select(select(0.121,0.139,galka),0.158,taru);
+    offset*=vec2<f32>(0.955,1.055);
+    let size2=width*width+0.23*abs(det);
+    let d=dot(offset,offset)/size2;
+    let sharp=exp(-d)*width*width/size2;
+    let halo=exp(-d*0.235)*0.086;
+    // Keep the curved secondary reflection attached to the primary.
+    // Its broader shoulder falls away first in shallow light.
+    let reflected=offset+vec2<f32>(0.119,0.035+0.10*offset.x);
+    let shoulder=reflected*vec2<f32>(0.69,1.36);
+    let window=exp(-dot(shoulder,shoulder)/size2*0.76)*0.178;
+    let strength=smoothstep(0.8,3.8,radius)*(1.0-smoothstep(0.50,0.94,r2));
+    let energy=clamp(radiance,vec3<f32>(0.0),vec3<f32>(1.0));
+    let response=(sharp+halo+window)*strength*select(select(0.995,1.055,galka),0.920,taru);
+    let shadow=select(0.0,0.40*smoothstep(0.06,0.54,-screen.y)*(1.0-smoothstep(0.62,0.94,r2)),race==3.0 || race==4.0);
+    // Recover diffuse contrast only inside the pigmented annulus. Alpha
+    // carries a fractional gain, never an additive source of illumination.
+    let level=dot(max(radiance,vec3<f32>(0.0)),vec3<f32>(0.299,0.587,0.114));
+    let dim=1.0-smoothstep(0.52,1.30,level);
+    let r=sqrt(r2);
+    let round_mask=smoothstep(select(0.46,0.54,taru),select(0.56,0.63,taru),r);
+    let slit=smoothstep(0.14,0.24,abs(q.x));
+    let pigment=select(round_mask,slit,race==7.0)*(1.0-smoothstep(0.74,0.93,r));
+    let boost=select(0.17,0.29,race==3.0 || race==4.0);
+    let gain=dim*boost*select(pigment,pigment*(1.0-smoothstep(0.70,0.90,r)),taru)*smoothstep(1.2,4.0,radius);
+    let reflection=response*(vec3<f32>(0.18,0.19,0.21)+0.65*energy)*smoothstep(0.0,0.45,level);
+    return vec4<f32>(reflection-vec3<f32>(shadow*0.065),gain);
+}
+
+// The dark olive lash pixels occupy a separate island from the eyeball.
+// Coordinates are in 256-unit atlas space. Style 4M has two copies.
+fn elvaan_lash(uv:vec2<f32>,t:vec4<f32>)->vec4<f32>{
+    let race=iris_data.params.x;
+    if (race!=3.0 && race!=4.0) {return t;}
+    let i=u32(clamp(iris_data.params.y,1.0,8.0))-1u;
+    let centers=array<vec2<f32>,16>(
+      vec2<f32>(55,126),vec2<f32>(57,121),vec2<f32>(55,121),vec2<f32>(21,70),
+      vec2<f32>(55,127),vec2<f32>(53,143),vec2<f32>(57,128),vec2<f32>(46,131),
+      vec2<f32>(55,131),vec2<f32>(57,128),vec2<f32>(57,131),vec2<f32>(53,145),
+      vec2<f32>(56,125),vec2<f32>(57,116),vec2<f32>(55,134),vec2<f32>(53,140));
+    let small=(i==3u && race==3.0);
+    let xy=fract(uv)*256.0;
+    let focus=centers[i+select(0u,8u,race==4.0)];
+    let dp=vec2<f32>(select(xy.x,xy.x%128.0,small),xy.y)-focus;
+    let weight=1.0-smoothstep(0.70,1.0,length(dp/select(vec2<f32>(33,15),vec2<f32>(16,9),small)));
+    if(weight<=0.0){return t;}
+    let c=to_gamma(t.rgb);
+    let dark=1.0-smoothstep(0.16,0.32,max(c.x,max(c.y,c.z)));
+    let olive=smoothstep(0.001,0.035,c.g-c.b)*smoothstep(-0.085,-0.012,c.g-c.r);
+    let warmth=dot(c,vec3<f32>(0.30,0.59,0.11))*vec3<f32>(1.04,0.84,0.77);
+    let neutral=mix(c,warmth,weight*dark*olive);
+    return vec4<f32>(pow(neutral,vec3<f32>(2.2)),t.a);
+}
+
+// The head coordinates are measured down from the crown, front to back,
+// and across the midline. Blend changes of direction away from UV seams.
+fn galka_coat(rgb:vec3<f32>,p:vec3<f32>,dx:vec3<f32>,dy:vec3<f32>,mask:f32)->vec3<f32>{
+    let t=clamp(p,vec3<f32>(0.01),vec3<f32>(0.99));
+    // As a lock turns across the rear, carry the profile along the
+    // transverse axis. Otherwise the raised crest projects to one line.
+    let width=abs(t.z-.5)*456.;
+    let wrap=select(0.,1.,iris_data.params.y==3.)*smoothstep(60.,143.,t.y*440.-215.)*smoothstep(55.,135.,240.-t.x*400.);
+    let shift=vec2<f32>(-0.39/440.,-0.63/400.)*wrap*min(width,124.);
+    // At the flared tips depth varies very little. Carry the flow across
+    // the width of each ear and include the slope in the mip gradients.
+    let style=iris_data.params.y;
+    let flare=select(0.,1.,style==1. || style==2. || style==4.);
+    let slope=select(select(-.28,.34,style==4.),.61,style==2.);
+    let excess=max(0.,width-95.);
+    let blend=min(1.,excess/42.);
+    let stretch=flare*vec2<f32>(.53/440.,slope/400.);
+    let arc=stretch*(excess-21.*blend)*blend;
+    let du=stretch*blend*sign(t.z-.5)*456.;
+    let profile=textureSampleGrad(fibre_axis,samp,clamp(t.yx+shift+arc,vec2<f32>(.01),vec2<f32>(.99)),(dx.yx+du*dx.z)*.79,(dy.yx+du*dy.z)*.79).r;
+    // The lower coat curls toward the neck after clearing the jaw.
+    // Bend the field across both halves with a continuous centreline.
+    let low=smoothstep(.31,.79,t.x);
+    let rear=smoothstep(.47,.77,t.y);
+    let edge=smoothstep(.06,.34,abs(t.z-.5));
+    let bow=low*low*rear*sign(t.z-.5)*edge;
+    let flow=t.zx+bow*vec2<f32>(.050,-.016);
+    let ends=textureSampleGrad(fibre_axis,samp,flow,.79*dx.zx,.79*dy.zx).gb;
+    let crown=textureSampleGrad(fibre_axis,samp,t.zy,.81*dx.zy,.81*dy.zy).a;
+    let h=240.-t.x*400.;
+    let d=t.y*440.-215.;
+    let front=1.-smoothstep(0.,65.,d+26.);
+    // Stagger the transition on individual locks. A broad, uniform
+    // crossfade here superimposes two perpendicular sets of strands.
+    // Let the fall at the nape continue over the rear-facing wedges.
+    // A straight profile projection there smears the colour into lines.
+    let falloff=smoothstep(86.,141.,width)*(1.-smoothstep(-32.,60.,h));
+    // The cheek fan turns into the nape. On the high rear flares,
+    // continue the rear projection over the fold, before depth flattens.
+    let corner=select(0.,1.,style==5. || style==6. || style==8.);
+    let fan=smoothstep(42.,104.,d+falloff*34.+corner*7.)
+         *(1.-smoothstep(48.+18.*corner,107.+20.*corner,h));
+    let side=smoothstep(35.,89.,width-0.33*abs(d)+(profile-.5)*13.)*(1.-.96*fan);
+    let crest=select(0.,1.,iris_data.params.y==3.)*smoothstep(89.,126.,h)*smoothstep(10.,55.,d);
+    let top=smoothstep(126.,211.,h-0.30*width-0.12*abs(d));
+    let usual=mix(mix(mix(ends.y,ends.x,front),profile,side),crown,top);
+    let back=smoothstep(70.,145.,d)*(1.-smoothstep(15.,105.,width));
+    let join=smoothstep(87.,148.,h+width*.35+(ends.y-.5)*25.);
+    let tuft=mix(profile,ends.y,0.34*back);
+    let plate=mix(usual,tuft,crest*mix(1.,join,back));
+    // Keep folded rear wedges from pinching the texture into a
+    // sawtooth. Parameterize the guard hairs on a cylinder around the
+    // head. Carry them over each step in the layered rear silhouette.
+    let radial=vec2<f32>(456.*(t.z-.5),d+20.);
+    let cosweep=radial.y*inverseSqrt(max(9.,dot(radial,radial)));
+    let theta=atan2(radial.x,max(1.,radial.y));
+    let arcside=abs(theta);
+    let ridge=select(.0,.16,style==3. || style==7.);
+    let reach=smoothstep(.03,.67,cosweep)*smoothstep(16.,79.,d+.16*h);
+    let bristle=smoothstep(83.,171.,h+.07*width);
+    let crownside=bristle*ridge*4.6;
+    let sleeve=max(reach,crownside);
+    var brush=plate;
+    if sleeve>.001 {
+        let y=(224.-h)/325.;
+        let lean=theta*(1.-y*.176)*.262;
+        let swoop=lean+.037*sin(y*3.88+arcside*.6)*sin(theta*2.1);
+        let turn=radial.x*.00193+sign(theta)*.00103*d*smoothstep(.47,1.06,arcside);
+        let advance=mix(swoop,turn,crownside);
+        let pitch=1.03*max(length(dx),length(dy))*460.;
+        let coarse=stroke_plate(2.,vec2<f32>(.5+advance,y),pitch);
+        let fine=stroke_plate(0.,vec2<f32>(.49+advance*1.18+.008*sin(theta*13.+y*6.),y),pitch*1.15);
+        let valley=sin(22.*swoop-1.1*y)*.018+.019*sin(41.*swoop+7.*y);
+        let barrel=.484+coarse*1.25+fine*.77+valley;
+        let shift=mix(.69,.90,bristle);
+        brush=mix(plate,barrel,sleeve*shift);
+    }
+    // Keep the height and width axes independent on the folded crest.
+    // Depth reverses twice in the same lock. A polar unwrap there turns
+    // a single guard hair into a chevron on each of the raised ridges.
+    let highside=style==3. || style==7.;
+    let peak=style==5. || style==6. || style==8.;
+    let bridge=select(.0,1.,style==5.);
+    let joint=smoothstep(6.-bridge*29.,72.-bridge*20.,d)*smoothstep(-8.,84.-bridge*26.,h);
+    let shoulder=select(.51,.98,peak || highside);
+    if joint>.001 {
+        let along=clamp((228.-h)/293.,0.,1.);
+        let transverse=t.z-.5;
+        let root_angle=select(.09,.025,highside);
+        let comb=transverse*(1.08+root_angle*cos(4.*along));
+        let bend=.012*sin(4.5*along+transverse*11.)+.006*cos(7.*along-12.*transverse);
+        let q=.50+comb+bend;
+        let scale=clamp(max(length(dx.xz),length(dy.xz))*401.,0.,7.);
+        let down=stroke_plate(2.,vec2<f32>(q,along),scale);
+        let threads=stroke_plate(3.,vec2<f32>(.48+1.23*comb+.01*sin(comb*25.+along*4.),along),scale*1.06);
+        let nap=.5+1.02*down+.79*threads+.011*sin(comb*46.+bend*18.);
+        let flank=.49+(h-136.)*.0035+.006*sin(5.*t.y)+bridge*(.00021*(d-120.)+.00037*(width-76.)*smoothstep(85.,168.,d));
+        let toward=clamp((d+32.)/243.,0.,1.);
+        let sideflow=stroke_plate(2.,vec2<f32>(flank+.012*cos(5.*toward),toward),scale);
+        let fineflow=stroke_plate(1.,vec2<f32>(.95*flank+.03*sin(3.6*toward),toward),scale*.91);
+        let wing=.491+sideflow*1.15+.73*fineflow;
+        let direction=smoothstep(29.,94.,width)*smoothstep(31.,94.,h);
+        let crest_plate=smoothstep(70.,118.,h)*smoothstep(27.,103.,d);
+        let raised=select(.30*direction,max(.98*direction,crest_plate*smoothstep(2.,48.,width)),style==5.);
+        let ridge_weight=select(raised,
+            smoothstep(57.,135.,h)*(.38+.59*smoothstep(11.,48.,width)),highside);
+        let shade=mix(1.,.81,bridge*ridge_weight)*(1.-bridge*.43*(1.-smoothstep(3.,45.,width))*smoothstep(90.,140.,d));
+        let mass=.496+shade*(mix(nap,wing,ridge_weight)-.496);
+        brush=mix(brush,mass,joint*shoulder);
+    }
+    let f=(brush-0.502)*mask;
+    // Match a projecting lock to the underlying head at its physical
+    // location. Its source UV can point all the way back to the crown.
+    var dyed=rgb;
+    if iris_data.sweep.w>0. {
+        let local_tone=projected_hair(t, .496+.047*f);
+        dyed=mix(rgb,local_tone,.94*smoothstep(.42,.95,mask));
+    }
+    // G1 folds the dark crown swatch back into the cheek fan. Soften
+    // the discontinuity in head space, retaining the groom underneath.
+    if style==1. && iris_data.params.z>1.5 && iris_data.sweep.w<0. {
+        let band=smoothstep(28.,84.,h+f*15.)*(1.-smoothstep(129.,175.,h));
+        let contour=exp2(-pow(abs(h-86.+.28*d+.22*width+f*19.)/50.,2.));
+        let base=select(vec3<f32>(.007,.0073,.0066),vec3<f32>(.041,.029,.022),iris_data.params.z==3.);
+        let soft=base*exp2(.58*contour-.36*side+.24*ends.y);
+        dyed=mix(dyed,soft,band*mask*(.35+.17*side));
+    }
+    let lum=dot(dyed,vec3<f32>(0.30,0.59,0.11));
+    let shine=vec3<f32>(0.015)*max(0.,f)*(1.-smoothstep(0.03,0.27,lum));
+    // A long saddle shadow under the crest and a softer one below the chin.
+    let root=h+0.0018*(d+24.)*(d+24.)-.09*d+f*17.;
+    let cap=1.-smoothstep(53.,109.,root);
+    let fall=1.-smoothstep(-84.,48.,h+f*12.);
+    let recess=exp2(-pow(abs(root-62.)/22.,2.))*side;
+    let winter=select(0.,1.,iris_data.params.z==1.);
+    let fold=wrap*exp2(-pow(abs(h+width*.26+f*10.-126.)/14.,2.));
+    // Gentle contact shadow below each cheek fan. The silhouette and
+    // strand field move together because both are in the head rest frame.
+    let mantle=side*(1.-smoothstep(50.,122.,d))*smoothstep(58.,108.,width);
+    let parting=abs(h-25.+.18*d+.002*d*d+9.*f);
+    let overlap=mantle*exp2(-pow(parting/20.,2.));
+    let under=fan*(1.-smoothstep(-17.,50.,h+f*19.));
+    let shade=(fold*.55+cap*(.36+2.66*winter)+fall*(.29+.12*winter)
+            +recess*.71+.31*overlap+.17*under
+            +.086*sleeve*(1.-smoothstep(-54.,38.,h)))*mask;
+    // Keep highlight detail in the pale dyes and preserve the ink-dark base.
+    let gain=mix(2.49,1.78,smoothstep(.25,.8,lum)*smoothstep(-.08,.22,f));
+    return max(vec3<f32>(0.),dyed*exp2(gain*f-shade)+shine);
+}
+
+// The same hair greyscale and palette response as looks::hair_shade.
+// Use head-space height and depth for the gradient. Two folded cards
+// can use one painted strand tile but sit at different points in the cut.
+fn projected_hair(p: vec3<f32>, g: f32) -> vec3<f32> {
+    let shape=iris_data.sweep;
+    let width=abs(p.z-.5);
+    let travel=shape.x + p.x*shape.y + (p.y-.5)*shape.z;
+    let bow=.038*sin(10.*width+2.*p.y) + .015*cos(23.*width-5.*p.y);
+    let drift=(g-.5)*.25;
+    let level=clamp(travel+bow+drift,0.,1.);
+    let w=smoothstep(iris_data.root.w,iris_data.end_tone.w,level);
+    let col=mix(iris_data.root.xyz,iris_data.end_tone.xyz,w);
+    let k=dot(col,vec3<f32>(.299,.587,.114));
+    let t=clamp((2.*g-1.)*(1.+1.1*pow(max(0.,k),1.5)),-1.,1.);
+    let dark=exp(min(0.,t)*(1.25+.85*k));
+    let light=max(0.,t);
+    let white=(.22+.23*(1.-k))*(1.-.7*k);
+    let mx=max(max(col.r,col.g),col.b);
+    let sat=(mx-min(min(col.r,col.g),col.b))/max(.0001,mx);
+    let body=1.-.15*k*(1.-min(1.,3.*sat));
+    let pale=select(0.,smoothstep(.19,.53,k),iris_data.params.x==8.);
+    let rgb=max(shape.w,iris_data.params.w)*(1.-.19*pale)*(col*body*dark*(1.+light*(.45-.3*k))+(1.-col)*light*white);
+    let soft=min(rgb,vec3<f32>(.88))+.12*tanh(max(vec3<f32>(0.),rgb-.88)/.12);
+    return pow(max(vec3<f32>(0.),soft),vec3<f32>(2.2));
+}
+
+// Light entering the thin back layer of a tied lock. Some cards have
+// normals facing the opposite way at the same tip. Bias only the direct
+// light response in the rear section. No emission or view-facing switch.
+fn tied_diffuse(in: VertexOut, texel: vec4<f32>, ndl: f32, light: vec3<f32>) -> f32 {
+    let r = iris_data.params.x;
+    let s = iris_data.params.y;
+    if in.tsl.x <= 0. || iris_data.flags.x == 0u ||
+       !((r == 1. && s == 6.) || (r == 2. && s == 2.) ||
+         (r == 3. && (s == 3. || s == 8.))) { return ndl; }
+    let at = 440.*in.tsl.y-215.;
+    let reach = smoothstep(77.,122.,at) * hair_tag(texel);
+    let d = dot(normalize(in.normal + vec3<f32>(1e-6)),light);
+    let through = smoothstep(.03,.92,-d);
+    let fill = (.10+.27*through)*(1.-smoothstep(.08,.68,ndl));
+    let direct=clamp(ndl+reach*fill,0.,1.);
+    if r==3. {
+        let tail=reach*smoothstep(104.,159.,at);
+        let trans=select(.25,.52,s==8.)*tail;
+        return mix(direct,.54+.14*abs(d),trans);
+    }
+    return direct;
+}
+
+// Four uninterrupted flows at the foot of the sparse texture. Each
+// has a prefiltered channel so the fine strokes can fade with distance.
+fn stroke_plate(tile:f32, coords:vec2<f32>, pitch:f32)->f32 {
+    let dims=vec2<f32>(textureDimensions(fringe));
+    let px=vec2<f32>(512.*tile+1.,dims.y-223.)+clamp(coords,vec2<f32>(0.),vec2<f32>(1.))*vec2<f32>(510.,222.);
+    let tones=textureSampleLevel(fringe,samp,px/dims,0.).rg;
+    let tone=mix(tones.x,tones.y,smoothstep(1.13,3.35,pitch));
+    return (tone-.502)*(1.-smoothstep(3.,9.5,pitch));
+}
+// Blend only over the folded hair islands. Position follows skinning
+// and the material uses the same palette curve in both dye modes.
+// A matched palette can have several different hues in the same
+// lock. Add the projected comb as relief, retaining the local pigment.
+// An authored two-tone still receives its continuous head-space dye.
+fn comb_colour(rgb:vec3<f32>,p:vec3<f32>,g:f32)->vec3<f32> {
+    if iris_data.sweep.w < 0. {
+        let height=clamp(g-.5,-.137,.127);
+        return max(vec3<f32>(0.),rgb*exp2(5.15*height));
+    }
+    return projected_hair(p,g);
+}
+
+fn lock_surface(rgb:vec3<f32>,p:vec3<f32>,dx:vec3<f32>,dy:vec3<f32>,s:f32,c:f32)->vec3<f32> {
+    let h=select(240.-400.*p.x,480.-760.*p.x,c>=50. && c<70.);
+    let d=440.*p.y-215.;
+    let z=456.*(p.z-.5);
+    let span=abs(z);
+    let pitch=1.68*max(length(dx),length(dy))*460.;
+    var value=0.;
+    var lift=0.;
+    var blend=0.;
+    if c==23. || c==26. {
+        // Carry a single lock across the join between crown and bob.
+        let short=c==26.;
+        let zone=smoothstep(-19.,31.,d)*(1.-smoothstep(132.,164.,h));
+        if zone<.001 {return rgb;}
+        let radius=select(96.,82.,short);
+        let curve=atan2(z,max(d+19.,16.));
+        let fall=(157.-h)/select(251.,243.,short);
+        // The bob has loose layers terminating above the ear. Through
+        // their shared seam use the same lateral coordinate on both.
+        let bend=smoothstep(.63,.95,span/radius);
+        let turn=mix(z/radius,curve,bend);
+        let u=.5+turn*.259*(1.-.12*fall)+z/radius*.086;
+        let under=smoothstep(.72,1.,fall);
+        let tuck=select(.0,.035,short)*under*clamp(z/27.,-1.,1.);
+        let wrap=tuck+.015*sin(turn*7.+fall*4.8)+.007*cos(turn*5.-fall*6.);
+        let wisps=stroke_plate(2.,vec2<f32>(.54+(u-.5)*1.32+wrap,.1+.84*fall),pitch*1.15);
+        let hair=stroke_plate(select(0.,1.,short),vec2<f32>(u+tuck,fall),pitch);
+        let join=1.-smoothstep(12.,45.,abs(h-74.));
+        blend=zone*mix(select(.87,.92,short),1.,join);
+        let strand=stroke_plate(3.,vec2<f32>(.51+(u+tuck-.5)*1.34+.01*cos(fall*6.+turn*5.),fall),pitch*1.2);
+        value=hair*.215+wisps*.10+strand*.084;
+        let accent=exp2(-pow(abs(50.-h-.67*span)/29.,2.));
+        lift=-.01-.035*smoothstep(102.,153.,h)-.018*under+.013*accent;
+        lift-=select(.004,.052,short)*(1.-smoothstep(-81.,-40.,h+.29*span));
+
+    } else if c==22. {
+        // Continue the comb around the arc over the tie. The old top
+        // triangles double back in UV space, which makes a zigzag in
+        // profile. Blend the radial section into the straight fall.
+        let turn=smoothstep(61.,140.,h);
+        let outer=smoothstep(45.,60.,d)*(1.-smoothstep(40.,66.,span));
+        let tail=mix(smoothstep(73.,107.,d),outer,turn);
+        if tail<.001 {return rgb;}
+        let radial=length(vec2<f32>(d-54.,max(0.,h-104.)));
+        let side=smoothstep(12.,32.,span)*smoothstep(46.,104.,h);
+        let arch=.45+.0097*(radial-49.);
+        let arc=max(.009,.184+.114*(atan2(max(1.,d-54.),h-104.)-1.571));
+        let along=mix((158.-h)/293.,arc,turn);
+        let angle=atan2(z,mix(d-76.,max(1.,radial-30.),turn));
+        let q=.5+.162*angle*(.87+.12*along)+.018*sin(4.5*along);
+        value=.206*stroke_plate(3.,vec2<f32>(q,along),pitch)
+            +.061*stroke_plate(0.,vec2<f32>(q+.017*cos(angle+along*5.),along),pitch);
+        lift=-.005-.042*(1.-smoothstep(.0,.26,along));
+        let rim=smoothstep(31.,71.,radial);
+        lift+=turn*(.012*rim-.004-.025*(1.-rim));
+        // A side view needs the stroke field in the plane of the bend.
+        // Merging UVs here creates a kink as an edge turns away from us.
+        // Interpolate the two sampled fields instead.
+        let return_arc=.218*stroke_plate(1.,vec2<f32>(arch+.006*sin(along*7.),along),pitch)
+            +.102*stroke_plate(3.,vec2<f32>(1.1*arch-.06,along*.92),pitch*1.03);
+        value=mix(value,return_arc,side);
+        blend=tail*(.77+.19*smoothstep(94.,121.,d));
+        // In the two starting palettes, span the folded UVs with the
+        // original continuous groom. Use one rest-space comb on the
+        // lining and outer layer. Custom dyes keep their own projection.
+        if iris_data.sweep.w<0. {
+            // The lining crosses the axis of the old polar mapping.
+            // Use the measured cross sections at the tie and the ends.
+            // Keep parallel lines across the back. Bias the coordinates
+            // gently near the return of the bend, away from its center.
+            let across=z/clamp(68.-.115*min(h,120.),41.,79.);
+            let curve=.5+.417*across+.014*sin(5.*along+.68*across);
+            let strands=.205*stroke_plate(3.,vec2<f32>(curve,along),pitch)
+                +.086*stroke_plate(1.,vec2<f32>(.91*curve+.025+.011*cos(6.*along),along),pitch*1.22);
+            let low=.016*cos(24.*curve+.9*sin(4.*along))+.009*sin(50.*curve-.6*along);
+            let grade=select(vec3<f32>(.98,.98,1.13),vec3<f32>(1.63,1.54,1.35),iris_data.params.z==2.);
+            let inside=1.-smoothstep(93.,127.,d);
+            let depth=1.-.16*mix(inside,1.-rim,turn)-.043*abs(across);
+            let ribs=0.013*cos(38.*arch-.4*sin(4.*along))+.011*sin(25.*arch+along);
+            let grey=clamp(.5+lift+mix(strands+low,return_arc+ribs,side),.35,.64);
+            let flow=projected_hair(p,grey)*pow(grade*depth,vec3<f32>(2.2));
+            let amount=mix(smoothstep(68.,83.,d),outer,turn);
+            return mix(rgb,flow,amount*s);
+        }
+    } else if c==61. || c==65. || c==53. || c==57. {
+        let high=c<60.;
+        let center=select(235.,318.,high);
+        let above=smoothstep(select(107.,213.,high),select(163.,243.,high),h);
+        let reach=smoothstep(select(103.,72.,high),select(165.,134.,high),d);
+        let side=atan2(z,max(19.,d-select(124.,103.,high)));
+        let f=(center-h)/select(274.,187.,high)+.5;
+        let u=.5+.221*side+.049*(z/107.)*(1.-abs(f-.5));
+        let waves=stroke_plate(2.,vec2<f32>(u,f),pitch*.72);
+        value=waves*.205+.088*stroke_plate(0.,vec2<f32>(u+.02*sin(side*8.+f*5.),f),pitch*.83);
+        lift=-.013-.03*abs(f-.5);
+        blend=above*reach*.97;
+    } else if c==54. || c==58. {
+        let rear=smoothstep(67.,107.,d)*(1.-smoothstep(-40.,-13.,h));
+        let u=.5+.0061*z;
+        let f=(-h-5.)/126.;
+        value=stroke_plate(1.,vec2<f32>(u,f),pitch*1.29)*.194;
+        lift=-.011-.051*(1.-smoothstep(.18,.46,f));
+        blend=rear*.86;
+    }
+    if c==42. || c==43. || c==44. || c==46. || c==47. || c==77. {
+        // Upright rear sections. A gathered crown pulls the strokes
+        // inward. Flared tips instead swing out from the shoulder.
+        let gathered=c==42. || c==77.;
+        let folded=c==44.;
+        let reach=smoothstep(17.,65.,d)*(1.-smoothstep(118.,169.,h));
+        if reach<.001 { return rgb; }
+        let t=clamp((167.-h)/select(283.,335.,c==46. || c==47.),.0,1.);
+        let z0=z/117.;
+        let a=atan2(z,d+21.);
+        let breadth=smoothstep(35.,88.,span);
+        let spread=select(select(-.21,.14,c==47.),.42,gathered);
+        let curl=mix(.328*z0,.261*a,breadth)*(1.+spread*(t-.36));
+        let edge=select(0.,sin(5.2*t)*.046,folded);
+        let sweep=select(0.,.097,c==47.)*z0*exp2(-pow(abs(t-.32)/.31,2.));
+        let relax=select(.0,1.,c==47.);
+        let shift=relax*(.021*sin(5.6*t-2.3*z0)+.014*cos(9.2*z0+5.*t)
+            -.019*sin(7.*t+3.2*z0)*smoothstep(.33,.88,t));
+        let q=.5+curl+edge*z0+.009*sin(5.*a+t*2.)+sweep+shift;
+        let f=stroke_plate(0.,vec2<f32>(q,t),pitch);
+        let g=stroke_plate(3.,vec2<f32>(.47+1.08*curl+.012*sin(8.*t+a)+shift*.76,t),pitch*1.12);
+        lift=-.007-.029*smoothstep(.70,.99,t)+.011*exp2(-pow(abs(t-.36)/.12,2.));
+        let shade=select(.10,.33,gathered)*(1.-smoothstep(-60.,38.,h));
+        value=(.201*f+.137*g)-shade*.18;
+        blend=reach*select(.45,select(.7,.79,c==47.),c==46. || c==47.);
+        if c==47. {
+            let centre=1.-smoothstep(38.,89.,span);
+            blend=max(blend,.94*centre*smoothstep(22.,62.,d));
+            let layer=exp2(-pow(abs(t-.52-.13*sin(3.*z0+1.6)-.04*cos(11.*z0))/.074,2.));
+            value+=.015*sin(35.*q-2.*t)-.018*layer;
+        }
+        if folded || gathered {
+            // Retain the original direction of the tied strands.
+            blend*=smoothstep(-25.,55.,h);
+        }
+    }
+    if c==62. || c==66. {
+        // The loop and the cap are distinct. Keep the inner return in
+        // shadow as the hair bends away from the band.
+        let loop_mask=smoothstep(100.,132.,d)*smoothstep(219.,242.,h)*(1.-smoothstep(40.,51.,span));
+        let reach=clamp((d-96.)/121.,0.,1.);
+        let theta=atan2(z,max(9.,h-242.));
+        let q=.503+.194*theta+.017*sin(4.8*reach+2.*theta);
+        let roll=stroke_plate(1.,vec2<f32>(q,reach),pitch*1.13);
+        let wisps=stroke_plate(3.,vec2<f32>(.51+.0059*z+.004*sin(reach*8.),reach),pitch*1.06);
+        value=.197*roll+.086*wisps;
+        lift=-.007-.062*(1.-smoothstep(236.,262.,h))-.037*(1.-smoothstep(.04,.46,reach));
+        blend=.75*loop_mask;
+    }
+    if c>50. && c<69. {
+        // The caps on the small heads mirror on the centreline. Follow
+        // the round of the scalp between the part and the ears. Keep the
+        // tuft, knot, ornaments and separate tails in their own mappings.
+        let wedge=c==52. || c==56.;
+        let seam=c==54. || c==58.;
+        let ribbon=c==64. || c==68.;
+        let pony=c==63. || c==67.;
+        let flat=c==62. || c==66.;
+        let main=smoothstep(0.,84.,d)*(1.-smoothstep(201.,290.,h));
+        let slot=select(1.,1.-smoothstep(89.,146.,span),ribbon || pony);
+        let knotcut=select(1.-smoothstep(157.,212.,d),1.,wedge || seam || flat);
+        let weight=main*slot*(1.-blend)*knotcut;
+        if weight>.001 {
+            let along=clamp((290.-h)/335.,0.,1.);
+            let theta=atan2(z,max(1.,d+31.));
+            let ratio=select(.063,.16,pony || ribbon || seam);
+            let curve=theta*(.252+ratio*along)+.00028*z;
+            let curl=.008*sin(5.2*theta-4.*along)+.023*cos(3.8*along)*theta;
+            let q=.5+curve+curl;
+            let wav=stroke_plate(select(2.,1.,flat),vec2<f32>(q,along),pitch*.79);
+            let fine=stroke_plate(3.,vec2<f32>(q-.021*cos(7.*theta-4.*along),along),pitch*.78);
+            let knot=select(.008,.027,seam || ribbon);
+            // Old cards near the nape have their grain at a right angle.
+            // Soften the valley beneath the shorter cut and carry the
+            // colour through to the lowest points.
+            let overlap=select(0.,.010,wedge)*exp2(-pow(abs(h-82.+18.*cos(7.*theta))/27.,2.));
+            let dim=select(-.019,-.011,wedge)-knot*smoothstep(.65,.89,along)-overlap;
+            let middle=1.-smoothstep(26.,111.,span);
+            let amount=weight*select(select(.25+.45*middle,.53+.34*middle,flat || seam),.43+.087*middle,wedge);
+            value=mix(value,.214*wav+.121*fine,amount/max(.001,amount+blend));
+            lift=mix(lift,dim,amount/max(.001,amount+blend));
+            blend+=amount;
+        }
+    }
+    if blend<.001 {return rgb;}
+    return mix(rgb,comb_colour(rgb,p,clamp(.5+lift+value,.35,.64)),blend*s);
+}
+
+
+// Only carved into existing hair cutouts. Independent left and right
+// contours break the mirror without moving any vertex or exposing UV padding.
+fn tip_cut(uv:vec2<f32>,side:f32,footprint:f32)->f32 {
+    let style = u32(iris_data.params.x-1.)*8u + u32(iris_data.params.y-1.);
+    let p = fract(uv)*1024.;
+    let tile = vec2<u32>(p/16.);
+    let i = style*4096u+tile.y*64u+tile.x;
+    let id = vec2<u32>(round(textureLoad(fringe,vec2<u32>(i%2048u,i/2048u),0).rg*255.));
+    let code = id.x+id.y*256u;
+    if code==0u {return 0.;}
+    let k = code-1u;
+    let origin = vec2<f32>(vec2<u32>(1u+18u*(k%112u),129u+18u*(k/112u)));
+    let loc = origin+(p-vec2<f32>(tile)*16.);
+    let pair = textureSampleLevel(fringe,samp,loc/vec2<f32>(textureDimensions(fringe)),0.).rg;
+    return mix(pair.r,pair.g,smoothstep(.489,.511,side))*(1.-smoothstep(1.8,5.,footprint));
+}
+
+// Keep the material response common between the portrait and field rigs.
+// Derivatives are supplied before the alpha test. No derivatives inside
+// the per-fragment hair branch, including on tiny individual cards.
+fn groom_batch(in: VertexOut) -> bool {
+    return on_face(in) || (in.piece & 512u) != 0u;
+}
+
+// Hume F 8. The two lobes scatter along the direction measured in the
+// Studio 90 fibre texture. Reversing a tangent on a mirrored island
+// must not rotate the glint. Both peaks vanish with the incident light.
+// Per-style occlusion in the head's rest frame. A lower lock loses
+// direct illumination under its neighbour while the top lip catches a
+// little grazing light. The masks follow the same head through turns
+// and motion, independently of the dye or a mirrored UV island.
+// Layered relief at a junction should break up into fibres, not a
+// smooth outline. Use the groom's luminance relative to its immediate
+// neighbourhood. Sample at a fixed material scale, independent of zoom.
+fn lock_contrast(in:VertexOut, hair:f32, tone:vec3<f32>, facing:f32, span:f32) -> f32 {
+    if iris_data.flags.y==0u || hair<=.05 || !groom_batch(in) {return 1.;}
+    let strand=dot(tone,vec3<f32>(.299,.587,.114));
+    let local=textureSampleLevel(tex,samp,in.uv,2.9);
+    let level=dot(to_gamma(local.rgb),vec3<f32>(.299,.587,.114));
+    let trust=smoothstep(.79,.91,local.a)*smoothstep(.05,.99,hair)*(1.-smoothstep(.005,.022,span));
+    let relief=clamp((strand-level)/max(.145,level),-.30,.30);
+    return 1.+trust*relief*(.25+.19*facing);
+}
+
+fn layer_light(in:VertexOut, key:vec3<f32>, hair:f32, footprint:f32)->f32 {
+    if iris_data.flags.x==0u || iris_data.flags.y==0u || in.tsl.x<=0. || hair<=.04 || !groom_batch(in) {return 1.;}
+    let bounds=iris_data.flags.yzw;
+    let lo=vec3<f32>(bounds & vec3<u32>(255u));
+    let hi=vec3<f32>(bounds >> vec3<u32>(8u));
+    let pos=(in.tsl*255.-lo)/max(hi-lo,vec3<f32>(1.));
+    if any(pos<=vec3<f32>(0.)) || any(pos>=vec3<f32>(1.)) {return 1.;}
+    let masks=textureSampleLevel(lock_field,samp,clamp(pos,vec3<f32>(.00625),vec3<f32>(.99375)),0.).rg;
+    let n=normalize(in.normal+vec3<f32>(1e-6));
+    let sun=clamp(dot(n,key),0.,1.);
+    let id=u32(iris_data.params.x*10.+iris_data.params.y);
+    let shadow=masks.r*(.535-.176*sun);
+    let rim=masks.g*(.078+.152*sun)*(1.-masks.r);
+    let amount=smoothstep(.05,.92,hair)*(1.-smoothstep(.012,.041,footprint));
+    var fold=rim-shadow;
+    let up=240.-400.*in.tsl.x;
+    let back=440.*in.tsl.y-215.;
+    let side=456.*abs(in.tsl.z-.5);
+    if id==42u {
+        // The plait continues from the crown down behind both ears.
+        // Alternate the two rows so the lower arch tucks back under.
+        let across=back+.414*up-89.+.33*max(0.,up-127.)+.39*max(0.,31.-up);
+        let u=(atan2(side,up-51.)+.04)*24.;
+        let v=across/15.;
+        let bulk=exp2(-v*v*1.55)*smoothstep(-18.,18.,up);
+        let weft=cos(1.18*u+abs(v)*4.9+1.56*tanh(5.*v));
+        let trough=1.-smoothstep(-.98,.03,weft);
+        let middle=exp2(-46.*v*v);
+        let knot=bulk*((.068+.164*sun)*weft-.16*trough-.16*middle+.085);
+        let foot=exp2(-3.4*pow(abs(abs(v)-1.05),2.))*smoothstep(-19.,19.,up);
+        fold=fold*.72+knot-foot*(.23-.073*sun);
+    }
+    if id==38u {
+        // Loose nape below the fan. Keep the projecting bun bright.
+        let fall=smoothstep(43.,85.,back)*(1.-smoothstep(93.,123.,back));
+        fold-=fall*(1.-smoothstep(18.,84.,up))*(.27-.083*sun);
+    }
+    if id==75u {
+        let bow=up-94.-.59*side;
+        let near=1.-smoothstep(-88.,-32.,back);
+        let lower=near*smoothstep(0.,13.,-bow)*(1.-smoothstep(41.,81.,side));
+        fold+=lower*(.063+.092*sun);
+    }
+    return 1.+clamp(fold,-.46,.25)*amount;
+}
+
+
+fn hf8_strength() -> f32 {
+    if iris_data.params.x==2. && iris_data.params.y==8. && iris_data.flags.x!=0u {
+        return max(-iris_data.params.z-1.,0.);
+    }
+    return 0.;
+}
+// The temple tucks behind the ear on just the exposed side. Use one
+// transverse coordinate for strand colour, lock relief and anisotropy.
+// Coordinates are fixed in the bind pose, including across UV splits.
+// The side seam follows the hair panels through (-7,73), (25,77)
+// and (55,90) mm (back, up). The upper locks continue to the tie.
+// The curtain underneath keeps the vertical strands of the HD groom.
+// x = strand coordinate, y = comb weight, z = signed distance from
+// the hem, w = exposed overlap. Do not brush the loose front fringe.
+fn hf8_comb(p:vec3<f32>)->vec4<f32> {
+    let x=240.-400.*p.x;
+    let y=440.*p.y-215.;
+    let z=456.*(p.z-.5);
+    let rise=y+30.;
+    let q=76.+(x-76.-.00345*rise*rise)/max(.65,1.+.0043*(y+40.));
+    let behind=y+7.-.23*max(73.-x,0.);
+    let join=68.15+2.8*(1.-smoothstep(-4.,23.,y))+.74*sin(.106*y)+.18*cos(.238*y);
+    let edge=q-join;
+    // Curve the first downward lock around the ear. A few longer
+    // filaments carry the arc past the edge before tucking under it.
+    let d=behind-4.8*exp2(-abs(edge)*.18)+.62*sin(.155*x)+.28*sin(.43*x);
+    let fall=smoothstep(-3.2,3.6,d);
+    let far_side=select(0.,1.,z>0.);
+    let span=smoothstep(-3.,14.,y)*(1.-smoothstep(37.,61.,y));
+    let bow=clamp(1.-.00106*(y-23.)*(y-23.),0.,1.);
+    let tail1=(edge+.35+1.77*bow+.42*sin(.135*y+far_side))/.37;
+    let tail2=(edge+1.25+2.2*bow+.69*cos(.143*y+2.7*far_side))/.29;
+    let wisps=span*exp2(-abs(y-31.+far_side*15.)*.075);
+    let loose=.43*span*exp2(-tail1*tail1)+.285*wisps*exp2(-tail2*tail2);
+    let lower=1.-smoothstep(-1.1,1.7,edge);
+    let upper=1.-lower*fall*(1.-loose);
+    let near=smoothstep(29.,46.,-z)*smoothstep(-101.,-83.,y);
+    let far=smoothstep(31.,51.,z)*smoothstep(-26.,-11.,y);
+    let tied=(near+far)*smoothstep(15.,34.,x)*(1.-smoothstep(129.,152.,x))
+             *(1.-smoothstep(56.,77.,y));
+    let overlap=smoothstep(-25.,3.,y)*(1.-smoothstep(55.,76.,y))
+                *smoothstep(33.,51.,abs(z));
+    return vec4<f32>(q,tied*upper,edge,overlap);
+}
+// Broad lock curvature in millimetres in the head's bind frame. This
+// supplies a slope to the light calculation, never a stripe of colour.
+// The local fall follows the bang, the swept temple and the rear fan.
+fn hf8_profile(p: vec3<f32>)->vec2<f32> {
+    let x=240.-400.*p.x;
+    let y=440.*p.y-215.;
+    let z=456.*(p.z-.5);
+    let side=abs(z);
+    let crown=smoothstep(72.,144.,x);
+    let swept=smoothstep(-38.,9.,y)*(1.-smoothstep(42.,86.,y))
+             *smoothstep(48.,95.,x)*smoothstep(15.,47.,side);
+    // Continuous around the ear. Blend the relief of the two surfaces
+    // rather than lerping incompatible texture coordinates.
+    let a=atan2(z,.0001-y);
+    let rise=clamp((x-55.)*.011,-1.25,1.18);
+    let arc=a+.093*rise*cos(a)+.023*sin(4.*a+.67*rise)+.014*cos(5.*a-.9*rise);
+    let tip=1.-smoothstep(-42.,55.,x);
+    let main=cos(19.*arc+.57*sin(6.*arc+.9*rise)+.13*rise);
+    let lead=.78*main+.42*cos(11.*arc+.63*rise)+.23*cos(27.*arc-.47*rise);
+    let turn=x+.31*y-.0037*y*y;
+    let b=turn*.298+.47*sin(.076*turn+.64*rise);
+    let crest2=.58*cos(b)+.39*cos(.63*b-.6)+.16*cos(1.6*b+.52);
+    let radial=smoothstep(22.,86.,length(vec2<f32>(z,y)));
+    let lift=lead*(.06+.94*radial)*(1.-.32*crown-.28*tip);
+    let comb=hf8_comb(p);
+    let phase=comb.x*.286+.52*cos(.13*comb.x);
+    let brush=.81*cos(phase)+.42*cos(.63*phase-.75)+.22*cos(1.71*phase);
+    // Roll the top layer into the light, then turn it under. No
+    // interpolation of tangents between the crossing sets of hairs.
+    let roll=(comb.z-6.)/7.;
+    let fold=comb.w*exp2(-roll*roll);
+    let bottom=mix(lift,crest2,swept*(1.-comb.w));
+    let profile=mix(bottom,brush*.72,comb.y)+1.76*fold;
+    // The edge of the short fan stands clear of the long layer, which
+    // darkens towards its root. Taper the occlusion along the hem.
+    let over=smoothstep(83.,100.,y)*(1.-smoothstep(22.,43.,side));
+    let end=over*(1.-smoothstep(31.,75.,x));
+    let collar=(1.-smoothstep(-47.,5.,x))*smoothstep(8.,56.,y);
+    let bang=(1.-smoothstep(45.,85.,x))*(1.-smoothstep(-91.,-56.,y));
+    let root=smoothstep(109.,148.,x)*(1.-smoothstep(0.,51.,abs(y+5.)));
+    let temple=smoothstep(36.,65.,side)*smoothstep(6.,33.,y)*(1.-smoothstep(44.,85.,y));
+    let beneath=exp2(-pow(abs((x-47.+.18*(y-34.))/23.),2.))*temple;
+    let edge=1.-smoothstep(3.,22.,abs(x-(32.+.44*side)));
+    let close=edge*smoothstep(52.,78.,y)*(1.-smoothstep(86.,110.,y));
+    let tuck=comb.w*exp2(-comb.z*comb.z*.092);
+    let turn_in=comb.w*exp2(-abs(y-1.-.14*max(70.-x,0.))*.086)
+                 *smoothstep(34.,60.,x)*(1.-smoothstep(67.,79.,x));
+    let cavity=.154*end+.186*collar+.155*bang+.142*root+.085*beneath+.147*close+.099*tuck+.066*turn_in;
+    return vec2<f32>(profile,cavity);
+}
+fn hf8_form(in:VertexOut,wx:vec3<f32>,wy:vec3<f32>,cx:vec3<f32>,cy:vec3<f32>,power:f32)->vec4<f32> {
+    let layer=hf8_profile(in.tsl);
+    let scale=vec3<f32>(400.,440.,456.);
+    let a=max(.001,length(cx*scale));
+    let b=max(.001,length(cy*scale));
+    let kx=1./max(a,1.);
+    let ky=1./max(b,1.);
+    let hx=(hf8_profile(in.tsl+cx*kx).x-layer.x)/(kx*a);
+    let hy=(hf8_profile(in.tsl+cy*ky).x-layer.x)/(ky*b);
+    let n=normalize(in.normal+vec3<f32>(1e-7));
+    let dx=normalize(wx+vec3<f32>(1e-9));
+    let dy=normalize(wy+vec3<f32>(1e-9));
+    let correlation=dot(dx,dy);
+    let slope=(hx*dx+hy*dy-correlation*(hy*dx+hx*dy))/max(.40,1.-correlation*correlation);
+    let limit=inverseSqrt(1.+11.*dot(slope,slope));
+    let strength=limit*(.42+.27*power)*(1.-smoothstep(1.6,6.,min(a,b)));
+    let normal=normalize(n-strength*(slope-n*dot(slope,n)));
+    return vec4<f32>(normal,layer.y);
+}
+
+
+// A shallow cartilage cross-section in the curved F8 ear's rest frame.
+// Return height in mm, local tone change and a feathered skin boundary.
+fn hf8_ear(p:vec3<f32>)->vec3<f32> {
+    let up=240.-400.*p.x;
+    let back=440.*p.y-215.;
+    let side=abs(456.*(p.z-.5));
+    let y=(54.-up)/51.;
+    let x=(back+26.)/30.-.095*(y-.48);
+    let r=length(vec2<f32>((x-.467)*1.94,(y-.457)*2.15));
+    let area=(1.-smoothstep(.97,1.14,r))*smoothstep(55.,64.,side);
+    if area<.001 {return vec3<f32>(0.);}
+    let along=smoothstep(.06,.28,x)*(1.-smoothstep(.64,.84,y));
+    let rim=along*exp2(-pow(abs(r-.874)/.098,2.));
+    let channel=along*exp2(-pow(abs(r-.673)/.073,2.));
+    // Follow the antihelix up from the lobe. Give its two arms different
+    // lengths and taper them off independently into the upper bowl.
+    let u=y-.46;
+    let stem=x-.574+.36*u+3.7*u*u;
+    let trunk=exp2(-stem*stem*493.)*smoothstep(.29,.387,y)*(1.-smoothstep(.57,.689,y));
+    let branch=x-.566-.78*(y-.367)-1.65*(y-.367)*(y-.367);
+    let front=exp2(-branch*branch*545.)*smoothstep(.139,.236,y)*(1.-smoothstep(.32,.409,y));
+    let branch2=x-.584+.74*(y-.37)+1.1*(y-.37)*(y-.37);
+    let rear=exp2(-branch2*branch2*837.)*smoothstep(.207,.264,y)*(1.-smoothstep(.321,.397,y));
+    // Blend the sloped arms before taking normal derivatives. A hard
+    // maximum here produces a hairline crease right at their junction.
+    let arms=front+.76*rear*(1.-front);
+    let ridge=arms+trunk*(1.-arms);
+    let fossa=exp2(-116.*(x-.565)*(x-.565)-209.*(y-.255)*(y-.255));
+    // The forward lip sweeps down into a shallow ledge. Separate the
+    // small tragus from the lower fold without outlining the whole lobe.
+    let cross=y-.358-.39*(x-.245)+1.36*(x-.31)*(x-.31);
+    let shelf=exp2(-cross*cross*725.)*smoothstep(.098,.252,x)*(1.-smoothstep(.317,.487,x));
+    let inner=x-.247-.16*(y-.545);
+    let tragus=exp2(-inner*inner*138.-(y-.55)*(y-.55)*194.);
+    let pit=exp2(-(x-.345)*(x-.345)*64.-(y-.533)*(y-.533)*69.);
+    let meatus=exp2(-(x-.329)*(x-.329)*213.-(y-.549)*(y-.549)*189.);
+    let ledge=y-.65+1.16*(x-.377)*(x-.377);
+    let lower=exp2(-ledge*ledge*526.-(x-.442)*(x-.442)*78.);
+    let lip=exp2(-(x-.395)*(x-.395)*41.-(y-.709)*(y-.709)*497.);
+    let fold=.62*rim+.81*ridge+.77*tragus-.41*channel-.34*pit-.29*lip
+        +.56*shelf+.47*lower-.27*fossa-.30*meatus;
+    let tone=.118*rim+.46*ridge+.88*tragus-.355*channel-.22*lip
+        +.58*pit-.57*meatus-.42*smoothstep(.9,1.056,r)*along
+        +.42*shelf+.31*lower-.176*fossa;
+    return vec3<f32>(fold,tone,area);
+}
+fn hf8_light(in:VertexOut, light:vec3<f32>, base:f32, hair:f32) -> f32 {
+    if hair<=.001 || in.tsl.x<=0. || hf8_strength()==0. {return base;}
+    let n=normalize(in.normal+vec3<f32>(1e-6));
+    let d=dot(n,light);
+    let wrap=clamp((d+.19)/1.19,0.,1.);
+    let through=.092*smoothstep(.1,.94,-d);
+    return mix(base,wrap+through,.39*hair);
+}
+// Both sides meet at the part but have different overlaps. Work in
+// bind-pose millimetres. Only the swept panel receives this shade.
+// Atlas position separates it from the loose cards and from the
+// exposed sideburn, which can occupy the same space in profile.
+fn hf8_fringe(p:vec3<f32>,uv:vec2<f32>,light:f32)->f32 {
+    let up=240.-400.*p.x;
+    let back=440.*p.y-215.;
+    let z=456.*(p.z-.5);
+    let panel=128.*uv;
+    if up<43. || up>156. || back>5. || panel.x<72. || panel.y<39. {return 1.;}
+    let receive=smoothstep(72.,80.,panel.x)*smoothstep(39.,46.,panel.y)
+        *(1.-smoothstep(-13.,5.,back));
+    // Trace the long lock from the ear to the part. On the other
+    // temple the short fringe ends higher and clears the low roots.
+    let h=up-75.5;
+    let long_edge=-28.2-.18*h-.47*max(h,0.)-.21*max(h-33.5,0.);
+    let rise=up-96.;
+    let short_edge=-78.3+.422*rise+1.08*max(-rise,0.)-.94*max(rise-27.,0.);
+    let left=smoothstep(-12.,19.,z);
+    let part=smoothstep(112.,134.,up)*(1.-smoothstep(7.,42.,abs(z)));
+    let line=mix(mix(short_edge,long_edge,left),-74.5,part);
+    let dist=back-line;
+    let skirt=mix(smoothstep(80.,99.,up),smoothstep(43.,79.,up),left);
+    let fade=skirt*(1.-smoothstep(122.,147.,up))*(1.-.48*part);
+    // Keep some fill in the gap, especially under a frontal key.
+    // The narrow contact and diffuse skirt have separate falloffs.
+    let spread=mix(12.9,10.6,left)-3.4*light;
+    let d=(dist-1.45)/spread;
+    let edge=exp2(-d*d);
+    let halo=.73*edge+.27*exp2(-.34*d*d);
+    let cover=receive*fade*smoothstep(-8.,.5,dist);
+    let fall=cover*halo*mix(.28,.368,left)*(1.-.335*light);
+    // At the short corner the first few strands curl towards the
+    // forehead before meeting the main sweep. Taper the extra contact
+    // towards the crown and fade it out above the bare sideburn.
+    let start=(1.-left)*receive*smoothstep(83.,98.,up)*(1.-smoothstep(117.,137.,up));
+    let fold=(back-short_edge-2.4)/(6.8-1.9*light);
+    let contact=start*exp2(-fold*fold)*(.145-.058*light)*smoothstep(-7.,0.,dist);
+    return (1.-fall)*(1.-contact);
+}
+
+fn hf8_depth(p:vec3<f32>,uv:vec2<f32>,key:vec3<f32>,normal:vec3<f32>)->f32 {
+    let up=240.-400.*p.x;
+    let back=440.*p.y-215.;
+    let side=abs(456.*(p.z-.5));
+    let nape=smoothstep(31.,62.,back)*(1.-smoothstep(81.,103.,back))*
+        (1.-smoothstep(31.,66.,side))*smoothstep(-9.,39.,up)*(1.-smoothstep(86.,116.,up));
+    let turn=-18.+.0066*(up-95.)*(up-95.);
+    let overlap=exp2(-pow(abs(back-turn)/12.,2.))*smoothstep(51.,71.,side)*smoothstep(17.,56.,up);
+    let seam=exp2(-pow(abs(back-(35.-.0068*side*side))/13.,2.))*smoothstep(111.,143.,up);
+    let light=clamp(dot(normalize(normal+vec3<f32>(1e-6)),key),0.,1.);
+    // The hanging curtain receives shadow under the short, rounded fan.
+    // Limit it to the inner layer so light still catches the outer tips.
+    let hem=33.+.014*side*side;
+    let below=(up-hem+3.)/17.;
+    let shade=exp2(-below*below)*smoothstep(41.,65.,back)
+        *(1.-smoothstep(83.,98.,back))*(1.-smoothstep(31.,54.,side));
+    // The lower hair receives contact shade. Let more light under
+    // the lip on the lit side. Keep the two silhouettes independent.
+    let comb=hf8_comb(p);
+    let inset=(comb.z+2.4)/(13.1-4.7*light);
+    let receive=comb.w*(1.-smoothstep(-1.3,2.2,comb.z))*(1.-.32*comb.y);
+    let cast_shadow=receive*exp2(-inset*inset)*(.399-.135*light);
+    let base=1.-(.29*nape+.211*shade+.16*overlap+.20*seam)*(1.18-.41*light);
+    // At the tie the gathered section is a separate UV panel. Keep
+    // its raised surface in the light. Occlude the underlying crown
+    // along the tapered footprint, then let the root open into the fan.
+    let fan=smoothstep(104.,108.,uv.y*128.);
+    let crown=smoothstep(88.,126.,up)*smoothstep(14.,37.,back);
+    let tuck=abs(side-(15.+.63*(back-38.)));
+    let rim=exp2(-tuck*tuck/106.)*(1.-smoothstep(58.,84.,back));
+    let root=exp2(-pow(abs(back-42.)/18.,2.))*(1.-smoothstep(19.,37.,side));
+    // Curve the receiving shadow around the first section of the tail.
+    // Pull in from both edges, preserving the light on the convex centre.
+    let edge=up-(149.-.66*side-.006*side*side);
+    let spread=9.8-3.7*light;
+    let under=exp2(-edge*edge/(spread*spread))*(1.-smoothstep(29.,46.,side));
+    let joint=exp2(-pow(abs(back-50.+side*.25)/26.,2.))*(1.-smoothstep(14.,34.,side));
+    let pinch=crown*((1.-fan)*(.35*rim+.21*root+.30*under)+fan*(.35*joint+.17*under));
+    // Recess the hair against the outer helix, with soft penumbra and
+    // fill on the lit side. Do not tint the skin or the loose front lock.
+    let arc=vec2<f32>((back+11.5+.12*(up-32.))/16.8,(up-29.)/26.);
+    let dist=length(arc)-.91;
+    let ear=smoothstep(52.,66.,side)*(1.-smoothstep(83.,94.,side))
+          *smoothstep(-29.,-18.,back)*(1.-smoothstep(6.,18.,back));
+    let fold=ear*exp2(-dist*dist*8.4);
+    let beneath=hf8_fringe(p,uv,light);
+    return base*(1.-cast_shadow)*(1.-(.96-.40*light)*(pinch+.385*fold))*beneath;
+}
+
+fn fibre_spec(in:VertexOut,source:vec3<f32>,wx:vec3<f32>,wy:vec3<f32>,
+              gx:vec2<f32>,gy:vec2<f32>,across_x:f32,across_y:f32)->f32 {
+    let view_dir = normalize(u.eye.xyz - in.world + vec3<f32>(0.000001));
+    let half_dir = normalize(view_dir + source + vec3<f32>(0.000001));
+    let normal0 = normalize(in.normal + vec3<f32>(0.000001));
+    let n = select(-normal0,normal0,dot(normal0,view_dir)>=0.0);
+    var field=vec2<f32>(0.0);
+    if iris_data.params.x!=8.0 {
+        field=textureSampleLevel(fibre_axis,samp,in.uv,0.0).rg*2.0-1.0;
+    }
+    let angle=0.5*atan2(field.y,field.x+0.000001);
+    let axis=vec2<f32>(cos(angle),sin(angle));
+    var raw=wx*(gy.y*axis.x-gy.x*axis.y)+wy*(gx.x*axis.y-gx.y*axis.x);
+    // The Elvaan ends have their own continuous transverse
+    // coordinate. Follow it as the two tail bones flex.
+    if in.nscale>=139.99 && in.nscale<=141.01 {
+        raw=wx*across_y-wy*across_x;
+    }
+    var swept=0.;
+    if hf8_strength()>0. && in.tsl.x>0. {
+        swept=hf8_comb(in.tsl).y;
+        let aligned=wx*across_y-wy*across_x;
+        let sign_dir=select(-1.,1.,dot(aligned,raw)>=0.);
+        raw=mix(normalize(raw+vec3<f32>(1e-14)),sign_dir*normalize(aligned+vec3<f32>(1e-14)),swept);
+    }
+    let projected=raw-n*dot(n,raw);
+    let tangent=projected*inverseSqrt(max(1e-22,dot(projected,projected)));
+    let conditioning=abs(gx.x*gy.y-gx.y*gy.x)/max(1e-14,length(gx)*length(gy));
+    var confidence=smoothstep(0.09,0.52,length(field))*smoothstep(0.03,0.25,conditioning)*(1.0-smoothstep(0.006,0.021,max(length(gx),length(gy))));
+    if in.nscale>=139.99 && in.nscale<=141.01 {
+        confidence=.81*(1.-smoothstep(.029,.089,max(abs(across_x),abs(across_y))));
+    }
+    // The overlaid UVs on the bobs do not follow the new continuous
+    // stroke field. Use a smooth response across the back seam.
+    let rear=iris_data.params.x==2. && (iris_data.params.y==3. || iris_data.params.y==6.);
+    if rear { confidence*=1.-smoothstep(.481,.572,in.tsl.y); }
+    if iris_data.params.x==2. && iris_data.params.y==2. {
+        // Tangent frames reverse along this mirrored strip. Use the
+        // interpolated normal for the broad response across the join.
+        confidence*=1.-smoothstep(72.,99.,440.*in.tsl.y-215.);
+    }
+    // Crossed cards share identical pigment in mirrored UV regions.
+    // Let reflected light widen there, instead of tracking both frames.
+    let style=iris_data.params.x*10.+iris_data.params.y;
+    if style==33. || style==38. || style==72. {
+        confidence*=1.-.84*smoothstep(.59,.79,in.tsl.y);
+    }
+    if style>=50. && style<70. {
+        confidence*=1.-.81*smoothstep(.58,.86,in.tsl.y);
+    }
+    if style==47. {confidence*=1.-.9*smoothstep(.58,.73,in.tsl.y);}
+    let h=dot(half_dir,tangent);
+    let facing=clamp(dot(n,half_dir),0.0,1.0);
+    let power=hf8_strength();
+    if power>0. && in.tsl.x>0. {
+        let above=240.-400.*in.tsl.x;
+        let rear=440.*in.tsl.y-215.;
+        let bevel=.07+.017*power;
+        let t2=h*h;
+        let crown=smoothstep(80.,145.,above);
+        // Offset longitudinal peaks to either side of the tilted cuticle.
+        let tilt=bevel*(.58+.42*crown);
+        let slope=abs(h)-tilt;
+        let broad=exp2(-9.4*t2);
+        let glint=exp2(-47.*slope*slope);
+        let facing2=facing*facing;
+        let facing4=facing2*facing2;
+        let quality=.86*mix(confidence,.88,swept)*(1.-.48*smoothstep(69.,104.,rear));
+        let satin=mix(.48*facing4,(.68*broad+.32*glint)*facing2,quality);
+        let contact=hf8_depth(in.tsl,in.uv,source,n);
+        let shine=(.194+.086*power)*satin*contact;
+        return shine*smoothstep(-.08,.58,dot(n,source));
+    }
+    let satin=mix(0.46*pow(facing,4.0),exp2(-10.5*h*h)*facing*facing,confidence);
+    // Short fur scatters light over a wider angle than a long lock.
+    let fur = iris_data.params.x==8.0;
+    let nap = mix(0.42*pow(facing,3.),exp2(-6.*h*h)*facing,confidence);
+    let m5=iris_data.params.x==7. && iris_data.params.y==5. && !(in.uv.x>.5 && in.uv.y<.146);
+    // Broad satin with a narrower highlight that follows the strand.
+    let narrow=exp2(-27.*h*h)*facing*facing;
+    let silk=.116*satin+.051*confidence*narrow;
+    // Stagger the highlight over nested locks, keeping its direction
+    // fixed to the surface as the camera moves. Broaden and soften it
+    // at grazing angles and on low-confidence areas of the axial map.
+    let width=abs(in.tsl.z-.5);
+    let band=sin(38.*in.tsl.x+14.*in.tsl.y+23.*width);
+    let groups=cos(51.*in.tsl.z-18.*in.tsl.y+11.*in.tsl.x);
+    let loft=.87+.08*band+.11*groups;
+    let cut=.116*satin+.055*confidence*narrow*loft;
+
+    return select(select(cut,silk,m5),0.177*nap,fur)*smoothstep(0.,.72,dot(n,source));
+}
+
 fn actor_colour(in: VertexOut, ff: bool) -> vec4<f32> {
-    let texel = textureSample(tex, samp, in.uv);
+    // Keep grazing face samples off unrelated atlas islands, especially at the lip seam.
+    let wx=dpdx(in.world);
+    let wy=dpdy(in.world);
+    let gx=dpdx(in.uv);
+    let gy=dpdy(in.uv);
+    let span=max(length(gx),length(gy));
+    let scale=select(1.0,min(1.0,0.006/max(0.000001,span)),iris_data.flags.x!=0u);
+    let regular=textureSample(tex,samp,in.uv);
+    let limited=textureSampleGrad(tex,samp,in.uv,gx*scale,gy*scale);
+    var texel=mix(regular,limited,smoothstep(0.014,0.035,span)*select(0.0,1.0,iris_data.flags.x!=0u));
+    texel=elvaan_lash(in.uv,texel);
+    var strand=select(0.0,hair_tag(texel),iris_data.flags.x!=0u);
+    // Coverage-preserving mips change the 14/15 hair tag. Interpolating
+    // that alpha as a material ID disabled lighting on whole triangles.
+    // Recover the ID from the original level. Do not change the alpha
+    // used for clipping, even on a grazing edge of a strand.
+    if iris_data.flags.x!=0u && iris_data.params.x>=1. && in.tsl.x>0. {
+        let id=hair_tag(textureSampleLevel(tex,samp,in.uv,0.));
+        let limit=1.-smoothstep(.012,.036,span);
+        strand=mix(strand,id,limit);
+    }
+    // Hume F 2. The tail below the tie consists only of hair. Its
+    // central strip and side strips have different UV scales and
+    // coverage mips. Identify the free span in rest space, never from
+    // per-triangle texture derivatives. Keep the original cutout.
+    var pony=0.;
+    if iris_data.flags.x!=0u && in.tsl.x>0.
+       && iris_data.params.x==2. && iris_data.params.y==2. {
+        pony=smoothstep(74.,91.,440.*in.tsl.y-215.)*
+            (1.-smoothstep(113.,142.,240.-400.*in.tsl.x));
+        strand=max(strand,pony);
+    }
+    let lock=in.nscale<0. && in.tsl.x>0. && iris_data.params.x==8.;
+    if in.nscale<0. && !lock {discard;}
+    if lock {strand=1.;}
+    let m5=iris_data.params.x==7. && iris_data.params.y==5. && in.tsl.x>0.;
+    let fitted=m5 && in.nscale>=3.99 && in.nscale<132.;
+    let index=floor((in.nscale-3.68)*.5);
+    let along=clamp(in.nscale-4.-2.*index,0.,1.);
+    let across=clamp(in.color.b,0.,1.);
+    let along_px=fwidth(in.nscale);
+    var ax=dpdx(in.color.b);
+    var ay=dpdy(in.color.b);
+    let across_px=abs(ax)+abs(ay);
+    let family=floor(index/12.);
+    let lock_dir=wx*ay-wy*ax;
+    let cx=dpdx(in.tsl);
+    let cy=dpdy(in.tsl);
+    if iris_data.sweep.w > 0. && in.tsl.x > 0. && iris_data.params.x != 8. {
+        // A narrow, folded card can have a very large UV slope even
+        // in a portrait. Limit the footprint without changing its dye.
+        let lod = clamp(log2(max(1.,span*680.)),0.,3.);
+        let fibre = textureSampleLevel(fibre_axis,samp,in.uv,lod);
+        let amount = smoothstep(.32,.92,fibre.a);
+        if amount > .001 {
+            texel = vec4<f32>(mix(texel.rgb,projected_hair(in.tsl,fibre.b),amount),texel.a);
+        }
+    }
+    let cut_id=iris_data.params.x*10.+iris_data.params.y;
+    // The two mirrored rear fans share a tapered mask. Trace the fringe
+    // across the whole span instead of repeating the same six points.
+    var custom_hem=false;
+    // Break the straight lower rim on the shorter Hume F2 lining. The
+    // rest-space cutoff follows the skinned tail and leaves the full
+    // length of the outside layers and their alpha cutouts untouched.
+    if cut_id==22. && iris_data.flags.x!=0u && in.tsl.x>0. && strand>.5 {
+        let high=240.-400.*in.tsl.x;
+        let rear=440.*in.tsl.y-215.;
+        let lat=456.*(in.tsl.z-.5);
+        if rear>76. && rear<114. && high< -48. {
+            let rel=lat/clamp(68.-.115*high,41.,79.);
+            let lateral=rel*75.+.62*sin(.055*lat+.036*high);
+            let roll=sin(.254*lateral+.7*sin(.143*lateral))+.46*cos(.44*lateral);
+            let tips=sin(.89*lateral+.9*sin(.21*lateral))+.47*sin(1.47*lateral-.5);
+            let pitch=456.*(abs(cx.z)+abs(cy.z));
+            let fine=(sin(3.26*lateral)+.54*cos(4.52*lateral))*(1.-smoothstep(.67,2.2,pitch));
+            let edge= -80.+11.*abs(rel)+5.6*roll+3.82*tips+1.97*fine;
+            if high<mix(-116.,edge,1.-smoothstep(105.,114.,rear)) {discard;}
+        }
+    }
+    if iris_data.flags.x!=0u && cut_id==37. && in.tsl.x>0. &&
+       (iris_data.sweep.w>0. || iris_data.params.w>0.) {
+        let high=240.-400.*in.tsl.x;
+        let rear=440.*in.tsl.y-215.;
+        let lat=456.*(in.tsl.z-.5);
+        let xy=in.uv*512.;
+        if xy.x>301. && xy.y>282. && xy.y<426. && rear>58. &&
+           high<68. && high>3. && abs(lat)<93. {
+            let a=atan2(lat,rear+18.);
+            let x=a*125.+1.7*sin(.09*lat+.015*high);
+            let width=456.*(abs(cx.z)+abs(cy.z));
+            let resolved=1.-smoothstep(.75,2.4,width);
+            let sweep=sin(.203*x+.84*cos(.11*x+1.))+.49*sin(.41*x-.53)+.41*cos(.076*x+.64);
+            let comb=sin(.84*x+.83*sin(.31*x+1.))+.51*cos(1.24*x-.3);
+            let detail=sin(2.3*x+.7*cos(.22*x))+cos(3.51*x+1.4);
+            let profile=24.+3.8*sweep+2.63*comb+1.30*detail*resolved+2.*smoothstep(48.,87.,abs(lat)) - 8.5*pow(max(0.,cos(.413*x+.92*sin(.138*x))),2.2);
+            let root=smoothstep(58.,81.,rear)*(1.-smoothstep(76.,92.,abs(lat)));
+            let edge=root*(1.-smoothstep(46.,66.,high));
+            if edge>.37 {
+                if high<profile {discard;}
+                custom_hem=true;
+                if texel.a<.6 {
+                    let t=clamp((75.-high)/99.,0.,1.);
+                    let plate=stroke_plate(2.,vec2<f32>(.5+a*.46,t),max(length(cx),length(cy))*645.);
+                    let fill=.482+.17*plate+.007*comb;
+                    texel=vec4<f32>(projected_hair(in.tsl,fill),.93333);
+                    strand=1.;
+                }
+                let shade=.028*comb+.015*detail*resolved-.07*smoothstep(.0,10.,profile-high+10.);
+                texel=vec4<f32>(texel.rgb*exp2(shade),texel.a);
+            }
+        }
+    }
+
+    if cut_id==21. && in.tsl.x>0. && (iris_data.sweep.w>0. || iris_data.params.w>0.) {
+        let uv=fract(in.uv)*512.;
+        let back=440.*in.tsl.y-215.;
+        let up=240.-400.*in.tsl.x;
+        let lat=456.*(in.tsl.z-.5);
+        // Close only the exposed underlay, then feather all sheets in
+        // the same head-space frame so the lining cannot hang below it.
+        if back>79. && uv.y<95. && uv.x>249. && uv.x<354. && up<64. && abs(lat)<34. {
+            let width=abs(lat);
+            let radius=length(vec2<f32>(lat,.57*(back-100.)));
+            let comb=lat*(1.-.005*up)+.25*cos(.24*lat+.036*up);
+            let tips=sin(.84*comb+.72*sin(.39*comb))+ .66*sin(1.51*comb+.9);
+            let pitch=456.*(abs(cx.z)+abs(cy.z));
+            let fibres=(sin(3.1*comb)+.52*cos(4.35*comb))*(1.-smoothstep(.67,2.4,pitch));
+            let scallop=cos(.361*comb+.10*back)+.49*sin(.47*comb+2.);
+            let cut=-26.+.029*radius*radius+1.35*scallop+2.22*tips+1.25*fibres;
+            if up<min(3.+tips+1.5*scallop,cut) {discard;}
+            // Keep the separate shorter fringe above the lining.
+            if (uv.y>28. || up<12.) && back>80. {
+                let source=vec2<f32>(315.+.39*up,58.+.745*width)/512.;
+                let sample=textureSampleLevel(tex,samp,source,0.);
+                custom_hem=true;
+                if texel.a<.45 {
+                    texel=vec4<f32>(sample.rgb*.946,.933333);
+                    strand=1.;
+                }
+            }
+        }
+    }
+
+    // On Tarutaru M3 and M7 the compressed folds under the ear are
+    // in deep shade in both original palettes. Ease the coloured hair
+    // into that warm contact shadow, away from the sideburn and neck.
+    if (cut_id==53. || cut_id==57.) && in.tsl.x>0. && strand>.01 {
+        let h=240.-400.*in.tsl.x;
+        let d=440.*in.tsl.y-215.;
+        let z=456.*abs(in.tsl.z-.5);
+        let edge=10.-.32*max(d,0.)+2.1*sin(z*.38+.21*d);
+        let tucked=(1.-smoothstep(edge-18.,edge+13.,h))*smoothstep(-86.,-48.,d)
+            *(1.-smoothstep(35.,87.,d))*smoothstep(22.,57.,z);
+        let warm=vec3<f32>(.018,.009,.005)*(1.-.2*smoothstep(-9.,8.,h));
+        let blend=sqrt(max(vec3<f32>(0.),texel.rgb))*(1.-tucked*.96)+sqrt(warm)*tucked*.96;
+        texel=vec4<f32>(mix(texel.rgb,blend*blend,strand),texel.a);
+    }
+
+    // The ponytail's two halves have angled UVs pointing towards the
+    // join. Let the center stream continue through the tucked lining.
+    if cut_id==21. && in.tsl.x>0. && strand>.05 && iris_data.flags.x!=0u {
+        let h=240.-400.*in.tsl.x;
+        let d=440.*in.tsl.y-215.;
+        let z=456.*(in.tsl.z-.5);
+        let back=smoothstep(82.,111.,d+.5*abs(z))*(1.-smoothstep(63.,111.,h))*(1.-smoothstep(17.,33.,abs(z)));
+        let v=(111.-h)*.0065;
+        // Follow the fan into the narrow end. Pure lateral projection
+        // reverses at the fold of the outer panel.
+        let cross_tail=atan2(z,max(6.,d-(85.+.40*h)))*25.;
+        let comb=mix(z,cross_tail,.66*(1.-smoothstep(15.,63.,h)));
+        let u=.50+.0056*comb*(1.02+.14*cos(v*5.))+.004*sin(.094*comb+5.*v);
+        let radius=max(length(cx),length(cy))*524.;
+        let a=stroke_plate(1.,vec2<f32>(u,v),radius);
+        let b=stroke_plate(3.,vec2<f32>(u*.87+.037+.002*sin(4.*v),v),radius*.84);
+        let tone=.498+.182*a+.136*b-.025*smoothstep(9.,33.,abs(z));
+        let waist=smoothstep(11.,31.,abs(z))*.023+.035*smoothstep(72.,101.,h);
+        let dyed=comb_colour(texel.rgb,in.tsl,clamp(tone-waist,.34,.58));
+        texel=vec4<f32>(mix(texel.rgb,dyed,max(.81*back,smoothstep(80.,95.,d)*(1.-smoothstep(3.,24.,h))*(1.-smoothstep(21.,33.,abs(z))))*strand),texel.a);
+    }
+
+    // Keep the contact shadow beneath the short Mithra bobs on
+    // high-key dyes. The exposed underside curves into the nape.
+    if (cut_id==71. || cut_id==73.) && in.tsl.x>0. && strand>.05
+        && (iris_data.sweep.w>0. || iris_data.params.w>0.) {
+        let y=240.-400.*in.tsl.x;
+        let d=440.*in.tsl.y-215.;
+        let z=456.*abs(in.tsl.z-.5);
+        let curl=select(1.-smoothstep(62.,98.,d),smoothstep(52.,102.,d),cut_id==71.);
+        let under=smoothstep(15.,43.,d)*curl*(1.-smoothstep(34.,68.,z))
+            *(1.-smoothstep(-18.,14.,y));
+        let darken=select(1.22,0.82,cut_id==73.)*under;
+        texel=vec4<f32>(texel.rgb*exp2(-darken*strand),texel.a);
+    }
+
+    // M1 uses the same lock island for the inner lining and the front
+    // sideburns. The underside has no strand tag. Shade only its rear
+    // occurrence, tapering towards the neck and both temple seams.
+    if cut_id==71. && in.tsl.x>0. && (iris_data.sweep.w>0. || iris_data.params.w>0.) {
+        let uv=128.*in.uv;
+        let island=smoothstep(88.,92.,uv.x)*(1.-smoothstep(99.,104.,uv.x))
+            *smoothstep(68.,71.,uv.y)*(1.-smoothstep(83.,90.,uv.y));
+        let d=440.*in.tsl.y-215.;
+        let z=456.*abs(in.tsl.z-.5);
+        let shade=smoothstep(14.,39.,d)*(1.-smoothstep(26.,57.,z));
+        texel=vec4<f32>(texel.rgb*exp2(-1.4*island*shade),texel.a);
+    }
+    if cut_id==72. && iris_data.flags.x!=0u && in.tsl.x>0. && strand>.01 {
+        let high=240.-400.*in.tsl.x;
+        let back=440.*in.tsl.y-215.;
+        let z=(in.tsl.z-.5)*456.;
+        let p=in.uv*512.;
+        if back>81. && p.x>431. && p.y>152. && p.y<255. && high>89. {
+            let u=z+.34*high+.56*sin(z*.17-back*.024);
+            let fine=sin(.91*u+1.6)+.57*cos(1.71*u)+.534*sin(2.95*u);
+            let short=smoothstep(93.,125.,back);
+            if p.y>240.+(2.7+1.3*short)*fine {discard;}
+            let ridge=stroke_plate(1.,vec2<f32>(.45+u*.0051,(back-60.)*.012),max(length(cx),length(cy))*534.);
+            texel=vec4<f32>(texel.rgb*exp2(short*(.9*ridge+.035*fine)),texel.a);
+        }
+    }
+
+    // The ponytail islands on Elvaan M 8 all end at the same U.
+    // Follow the strand axis of each sheet. Vary only the last part of
+    // the lock, with short overlaps instead of matching straight ends.
+    if cut_id==38. && in.tsl.x>0. && iris_data.flags.x!=0u {
+        let back=440.*in.tsl.y-215.;
+        let uv=fract(in.uv)*512.;
+        let up=240.-400.*in.tsl.x;
+        let lateral=456.*(in.tsl.z-.5);
+        if back>120. && up>0. && uv.y>378. && uv.x>378. {
+            // Each feather crosses the tips of up to three overlapping
+            // panels. A strand coordinate in head space keeps the end of
+            // the fan continuous where the texture changes direction.
+            let width=abs(lateral);
+            let height=up-.615*(back-140.)-.16*width;
+            let fine=1.-smoothstep(.85,3.0,length(vec2<f32>(cx.z,cy.z))*456.);
+            let theta=atan2(lateral,max(16.,back-88.+.52*(up-29.)));
+            let across=.66*(back-139.)+.744*(up-12.);
+            let x=90.*theta+.026*height;
+            let wave=2.5*sin(.19*x+.52*sin(.21*x))+.94*sin(.305*x+1.2);
+            let locks=3.1*sin(.56*x+.75*sin(.18*x))+2.3*sin(.993*x+.48);
+            let hairs=(2.32*sin(1.82*x+.47*cos(.64*x))+1.4*sin(2.77*x+2.))*fine;
+            // Turn the comb onto the side near the corner of the fan.
+            // Guard the overlapping backing whose uncut length closes
+            // the tail in the rear view.
+            // Protect the seam where the lower panel turns under
+            // the tail. At shallow angles this edge covers the band.
+            let cover=smoothstep(136.,151.,back)+
+                (1.-smoothstep(136.,151.,back))*smoothstep(26.,44.,width);
+            let reach=smoothstep(122.,142.,back)*cover;
+            let guard=smoothstep(13.,39.,width);
+            let side=smoothstep(20.,41.,width);
+            let join=side*smoothstep(16.,36.,up)*(1.-smoothstep(42.,59.,up));
+            let hem=4.5+10.8*guard-9.0*join;
+            if height < (hem+(wave+locks+hairs)*(.70+.3*guard))*reach {discard;}
+            let v=uv.y-397.;
+            let comb=sin(.34*v+.57*sin(.24*v))+.52*sin(.78*v+1.9);
+            let tip=sin(1.7*v+.72*sin(.51*v))+.6*sin(2.97*v);
+            let ends=8.5-3.9*join+3.1*sin(.123*v+.52*sin(.59*v))+2.8*comb+2.3*tip*fine;
+            let under=smoothstep(121.,144.,back)*(1.-smoothstep(148.,175.,back));
+            let feather=under*side*(1.-smoothstep(20.,43.,up));
+            let gather=max(.35,ends-2.8*join+feather*(1.8+2.6*sin(1.13*x)));
+            let end=512.-gather*smoothstep(129.,148.,back)*cover;
+            if uv.x>end {discard;}
+            let t=across+.18*width;
+            let rim=2.4*sin(.47*t+.75*sin(.21*t))+1.67*sin(.793*t+.6)+fine*1.6*sin(1.57*t);
+            if height<24. && width>31. && back>122. && height<(17.3-9.1*join+rim)*smoothstep(122.,142.,back)*smoothstep(31.,46.,width) {discard;}
+        }
+    }
+
+
+
+    if in.nscale>=147.99 && in.nscale<=149.01 && in.tsl.x>0. {
+        let bob=cut_id==73.;
+        if iris_data.flags.x==0u || !(bob || cut_id==62. || cut_id==66.) {discard;}
+        let t=clamp(in.nscale-148.,0.,1.);
+        let side=(in.tsl.z-.5)*456.;
+        let x=side+sin(.078*side+1.8)*t*.70;
+        let width=456.*(abs(cx.z)+abs(cy.z));
+        let resolved=1.-smoothstep(.6,2.5,width);
+        let wave=sin(x*.42+.64*sin(.26*x))+.46*cos(.89*x+.5);
+        let single=sin(1.71*x+.82*sin(.43*x))+.57*cos(2.9*x+.9);
+        let profile=select(.39,.57,bob)+.107*wave+.081*single*resolved;
+        let edge=1.-smoothstep(select(77.,68.,bob),select(92.,87.,bob),abs(x));
+        if t>clamp(profile,.056,.98)*edge {discard;}
+        strand=1.;
+        let grain=exp2(t*(.13*wave+.09*single*resolved-.18));
+        texel=vec4<f32>(texel.rgb*grain,texel.a);
+    }
+    if in.tsl.x>0. && strand>.01 && (iris_data.sweep.w>0. || iris_data.params.w>0.)
+        && (cut_id==22. || cut_id==23. || cut_id==26. || cut_id==42. || cut_id==43.
+            || cut_id==44. || cut_id==46. || cut_id==47. || cut_id==77.
+            || (cut_id>50. && cut_id<69.)) {
+        texel=vec4<f32>(lock_surface(texel.rgb,in.tsl,cx,cy,strand,cut_id),texel.a);
+    }
+    if (cut_id==34. || cut_id==35. || cut_id==77.) && in.nscale>=139.99 && in.nscale<=141.01 && strand>.01 {
+        let fall=clamp(in.nscale-140.,0.,1.);
+        let side=2.*smoothstep(.484,.516,in.tsl.z)-1.;
+        let coord=.5+.443*side*(1.-across);
+        let fade=smoothstep(.0,.145,fall)*(1.-smoothstep(.28,.8,along_px));
+        let pitch=clamp(196.*max(across_px,along_px*.3),0.,10.);
+        let fine=stroke_plate(0.,vec2<f32>(coord,fall),pitch);
+        let shoulder=sin(across*3.14159);
+        let split=stroke_plate(1.,vec2<f32>(coord*.89+.035+.02*sin(5.*fall),fall),pitch);
+        let parting=.054*sin(20.*coord+1.7*fall)+.11*sin(8.*coord-1.8*fall);
+        let relief=1.04*fine+.67*split+parting+.11*(shoulder-.6)
+                   -.31*(1.-smoothstep(.00,.26,fall))-.06*smoothstep(.79,.98,fall);
+        texel=vec4<f32>(texel.rgb*exp2(relief*fade*strand),texel.a);
+    }
+    if cut_id==72. && in.tsl.x>0. && strand>.02 {
+        // The swept-back high tips almost face the sun. Introduce an
+        // overlap below the ridge and keep the raised ends in the dye.
+        let d=440.*in.tsl.y-215.;
+        let h=240.-400.*in.tsl.x;
+        let z=(in.tsl.z-.5)*456.;
+        let reach=smoothstep(52.,93.,d)*smoothstep(70.,112.,h)
+            *(1.-smoothstep(47.,63.,abs(z)));
+        let u=.5+.0056*z+.012*sin(h*.07+z*.065);
+        let fall=(d-38.)*.009;
+        let hair=stroke_plate(1.,vec2<f32>(u,fall),max(length(cx),length(cy))*632.);
+        let under=1.-smoothstep(96.,134.,h+z*z*.003);
+        texel=vec4<f32>(texel.rgb*exp2(reach*strand*(1.48*hair-.73-.31*under)),texel.a);
+    }
+    // The hair behind the part and the lower layer of shorter bobs
+    // have mirrored diffuse islands. Add a small number of overlapping
+    // arcs on each side of the physical part, continuous across the UVs.
+    if strand>.016 && in.tsl.x>0. && iris_data.flags.x!=0u {
+        let c=cut_id;
+        let up=240.-400.*in.tsl.x;
+        let back=440.*in.tsl.y-215.;
+        let side=456.*(in.tsl.z-.5);
+        let width=abs(side);
+        let dd=max(length(cx),length(cy));
+        var gain=0.;
+        if c==11. || c==31. || c==46. || c==23. {
+            // The part fans sideways under the forehead locks. Follow an
+            // arch over the temple instead of a vertical overlay at the seam.
+            let upper=smoothstep(72.,104.,up);
+            let layer=(1.-smoothstep(-73.,-28.,back))*upper;
+            let weight=layer*(1.-smoothstep(27.,70.,width));
+            let q0=clamp((154.-up)*.011,0.,1.);
+            let bias=1.23*sin(6.1*q0+.6)+.97*cos(4.*q0);
+            let radius=sqrt(13.+(side+bias)*(side+bias))-3.6;
+            let shoulder=radius*(1.31-.023*radius);
+            let sweep=.5+.0055*(up-130.-shoulder)+.009*sin(.099*side+q0*3.1);
+            let tip=.06+radius*.0137;
+            let f=stroke_plate(3.,vec2<f32>(sweep,tip),dd*568.);
+            let wisps=stroke_plate(1.,vec2<f32>(.96*sweep+.0055*cos(.11*side-3.3*q0),tip),dd*648.);
+            let gap=exp2(-pow(abs(side+bias)/4.2,2.));
+            let grey=.483+.218*f+.078*wisps-.053*gap-.022*(1.-smoothstep(87.,111.,up));
+            let under=(c==11. && in.uv.x<.312) || (c==31. && in.uv.y>.255 && in.uv.x<.25);
+            if (iris_data.params.w>0. || iris_data.sweep.w>0.) && !under {
+                let strength=select(.55,.82,c==11. || c==31.);
+                let dye=comb_colour(texel.rgb,in.tsl,clamp(grey,.355,.61));
+                texel=vec4<f32>(mix(texel.rgb,dye,strength*weight*strand),texel.a);
+            }
+        }
+        if c==72. || c==32. || c==37. || c==73. || c==21. || c==47. {
+            let bob=c==73.;
+            let pony=c==21.;
+            let loft=select(select(146.,194.,c==47.),149.,pony);
+            let fall=clamp((loft-up)/select(243.,155.,bob),0.,1.);
+            let ang=atan2(side,back+28.);
+            // Follow one comb line for both scales. Let the ends separate
+            // slightly without carrying that motion through the roots.
+            let loose=smoothstep(.52,.93,fall);
+            var x=.5+side*.00246+.131*ang+(.006+.003*loose)*sin(4.3*fall+ang*4.)+.007*cos(6.3*fall+ang*2.);
+            if pony {
+                let fan=atan2(side,max(6.,back-(85.+.40*up)));
+                let weight=smoothstep(81.,102.,back)*(1.-smoothstep(12.,63.,up))*(1.-smoothstep(21.,34.,width));
+                x=mix(x,.50+.112*fan+.002*sin(fan*6.+3.*fall),.68*weight);
+            }
+            let low=select(-91.,-127.,c==47.);
+            let mask=smoothstep(11.,select(84.,68.,c==72.),back)*smoothstep(low-35.,low,up)
+                *(1.-smoothstep(114.,164.,up));
+            let scale=dd*561.;
+            let ridge=stroke_plate(3.,vec2<f32>(x,fall),scale);
+            let crest=stroke_plate(2.,vec2<f32>(x+(.002+.002*loose)*sin(5.*fall+ang*7.),fall),scale*1.11);
+            let valley=cos(48.*x+.57*sin(3.7*fall-4.*ang));
+            let shelf=select(-48.,51.,c==37.);
+            let overlap=select(0.,exp2(-pow(abs(up-shelf+11.*sin(7.*ang))/19.,2.)),c==32. || c==37.);
+            let dyed=select(1.,.59,c==47.);
+            let tuck=select(0.,.18*(1.-smoothstep(-6.,32.,up)),bob);
+            let pigment=mask*dyed;
+            if (c==72. || c==32. || c==37.) && (iris_data.params.w>0. || iris_data.sweep.w>0.) {
+                let centre=1.-smoothstep(20.,77.,width);
+                let tone=.49+.227*ridge+.117*crest+.012*valley-.031*overlap
+                    -.012*smoothstep(48.,131.,up);
+                let col=comb_colour(texel.rgb,in.tsl,clamp(tone,.34,.63));
+                let side=mix(.18,.70,centre);
+                texel=vec4<f32>(mix(texel.rgb,col,side*pigment*strand),texel.a);
+            } else {
+                gain+=pigment*(.79*ridge+.37*crest+.031*valley-.15*overlap-tuck);
+            }
+        }
+        if c==38. || c==33. {
+            let tail=smoothstep(104.,137.,back);
+            let arc=atan2(side,max(back-89.,13.));
+            let along=select((110.-up)/172.,(124.-up+.32*(back-132.))/156.,c==38.);
+            let sweep=select(0.,1.,c==38.)*smoothstep(116.,166.,back);
+            let q=.51+arc*.264+.011*cos(4.8*along+2.*arc)+.019*sweep*arc*along;
+            let grain=stroke_plate(3.,vec2<f32>(q,along),dd*854.);
+            let fine=stroke_plate(1.,vec2<f32>(q+.0035*sin(5.*along-1.2),along),dd*848.);
+            let tie=1.-smoothstep(107.,153.,back);
+            gain+=tail*(.72*grain+.45*fine-.24*tie);
+            if (c==33. || c==38.) && (iris_data.params.w>0. || iris_data.sweep.w>0.) {
+                let shade=.489+.169*grain+.084*fine-.044*tie;
+                let col=comb_colour(texel.rgb,in.tsl,clamp(shade,.36,.62));
+                texel=vec4<f32>(mix(texel.rgb,col,select(.46,.63,c==38.)*tail*strand),texel.a);
+            }
+        }
+        texel=vec4<f32>(texel.rgb*exp2(gain*strand),texel.a);
+    }
+    if iris_data.params.x==8.0 && in.tsl.x>0.0 && strand>0.01 {
+        texel=vec4<f32>(galka_coat(texel.rgb,in.tsl,cx,cy,strand),texel.a);
+    }
+    if lock {
+        let x=clamp(in.color.b,0.,1.);
+        let seed=floor((-in.nscale-.6)*.5);
+        let t=clamp(-in.nscale-1.-2.*seed,0.,1.);
+        let grain=x+0.04*sin(6.2*t+seed)*t;
+        let ph=seed*4.734;
+        let fine=cos(grain*39.+ph)+.63*sin(grain*71.-ph);
+        let split=sin(grain*17.+ph)+.41*fine;
+        if t>.88+.085*split || abs(x-.5)>.48+.031*split {discard;}
+        let soft=sin(3.14159*x);
+        let root=smoothstep(.03,.72,t);
+        let glint=(.105*fine+.076*split+.28*soft-.204+.098*sin(ph))
+            *(1.-.72*smoothstep(.036,.098,across_px));
+        let value=exp2(glint*root-.11*(1.-root));
+        texel=vec4<f32>(texel.rgb*value,14./15.);
+    }
+    if fitted {
+        // Authored strand widths and lengths live on the skinned surface.
+        // Attenuate the two narrower frequency bands before they alias.
+        let k=index*5.136;
+        let fade=smoothstep(.02,.25,along)*(1.-smoothstep(.72,1.,along));
+        let q=across+.046*sin(k+4.7*along)+.016*cos(7.1*along+2.6*k);
+        let broad=cos(17.*q+k)+.48*cos(36.*q-2.*k);
+        let fine=cos(75.*q+k)+.72*sin(112.*q+.74*k);
+        let fibres=.083*broad*(1.-smoothstep(.04,.21,across_px))
+                  +.072*fine*(1.-smoothstep(.016,.06,across_px));
+        let crown=sin(3.14159265*across);
+        let near=1.-smoothstep(.12,.7,along_px);
+        let fine_scale=select(1.,.49,family==4.);
+        let local=select(1.,.39,family==3.);
+        let valley=.27*(crown-.68)+.088*sin(k)+fibres;
+        var light_dir=u.actor_sun.xyz;
+        let a=in.area & 0xffffu;
+        if a!=0u && areas[a].sun.w>.5 {light_dir=areas[a].actor_sun.xyz;}
+        let v=normalize(u.eye.xyz-in.world+vec3<f32>(1e-6));
+        let l=normalize(select(u.light.xyz,light_dir,u.sun.w>.5)+vec3<f32>(1e-6));
+        let half_key=normalize(v-l+vec3<f32>(1e-6));
+        let tangent=lock_dir*inverseSqrt(max(1e-21,dot(lock_dir,lock_dir)));
+        let h=dot(tangent,half_key);
+        let n=clamp(dot(in.normal,half_key),0.,1.);
+        let sheen=(.21*exp2(-21.*h*h)+.094*exp2(-6.*h*h))*n*n;
+        let edge=mix(.14,1.,near*fade);
+        // Shared across posed and skinned draws. Deepest where a strand emerges.
+        let root=1.-smoothstep(.03,.36,along);
+        let underside=smoothstep(.55,.96,along);
+        let occlusion=select(.025,.011,family==3.)+.076*root+.046*underside;
+        let gain=local*fine_scale*edge*(valley+sheen)-occlusion;
+        texel=vec4<f32>(texel.rgb*exp2(gain),texel.a);
+    }
+    // Use only the interpolated surface normal. UV derivatives jump at
+    // triangle seams and are unsuitable for a specular direction here.
+    if strand>0.01 {
+        let v=normalize(u.eye.xyz-in.world);
+        let n=normalize(in.normal+vec3<f32>(1e-6));
+        let rim=1.0-abs(dot(n,v));
+        texel=vec4<f32>(texel.rgb*(1.0+0.028*strand*rim*rim),texel.a);
+    }
     if (texel.a < 0.3) {
         discard;
+    }
+    if iris_data.flags.x!=0u && iris_data.params.x>=1. && iris_data.params.x<8.
+        && iris_data.params.y>=1. && iris_data.params.y<=8. && !fitted && in.tsl.x>0. {
+        let footprint=1024.*sqrt(abs(gx.x*gy.y-gx.y*gy.x));
+        if footprint<5. {
+            let cut=tip_cut(in.uv,in.tsl.z,footprint);
+            if !custom_hem && cut>.51 {discard;}
+            // Let short inner fibres sit just behind the uncut outer fringe.
+            texel=vec4<f32>(texel.rgb*(1.-cut*.41),texel.a);
+        }
+    }
+    // At this point the native alpha test has already run. Use the
+    // recovered material only for light, leaving skin and embroidery alone.
+    // An entire triangle can change mip while its neighbour stays on
+    // the source level. Never use coverage as a second material test.
+    if iris_data.flags.x!=0u && groom_batch(in) && in.tsl.x>0. && iris_data.params.x>=1. {
+        texel=vec4<f32>(texel.rgb,1.-strand/15.);
     }
     if (u.modes.w > 0.5) {
         return debug_piece(in, ff);
     }
+    var root_repair=0.;
+    // An isolated sliver of the scalp mask cuts through the swept
+    // temple between the fringe and ear. Match the neighbouring dyed
+    // hair on the same island. The face below this patch is excluded.
+    if hf8_strength()>0. && groom_batch(in) && in.tsl.x>0. {
+        let x=240.-400.*in.tsl.x;
+        let y=440.*in.tsl.y-215.;
+        let z=456.*(.5-in.tsl.z);
+        let inside=smoothstep(84.,92.,x)*(1.-smoothstep(106.,115.,x))
+                  *smoothstep(-83.,-74.,y)*(1.-smoothstep(-48.,-37.,y))*smoothstep(39.,48.,z);
+        if inside>.001 {
+            let sample_dye=textureSampleLevel(tex,samp,vec2<f32>(97.,64.)/128.,3.6).rgb;
+            let cover=inside*max(1.-strand,.92);
+            root_repair=inside;
+            let pigment=select(sample_dye,projected_hair(in.tsl,.498),iris_data.sweep.w>0.);
+            strand=max(strand,inside);
+            texel=vec4<f32>(mix(texel.rgb,pigment,cover),1.-strand/15.);
+        }
+    }
+    var groomed=in;
+    if hf8_strength()>0. && groom_batch(in) && in.tsl.x>0. && strand<.12 {
+        let ear=hf8_ear( in.tsl );
+        if ear.z>.001 {
+            // Use the same geometric relief to perturb the normal in the
+            // current pose. Do not rotate a painted highlight with the head.
+            let dx=hf8_ear(in.tsl+cx*.55).x-ear.x;
+            let dy=hf8_ear(in.tsl+cy*.55).x-ear.x;
+            let n=normalize(in.normal+vec3<f32>(1e-7));
+            let slope=(wx*dx/max(1e-12,dot(wx,wx))+wy*dy/max(1e-12,dot(wy,wy)))*.00182;
+            let bend=slope-n*dot(n,slope);
+            groomed.normal=normalize(n-ear.z*bend*inverseSqrt(1.+7.*dot(bend,bend)));
+            texel=vec4<f32>(texel.rgb*exp2(ear.z*ear.y),texel.a);
+        }
+    }
+    if hf8_strength()>0. && groom_batch(in) && in.tsl.x>0. && strand>.008 {
+        let sweep=hf8_comb(in.tsl);
+        if sweep.y>.001 {
+            ax=hf8_comb(in.tsl+cx).x-sweep.x;
+            ay=hf8_comb(in.tsl+cy).x-sweep.x;
+            let pitch=max(abs(ax),abs(ay))*1.94;
+            let u=.5+(sweep.x-82.)*.00435;
+            let v=.12+(440.*in.tsl.y-129.)*.0046;
+            let thread=stroke_plate(1.,vec2<f32>(u,v),pitch);
+            let fine=stroke_plate(3.,vec2<f32>(.526+1.21*(u-.5)+.0016*sin(7.*v+15.*u),v),pitch*1.22);
+            // Suppress the old cross-grain while preserving the local dye
+            // and the alpha cutout. Do not smear colour across the hairline.
+            let blur=textureSampleLevel(tex,samp,in.uv,3.1);
+            let smooth_rgb=clamp(blur.rgb,texel.rgb*.57,texel.rgb*1.58);
+            let within=root_repair;
+            let local=mix(texel.rgb,smooth_rgb,.94*smoothstep(.56,.94,blur.a)*(1.-within));
+            // Fine, slightly irregular spacing. Filter the finest fibres
+            // first at grazing angles and at character-select distance.
+            let q=sweep.x+.16*sin(.68*sweep.x+4.1*v)+.077*sin(1.71*sweep.x-3.7*v);
+            let silk=cos(q*4.63+1.55*sin(q*1.21+1.4*v))+.61*cos(3.51*q+.6*sin(.56*q+v*4.));
+            let bundle=cos(1.87*q+.65*cos(q*.52+v*6.));
+            let fibres=.201*silk*(1.-smoothstep(.72,1.70,pitch))
+                +.097*bundle*(1.-smoothstep(1.4,3.1,pitch));
+            let groups=.046*cos(.57*q+.38*cos(q*.29+v*5.));
+            // Match the return of each loose strand to its own upper
+            // layer rather than borrowing the shadow beneath it.
+            let lip=sweep.w*(1.-smoothstep(-1.1,.45,sweep.z));
+            let brushed=local*exp2(1.14*thread+.93*fine+fibres+groups+.19*lip);
+            texel=vec4<f32>(mix(texel.rgb,brushed,sweep.y*strand),texel.a);
+        }
+        let form=hf8_form(in,wx,wy,cx,cy,hf8_strength());
+        groomed.normal=mix(in.normal,form.xyz,strand);
+        texel=vec4<f32>(texel.rgb*pow(1.-form.w*strand,2.2),texel.a);
+    }
     // Vertex alpha carries the model colour alpha (0x80 = 1.0).
     let alpha = clamp(in.color.a * 2.0, 0.0, 1.0);
     if (u.sun.w > 0.5) {
-        return vec4<f32>(lit_actor(in, texel, ff).rgb, alpha);
+        return vec4<f32>(lit_actor(groomed, texel, ff,wx,wy,gx,gy,ax,ay,strand).rgb, alpha);
     }
     let s = soft_skin(in, texel);
-    let diffuse = wrap_ndl(actor_ndl(in, ff, normalize(-u.light.xyz), fill_of(in, texel)), s);
-    let lit = texel.rgb * (u.light.w + (1.0 - u.light.w) * diffuse) * in.tint * warm(diffuse, s);
-    return vec4<f32>(shade(in, vec4<f32>(lit, 1.0)).rgb, alpha);
+    let key = normalize(-u.light.xyz);
+    let diffuse = hf8_light(groomed,key,tied_diffuse(groomed,texel,wrap_ndl(actor_ndl(groomed, ff, key, fill_of(in, texel)), s),key),strand);
+    var lit = texel.rgb * (u.light.w + (1.0 - u.light.w) * diffuse) * in.tint * warm(diffuse, s);
+    if hf8_strength()>0. && groom_batch(in) && in.tsl.x>0. && strand>.016 {
+        let facing=clamp(dot(normalize(groomed.normal+vec3<f32>(1e-6)),key),0.,1.);
+        lit*=mix(1.,hf8_fringe(in.tsl,in.uv,facing),strand);
+    }
+    if iris_data.flags.x!=0u && groom_batch(in) && in.tsl.x>0. && iris_data.params.x<8. && strand>.016 && texel.a>.90 {
+        // Hair has a quiet broad return even with a dark dye. A closed
+        // shoulder prevents the sheen from bleaching the ends on ivory.
+        let spec=fibre_spec(groomed,key,wx,wy,gx,gy,ax,ay);
+        let luma=dot(lit,vec3<f32>(.299,.587,.114));
+        let safe=(1.-smoothstep(.12,.82,luma))*(1.-smoothstep(.006,.023,span));
+        let energy=.60*spec*strand*(.76+.21*diffuse)*safe;
+        let fine=lit*clamp(1.9*inverseSqrt(max(.003,luma)),1.1,11.);
+        lit+=energy*min(fine,vec3<f32>(.61))*(1.-lit);
+    }
+    // Portrait rigs use a local key instead of a zone sun. Keep a
+    // shallow, moving highlight on the Galka mane in that path too.
+    if iris_data.params.x==8.0 && in.tsl.x>0.0 && strand>0.01 {
+        let view=normalize(u.eye.xyz-in.world+vec3<f32>(1e-6));
+        let half_key=normalize(view-normalize(u.light.xyz)+vec3<f32>(1e-6));
+        let n=normalize(in.normal+vec3<f32>(1e-6));
+        let f=clamp(abs(dot(n,half_key)),0.,1.);
+        let wrap=0.105*strand*pow(f,4.)*diffuse;
+        lit+=wrap*(vec3<f32>(1.)-lit)*min(lit*3.2,vec3<f32>(1.));
+    }
+    lit*=layer_light(groomed,key,strand,span);
+    lit*=lock_contrast(groomed,strand,to_gamma(texel.rgb),clamp(dot(groomed.normal,key),0.,1.),span);
+    let glint=cornea(in,normalize(-u.light.xyz),vec3<f32>(u.light.w+0.45*diffuse),wx,wy,gx,gy);
+    return vec4<f32>(shade(in,vec4<f32>(max(lit*(1.0+glint.a*1.5)+glint.rgb*abs(glint.rgb),vec3<f32>(0.0)),1.0)).rgb,alpha);
 }
 
 // A faded actor's offscreen pass (FUN_1002b6e0 with FUN_1001d240 on): drawn opaque, alpha test only (ALPHAREF 0x45,
@@ -2113,7 +3725,34 @@ fn fs_bump(in: VertexOut) -> @location(0) vec4<f32> {
 // Actors: no vertex colour; material diffuse 0.5, ambient 0x80 / 128 = 1 (DAT_10346380, FUN_1002a8c0). Lit by the
 // zone, or by the area they stand in (the actor update FUN_1018b9a0 and draw FUN_1018b9e0 / FUN_1018ba20 with vtable
 // +0x188's area).
-fn lit_actor(in: VertexOut, t: vec4<f32>, ff: bool) -> vec4<f32> {
+// Matched A/B hair groups from the eight original character tables.
+// The shoulder and brow groups often sit beside a brighter hair group.
+// Restrict the change to the tagged strands of the original material.
+fn palette_light(m:f32,coverage:f32)->f32 {
+    if iris_data.params.z != 3. || coverage < .001 {return m;}
+    let c=u32(10.*iris_data.params.x+iris_data.params.y);
+    var target_light=m;
+    switch c {
+        case 11u, 22u, 31u, 37u, 41u, 43u, 44u, 45u, 46u, 47u, 65u: {
+            if m>1.05 {target_light=1.;}
+        }
+        case 12u, 14u, 24u, 48u: {if m<1.05 {target_light=1.4;}}
+        case 32u: {target_light=select(1.1,1.2,m>1.5);}
+        case 51u: {if m>1.75 {target_light=1.1;}}
+        case 52u, 55u, 56u, 61u, 66u, 67u: {
+            if m<1.05 {
+                target_light=select(1.5,1.3,c==55u);
+                if c==61u {target_light=1.2;}
+            }
+        }
+        case 64u: {target_light=1.1;}
+        case 68u: {target_light=1.2;}
+        default: {}
+    }
+    return mix(m,target_light,smoothstep(.27,.89,coverage));
+}
+
+fn lit_actor(in: VertexOut, t: vec4<f32>, ff: bool, wx:vec3<f32>,wy:vec3<f32>,gx:vec2<f32>,gy:vec2<f32>,ax:f32,ay:f32,hair:f32) -> vec4<f32> {
     // Area 0x10000: model +0xa8 set (event op 0x59 7 / 8), the scenery's lights (FUN_1018b9a0 mode 0).
     let bg = (in.area & 0x10000u) != 0u;
     let slot = in.area & 0xffffu;
@@ -2132,7 +3771,7 @@ fn lit_actor(in: VertexOut, t: vec4<f32>, ff: bool) -> vec4<f32> {
     }
     color = boost(color);
     let s = soft_skin(in, t);
-    var ndl = wrap_ndl(actor_ndl(in, ff, -sun, fill_of(in, t)), s);
+    var ndl = hf8_light(in,-sun,tied_diffuse(in,t,wrap_ndl(actor_ndl(in, ff, -sun, fill_of(in, t)), s),-sun),hair);
     // Timeless XI (Ronfaure looks): a cloud's shadow passes over people and monsters too
     var cloud = 0.0;
     if (slot == 0u) {
@@ -2144,12 +3783,68 @@ fn lit_actor(in: VertexOut, t: vec4<f32>, ff: bool) -> vec4<f32> {
     let amb = floor(mix(ambient_rs(ambient), vec3<f32>(220.0), in.flash.x)) / 255.0;
     // The material's light factor f (red, 0x80 = 1.0): body meshes scale the ambient bytes (clamped) and the lights by it
     // (FUN_1002cdf0), cloth ones the lights and add emissive max(f - 1.5, 0) (FUN_100216a0).
-    let mf = in.color.r * 255.0 / 128.0;
+    let mf = palette_light(in.color.r * 255.0 / 128.0, hair);
     let cloth = in.color.g > 0.5;
     let ga = select(min(floor(amb * 255.0 * mf) / 255.0, vec3<f32>(1.0)), amb, cloth);
     let em = select(0.0, max(mf - 1.5, 0.0), cloth);
     let lit = clamp((ga + 0.5 * mf * (color * ndl + in.point)) * in.tint * warm(ndl, s) + em, vec3<f32>(0.0), vec3<f32>(1.0));
     var rgb = clamp(to_gamma(t.rgb) * lit * 2.0, vec3<f32>(0.0), vec3<f32>(1.0));
+    // Map measured axial direction through the local UV frame. Fade to a broad lobe on unreliable samples.
+    if iris_data.flags.x != 0u && groom_batch(in) && hair>.008 {
+        // Roll off the peak while the original hue and strand contrast are
+        // still available. A hard clamp bleaches the sunlit ponytail edges.
+        let pigment=to_gamma(t.rgb);
+        var reflected=pigment*lit*2.;
+        let hf8=hf8_strength();
+        if hf8>0. && in.tsl.x>0. {
+            let contact=hf8_depth(in.tsl,in.uv,-sun,in.normal);
+            // Return less direct light inside the fold, keep the original alpha.
+            reflected*=contact*(.90+.082*ndl);
+        }
+        let peak=max(max(reflected.r,reflected.g),reflected.b);
+        let original=iris_data.params.z>1.5;
+        let knee=select(.71,.818,original);
+        let shoulder=max(peak-knee,0.);
+        let roll=(min(peak,knee)+shoulder/(1.+shoulder/(1.-knee)))/max(peak,.00001);
+        let tone=dot(pigment,vec3<f32>(.299,.587,.114));
+        let level=dot(lit,vec3<f32>(.299,.587,.114));
+        // Keep dark fibres separated in cool fill. Amplify variations in
+        // reflected light only. Black pixels and unlit faces stay black.
+        let dusk=(1.-smoothstep(.24,.465,level))*(1.-smoothstep(.15,.335,tone));
+        var dark_gain=1.+dusk*(.11+.26*smoothstep(.043,.151,tone))*select(1.,.73,original);
+        if hf8>0. && in.tsl.x>0. {
+            let dim=1.-smoothstep(.18,.40,level);
+            let dark=1.-smoothstep(.295,.61,tone);
+            // Fade the original low-key rolloff gradually, so neighbouring
+            // light and dark fibres do not flatten into the same value.
+            let low_key=1.+dark*(.03+.38*smoothstep(.055,.32,tone));
+            dark_gain=mix(dark_gain,low_key,dim);
+        }
+        rgb=mix(rgb,reflected*(roll*dark_gain),hair);
+        let spec=fibre_spec(in,-sun,wx,wy,gx,gy,ax,ay);
+        let shoulder_mask=1.-smoothstep(.36,.95,peak);
+        let visibility=smoothstep(.018,.135,tone);
+        let response=spec*hair*(1.-.65*cloud)*shoulder_mask*visibility;
+        let satin_level=.275+.39*smoothstep(.09,.54,tone);
+        let distance_fade=1.-smoothstep(.010,.026,max(length(gx),length(gy)));
+        let incidence=clamp(color,vec3<f32>(0.),vec3<f32>(1.));
+        var gloss=incidence;
+        if (hf8>0. || iris_data.flags.y>0u) && in.tsl.x>0. {
+            // Tint the broad reflection. Fine relief breaks it up without
+            // moving the painted fibres or deriving highlights from retail.
+            let soft=to_gamma(textureSampleLevel(tex,samp,in.uv,2.5).rgb);
+            let low=dot(soft,vec3<f32>(.299,.587,.114));
+            let relief=clamp((tone-low)/max(.10,low),-.28,.28);
+            let hue=clamp(pigment/max(.03,tone),vec3<f32>(.5),vec3<f32>(1.45));
+            gloss*=mix(vec3<f32>(1.),hue,.34)*(1.+1.05*relief);
+        }
+        rgb+=response*gloss*(1.-rgb)*satin_level*distance_fade;
+    }
+    let width=max(length(gx),length(gy));
+    rgb*=layer_light(in,-sun,hair,width);
+    rgb*=lock_contrast(in,hair,to_gamma(t.rgb),clamp(dot(in.normal,-sun),0.,1.),width);
+    let eye_light=cornea(in,normalize(-sun),color+0.55*amb,wx,wy,gx,gy);
+    rgb=clamp(rgb*(1.0+eye_light.a)+eye_light.rgb,vec3<f32>(0.0),vec3<f32>(1.0));
     rgb = mud_coat(rgb, lit, normalize(in.normal), in.uv, in.snow.y, fract(in.snow.w) / 0.999);
     rgb = bark_shed(rgb, to_gamma(t.rgb), lit, in.uv, (fract(in.snow.z) - 0.25) * 2.0);
     rgb = rgb + vein_glow(to_gamma(t.rgb), in.uv, floor(in.snow.z) / 1000.0);

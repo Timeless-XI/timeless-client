@@ -1,0 +1,7 @@
+# Lookup tables and texture masks contain packed bytes, including some
+# tables where Git's initial block has no NULs.
+client/timeless/*.bin binary
+client/timeless/looks/*.bin binary
+client/timeless/looks/hem.z binary
+dat/character/*.bin binary
+render/layers.bin binary

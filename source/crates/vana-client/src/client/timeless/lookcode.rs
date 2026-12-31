@@ -3,6 +3,8 @@
 //!
 //! The code is base64url letters (A-Z a-z 0-9 - _, no padding) of these bytes, version 1:
 //! - 0 version (1); 1 flags: bit 0 on, bit 1 two-tone, bit 2 the retail face;
+//!   flags 3, 4 and 5 append independent brows, beard, and packed native ink respectively.
+//!   Bit 6 selects B as the origin of the HD paint. No additional bytes.
 //! - 2..5 hair, 5..8 tip, 8 tip start x 255, 9 tip blend x 255, 10..13 eyes, 13..16 lips, 16 nose x 255,
 //!   17..20 the markings' colour, 20 marking strength x 255, 21 blush x 255;
 //! - 22 the markings' count n, then n sides two bits each (four to a byte, first in the low bits);
@@ -22,7 +24,7 @@ fn unit(v: f32) -> u8 {
 
 /// The look as its code.
 pub fn encode(s: &Settings) -> String {
-    let mut b = vec![VERSION, (s.on as u8) | (s.two_tone as u8) << 1 | (s.retail as u8) << 2];
+    let mut b = vec![VERSION, (s.on as u8) | (s.two_tone as u8) << 1 | (s.retail as u8) << 2 | (s.brows.is_some() as u8) << 3 | (s.beard.is_some() as u8) << 4 | ((s.native_ink!=[0;3]) as u8)<<5 | (s.palette_b as u8)<<6];
     b.extend_from_slice(&s.hair);
     b.extend_from_slice(&s.tip);
     b.push(unit(s.tip_start));
@@ -55,6 +57,10 @@ pub fn encode(s: &Settings) -> String {
             b.push((l.clamp(0.0, 3.0) * 80.0).round() as u8);
         }
     }
+    // Optional trailing RGB. Linked looks keep their exact v1 encoding.
+    if let Some(c)=s.brows { b.extend_from_slice(&c); }
+    if let Some(c)=s.beard { b.extend_from_slice(&c); }
+    if s.native_ink!=[0;3] {b.push(s.native_ink[0]|(s.native_ink[1]<<2)|(s.native_ink[2]<<4));}
     b64(&b)
 }
 
@@ -68,7 +74,7 @@ pub fn decode(code: &str) -> Option<Settings> {
     }
     let flags = next()?;
     let rgb = |next: &mut dyn FnMut() -> Option<u8>| Some([next()?, next()?, next()?]);
-    let mut s = Settings { on: flags & 1 != 0, two_tone: flags & 2 != 0, retail: flags & 4 != 0, ..Settings::default() };
+    let mut s = Settings { on: flags & 1 != 0, two_tone: flags & 2 != 0, retail: flags & 4 != 0, palette_b: flags & 64 != 0, ..Settings::default() };
     s.hair = rgb(&mut next)?;
     s.tip = rgb(&mut next)?;
     s.tip_start = next()? as f32 / 255.0;
@@ -111,6 +117,9 @@ pub fn decode(code: &str) -> Option<Settings> {
             s.mark_levels[k] = Some(l);
         }
     }
+    if flags & 8 != 0 {s.brows=Some(rgb(&mut next)?);}
+    if flags & 16 != 0 {s.beard=Some(rgb(&mut next)?);}
+    if flags & 32 != 0 {let v=next()?;s.native_ink=[v&3,(v>>2)&3,(v>>4)&3];if s.native_ink.contains(&3){return None;}}
     Some(s)
 }
 
@@ -217,5 +226,97 @@ mod tests {
             assert_eq!(unb64(&b64(&b)).unwrap(), b);
         }
         assert_eq!(pieces("abcdefg", 3), vec!["abc", "def", "g"]);
+    }
+}
+
+#[test]
+fn independent_hair_colors_roundtrip() {
+    for brows in [None,Some([14,45,61])] {
+        for beard in [None,Some([125,75,24])] {
+            let s=Settings{brows,beard,..Settings::default()};
+            let back=decode(&encode(&s)).unwrap();
+            assert_eq!((back.brows,back.beard),(brows,beard));
+        }
+    }
+}
+
+#[test]
+fn native_ink_roundtrip() {
+    for n in 0..27 {
+        let native_ink=[n%3,(n/3)%3,n/9];
+        let s=Settings{native_ink,..Settings::default()};
+        assert_eq!(decode(&encode(&s)).unwrap().native_ink,native_ink);
+    }
+}
+
+// The character creator, character list and other players see two
+// serialisations of a look. Exercise all 64 identities with mixed colours,
+// optional native ink, individual sides and per-mark adjustments.
+#[test]
+fn creator_profiles_survive_disk_and_wire() {
+    use super::looks::{self, MARKS};
+    for race in 1..=8 {
+        for style in 1..=8 {
+            let mut s = looks::start_for(race, (style-1)*2).expect("supported creator style");
+            let i = (race * 10 + style as u8) as usize;
+            s.hair = [i as u8, 47, 94];
+            s.eyes = [26, i as u8, 149];
+            s.lips = [181, 62, i as u8];
+            s.brows = (i%2 == 0).then_some([47,35,29]);
+            s.beard = (i%3 == 0).then_some([214,181,153]);
+            s.two_tone = true;
+            s.tip = [248, 212, 153];
+            s.tip_start = 0.27 + 0.006 * i as f32;
+            s.tip_blend = 0.145 + 0.003 * i as f32;
+            s.blush = 0.64;
+            s.nose = 0.37;
+            s.mark_strength = 0.78;
+            s.marks = (0..MARKS.len()).map(|k| ((k+i)%4) as u8).collect();
+            s.mark_colours = vec![Some([52,85,117]);MARKS.len()];
+            s.mark_levels = vec![Some(1.187);MARKS.len()];
+            if race==7 || i==15 || i==16 {
+                s.native_ink = [2,1,0];
+            }
+            let bytes = serde_json::to_vec_pretty(&s).unwrap();
+            let saved: Settings = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(s,saved);
+            let code = encode(&saved);
+            let parts = pieces(&code,100);
+            assert!(code.len() <= 480 && parts.iter().all(|v| v.len() <= 100));
+            let back = decode(&parts.concat()).unwrap();
+            assert_eq!(code,encode(&back));
+            for (v, b) in [(s.nose,back.nose), (s.mark_strength,back.mark_strength),
+                (s.blush,back.blush), (s.tip_start,back.tip_start), (s.tip_blend,back.tip_blend)] {
+                assert!((v-b).abs() <= 0.5/255. + 1e-6);
+            }
+            assert_eq!(back.mark_levels,vec![Some(1.1875); MARKS.len()]);
+            // Only the five sliders and per-mark levels are quantised.
+            s.tip_start=back.tip_start;
+            s.tip_blend=back.tip_blend;
+            s.blush=back.blush;
+            s.nose=back.nose;
+            s.mark_strength=back.mark_strength;
+            s.mark_levels=back.mark_levels.clone();
+            assert_eq!(s,back);
+        }
+    }
+}
+
+#[test]
+fn hd_origin_is_independent_of_dye() {
+    for race in 1..=8 {
+        for id in 0..16 {
+            let mut s=super::looks::start_for(race,id).unwrap();
+            s.hair=[122,73,46];
+            s.two_tone=true;
+            let code=encode(&s);
+            let back=decode(&code).unwrap();
+            assert_eq!(back.palette_b,id%2==1);
+            assert_eq!(back.native_ink,s.native_ink);
+            assert_eq!(back.hair,s.hair);
+            assert_eq!(encode(&back),code);
+            s.palette_b=!s.palette_b;
+            assert_eq!(code.len(),encode(&s).len());
+        }
     }
 }

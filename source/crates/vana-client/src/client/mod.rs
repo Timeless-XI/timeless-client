@@ -18913,7 +18913,8 @@ impl App {
                                         let z = self.tl_studio.zoom_wanted();
                                         self.tl_studio.set_zoom(if z > 0.5 { 0.0 } else { 1.0 });
                                     }
-                                    egui::Key::R if tl && step != 5 && step < 7 => surprise = true,
+                                    egui::Key::R if tl && step == 2 && !self.tl_retail => surprise_colours = true,
+                                    egui::Key::R if tl && step <= 1 => surprise = true,
                                     egui::Key::Enter if step == 7 => answer = Some(self.creator_yes),
                                     egui::Key::Enter if step < 7 => next = true,
                                     // View modes cycle 0 -> 1 -> 2 (FUN_10243450).
@@ -18982,7 +18983,7 @@ impl App {
                                 let has = timeless::looks::layers_of(*race as u8 + 1, *face as u16);
                                 let look = self.tl_look.as_mut().map(|l| &mut l.1);
                                 let window = [screen_size[0], screen_size[1]];
-                                m.tl_creator_screen(ctx, Some(gu), window, self.cfg.modern_scale, &page, look, has)
+                                m.tl_creator_screen(ctx, Some(gu), window, self.cfg.modern_scale, &page, look, has,&mut self.tl_studio)
                             } else {
                                 m.creator_screen(ctx, gu, [screen_size[0], screen_size[1]], self.cfg.modern_scale, &page)
                             };
@@ -19108,7 +19109,7 @@ impl App {
                         match step {
                             0 => *race = sel,
                             // Timeless XI: one model per style (the A face); the custom look covers the colours.
-                            1 => *face = (sel * 2) as u8,
+                            1 => *face = (sel * 2) as u8 | if tl && self.tl_retail { *face & 1 } else { 0 },
                             // (a retail face keeps the A / B the Retail menu picked)
                             2 if !self.tl_retail => *face = (*face as usize / 2 * 2) as u8,
                             3 => *size = sel as u8,
@@ -19135,7 +19136,7 @@ impl App {
                             *size = pick(3, 23) as u8;
                             *job = pick(6, 31);
                             *nation = pick(3, 41);
-                            self.tl_look = None;
+                            self.tl_retail=false;
                             self.tl_surprise = Some(seed.rotate_left(17));
                             ui_se(&mut self.audio, crate::audio::Ui::Cursor);
                         }
@@ -20498,7 +20499,11 @@ impl App {
                 size: *size,
             };
             if self.tl_look.as_ref().is_none_or(|l| l.0 != (r, f)) {
-                self.tl_look = timeless::looks::start_for(r, f).map(|s| ((r, f), s));
+                if let Some(((old_r,old_f),old))=self.tl_look.take(){
+                    self.tl_studio.session.draft(old_r,old_f).record(&old,false);
+                }
+                self.tl_look = self.tl_studio.session.restore(r,f)
+                    .or_else(||timeless::looks::start_for(r, f & !1)).map(|s| ((r, f), s));
             }
             if let Some((_, s)) = self.tl_look.as_mut() {
                 s.retail = self.tl_retail;
@@ -20509,7 +20514,9 @@ impl App {
             }
             let data = if self.tl_studio.ready() { None } else { self.game_data().ok() };
             // The look first: a new style's model loads with it, made on the loading thread.
-            self.tl_studio.set_look(self.tl_look.as_ref().filter(|_| !self.tl_retail).map(|l| l.1.clone()));
+            let compare=self.creator_step==2 && self.tl_studio.session.compare && !self.tl_retail;
+            let shown=if compare { self.tl_studio.session.pinned(r,f) } else {None};
+            self.tl_studio.set_look(shown.or_else(||self.tl_look.as_ref().filter(|_| !self.tl_retail).map(|l| l.1.clone())));
             self.tl_studio.want(want, || data);
             self.tl_studio.on_step(self.creator_step);
         } else if !tl_create {

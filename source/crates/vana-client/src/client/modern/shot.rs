@@ -982,15 +982,50 @@ pub fn shot(width: u32, height: u32, scale: u32, backdrop: Option<&Path>, out: &
     // Timeless XI: the setup wizard or the update gate, with sample values.
     let mut setup = opts.setup.as_deref().filter(|p| !p.starts_with("gate")).map(super::tlsetup::mock);
     let mut gate = opts.setup.as_deref().filter(|p| p.starts_with("gate")).map(super::tlgate::mock);
+    let mut studio=super::super::timeless::studio::Studio::default();
     let picks: Vec<usize> = std::env::var("VANA_CREATE")
         .map(|v| v.split(',').filter_map(|x| x.trim().parse().ok()).collect())
         .unwrap_or_default();
     let pick = |k: usize, d: usize| picks.get(k).copied().unwrap_or(d);
     let (race, style, size, job, nation) = (pick(0, 6), pick(1, 3), pick(2, 1), pick(3, 4), pick(4, 2));
     let mut look = super::super::timeless::looks::start_for(race as u8 + 1, (style * 2) as u16);
-    // Frame 0 only sets the screen (egui's first frame has its default one); the time steps finish the fades.
-    for frame in 0..8 {
+    // Optional sixth and seventh VANA_CREATE fields for offline panel captures.
+    if let Some(&tab)=picks.get(5) {
+        ctx.data_mut(|d|d.insert_temp(Id::unique("tl create colours tab"),tab));
+        if let Some(s)=look.as_mut() {
+            if tab==0 && pick(6,0)==1 {s.two_tone=true;s.tip_blend=0.3;}
+            if tab==2 && race==6 {s.native_ink[0]=pick(6,0).min(2) as u8;}
+        }
+    }
+    // Offline screenshots only. Drive actual egui pointer frames in output pixels.
+    let mut clicks=Vec::new();
+    if opts.create.is_some() {
+        studio.session.light=pick(7,0).min(4) as u8;
+        studio.on_step(opts.create.unwrap_or_default() as usize);
+        if let Ok(s)=std::env::var("VANA_SHOT_LOOK") {
+            look=Some(serde_json::from_str(&s)?);
+        }
+        if let Ok(s)=std::env::var("VANA_SHOT_CLICKS") {
+            clicks=serde_json::from_str::<Vec<[f32;2]>>(&s)?;
+            clicks.truncate(64);
+        }
+    }
+    let mut variant=0usize;
+    for frame in 0..(8+4*clicks.len()) {
+        let mut events=Vec::new();
+        if frame==5 && opts.create==Some(2) && std::env::var_os("VANA_SHOT_HIDE_UI").is_some(){
+            events.push(egui::Event::Key{key:egui::Key::V,physical_key:None,pressed:true,repeat:false,modifiers:Default::default()});
+        }
+        if frame>=5 && let Some([x,y])=clicks.get((frame-5)/4).copied(){
+            let pos=pos2(x/zoom,y/zoom);
+            events.push(egui::Event::PointerMoved(pos));
+            let beat=(frame-5)%4;
+            if beat==1 || beat==2 {
+                events.push(egui::Event::PointerButton {pos, button:egui::PointerButton::Primary,pressed:beat==1,modifiers:Default::default()});
+            }
+        }
         let raw = egui::RawInput {
+            events,
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(width as f32, height as f32) / zoom)),
             time: Some(frame as f64 * 0.5),
             max_texture_side: side,
@@ -1028,7 +1063,7 @@ pub fn shot(width: u32, height: u32, scale: u32, backdrop: Option<&Path>, out: &
                     step,
                     race,
                     face: style,
-                    hair: 0,
+                    hair: variant,
                     size,
                     job,
                     nation,
@@ -1045,7 +1080,21 @@ pub fn shot(width: u32, height: u32, scale: u32, backdrop: Option<&Path>, out: &
                     free: true,
                 };
                 let has = super::super::timeless::looks::layers_of(race as u8 + 1, (style * 2) as u16);
-                m.tl_creator_screen(ctx, None, [width, height], scale, &page, look.as_mut(), has);
+                let _ptr=m.tl_creator_screen(ctx, None, [width, height], scale, &page, look.as_mut(), has,&mut studio);
+                // Keep the local, non-registering UI rehearsal on the same
+                // A/B variant as the pointer request from the real panel.
+                if let Some(s)=look.as_mut() {
+                    if let Some(next)=_ptr.retail {
+                        s.retail=next.is_some();
+                        variant=next.unwrap_or_default() as usize;
+                    }
+                    if _ptr.surprise && !s.retail {
+                        super::tlcreate::surprise(s,has,73+frame as u64,race==6);
+                    }
+                }
+                if !clicks.is_empty() && frame%4==0 && frame>=8 {
+                    eprintln!("TRACE {}",serde_json::json!({"n":(frame-4)/4,"look":look,"variant":variant,"angle":studio.view_index(),"zoom":studio.zoom_wanted(),"light":studio.session.light,"hold":studio.session.compare, "pin":studio.session.pinned(race as u8+1,(style*2)as u16).is_some(),"tab":ctx.data(|d| d.get_temp::<usize>(Id::unique("tl create colours tab")))}));
+                }
             } else if opts.select > 0 {
                 mock_style(ctx);
                 let v = select_sample(opts.select == 2);
