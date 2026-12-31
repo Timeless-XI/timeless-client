@@ -798,7 +798,8 @@ pub(super) fn body(
                     _ => {}
                 }
                 if let Some((x, y)) = at {
-                    if resp.drag_started_by(egui::PointerButton::Primary) && win.id == "atlas" {
+                    let anchored = win.id == "atlas" || win.id == "companion_manager";
+                    if resp.drag_started_by(egui::PointerButton::Primary) && anchored {
                         // egui starts a drag after a threshold. Anchor to the initial press,
                         // including for fast swipes and scaled panels.
                         let origin = ctx.input(|input| input.pointer.press_origin())
@@ -806,7 +807,7 @@ pub(super) fn body(
                             .map(|q| (q - r.min) / z).unwrap_or(vec2(x,y));
                         clicks.push(Click::CanvasDrag(i, 0, origin.x, origin.y));
                         clicks.push(Click::CanvasDrag(i, 1, x, y));
-                    } else if resp.drag_started() && win.id != "atlas" {
+                    } else if resp.drag_started() && !anchored {
                         clicks.push(Click::CanvasDrag(i, 0, x, y));
                     } else if resp.drag_stopped() {
                         clicks.push(Click::CanvasDrag(i, 2, x, y));

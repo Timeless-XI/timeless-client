@@ -154,6 +154,8 @@ fn front(w: &World) -> Option<(Panel, usize)> {
         return (!w.angler.guide.typing).then_some((Almanac, w.angler.guide.tab));
     }
     if let Some(b) = w.tl_bar.book {
+        if let Some(l)=&w.tl_bar.preset_book {return Some((Actions,200+usize::from(l.preview.is_some())));}
+        if let Some((_,view))=&w.tl_bar.assigning {return Some((Actions,100+*view));}
         return (w.tl_bar.macro_edit.is_none() && super::timeless::hotbar::active(w)).then_some((Actions, b.book));
     }
     if w.event.is_none() && w.welcome.card.is_some() {
@@ -203,7 +205,7 @@ pub(super) fn route(w: &mut World, ctx: &Context, pad: &mut gamepad::Frame, dt: 
     }
     let page = if w.padx.journey_tools { Some((Details, w.tlmap.book.current_topic())) } else { front(w) };
     ctx.data_mut(|d| d.remove::<egui::Key>(id().with("friends")));
-    if matches!(page, Some((Guide, 1) | (Actions, _))) && pad.raw & (bit(MACRO_CTRL) | bit(MACRO_ALT)) != 0 {
+    if w.tl_bar.preset_book.is_none() && w.tl_bar.assigning.is_none() && matches!(page, Some((Guide, 1) | (Actions, _))) && pad.raw & (bit(MACRO_CTRL) | bit(MACRO_ALT)) != 0 {
         return false;
     }
     let held = pad.raw;
@@ -339,6 +341,25 @@ pub(super) fn route(w: &mut World, ctx: &Context, pad: &mut gamepad::Frame, dt: 
         }
         Almanac if back => w.angler.guide.open = false,
         Almanac if prev || next => w.angler.guide.tab = cycle(w.angler.guide.tab, super::modern::ANGLER_PAGES),
+        Actions if w.tl_bar.preset_book.is_some() => {
+            if back {
+                w.tl_bar.back_from_presets();
+            } else if (prev || next) && let Some(l)=&mut w.tl_bar.preset_book && l.preview.is_none(){
+                l.preset=cycle(l.preset,super::timeless::hotbar::library::NAMES.len());
+                l.confirm=None;
+                w.tl_bar.note=None;
+            }
+        }
+        Actions if back && w.tl_bar.assigning.is_some() => {
+            w.tl_bar.assigning=None;
+            w.tl_bar.pad_guard=None;
+        }
+        Actions if (prev || next) && w.tl_bar.assigning.is_some() => {
+            if let Some((_,view))=&mut w.tl_bar.assigning {
+                *view=cycle(*view,super::timeless::hotbar::PAD_VIEWS);
+                w.tl_bar.pad_guard=None;
+            }
+        }
         Actions if back => w.tl_bar.book = None,
         Actions if prev || next => {
             if let Some(b) = &mut w.tl_bar.book {

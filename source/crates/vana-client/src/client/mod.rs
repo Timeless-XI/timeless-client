@@ -390,6 +390,9 @@ fn menu_swap(w: &World) -> Vec<(u16, usize)> {
 /// The text engine has the keyboard (FUN_101adbd0: mode 4 the chat line, 5 a window's field): key functions with mask
 /// 0x41 and movement stay off, as while typing in the chat line.
 fn composing_macro(w:&World)->bool {
+    if (w.tl_bar.layout && w.tl_bar.import_text.is_some()) || w.tl_bar.menu_edit.is_some() {
+        return true;
+    }
     w.timeless && timeless::hotbar::active(w) && w.tl_bar.book.is_some_and(|b| b.book==5)
         && w.tl_bar.macro_edit.is_some() && !w.lua.focused() && w.config.is_none()
         && w.menu.is_none() && w.tour.page.is_none() && !event::active(w)
@@ -17382,7 +17385,8 @@ impl App {
             getting_started::almanac_back(w, ctx);
         }
         let reporting = matches!(&self.phase, Phase::World(w) if w.report.open || (w.tour.page.is_some() && w.event.is_none() && !w.typing && w.menu.is_none() && !w.ko_open && w.settings.is_none() && w.config.is_none()));
-        // Let egui own text, paste and editing keys while composing in Actions.
+        // Imported codes can contain private macro text. Never forward an editor's
+        // paste or Enter into the chat line, even before the field gains focus.
         let composing = matches!(&self.phase, Phase::World(w) if composing_macro(w));
         let mine = mine && !reporting;
         let mut input = ctx.input(|i| UiInput {

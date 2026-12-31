@@ -99,6 +99,34 @@ mod tests {
         // 30261102_0 added category 0xf21a (30261006_0 goes from 0xf219 to 0xf21b)
         let old = [0xf210, 0xf211, 0xf212, 0xf213, 0xf214, 0xf215, 0xf216, 0xf217, 0xf218, 0xf219, 0xf21b];
         let new = [0xf210, 0xf211, 0xf212, 0xf213, 0xf214, 0xf215, 0xf216, 0xf217, 0xf218, 0xf219, 0xf21a, 0xf21b];
+        // Timeless keeps Tutorial and replaces retail groups with six regional page lists.
+        if ids == [0xf210, 0xf2b0, 0xf2c2, 0xf2d0, 0xf2d5, 0xf2e8, 0xf2f5] {
+            assert_eq!(category(&items, ids[0]).unwrap().name, "Tutorial");
+            let mut seen = std::collections::HashSet::new();
+            let mut counts = Vec::new();
+            for (&group, zones) in ids[1..].iter().zip([17, 13, 4, 18, 12, 4]) {
+                let branch = category(&items, group).unwrap();
+                assert_eq!(branch.kids.len(), zones);
+                let start = seen.len();
+                for (zone, _) in branch.kids {
+                    let list = category(&items, zone).unwrap();
+                    assert!(!list.kids.is_empty());
+                    for (id, _) in list.kids {
+                        assert!((0xe898..=0xeb41).contains(&id) && seen.insert(id), "{id:x}");
+                        let page = objective(&items, id).unwrap();
+                        assert!(page.repeatable && page.goal > 0 && !page.name.is_empty(), "{id:x}");
+                    }
+                }
+                counts.push(seen.len() - start);
+            }
+            // The level-capped module ships 439 records. The full data set contains 448.
+            match counts.as_slice() {
+                [112, 72, 32, 96, 95, 32] => assert_eq!(seen.iter().max(), Some(&0xeb18)),
+                [112, 72, 32, 103, 97, 32] => assert_eq!(seen.iter().max(), Some(&0xeb41)),
+                _ => panic!("unexpected Timeless page counts {counts:?}"),
+            }
+            return;
+        }
         assert!(ids == old || ids == new, "{ids:x?}");
         assert_eq!(root.kids[1].1[0], [1, 0, 0, 1]);
         assert_eq!(category(&items, 0xf210).unwrap().name, "Tutorial");

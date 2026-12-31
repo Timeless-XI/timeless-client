@@ -26,6 +26,20 @@ impl Nav {
     }
 
     pub fn replace(&mut self, targets: Vec<Target>) {
+        // Enter an inline tactics picker on its safe return action. Closing
+        // restores Add/Edit, never whichever control inherited the index.
+        let picking = targets.iter().any(|t| t.key == "tactics_return");
+        if picking != self.has_action("tactics_return") {
+            if picking {
+                self.parent = self.current().map(|t| t.key.clone());
+                self.at = targets.iter().position(|t| t.key == "tactics_return").unwrap_or(0);
+            } else {
+                self.at = self.parent.take().and_then(|k| targets.iter().position(|t| t.key == k))
+                    .or_else(|| targets.iter().position(|t| t.key == "tactics_home")).unwrap_or(0);
+            }
+            self.targets = targets;
+            return;
+        }
         // A material sheet replaces the list in-place. Never inherit a Craft
         // button from a numeric index on the old page.
         let was_sheet = self.has_action("return");
@@ -170,6 +184,20 @@ mod tests {
         assert_eq!(n.current().unwrap().key,"take0");
         n.replace(old);
         assert_eq!(n.current().unwrap().key,"wd641");
+    }
+
+    #[test]
+    fn tactics_picker_never_inherits_an_action_by_index() {
+        let mut nav = Nav::default();
+        let row = |name: &str| target(name, 0., 0., 100., 24.);
+        nav.replace(vec![row("ct2edit")]);
+        nav.replace(vec![row("ct2pick1"), row("tactics_return")]);
+        assert_eq!(nav.current().unwrap().key, "tactics_return");
+        nav.replace(vec![row("ct2remove"), row("ct2edit")]);
+        assert_eq!(nav.current().unwrap().key, "ct2edit");
+        nav.replace(vec![row("tactics_return")]);
+        nav.replace(vec![row("ct2remove"), row("tactics_home")]);
+        assert_eq!(nav.current().unwrap().key, "tactics_home");
     }
 
     #[test]

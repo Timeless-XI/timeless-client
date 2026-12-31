@@ -211,8 +211,23 @@ fn release_walking_lines() {
     use super::seamless::is_seamless_line;
     assert_eq!(ROUTES.len(), 532);
     assert!(ROUTES.windows(2).all(|p| (p[0].0, p[0].1) < (p[1].0, p[1].1)));
-    assert_eq!(super::seamless::borders().len(), 16);
-    assert_eq!(ROUTES.iter().filter(|r| !is_seamless_line(r.0, r.1)).count(), 500);
+    let borders = super::seamless::borders();
+    assert_eq!(borders.len(), 18);
+    let mut endpoints = std::collections::HashSet::new();
+    for b in borders {
+        assert!(!b.off, "unreleased border in the walking table: {}", b.name);
+        for (from, tag, to) in [(b.a, b.a_line.as_str(), b.b), (b.b, b.b_line.as_str(), b.a)] {
+            assert!(endpoints.insert((from, tag)), "duplicate endpoint {from} {tag}");
+            assert_eq!(swift(Some(from), tag).map(|r| r.to), Some(to), "wrong destination {from} {tag}");
+        }
+    }
+    assert_eq!(endpoints.len(), 36);
+    assert_eq!(ROUTES.iter().filter(|r| !is_seamless_line(r.0, r.1)).count(), 496);
+    // Markets to Port uses Swift. Only Mines and Metalworks have continuous scenery here.
+    for (zone, tag) in [(234, "z6i2"), (235, "z6j0"), (235, "z6j6"), (237, "z6l0")] {
+        assert!(endpoints.contains(&(zone, tag)));
+    }
+    assert!(!is_seamless_line(235, "z6j2") && !is_seamless_line(236, "z6k2"));
     for &(zone, tag, route) in ROUTES {
         assert_eq!(swift(Some(zone), tag).unwrap().to, route.to);
         assert!(route.x.is_finite() && route.z.is_finite() && route.turn.is_finite());

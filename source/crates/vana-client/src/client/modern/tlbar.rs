@@ -1,7 +1,7 @@
 //! Timeless XI: the Timeless interface's hotbars on screen (client/timeless/hotbar.rs keeps them). Three bars of twelve
 //! slots: each slot's icon with its key in the corner, a shadow when pressed, the recast as the Timeless hourglass
 //! shrinking inside the icon as its sand drains, with the seconds left, and a flash when it is back. Click runs a slot,
-//! right-click opens the picker for it, a drag moves it onto another slot (swapping) or, let go off the bars, clears it.
+//! right-click opens the picker for it, a drag moves it onto another slot (swapping) or cancels outside the bars.
 
 use super::super::World;
 use super::super::magic::Kind;
@@ -46,8 +46,7 @@ struct View {
     ws_ready: bool,
     /// The slot's own target's tag.
     target: Option<String>,
-    /// The level it needs (above ours now).
-    need: Option<u8>,
+    /// Time left on the press animation.
     press: f32,
     flash: f32,
     name: String,
@@ -74,6 +73,7 @@ struct Mouse {
     /// The layout button: clicked, hovered.
     layout: bool,
     layout_tip: Option<Pos2>,
+    undo: bool,
     /// Shift + the wheel over a bar: the bar and the page step.
     wheel: Option<(usize, i32)>,
     /// The pet bar: a slot clicked, dragged, hovered.
@@ -99,8 +99,7 @@ fn bar_shown(w: &World, b: usize) -> bool {
 
 /// A bar's panel's height as drawn: the margins, bar 1's strip, its rows of slots. Worked out, not read back from
 /// last frame, so the default places can't feed on themselves.
-fn bar_height(w: &World, b: usize) -> f32 {
-    let (sz, gap) = slot_size(w);
+fn bar_height(w: &World, b: usize, (sz, gap): (f32, f32)) -> f32 {
     let cols = (w.tl_bar.looks[b].cols as usize).clamp(3, 12);
     let rows = SLOTS.div_ceil(cols) as f32;
     let slots = if bar_shown(w, b) { rows * sz + (rows - 1.0) * gap } else { 0.0 };
@@ -207,8 +206,7 @@ fn snap(p: &mut Panels, w: &mut World) {
 }
 
 /// The pet bar's panel's height.
-fn pet_height(w: &World) -> f32 {
-    let (sz, _) = slot_size(w);
+fn pet_height(sz: f32) -> f32 {
     super::margin().sum().y + (sz * 0.8).round() + 14.0
 }
 
@@ -230,7 +228,7 @@ pub fn draw(p: &mut Panels, w: &mut World) {
     hotbar::tick(w);
     track(p, w);
     snap(p, w);
-    place(p, w);
+    let fitted = place(p, w);
     let now = Instant::now();
     // Each slot's look, and the recasts that came back since last frame (their flash).
     let mut views: Vec<View> = Vec::with_capacity(BARS * SLOTS);
@@ -255,11 +253,10 @@ pub fn draw(p: &mut Panels, w: &mut World) {
                 count: slot.as_ref().and_then(|s| hotbar::count(w, s)),
                 mp: slot.as_ref().and_then(|s| hotbar::mp_cost(w, s)),
                 ring: why.is_none() && slot.as_ref().and_then(|s| hotbar::in_range(w, s)) == Some(true),
-                queued: w.tl_bar.queued.is_some_and(|(qb, qk, _)| (qb, qk) == (b, k)),
+                queued: w.tl_bar.queued.as_ref().is_some_and(|p| (p.bar, p.slot) == (b, k)),
                 armed: hotbar::armed(w) == Some((b, k)),
                 ws_ready: why.is_none() && matches!(slot, Some(Slot::Ability { id, .. }) if id < 0x200),
                 target: slot.as_ref().and_then(|s| hotbar::target_tag(s)).map(str::to_string),
-                need: slot.as_ref().filter(|_| why == Some(hotbar::Why::Level)).and_then(|s| hotbar::need_level(w, s)),
                 name: slot.as_ref().map(|s| hotbar::name(w, s)).unwrap_or_default(),
                 fighting: matches!(slot, Some(Slot::Attack)) && hotbar::engaged(w),
                 slot,
@@ -286,7 +283,6 @@ pub fn draw(p: &mut Panels, w: &mut World) {
                 armed: false,
                 ws_ready: false,
                 target: None,
-                need: None,
                 name: hotbar::name(w, &s),
                 fighting: false,
                 icon: icon(p, w, &s),
@@ -317,8 +313,6 @@ pub fn draw(p: &mut Panels, w: &mut World) {
     let pages = w.tl_bar.page;
     let looks = w.tl_bar.looks;
     let sets: [u8; BARS] = std::array::from_fn(|b| hotbar::key_set(&looks, b));
-    let z = w.tl_bar.scale.clamp(0.75, 1.5);
-    let _ = z;
     let (sz, gap) = slot_size(w);
     let (name_w, strip_h) = (NAME_W, STRIP);
     let fighting = hotbar::engaged(w);
@@ -339,8 +333,9 @@ pub fn draw(p: &mut Panels, w: &mut World) {
     let alpha = w.tl_bar.opacity.clamp(0.3, 1.0) * fade;
     let mut mouse = Mouse::default();
     let mut slot_rects: Vec<(usize, usize, Rect)> = Vec::new();
-    let mut bars = Rect::NOTHING;
+
     for b in 0..BARS {
+        let (sz, gap) = if p.layout.contains_key(BAR_IDS[b]) { (sz, gap) } else { fitted };
         let look = looks[b];
         let cols = (look.cols as usize).clamp(3, 12);
         let rows = SLOTS.div_ceil(cols);
@@ -423,6 +418,19 @@ pub fn draw(p: &mut Panels, w: &mut World) {
                 if let Some(sp) = m.art.sprite("icons/settings") {
                     painter.image(sp.tex, gr.shrink(2.0), sp.uv, m.theme.color("gold"));
                 }
+                if w.tl_bar.unsaved() {
+                    painter.circle_filled(gr.right_top(),4.,m.theme.color("hp"));
+                    if strip.right()-gr.right()>110. {
+                        painter.text(gr.right_center()+vec2(10.,0.),Align2::LEFT_CENTER,"Save failed",FontId::proportional(12.),m.theme.color("hp"));
+                    }
+                } else if strip.right()-gr.right()>82. && w.tl_bar.can_undo() {
+                    let ur=Rect::from_min_size(gr.right_top()+vec2(8.,0.),vec2(64.,gr.height()));
+                    let u=ui.interact(ur,Id::unique("tl undo edit"),Sense::click());
+                    mouse.undo=u.clicked();
+                    painter.rect_filled(ur,CornerRadius::same(5),m.theme.color("focus").gamma_multiply(if u.hovered(){0.45}else{0.22}));
+                    painter.text(ur.center(),Align2::CENTER_CENTER,"Undo",FontId::proportional(12.),m.theme.color("text"));
+                    u.on_hover_text("Undo the last keyboard slot edit on these pages.");
+                }
             }
             if hidden {
                 return;
@@ -457,7 +465,7 @@ pub fn draw(p: &mut Panels, w: &mut World) {
                 painter.rect_filled(lr.shrink(2.0), CornerRadius::same(4), Color32::from_white_alpha(14));
             }
             let cy = lr.center().y;
-            painter.text(pos2(lr.center().x, cy - 9.0), Align2::CENTER_CENTER, hotbar::BAR_NAMES[b].trim_start_matches("Bar "), FontId::proportional(11.5), m.theme.color("text"));
+            painter.text(pos2(lr.center().x, cy - 9.0), Align2::CENTER_CENTER, hotbar::ROW_KEYS[sets[b] as usize], FontId::proportional(11.5), m.theme.color("text"));
             let (tag, col) = if shared[b] { ("ALL", m.theme.color("tp")) } else { (job, m.theme.color("muted")) };
             painter.text(pos2(lr.center().x, cy + 4.0), Align2::CENTER_CENTER, tag, FontId::proportional(10.0), col);
             // The page: three dots, the shown one lit.
@@ -497,7 +505,6 @@ pub fn draw(p: &mut Panels, w: &mut World) {
             if !hidden && alpha > 0.05 {
                 super::super::getting_started::target(p.ctx, 1, r);
             }
-            bars = bars.union(r);
         }
     }
     // The pet bar: our pet's commands while it is out (Beastmaster, Summoner, Puppetmaster).
@@ -509,7 +516,7 @@ pub fn draw(p: &mut Panels, w: &mut World) {
             let h = m.rects.borrow().get("tl_petbar").map_or(0.0, |r| r.height());
             p.resolve("tl_petbar", &p.place("tl_petbar"), h)
         });
-        let shown = p.show("tl_petbar", Show { size: vec2(width + 44.0, 0.0), frame: "none", at: fixed, ..Default::default() }, |ui, _| {
+        let _ = p.show("tl_petbar", Show { size: vec2(width + 44.0, 0.0), frame: "none", at: fixed, ..Default::default() }, |ui, _| {
             ui.multiply_opacity(alpha);
             ui.spacing_mut().item_spacing.y = 0.0;
             let (area, _) = ui.allocate_exact_size(vec2(width.max(60.0), ps + 14.0), Sense::hover());
@@ -533,14 +540,11 @@ pub fn draw(p: &mut Panels, w: &mut World) {
                 slot(ui, m, &painter, r, v, "", resp.hovered(), false, false);
             }
         });
-        if let Some(r) = shown {
-            bars = bars.union(r);
-        }
     }
     if animating {
         ctx.request_repaint();
     }
-    // A drag: its icon follows the pointer; let go on a slot it swaps, off the bars it clears the slot.
+    // A drag: its icon follows the pointer; let go on a slot it swaps, off the bars it cancels.
     if let Some(from) = mouse.drag {
         w.tl_bar.drag = Some(from);
         // Shift held as the drag starts: a copy (the slot stays).
@@ -549,7 +553,7 @@ pub fn draw(p: &mut Panels, w: &mut World) {
     }
     if let Some(from) = w.tl_bar.drag {
         let (pointer, released, down) =
-            ctx.input(|i| (i.pointer.latest_pos(), i.pointer.any_released(), i.pointer.primary_down()));
+            ctx.input(|i| (i.pointer.latest_pos(), i.pointer.button_released(egui::PointerButton::Primary), i.pointer.primary_down()));
         if let Some(at) = pointer {
             let v = &views[from.0 * SLOTS + from.1];
             let gp = ctx.layer_painter(LayerId::new(Order::Tooltip, Id::unique("tl hotbar drag")));
@@ -565,9 +569,23 @@ pub fn draw(p: &mut Panels, w: &mut World) {
                 gp.text(c.center(), Align2::CENTER_CENTER, "+", FontId::proportional(14.0), m.theme.color("charcoal"));
             }
         }
+        if let Some(at)=pointer {
+            let target=slot_rects.iter().find(|(_,_,r)|r.contains(at));
+            let gp=ctx.layer_painter(LayerId::new(Order::Tooltip,Id::unique("tl hotbar drag")));
+            let hint = if let Some(&(b,k,r))=target {
+                let occupied=w.tl_bar.bars[b][k].is_some();
+                let verb=if (b,k)==from {"Cancel"} else if w.tl_bar.drag_copy {
+                    if occupied {"Copy & replace"} else {"Copy"}
+                } else if occupied {"Swap"} else {"Move"};
+                gp.rect_stroke(r,CornerRadius::same(5),Stroke::new(2.0,m.theme.color("gold")),egui::StrokeKind::Outside);
+                format!("{verb} · {} / {}",hotbar::BAR_NAMES[b],k+1)
+            }else{"Release to cancel".to_owned()};
+            let pos=pos2(at.x.clamp(94.,ctx.content_rect().right().max(188.)-94.),(at.y-28.).max(18.));
+            outlined(&gp,pos,Align2::CENTER_BOTTOM,&hint,14.,m.theme.color("text"));
+        }
         if released || !down {
             let to =
-                pointer.and_then(|at| slot_rects.iter().find(|(_, _, r)| r.contains(at)).map(|(b, k, _)| (*b, *k)));
+                pointer.filter(|_| released).and_then(|at| slot_rects.iter().find(|(_, _, r)| r.contains(at)).map(|(b, k, _)| (*b, *k)));
             let copy = std::mem::take(&mut w.tl_bar.drag_copy);
             match to {
                 Some(to) if copy => {
@@ -578,14 +596,6 @@ pub fn draw(p: &mut Panels, w: &mut World) {
                     }
                 }
                 Some(to) => w.tl_bar.swap(from, to),
-                // Let go off the bars: cleared, in a puff (a copy just goes nowhere).
-                None if !copy && pointer.is_some_and(|at| !bars.expand(12.0).contains(at)) => {
-                    w.tl_bar.set(from.0, from.1, None);
-                    if let Some(at) = pointer {
-                        w.tl_bar.puffs.push((at, Instant::now()));
-                    }
-                    w.sounds.push(crate::audio::Ui::Cancel as u32);
-                }
                 None => {}
             }
             w.tl_bar.drag = None;
@@ -604,13 +614,22 @@ pub fn draw(p: &mut Panels, w: &mut World) {
             w.sounds.push(crate::audio::Ui::Select as u32);
         }
     }
+    if mouse.undo {
+        match w.tl_bar.undo() {
+            Ok(_) => w.sounds.push(crate::audio::Ui::Select as u32),
+            Err(e) => {w.chat.push(e);w.sounds.push(crate::audio::Ui::Error as u32);}
+        }
+    }
     if mouse.layout {
         w.tl_bar.layout = !w.tl_bar.layout;
+        w.tl_bar.preset_book = None;
+        w.tl_bar.import_text = None;
+        w.tl_bar.library = Default::default();
         w.tl_bar.layout_at = Some(Instant::now());
         w.sounds.push(crate::audio::Ui::Select as u32);
     }
     if let Some(at) = mouse.layout_tip {
-        m.tip_at(&ctx, at, "Hotbar Layout", "Each bar's shape, page and when it shows; the bars' size, opacity and fading.");
+        m.tip_at(&ctx, at, "Hotbar Layout", "Keys, pages, presets, sharing, backups and undo.");
     }
     if let Some((b, step)) = mouse.wheel {
         let n = (w.tl_bar.page[b] as i32 + step).rem_euclid(hotbar::PAGES as i32) as usize;
@@ -695,22 +714,14 @@ pub fn draw(p: &mut Panels, w: &mut World) {
         if v.slot.as_ref().is_some_and(|s| hotbar::two_hour(w, s)) && w.tl_bar.confirm_sp {
             lines.push("Two-hour: press twice to use.".into());
         }
-        if let Some(why) = v.why.filter(|&y| y != hotbar::Why::Recast) {
-            lines.push(why.text().to_string());
+        if let Some(s)=&v.slot {
+            if let Slot::Macro{lines:body,..}=s {lines.extend(body.iter().cloned());}
+            let detail=hotbar::library::detail(w,s);
+            if !detail.is_empty() {lines.push(detail);}
+            if v.left>0. {lines.push(format!("Ready in {}s",v.left.ceil() as u32));}
         }
         if v.queued {
             lines.push("Queued: runs as soon as you can act.".into());
-        }
-        if let Some(s) = &v.slot
-            && hotbar::takes_target(s)
-        {
-            lines.push(format!("Target: {}", hotbar::target_label(v.target.as_deref())));
-        }
-        if let Some(mp) = v.mp {
-            lines.push(format!("{mp} MP"));
-        }
-        if let Some(n) = v.need {
-            lines.push(format!("Needs Lv. {n}."));
         }
         if let Some(Slot::Gear { pieces, .. }) = &v.slot {
             let missing = hotbar::gear_missing(w, pieces);
@@ -736,6 +747,9 @@ pub fn draw(p: &mut Panels, w: &mut World) {
         m.tip_at(&ctx, at, &title, &lines.join("\n"));
     }
     if mouse.book {
+        w.tl_bar.assigning=None;
+        w.tl_bar.pad_guard=None;
+        w.tl_bar.preset_book=None;
         w.tl_bar.book = if w.tl_bar.book.is_some() {
             None
         } else {
@@ -835,7 +849,7 @@ fn track(p: &mut Panels, w: &mut World) {
 
 /// The bars' default place: just right of the chat window, their bottom on its bottom (until moved). A save file from
 /// before this default forgets the bars' saved place once.
-fn place(p: &mut Panels, w: &mut World) {
+fn place(p: &mut Panels, w: &mut World) -> (f32, f32) {
     if std::mem::take(&mut w.tl_bar.reset_place) {
         for id in BAR_IDS.iter().chain(["tl_petbar"].iter()) {
             if p.layout.remove(*id).is_some() {
@@ -867,25 +881,108 @@ fn place(p: &mut Panels, w: &mut World) {
         p.layout.insert(id.to_string(), fixed);
         *p.changed = true;
     }
-    // The default places, from the chat window alone (so each bar moves on its own): bar 1 (its strip at the foot)
-    // with its bottom on the chat window's bottom just right of it, then the Ctrl bar over it, the Alt bar over that,
-    // the pet bar on top; backdrops SNAP_GAP apart.
-    let Some(chat) = rect_of(p, "chat") else { return };
+    // Anchor the default stack between chat and the party list, leaving dragged rows alone.
+    let Some(chat) = rect_of(p, "chat") else { return slot_size(w) };
     let m = super::margin();
     // Panels overlap by their margins less the backdrops' 8 px, less the gap.
     let overlap = (m.top as f32 - 8.0) + (m.bottom as f32 - 8.0) - SNAP_GAP;
-    let x = (chat.max.x + 12.0).round();
-    let mut bottom = chat.max.y;
+    let cols = shown.iter().copied().filter(|&b| !p.layout.contains_key(BAR_IDS[b]) && bar_shown(w, b))
+        .map(|b| w.tl_bar.looks[b].cols.clamp(3, 12) as usize).max().unwrap_or(3);
+    let mut room = p.rooms.get("chat").copied().unwrap_or(chat);
+    // The location panel normally sits directly above chat. Reserve its space in compact layouts.
+    for id in ["where", "combat"] {
+        if let Some(r) = p.this.get(id)
+            && r.left() < room.right() && r.right() > room.left()
+            && r.bottom() >= room.top() - 8.0
+        {
+            room.min.y = room.min.y.min(r.top());
+        }
+    }
+    let (x, mut bottom, fitted) = fit_stack(s, room, rect_of(p, "party"), cols, slot_size(w), m.sum().x);
     for &b in &shown {
-        let top = (bottom - bar_height(w, b)).round();
+        let size = if p.layout.contains_key(BAR_IDS[b]) { slot_size(w) } else { fitted };
+        let top = (bottom - bar_height(w, b, size)).round();
         if !p.layout.contains_key(BAR_IDS[b]) {
             p.retail.insert(BAR_IDS[b].into(), frac(pos2(x, top)));
         }
         bottom = top + overlap;
     }
     if !p.layout.contains_key("tl_petbar") {
-        p.retail.insert("tl_petbar".into(), frac(pos2(x, (bottom - pet_height(w)).round())));
+        p.retail.insert("tl_petbar".into(), frac(pos2(x, (bottom - pet_height(slot_size(w).0)).round())));
     }
+    fitted
+}
+
+// Work in HUD points, using the full chat room so fading chat never moves an action under the mouse.
+// Only adjust the drawing geometry. The player's selected scale and explicit positions survive a resize.
+fn fit_stack(screen: Rect, chat: Rect, party: Option<Rect>, cols: usize, natural: (f32, f32), margins: f32)
+    -> (f32, f32, (f32, f32))
+{
+    let x = (chat.right() + 12.0).ceil();
+    let right = party.filter(|r| r.right() > x && r.top() < chat.bottom())
+        .map_or(screen.right(), |r| r.left() - 6.0).min(screen.right());
+    let fit = |space: f32| {
+        if space < STRIP_W + margins { return None; }
+        let n = cols as f32;
+        for gap in (2..=natural.1 as i32).rev() {
+            let gap = gap as f32;
+            let size = ((space - NAME_W - margins - (n - 1.0) * gap) / n).floor().min(natural.0);
+            if size >= natural.0 || (gap == 2.0 && size >= 28.0) { return Some((size, gap)); }
+        }
+        None
+    };
+    if let Some(size) = fit(right - x) {
+        return (x, chat.bottom(), size);
+    }
+    // On compact screens keep usable targets, centered over the chat pane, clear of a growing party.
+    let mut limit = party.map_or(screen.right(), |r| r.left() - 6.0);
+    let mut bottom = chat.top() - 6.0;
+    let size = fit(limit - screen.left()).unwrap_or_else(|| {
+        // No usable lane beside a moved party panel. Clear both panels vertically instead.
+        limit = screen.right();
+        if let Some(r) = party { bottom = bottom.min(r.top() - 6.0); }
+        fit(screen.width()).unwrap_or((28.0, 2.0))
+    });
+    let width = (NAME_W + cols as f32 * size.0 + (cols - 1) as f32 * size.1).max(STRIP_W) + margins;
+    let left = (chat.center().x - width * 0.5).min(limit - width).max(screen.left()).floor();
+    (left, bottom, size)
+}
+
+#[test]
+fn hotbar_party_clearance() {
+    for (width, height) in [(1024, 768), (1280, 720), (1280, 800), (1366, 768), (1600, 900),
+                            (1920, 1080), (2560, 1080), (2560, 1440), (3440, 1440), (3840, 2160)] {
+        for zoom in [0.8, 1.0, 1.25, height as f32 / 1080.0, height as f32 / 1080.0 * 1.25] {
+            let s = Rect::from_min_size(Pos2::ZERO, vec2(width as f32 / zoom, height as f32 / zoom));
+            let chat = Rect::from_min_max(pos2(0.0, s.bottom()-185.0), pos2(750.0, s.bottom()));
+            for members in [1, 6] {
+                let party = Rect::from_min_max(pos2(s.right()-340.0, s.bottom()-54.0-42.0*members as f32), s.max);
+                for n in [3, 6, 12] {
+                    for scale in [(33.0,3.0), (44.0,4.0), (66.0,6.0)] {
+                        let (x, y, (sz, gap)) = fit_stack(s, chat, Some(party), n, scale, 28.0);
+                        let w = (NAME_W + n as f32 * sz + (n-1) as f32 * gap).max(STRIP_W)+28.0;
+                        assert!(x >= 0.0 && x + w <= party.left() && (x > chat.right() || y < chat.top()));
+                        assert!(sz >= 28.0 && sz <= scale.0);
+                        if s.width() >= 2100.0 && n == 12 { assert_eq!((sz, gap), scale); }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn hotbar_saved_hud_regression() {
+    // Bounds from the 1280 x 800 QA capture, converted to interface points.
+    let s = Rect::from_min_size(Pos2::ZERO, vec2(1600.0, 1000.0));
+    let chat = Rect::from_min_max(pos2(20.0, 720.0), pos2(750.0, 998.0));
+    let party = Rect::from_min_max(pos2(1260.0, 880.0), s.max);
+    let (x, y, (sz, gap)) = fit_stack(s, chat, Some(party), 12, (44.0, 4.0), 28.0);
+    assert_eq!(y, chat.bottom());
+    assert!(x > chat.right() && x + 58.0 + 12.0 * sz + 11.0 * gap <= party.left() - 6.0);
+    assert_eq!(fit_stack(s, chat, None, 12, (44.0, 4.0), 28.0).2, (44.0, 4.0));
+    let moved = Rect::from_min_max(pos2(280.0, 620.0), pos2(1000.0, 750.0));
+    assert!(fit_stack(s, chat, Some(moved), 12, (44.0, 4.0), 28.0).1 < moved.top());
 }
 
 /// Something carried from the Actions window or the Items list: its icon follows the pointer; let go on a slot it
@@ -894,7 +991,7 @@ fn carry(p: &Panels, w: &mut World, slots: &[(usize, usize, Rect)]) {
     let Some(s) = w.tl_bar.carry.clone() else { return };
     let ctx = p.ctx.clone();
     let (pointer, released, down) =
-        ctx.input(|i| (i.pointer.latest_pos(), i.pointer.any_released(), i.pointer.primary_down()));
+        ctx.input(|i| (i.pointer.latest_pos(), i.pointer.button_released(egui::PointerButton::Primary), i.pointer.primary_down()));
     if let Some(at) = pointer {
         let gp = ctx.layer_painter(LayerId::new(Order::Tooltip, Id::unique("tl hotbar carry")));
         let r = Rect::from_center_size(at, vec2(S, S));
@@ -925,7 +1022,7 @@ fn carry(p: &Panels, w: &mut World, slots: &[(usize, usize, Rect)]) {
     }
     if released || !down {
         if let Some((b, k)) =
-            pointer.and_then(|at| slots.iter().find(|(_, _, r)| r.contains(at)).map(|(b, k, _)| (*b, *k)))
+            pointer.filter(|_|released).and_then(|at| slots.iter().find(|(_, _, r)| r.contains(at)).map(|(b, k, _)| (*b, *k)))
         {
             if w.tl_bar.locked {
                 w.sounds.push(crate::audio::Ui::Error as u32);
@@ -963,6 +1060,7 @@ pub(super) fn icon(p: &Panels, w: &World, s: &Slot) -> Option<(egui::TextureId, 
             p.m.row_icon(p.ctx, p.gu?, w, Kind::Ability, i)
         }
         Slot::Item { id, .. } => p.m.item_icon(p.ctx, w.item_info.as_deref()?, *id).map(|t| (t, FULL_UV)),
+        Slot::Command { line } if line.starts_with("//cmgr ") => None,
         Slot::Command { line } if hotbar::artisan_label(line).is_some() => {
             let s = p.m.art.sprite("icons/craft")?;
             Some((s.tex, s.uv))
@@ -1001,12 +1099,14 @@ pub(super) fn icon(p: &Panels, w: &World, s: &Slot) -> Option<(egui::TextureId, 
 pub(super) fn open_macro_editor(w: &mut World, def: Option<hotbar::MacroDef>) {
     let mut st =
         w.tl_bar.book.unwrap_or(super::super::timeless::book::BookState { job: w.tl_bar.job, ..Default::default() });
+    w.tl_bar.assigning=None;
+    w.tl_bar.preset_book=None;
     st.book = 5;
     st.macros = 0;
     w.tl_bar.book = Some(st);
     w.tl_bar.book_at = Some(std::time::Instant::now());
     w.tl_bar.macro_edit = Some(hotbar::MacroEdit {
-        was: def.as_ref().map(|d| d.name.clone()),
+        was: def.as_ref().filter(|d| w.tl_bar.macros.contains(d)).map(|d| d.name.clone()),
         def: def.unwrap_or_else(|| hotbar::MacroDef { lines: vec![String::new()], ..Default::default() }),
         note: None,
     });
@@ -1093,7 +1193,13 @@ fn slot(
             );
         }
         if v.left > 0.0 {
-            hourglass(&pic, m, inner, v.left, v.total, t);
+            hourglass(&pic, m, inner.shrink(2.), v.left, v.total, t);
+            if v.total > 0.0 {
+                let track=Rect::from_min_max(pos2(inner.left(),inner.bottom()-2.),inner.max);
+                pic.rect_filled(track,0,Color32::from_black_alpha(200));
+                let ready=(1.-v.left/v.total).clamp(0.,1.);
+                pic.rect_filled(Rect::from_min_size(track.min,vec2(track.width()*ready,2.)),0,m.theme.color("gold"));
+            }
             let secs =
                 if v.left >= 60.0 { format!("{}m", (v.left / 60.0).ceil()) } else { format!("{}", v.left.ceil()) };
             outlined(painter, r.max - vec2(4.0, 2.0), Align2::RIGHT_BOTTOM, &secs, 12.0, Color32::WHITE);
@@ -1623,6 +1729,7 @@ fn menu(p: &mut Panels, w: &mut World, opened: bool) {
             close(w);
         }
         MenuAct::Clear => {
+            w.tl_bar.puffs.push((at,Instant::now()));
             w.tl_bar.set(b, k, None);
             close(w);
             w.sounds.push(crate::audio::Ui::Cancel as u32);
@@ -1637,6 +1744,7 @@ fn menu(p: &mut Panels, w: &mut World, opened: bool) {
 
 /// The layout window (the strip's gear): each bar's shape, page and when it shows; the bars' size, opacity and
 /// fading while not fighting. Saved as it changes.
+pub(super) mod library_ui;
 fn layout(p: &mut Panels, w: &mut World) {
     if !w.tl_bar.layout {
         return;
@@ -1649,32 +1757,43 @@ fn layout(p: &mut Panels, w: &mut World) {
     let mut fade = w.tl_bar.fade;
     let mut confirm_sp = w.tl_bar.confirm_sp;
     let cross_on = w.tl_bar.cross;
-    let mut copy_pad = false;
+    let mut copy_pad = None;
+    let (dest, empty, conflicts) = w.tl_bar.copy_preview();
+    let replacing = w.tl_bar.replacing_pad();
     let pad_job = w.tl_bar.job;
     let mut mouseover = w.tl_bar.mouseover;
     let mut close = false;
-    let mut import = w.tl_bar.import_text.clone();
-    let note = w.tl_bar.note.clone();
-    let backups_open = w.tl_bar.backups_open;
-    let backups = if backups_open { hotbar::backups(&w.name) } else { Vec::new() };
-    let clear_armed = w.tl_bar.clear_armed.is_some_and(|t| t.elapsed().as_secs_f32() < 3.0);
+    let mut lib = std::mem::take(&mut w.tl_bar.library);
+    let mut import = w.tl_bar.import_text.take();
+    let mut note = w.tl_bar.note.take();
     let locked = w.tl_bar.locked;
     let job = hotbar::job_name(w.tl_bar.job);
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-    enum Share {
-        Export,
-        ImportOpen,
-        ImportApply(String),
-        ImportCancel,
-        Backups,
-        Restore(std::path::PathBuf),
-        Clear,
-    }
+    let height = (p.ctx.content_rect().height() * 0.65).clamp(160.0, 570.0);
     let mut share = None;
-    p.panel("tl_layout", Some(Title { icon: Some("icons/settings"), text: "Hotbar Layout", note: None, name: false }), 380.0, |ui| {
+    p.panel_closable("tl_layout", Some(Title { icon: Some("icons/settings"), text: "Hotbar Layout", note: None, name: false }), 380.0, |ui| {
         let muted = m.theme.color("muted");
+        ui.horizontal_wrapped(|ui| {
+            for (k, name) in ["Bars & keys", "Presets & sharing", "Backups"].iter().enumerate() {
+                if ui.selectable_value(&mut lib.tab, k, *name).clicked() {
+                    lib.preview = None;
+                    lib.confirm = None;
+                    lib.conflict = None;
+                    note = None;
+                    import = None;
+                }
+            }
+        });
+        ui.separator();
+        if locked { ui.label(format!("{job} · Unlock bars to change slots.")); }
+        egui::ScrollArea::vertical().id_salt(("layout", lib.tab)).max_height(height).show(ui, |ui| {
+        if lib.tab != 0 {
+            share = library_ui::draw(ui, w, &mut lib, &mut import, &mut note);
+            return;
+        }
         for b in 0..BARS {
             ui.label(egui::RichText::new(hotbar::BAR_NAMES[b]).color(m.theme.color("gold")).size(m.theme.ui));
+            ui.checkbox(&mut looks[b].protected, "Protect slot assignments on all pages")
+                .on_hover_text("Blocks moves, clears and preset changes. Macro edits and full backups still apply.");
             egui::Grid::new(("tl layout grid", b)).num_columns(2).spacing(vec2(10.0, 4.0)).show(ui, |ui| {
                 ui.label(egui::RichText::new("Shape").color(muted));
                 ui.horizontal(|ui| {
@@ -1710,19 +1829,37 @@ fn layout(p: &mut Panels, w: &mut World) {
                     .show_ui(ui, |ui| {
                         for (k, (name, _, _)) in hotbar::KEY_SETS.iter().enumerate() {
                             if ui.selectable_label(cur == k as u8, *name).clicked() {
-                                looks[b].keys = Some(k as u8);
+                                let key = k as u8;
+                                lib.conflict = None;
+                                if key != hotbar::NO_KEYS && (0..BARS).any(|o| o!=b && hotbar::key_set(&looks,o)==key) {
+                                    lib.conflict = Some((b,key));
+                                } else {
+                                    looks[b].keys = Some(key);
+                                }
                             }
                         }
                     });
                 ui.end_row();
             });
             let set = hotbar::key_set(&looks, b);
-            if set != hotbar::NO_KEYS && (0..b).any(|o| hotbar::key_set(&looks, o) == set) {
-                ui.label(
-                    egui::RichText::new("Another bar has these keys: only the first gets them.")
-                        .color(m.theme.color("hp"))
-                        .size(m.theme.small),
-                );
+            if let Some((bar,key)) = lib.conflict.filter(|(bar,_)| *bar==b) {
+                let owners = (0..BARS).filter(|&o| o!=bar && hotbar::key_set(&looks,o)==key)
+                    .map(|o| hotbar::BAR_NAMES[o]).collect::<Vec<_>>().join(", ");
+                ui.label(format!("{} already used by {owners}.", hotbar::KEY_SETS[key as usize].0));
+                ui.horizontal_wrapped(|ui| {
+                    if ui.button("Swap keys").clicked() {
+                        hotbar::library::bind(&mut looks,bar,key,true);
+                        lib.conflict=None;
+                    }
+                    if ui.button("Unbind other").clicked() {
+                        hotbar::library::bind(&mut looks,bar,key,false);
+                        lib.conflict=None;
+                    }
+                    if ui.button("Cancel").clicked() {lib.conflict=None;}
+                });
+            } else if set != hotbar::NO_KEYS && let Some(o)=(0..b).find(|&o|hotbar::key_set(&looks,o)==set) {
+                ui.label(egui::RichText::new(format!("{} has these keys. Choose a different set.",hotbar::BAR_NAMES[o])).color(m.theme.color("hp")));
+                if ui.button("Make this bar click only").clicked(){looks[b].keys=Some(hotbar::NO_KEYS);}
             }
             ui.add_space(6.0);
         }
@@ -1738,13 +1875,21 @@ fn layout(p: &mut Panels, w: &mut World) {
         ui.checkbox(&mut fade, "Fade the bars while not fighting");
         ui.checkbox(&mut confirm_sp, "Two-hours need a double press");
         // Timeless XI: the controller's own slots (its options are in Config, Input, Controller Options).
-        ui.horizontal(|ui| {
-            if ui
-                .add_enabled(!locked && pad_job != 0, egui::Button::new("Copy Ctrl and Alt Bars to Controller"))
-                .on_hover_text("This job's controller set fills from the Ctrl bar (LT) and the Alt bar (RT). Its other sets stay.")
+        ui.label(format!("Controller set {} · Ctrl → LT, Alt → RT", dest + 1));
+        ui.horizontal_wrapped(|ui| {
+            let enabled = !locked && pad_job != 0;
+            if ui.add_enabled(enabled && empty > 0, egui::Button::new(format!("Fill {empty} empty slots")))
+                .on_hover_text("Copy only into empty slots on this set. Other sets and expanded triggers stay unchanged.")
                 .clicked()
             {
-                copy_pad = true;
+                copy_pad = Some(false);
+            }
+            let label = if replacing { format!("Confirm replacing {conflicts}") } else { format!("Fill + replace {conflicts}") };
+            if ui.add_enabled(enabled && conflicts > 0, egui::Button::new(label))
+                .on_hover_text("Fill empty slots and overwrite conflicting actions on this set. Blank keyboard slots never clear actions. Click twice to confirm.")
+                .clicked()
+            {
+                copy_pad = Some(true);
             }
         });
         ui.checkbox(&mut mouseover, "Mouse-over casting on the party list");
@@ -1756,75 +1901,16 @@ fn layout(p: &mut Panels, w: &mut World) {
             );
         }
         ui.separator();
-        // Sharing and backups.
-        ui.horizontal(|ui| {
-            if ui.button(format!("Export {job} Bars")).on_hover_text("Copies a code for every bar and page as this job has them.").clicked() {
-                share = Some(Share::Export);
-            }
-            if import.is_none()
-                && ui.add_enabled(!locked, egui::Button::new("Import...")).on_hover_text("Paste a code from Export.").clicked()
-            {
-                share = Some(Share::ImportOpen);
-            }
+        ui.label(egui::RichText::new("Shift + wheel changes pages. Drag to move or swap. Shift + drag copies.").color(muted).size(m.theme.small));
         });
-        if let Some(text) = import.as_mut() {
-            ui.label(egui::RichText::new(format!("Paste a code: it replaces {job}'s bars (backed up first).")).color(muted).size(m.theme.small));
-            let resp = ui.add(egui::TextEdit::singleline(text).desired_width(f32::INFINITY).hint_text("TLXI1..."));
-            if !resp.has_focus() && text.is_empty() {
-                resp.request_focus();
-            }
-            ui.horizontal(|ui| {
-                if ui.button("Apply").clicked() {
-                    share = Some(Share::ImportApply(text.clone()));
-                }
-                if ui.button("Cancel").clicked() {
-                    share = Some(Share::ImportCancel);
-                }
-            });
+        if w.tl_bar.can_undo() && lib.preview.is_none() && ui.button("Undo last keyboard edit").clicked() {
+            share=Some(library_ui::Action::Undo);
         }
-        ui.horizontal(|ui| {
-            if ui.selectable_label(backups_open, "Backups...").clicked() {
-                share = Some(Share::Backups);
-            }
-            let label = if clear_armed { "Click again to clear" } else { "Clear This Job's Bars" };
-            let b = egui::Button::new(egui::RichText::new(label).color(if clear_armed { m.theme.color("hp") } else { m.theme.color("text") }));
-            if ui.add_enabled(!locked, b).on_hover_text(format!("Empties {job}'s own bars, every page (shared bars stay). Backed up first.")).clicked() {
-                share = Some(Share::Clear);
-            }
-        });
-        if backups_open {
-            if backups.is_empty() {
-                ui.label(egui::RichText::new("No backups yet.").color(muted));
-            }
-            for (path, at) in &backups {
-                let ago = now.saturating_sub(*at);
-                let when = if ago < 90 {
-                    "just now".to_string()
-                } else if ago < 5400 {
-                    format!("{} min ago", ago / 60)
-                } else if ago < 172_800 {
-                    format!("{} h ago", ago / 3600)
-                } else {
-                    format!("{} days ago", ago / 86_400)
-                };
-                ui.horizontal(|ui| {
-                    ui.label(when);
-                    if ui.button("Restore").clicked() {
-                        share = Some(Share::Restore(path.clone()));
-                    }
-                });
-            }
+        if w.tl_bar.unsaved() {
+            ui.colored_label(m.theme.color("hp"), "Changes have not been saved.");
+            if ui.button("Retry save").clicked() {share=Some(library_ui::Action::Retry);}
         }
-        if let Some(n) = &note {
-            ui.label(egui::RichText::new(n).color(m.theme.color("tp")).size(m.theme.small));
-        }
-        ui.add_space(4.0);
-        ui.label(
-            egui::RichText::new("Pages: Shift + 1, 2, 3 for bar 1; Shift + the mouse wheel over any bar.")
-                .color(muted)
-                .size(m.theme.small),
-        );
-        ui.add_space(4.0);
+        if let Some(n) = &note { ui.label(egui::RichText::new(n).color(m.theme.color("text")).size(m.theme.small)); }
         if ui.button("Close").clicked() {
             close = true;
         }
@@ -1838,17 +1924,27 @@ fn layout(p: &mut Panels, w: &mut World) {
         || confirm_sp != h.confirm_sp
         || cross_on != h.cross
         || mouseover != h.mouseover;
-    if h.import_text.is_some() {
-        h.import_text = import;
+    if import.is_some() && p.ctx.input(|i|i.key_pressed(egui::Key::Escape)) {
+        lib.confirm=None;
+        if lib.preview.take().is_none() {import=None;}
+        note=None;
     }
+    close |= m.take_closed("tl_layout");
+    h.import_text = import;
+    h.library = lib;
+    h.note = note;
     for b in 0..BARS {
         if pages[b] != h.page[b] {
             h.set_page(b, pages[b]);
         }
     }
-    if copy_pad {
-        h.pad_from_keyboard();
-        h.pad_note = Some(("Copied from your keyboard bars".into(), Instant::now()));
+    if let Some(replace) = copy_pad {
+        let copied = h.pad_from_keyboard(replace);
+        if copied > 0 {
+            let msg = format!("Copied {copied} to controller set {}", dest + 1);
+            h.note = Some(msg.clone());
+            h.pad_note = Some((msg, Instant::now()));
+        }
     }
     if changed {
         h.looks = looks;
@@ -1860,54 +1956,14 @@ fn layout(p: &mut Panels, w: &mut World) {
         h.mouseover = mouseover;
         h.save();
     }
-    match share {
-        Some(Share::Export) => {
-            let code = h.export();
-            p.ctx.copy_text(code);
-            h.note = Some("Code copied: paste it anywhere to share it.".into());
-            w.sounds.push(crate::audio::Ui::Select as u32);
+    if let Some(action) = share {
+        match library_ui::apply(h, action, &p.ctx) {
+            Ok(message) => {h.note=Some(message);w.sounds.push(crate::audio::Ui::Select as u32);}
+            Err(message) => {h.note=Some(message);w.sounds.push(crate::audio::Ui::Error as u32);}
         }
-        Some(Share::ImportOpen) => {
-            h.import_text = Some(String::new());
-            h.note = None;
-        }
-        Some(Share::ImportApply(code)) => match h.import(&code) {
-            Ok(n) => {
-                h.import_text = None;
-                h.note = Some(format!("Imported {n} slots (your old bars are in Backups)."));
-                w.sounds.push(crate::audio::Ui::Select as u32);
-            }
-            Err(e) => {
-                h.note = Some(e);
-                w.sounds.push(crate::audio::Ui::Error as u32);
-            }
-        },
-        Some(Share::ImportCancel) => h.import_text = None,
-        Some(Share::Backups) => h.backups_open = !h.backups_open,
-        Some(Share::Restore(path)) => {
-            if h.restore(&path) {
-                h.note = Some("Restored (what you had is a backup too).".into());
-                w.sounds.push(crate::audio::Ui::Select as u32);
-            } else {
-                h.note = Some("That backup couldn't be read.".into());
-                w.sounds.push(crate::audio::Ui::Error as u32);
-            }
-        }
-        Some(Share::Clear) => {
-            if clear_armed {
-                h.clear_job();
-                h.clear_armed = None;
-                h.note = Some(format!("{job}'s bars cleared (they are in Backups)."));
-                w.sounds.push(crate::audio::Ui::Cancel as u32);
-            } else {
-                h.clear_armed = Some(Instant::now());
-                w.sounds.push(crate::audio::Ui::Cursor as u32);
-            }
-        }
-        None => {}
     }
-    let h = &mut w.tl_bar;
     if close {
+        h.library = Default::default();
         h.layout = false;
         h.import_text = None;
         w.sounds.push(crate::audio::Ui::Cancel as u32);
@@ -1924,7 +1980,8 @@ fn picker(p: &mut Panels, w: &mut World) {
     let usable: Vec<bool> = rows.iter().map(|s| hotbar::usable(w, s)).collect();
     let current = w.tl_bar.bars[b][k].clone();
     let m = p.m;
-    let title = format!("Slot {}", hotbar::label(b, k));
+    let binding=hotbar::key_text_of(hotbar::key_set(&w.tl_bar.looks,b),k);
+    let title = if binding.is_empty(){format!("Slot {} · click only",k+1)}else{format!("Slot {binding}")};
     let mut pick_tab = None;
     let mut chosen = None;
     let (mut clear, mut close) = (false, false);
@@ -1948,6 +2005,7 @@ fn picker(p: &mut Panels, w: &mut World) {
                         1 => "No abilities for your jobs yet.",
                         2 => "No weapon skills yet.",
                         3 => "No usable items in your inventory or wardrobes.",
+                        6 => "Create a macro in Actions first.",
                         _ => "Type a command in the chat line first; it shows here.",
                     };
                     ui.label(egui::RichText::new(empty).color(m.theme.color("muted")));
