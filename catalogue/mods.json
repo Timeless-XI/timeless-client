@@ -3594,8 +3594,8 @@
         {
           "path": "lib/advanced.lua",
           "url": "https://raw.githubusercontent.com/Timeless-XI/timeless-client/main/mods/timeless-companions/lib/advanced.lua",
-          "sha256": "8421ed41f43d4e6143dc3777a52de2b302b377f0c97ffbc0afd977f441f1883d",
-          "size": 53792
+          "sha256": "6cfaa6cb9c7195e66b353c90dbca0d7440bf3148a3c9548e925bb47c9ca694ca",
+          "size": 53793
         },
         {
           "path": "lib/canvas.lua",

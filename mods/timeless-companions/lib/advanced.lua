@@ -397,7 +397,7 @@ function A.draw(c,y,k,parent,locked,send,confirm,render,model)
         row(3,2,'localImport','Use last copy',function() preview(transfer) end,transfer~=nil)
         row(3,3,'paste','Paste code',function()
             local ok=pcall(function() client.paste(function(text) preview(text) render() end) end)
-            if not ok then d.shareNote='Allow clipboard access for Paste, or use the last copy.' end
+            if not ok then d.shareNote='Allow clipboard in Settings > Mods > Permissions, or use last copy.' end
         end)
         y=y+33
         if storage and storage.character then
@@ -627,7 +627,7 @@ function A.draw(c,y,k,parent,locked,send,confirm,render,model)
         y=y+34
         if f.adapt and f.future then
             local linked=f.adapt=='1'
-            line('Adaptive uses Standard with the recommended profile on each call.',Style.BOND)
+            line('Adaptive updates Standard on recall and level changes.',Style.BOND)
             row(2,1,'adapt',linked and 'Freeze current rules' or 'Use adaptive rules',function()
                 if linked then send(cmd('r0'),0)
                 elseif #rows>0 then confirm('Replace these rules with adaptive recommendations?', 'Replace',cmd('r1'),0)
