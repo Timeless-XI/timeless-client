@@ -83,6 +83,14 @@ mod tests {
     use super::*;
 
     #[test]
+    fn zone_shader_parses_before_staging_a_client() {
+        let source = include_str!("zone.wgsl");
+        if let Err(error) = wgpu::naga::front::wgsl::parse_str(source) {
+            panic!("{}", error.emit_to_string(source));
+        }
+    }
+
+    #[test]
     fn each_cut_has_a_valid_unique_field() {
         let mut ranges = std::collections::HashSet::new();
         for i in 0..64 {

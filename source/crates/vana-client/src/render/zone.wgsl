@@ -2160,10 +2160,10 @@ fn layer_light(in:VertexOut, key:vec3<f32>, hair:f32, footprint:f32)->f32 {
         let right_fold=exp2(-pow(abs(u-.53+.54*wave)/.137,2.))*(1.-smoothstep(36.,134.,up));
         let fan=exp2(-pow(abs(u-.12+wave)/.38,2.));
         let cap=smoothstep(44.,77.,back)*(1.-smoothstep(79.,105.,back));
-        let cast=cap*(1.-smoothstep(26.,68.,side))*(1.-smoothstep(82.,137.,up));
+        let occlusion=cap*(1.-smoothstep(26.,68.,side))*(1.-smoothstep(82.,137.,up));
         fold+=tail*((.064+.143*sun)*fan-(.24-.076*sun)*(left_fold+right_fold)
              -flank*(.25-.071*sun)+turn*.039-ring*.245);
-        fold-=cast*(.438-.152*sun);
+        fold-=occlusion*(.438-.152*sun);
     }
     if id==53u || id==57u {
         // A floating brush above the tie, with the cap visible through
