@@ -2080,6 +2080,42 @@ fn lock_contrast(in:VertexOut, hair:f32, tone:vec3<f32>, facing:f32, span:f32) -
     return 1.+trust*relief*(.25+.19*facing);
 }
 
+// The two channels share a local height profile, just as on the F8
+// sweep. Evaluate its slope on the deformed surface so the key moves
+// across a lock as the head turns. Keep the optical seam on the hair.
+fn lip_height(pos:vec3<f32>)->f32 {
+    let mask=textureSampleLevel(lock_field,samp,clamp(pos,vec3<f32>(.00625),vec3<f32>(.99375)),0.).rg;
+    return dot(mask,vec2<f32>(-2.5,2.1));
+}
+
+fn lock_normal(in:VertexOut,wx:vec3<f32>,wy:vec3<f32>,cx:vec3<f32>,cy:vec3<f32>,strand:f32,span:f32)->vec3<f32> {
+    if iris_data.flags.x==0u || iris_data.flags.y==0u || in.tsl.x<=0. || strand<=.06 || span>.021 || !groom_batch(in) {return in.normal;}
+    let bounds=iris_data.flags.yzw;
+    let lo=vec3<f32>(bounds & vec3<u32>(255u));
+    let hi=vec3<f32>(bounds >> vec3<u32>(8u));
+    let unit=255./max(hi-lo,vec3<f32>(1.));
+    let pos=(in.tsl-lo/255.)*unit;
+    if any(pos<=vec3<f32>(0.)) || any(pos>=vec3<f32>(1.)) {return in.normal;}
+    let big=iris_data.params.x==5. || iris_data.params.x==6.;
+    let scale=vec3<f32>(select(400.,760.,big),440.,456.)*select(1.,.655,big);
+    let a=length(cx*scale);
+    let b=length(cy*scale);
+    let near=1.-smoothstep(1.7,5.7,max(a,b));
+    if near<.001 || min(a,b)<.0001 {return in.normal;}
+    let x=cx*unit*(2.1/a);
+    let y=cy*unit*(2.1/b);
+    let hx=(lip_height(pos+x)-lip_height(pos-x))/4.2;
+    let hy=(lip_height(pos+y)-lip_height(pos-y))/4.2;
+    let dx=normalize(wx+vec3<f32>(1e-9));
+    let dy=normalize(wy+vec3<f32>(1e-9));
+    let k=dot(dx,dy);
+    let grad=((hx-k*hy)*dx+(hy-k*hx)*dy)/max(.4,1.-k*k);
+    let n=normalize(in.normal+vec3<f32>(1e-7));
+    let weight=near*smoothstep(.06,.94,strand)*(1.-smoothstep(.006,.021,span));
+    let slope=grad-n*dot(grad,n);
+    return normalize(n-.77*weight*slope*inverseSqrt(1.+10.*dot(slope,slope)));
+}
+
 fn layer_light(in:VertexOut, key:vec3<f32>, hair:f32, footprint:f32)->f32 {
     if iris_data.flags.x==0u || iris_data.flags.y==0u || in.tsl.x<=0. || hair<=.04 || !groom_batch(in) {return 1.;}
     let bounds=iris_data.flags.yzw;
@@ -2091,8 +2127,8 @@ fn layer_light(in:VertexOut, key:vec3<f32>, hair:f32, footprint:f32)->f32 {
     let n=normalize(in.normal+vec3<f32>(1e-6));
     let sun=clamp(dot(n,key),0.,1.);
     let id=u32(iris_data.params.x*10.+iris_data.params.y);
-    let shadow=masks.r*(.535-.176*sun);
-    let rim=masks.g*(.078+.152*sun)*(1.-masks.r);
+    let shadow=masks.r*(.633-.197*sun);
+    let rim=masks.g*(.088+.168*sun)*(1.-masks.r);
     let amount=smoothstep(.05,.92,hair)*(1.-smoothstep(.012,.041,footprint));
     var fold=rim-shadow;
     let up=240.-400.*in.tsl.x;
@@ -2114,8 +2150,27 @@ fn layer_light(in:VertexOut, key:vec3<f32>, hair:f32, footprint:f32)->f32 {
     }
     if id==38u {
         // Loose nape below the fan. Keep the projecting bun bright.
-        let fall=smoothstep(43.,85.,back)*(1.-smoothstep(93.,123.,back));
-        fold-=fall*(1.-smoothstep(18.,84.,up))*(.27-.083*sun);
+        let fall=smoothstep(29.,76.,back)*(1.-smoothstep(101.,130.,back));
+        let tuck=exp2(-pow(abs(up-42.+side*.18)/43.,2.));
+        fold-=fall*(.135+.324*tuck)*(1.-.27*sun);
+        let tie=smoothstep(102.,142.,back)*(1.-smoothstep(144.,180.,back));
+        fold-=tie*smoothstep(45.,88.,up)*(.32-.09*sun);
+        fold+=smoothstep(143.,197.,back)*(.06+.08*sun);
+    }
+    if id==52u {
+        // The small crown tuft fans into two rows of scalloped leaves.
+        // The second row sits in the first one's ambient shade.
+        let h=480.-760.*in.tsl.x;
+        let angle=atan2(side,back+.0001);
+        let wave=abs(sin(6.5*angle+.09*sin(3.*angle)));
+        let step1=h-70.-22.*wave-10.*cos(angle*3.);
+        let recess=exp2(-pow(abs(step1+11.)/16.,2.));
+        let lift=exp2(-pow(abs(step1-12.)/23.,2.));
+        let low=1.-smoothstep(6.,113.,h);
+        let rear=smoothstep(-34.,66.,back);
+        fold+=rear*(lift*(.114+.096*sun)-recess*(.28-.11*sun)-low*.20);
+        let root=exp2(-pow(abs(h-279.)/21.,2.));
+        fold-=root*(1.-smoothstep(21.,76.,side))*.24;
     }
     if id==75u {
         let bow=up-94.-.59*side;
@@ -2123,7 +2178,7 @@ fn layer_light(in:VertexOut, key:vec3<f32>, hair:f32, footprint:f32)->f32 {
         let lower=near*smoothstep(0.,13.,-bow)*(1.-smoothstep(41.,81.,side));
         fold+=lower*(.063+.092*sun);
     }
-    return 1.+clamp(fold,-.46,.25)*amount;
+    return 1.+clamp(fold,-.59,.27)*amount;
 }
 
 
@@ -2997,6 +3052,7 @@ fn actor_colour(in: VertexOut, ff: bool) -> vec4<f32> {
         }
     }
     var groomed=in;
+    groomed.normal=lock_normal(in,wx,wy,cx,cy,strand,span);
     if hf8_strength()>0. && groom_batch(in) && in.tsl.x>0. && strand<.12 {
         let ear=hf8_ear( in.tsl );
         if ear.z>.001 {
