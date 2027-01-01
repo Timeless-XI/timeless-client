@@ -840,6 +840,7 @@ impl Modern {
         c: &Page,
         look: Option<&mut super::super::timeless::looks::Settings>,
         has: super::super::timeless::looks::Has,
+        studio:&mut super::super::timeless::studio::Studio,
     ) -> creator::Pointer {
         self.zoom_to(ctx, window, scale);
         let mut layout = Default::default();
@@ -868,7 +869,7 @@ impl Modern {
             opacity: Default::default(),
         };
         let mut out = creator::Pointer::default();
-        super::tlcreate::screen(&mut p, gu, c, look, has, &mut out);
+        super::tlcreate::screen(&mut p, gu, c, look, has, &mut out,studio);
         if !c.free {
             out = creator::Pointer::default();
         }

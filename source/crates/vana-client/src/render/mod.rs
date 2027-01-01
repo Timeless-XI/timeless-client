@@ -7,6 +7,8 @@ pub mod cull;
 pub mod dancer;
 pub mod effects;
 pub mod fishwater;
+mod galka;
+mod layers;
 pub mod gputime;
 pub mod halo;
 pub mod invwin;
@@ -51,6 +53,11 @@ use wgpu::util::DeviceExt;
 pub const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 
 pub struct Gpu {
+    // Both halves of every cut share one sparse atlas on each device.
+    layers: layers::Cache,
+    ends: std::sync::OnceLock<wgpu::TextureView>,
+    axes: [std::sync::OnceLock<wgpu::TextureView>; 64],
+    dye_flags: [std::sync::OnceLock<wgpu::Buffer>; 2],
     /// The instance the surface came from (held, never read).
     #[allow(dead_code)]
     pub instance: wgpu::Instance,
@@ -222,9 +229,10 @@ impl Gpu {
             mips: Default::default(),
             anim: Default::default(),
             cloth: Default::default(),
+
             zone: Default::default(),
         });
-        Ok(Self { instance, adapter, device, queue, mips: Default::default(), uploads: Default::default(), pipes })
+        Ok(Self { layers: Default::default(), ends: Default::default(), axes: std::array::from_fn(|_| Default::default()), dye_flags: Default::default(), instance, adapter, device, queue, mips: Default::default(), uploads: Default::default(), pipes })
     }
 
     /// Makes the shared pipelines on a worker thread, so no frame compiles them later.
@@ -279,6 +287,7 @@ struct GpuVertex {
     /// Bit 0: the MMB model's flag 0x1000 (header u32 +0x10 bit 28): lit by the sub-area's 'ev10' while one is in.
     /// Bit 1: a bump-mapped corner (config 0017). Bits 8..31: ZoneGeometry::deltas index + 1 (0 none): an animated
     /// mesh's delta (render/sway.rs), or with bit 1 the corner's tangent.
+    /// On CPU-posed actors only, bit 6 marks a packed Galka coordinate in bits 8..31.
     flags: u32,
 }
 
@@ -1100,10 +1109,122 @@ fn view_bind_group(
     sampler: &wgpu::Sampler,
     view: &wgpu::TextureView,
 ) -> wgpu::BindGroup {
+    tagged_group(gpu,layout,sampler,view,false,view,[0.;24],false)
+}
+
+/// Rest-space two-tone material. Keep per-face strand relief and
+/// coverage independent from the player's two chosen colours.
+pub struct HairField<'a> {
+    /// Single shade with a local palette gradient already in the HD map.
+    pub local_shade: bool,
+    pub join_beard: bool,
+    pub view: &'a std::sync::OnceLock<wgpu::TextureView>,
+    pub shade: &'a [u8],
+    pub mask: &'a [[u8;4]],
+    pub region: &'a [u8],
+    pub params: [f32;12],
+}
+
+impl HairField<'_> {
+    fn texture(&self, gpu: &Gpu, axis: &[u8], size: usize) -> &wgpu::TextureView {
+        self.view.get_or_init(|| {
+            let n = size.min(1024);
+            let step = size / n;
+            let mut data = Vec::with_capacity(n * n * 4);
+            for y in 0..n {
+                for x in 0..n {
+                    let at = ((y * 256 / n) * 256 + x * 256 / n) * 2;
+                    let mut sum = 0;
+                    let mut weight = 0;
+                    for b in y*step..(y+1)*step {
+                        for a in x*step..(x+1)*step {
+                            let i = b * size + a;
+                            let m = self.mask[i];
+                            let linked = self.join_beard && self.region[i] == 2;
+                            if (self.region[i] == 0 || linked) && m[2] == 0 && m[3] == 0 {
+                                sum += self.shade[i] as u32 * m[0] as u32;
+                                weight += m[0] as u32;
+                            }
+                        }
+                    }
+                    let grey = if weight > 0 { (sum / weight) as u8 } else { 128 };
+                    data.extend_from_slice(&[axis[at],axis[at+1],grey,(weight/(step*step) as u32) as u8]);
+                }
+            }
+            // Four smaller levels keep the physical dye line in place
+            // at grazing angles. Weight relief by actual scalp coverage.
+            let mut offset = 0;
+            let mut side = n;
+            for _ in 0..4 {
+                let next = data.len();
+                for y in (0..side).step_by(2) {
+                    for x in (0..side).step_by(2) {
+                        let i = offset + 4 * (y*side+x);
+                        let mut sum = [0u32;4];
+                        for at in [i, i+4, i+side*4, i+side*4+4] {
+                            let a = data[at+3] as u32;
+                            sum[0] += data[at] as u32;
+                            sum[1] += data[at+1] as u32;
+                            sum[2] += data[at+2] as u32 * a;
+                            sum[3] += a;
+                        }
+                        let g = if sum[3] == 0 {128} else {sum[2]/sum[3]};
+                        data.extend_from_slice(&[(sum[0]/4) as u8,(sum[1]/4) as u8,g as u8,((sum[3]+2)/4) as u8]);
+                    }
+                }
+                offset = next;
+                side /= 2;
+            }
+            gpu.device.create_texture_with_data(&gpu.queue, &wgpu::TextureDescriptor {
+                label: Some("HD strand orientation, relief and dye coverage"),
+                size: wgpu::Extent3d {width:n as u32,height:n as u32,depth_or_array_layers:1},
+                mip_level_count:5, sample_count:1, dimension:wgpu::TextureDimension::D2,
+                format:wgpu::TextureFormat::Rgba8Unorm, usage:wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats:&[],
+            }, wgpu::util::TextureDataOrder::LayerMajor, &data).create_view(&Default::default())
+        })
+    }
+}
+
+fn tagged_group(gpu:&Gpu,layout:&wgpu::BindGroupLayout,sampler:&wgpu::Sampler,view:&wgpu::TextureView,custom:bool,axis:&wgpu::TextureView,eyes:[f32;24],garnet:bool)->wgpu::BindGroup{
+    // Page table followed by 16x16 tiles with a one-pixel sampling apron.
+    // For all unrelated draws just bind the existing inert fallback.
+    // Galka uses the lower stroke sheets as well. Only the contour
+    // cut in actor_colour is limited to the first seven race indices.
+    let ends = if custom && (1.0..=8.0).contains(&eyes[8]) {
+        gpu.ends.get_or_init(|| {
+            use std::io::Read;
+            let packed = include_bytes!("../client/timeless/looks/hem.z");
+            let mut reader = flate2::read::ZlibDecoder::new(&packed[..]);
+            let mut data = Vec::with_capacity(8 * 1024 * 1024);
+            reader.read_to_end(&mut data).expect("embedded fringe atlas");
+            assert_eq!(data.len() % 4096, 0);
+            gpu.device.create_texture_with_data(&gpu.queue,&wgpu::TextureDescriptor {
+                label: Some("Hair tips, paired contours"),
+                size: wgpu::Extent3d {width:2048,height:(data.len()/4096) as u32,depth_or_array_layers:1},
+                mip_level_count:1, sample_count:1, dimension:wgpu::TextureDimension::D2,
+                format:wgpu::TextureFormat::Rg8Unorm, view_formats:&[],
+                usage:wgpu::TextureUsages::TEXTURE_BINDING|wgpu::TextureUsages::COPY_DST,
+            },wgpu::util::TextureDataOrder::LayerMajor,&data).create_view(&Default::default())
+        })
+    } else { axis };
+    let mut values=[0u32;28];
+    values[0]=custom as u32 | (u32::from(custom && garnet)<<8);
+    let locks = gpu.layers.get(gpu, eyes[8] as u8, eyes[9] as u8, &mut values[..4]);
+    values[4..].copy_from_slice(bytemuck::cast_slice(&eyes));
+    let make=||gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor{
+        label:Some("Face material"),contents:bytemuck::cast_slice(&values),usage:wgpu::BufferUsages::UNIFORM
+    });
+    let local;
+    let flag=if eyes[8]>0. {local=make(); &local} else {gpu.dye_flags[custom as usize].get_or_init(make)};
     gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: None,
         layout,
         entries: &[
+            wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(locks) },
+            wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(ends) },
+            wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(axis) },
+            wgpu::BindGroupEntry { binding: 2, resource: flag.as_entire_binding() },
             wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(view) },
             wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(sampler) },
         ],
@@ -1156,6 +1277,7 @@ impl ActorGpu {
 /// Clones share the GPU resources (skinned actors of one model share one copy).
 #[derive(Clone)]
 pub struct ActorGpu {
+    mane: Vec<(usize,Vec<u32>)>,
     textures: Vec<wgpu::BindGroup>,
     slot: HashMap<String, usize>,
     vertices: Option<(wgpu::Buffer, usize)>,
@@ -1328,6 +1450,7 @@ impl SkinMesh {
         let mut particles = 0usize;
         // Timeless XI: each texture's number in this model (debug colours), in the order `piece_textures` lists them.
         let mut tex_ids: Vec<String> = Vec::new();
+        let fur_rest = galka::rest(ch);
         let sides = face_sides(ch);
         let centre = sides.map_or(0.0, |(ax, _)| rest_centre(ch, ax));
         for part in &ch.parts {
@@ -1392,7 +1515,9 @@ impl SkinMesh {
                             w: [i0.weight, w1],
                             uv: c.uv,
                             mat: [g.light, part.cloth as u32 as f32],
-                            cloth: cloth_of(c.vertex) | piece << 24 | face << 30,
+                            cloth: if face == 1 && sim.is_none() && !fur_rest.is_empty() {
+                                galka::coordinate(&fur_rest, inf)
+                            } else { cloth_of(c.vertex) } | piece << 24 | face << 30,
                         });
                     }
                 }
@@ -1636,6 +1761,9 @@ pub struct ZonePipes {
     cull: [wgpu::ComputePipeline; 2],
 }
 
+// Timeless XI: the HD F8 material is shared by portraits and world actors.
+// Retail and other texture resolutions stay on the original material.
+pub(crate) fn hf8_study() -> u8 { 3 }
 impl ZonePipes {
     fn new(device: &wgpu::Device, color_format: wgpu::TextureFormat) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -1727,6 +1855,14 @@ impl ZonePipes {
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                     count: None,
                 },
+                wgpu::BindGroupLayoutEntry {binding:5, visibility:wgpu::ShaderStages::FRAGMENT,
+                    ty:wgpu::BindingType::Texture{sample_type:wgpu::TextureSampleType::Float{filterable:true},view_dimension:wgpu::TextureViewDimension::D3,multisampled:false},count:None},
+                wgpu::BindGroupLayoutEntry {binding:4, visibility:wgpu::ShaderStages::FRAGMENT,
+                    ty:wgpu::BindingType::Texture{sample_type:wgpu::TextureSampleType::Float{filterable:true},view_dimension:wgpu::TextureViewDimension::D2,multisampled:false},count:None},
+                wgpu::BindGroupLayoutEntry {binding:3, visibility:wgpu::ShaderStages::FRAGMENT,
+                    ty:wgpu::BindingType::Texture{sample_type:wgpu::TextureSampleType::Float{filterable:true},view_dimension:wgpu::TextureViewDimension::D2,multisampled:false},count:None},
+                wgpu::BindGroupLayoutEntry {binding:2, visibility:wgpu::ShaderStages::FRAGMENT,
+                    ty:wgpu::BindingType::Buffer{ty:wgpu::BufferBindingType::Uniform,has_dynamic_offset:false,min_binding_size:None},count:None},
             ],
         });
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -4276,16 +4412,73 @@ impl ZoneRenderer {
 
     /// Timeless XI: an RGBA texture for an actor's model (custom looks, client/timeless/looks.rs), sent whole with
     /// its mips queued: the bind group and the mips' sequence number.
-    pub fn actor_texture(&self, gpu: &Gpu, t: &crate::dat::zone::Texture) -> (wgpu::BindGroup, u64) {
+    pub fn actor_texture(&self, gpu: &Gpu, race:u8, style:u8, palette:u8, earrings:u8, projection:Option<HairField<'_>>, t: &crate::dat::zone::Texture) -> (wgpu::BindGroup, u64) {
         let mut up = upload::TexUp::new(gpu, t, true);
         let seq = up.step(gpu, t, true).unwrap_or(0);
         let view = up.texture.create_view(&Default::default());
-        (view_bind_group(gpu, &self.texture_layout, &self.sampler, &view), seq)
+        static AXIS:&[u8;64*256*256*2]=include_bytes!("../client/timeless/looks/strand_axis.bin");
+        let idx=(race.clamp(1,8) as usize-1)*8+style.clamp(1,8) as usize-1;
+        // The same stroke directions on single-tone and projected two-tone.
+        let fibres: &[u8] = if (race, style, t.width, t.height) == (7,5,1024,1024) {
+            include_bytes!("../client/timeless/looks/m5_axis.bin")
+        } else {
+            &AXIS[idx*131072..(idx+1)*131072]
+        };
+        let axis=gpu.axes[idx].get_or_init(||{
+            if race == 8 {
+                let data = galka::planes(idx % 8);
+                return gpu.device.create_texture_with_data(&gpu.queue,&wgpu::TextureDescriptor {
+                    label:Some("Galka mane projections"),
+                    size:wgpu::Extent3d{width:768,height:768,depth_or_array_layers:1},
+                    mip_level_count:6,sample_count:1,dimension:wgpu::TextureDimension::D2,
+                    format:wgpu::TextureFormat::Rgba8Unorm,
+                    usage:wgpu::TextureUsages::TEXTURE_BINDING|wgpu::TextureUsages::COPY_DST,
+                    view_formats:&[],
+                },wgpu::util::TextureDataOrder::LayerMajor,&data).create_view(&Default::default());
+            }
+            let tex=gpu.device.create_texture_with_data(&gpu.queue,&wgpu::TextureDescriptor{
+                label:Some("HD strand orientation"),
+                size:wgpu::Extent3d{width:256,height:256,depth_or_array_layers:1},
+                mip_level_count:1,sample_count:1,dimension:wgpu::TextureDimension::D2,
+                format:wgpu::TextureFormat::Rg8Unorm,usage:wgpu::TextureUsages::TEXTURE_BINDING|wgpu::TextureUsages::COPY_DST,
+                view_formats:&[],
+            },wgpu::util::TextureDataOrder::LayerMajor,fibres);
+            tex.create_view(&Default::default())
+        });
+        let mut eyes=[0.;24];
+        if t.name=="timeless look" && t.width==t.height {
+            for (rect,&(_,_,x,y,rx,ry,_)) in eyes[..8].chunks_exact_mut(4).zip(ocular::MAP.iter().filter(|v|v.0==10*race+style && v.1==t.width as usize)){
+                rect.copy_from_slice(&[x,y,rx,ry]);
+            }
+            if eyes[2]>0. {eyes[8]=race as f32; eyes[9]=style as f32; eyes[10]=palette as f32;
+                // Negative values select the HD bob material on compatible atlases.
+                if race==2 && style==8 && t.width==1024 && hf8_study()!=0 {
+                    eyes[10]=-(hf8_study() as f32);
+                }}
+        }
+        let axis = if let Some(f) = projection.as_ref().filter(|_| eyes[8] > 0.) {
+            eyes[12..].copy_from_slice(&f.params);
+            // A zero slope here signals a uniform dye for the rest-space locks.
+            // Avoid allocating the projected two-tone texture on these heads.
+            if f.params[9] == 0. {
+                eyes[11] = f.params[11];
+                // Zero for a uniform dye, negative for baked-in colour
+                // variation. Only the two-tone path has a positive gain.
+                eyes[23] = if f.local_shade { -1. } else { 0. };
+                axis
+            } else if race == 8 {
+                // The full mane already supplies its own strand signal.
+                axis
+            } else {
+                f.texture(gpu, fibres, t.width as usize)
+            }
+        } else { axis };
+        (tagged_group(gpu, &self.texture_layout, &self.sampler, &view, t.name=="timeless look",axis,eyes,race==1 && (2..=8).contains(&style) && earrings==4), seq)
     }
 
     /// An actor skinned on the GPU: its bind-pose corners (SkinMesh) and textures go up once per model.
     pub fn new_skinned(&self, gpu: &Gpu, ch: &crate::dat::character::Character) -> ActorGpu {
-        let mut a = self.new_actor(gpu, ch);
+        let mut a = self.actor_base(gpu, ch);
         let mesh = ch.skin.clone().unwrap_or_else(|| std::sync::Arc::new(SkinMesh::build(ch)));
         a.draws = mesh
             .groups
@@ -4346,6 +4539,7 @@ impl ZoneRenderer {
                 mapped_at_creation: false,
             });
             let actor = ActorGpu {
+                mane: Vec::new(),
                 mirror: mesh.mirrored.clone(),
                 side_slot: None,
                 faded_pending: Default::default(),
@@ -4515,9 +4709,13 @@ impl ZoneRenderer {
     }
 
     pub fn new_actor(&self, gpu: &Gpu, ch: &crate::dat::character::Character) -> ActorGpu {
-        // Slot 0: magenta, so a missing texture is obvious.
-        let mut textures =
-            vec![texture_bind_group(gpu, &self.texture_layout, &self.sampler, 1, 1, &[255, 0, 255, 255])];
+        let mut actor = self.actor_base(gpu, ch);
+        actor.mane = galka::posed(ch);
+        actor
+    }
+
+    fn actor_base(&self, gpu:&Gpu, ch:&crate::dat::character::Character) -> ActorGpu {
+        let mut textures = vec![texture_bind_group(gpu, &self.texture_layout, &self.sampler, 1, 1, &[255, 0, 255, 255])];
         let mut slot = HashMap::new();
         let mut mips = 0;
         for t in &ch.textures {
@@ -4533,6 +4731,7 @@ impl ZoneRenderer {
             mapped_at_creation: false,
         });
         ActorGpu {
+            mane: Vec::new(),
             mirror: Vec::new(),
             side_slot: None,
             faded_pending: Default::default(),
@@ -4603,6 +4802,13 @@ impl ZoneRenderer {
                 uv: [v[6], v[7]],
                 flags: 0,
             }));
+            if let Some((_,coords)) = actor.mane.iter().find(|(i,_)|*i==actor.draws.len()) {
+                if coords.len()==tris.len() {
+                    for (v,c) in verts[start as usize..].iter_mut().zip(coords) {
+                        v.flags = (*c<<8) | 64;
+                    }
+                }
+            }
             actor.draws.push((actor.slot.get(tex.as_str()).copied().unwrap_or(0), start..verts.len() as u32, NO_WEP));
         }
         // Timeless XI: which draws are the model's other side (custom looks' one-sided markings).
@@ -6135,3 +6341,6 @@ fn seam_tint() -> f32 {
     static T: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
     *T.get_or_init(|| if std::env::var_os("FFXI_SEAM_TINT").is_some() { 1.0 } else { 0.0 })
 }
+
+
+mod ocular { include!("../client/timeless/eye_map.rs"); }

@@ -248,7 +248,7 @@ enum Cmd {
     StudioShot {
         #[arg(long)]
         out_dir: PathBuf,
-        /// race,face[,size[,main]] (race 1..8; the starting clothes; main: a weapon's model id).
+        /// race,face[,size[,main[,head]]] (race 1..8, weapon and headgear model IDs).
         #[arg(long = "char")]
         chars: String,
         /// The colours: seed (the face's own), none, or a look JSON file.
@@ -2704,7 +2704,7 @@ fn main() -> Result<()> {
                     look: dat::character::Look {
                         race: g(0) as u8,
                         face: g(1),
-                        head: 0,
+                        head: g(4),
                         body: 8,
                         hands: 8,
                         legs: 8,

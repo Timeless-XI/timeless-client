@@ -26,9 +26,8 @@ use std::collections::HashMap;
 use std::sync::OnceLock;
 
 pub const SIZE: u32 = 1024;
-/// Two-tone hair (owner 2026-11-30 22:12: tabled, single tone only for now): off hides the toggle and every look
-/// draws one tone, whatever a saved look says.
-pub const TWO_TONE: bool = false;
+/// Local two-tone trial. New looks stay single until explicitly selected.
+pub const TWO_TONE: bool = true;
 /// The face textures a custom look replaces and their style (1..8): HD (faces 0-15), the Timeless colours (16-24),
 /// and the stock ones (A, B).
 pub const FACE_TEXTURES: [(&str, u8); 41] = [
@@ -103,7 +102,7 @@ pub const MARKS: [&str; 31] = [
     "Ear scar",
     // 2026-12-06 (owner): constellations and a crescent moon (x3 R G B).
     "Hunt stars",
-    "Night stars",
+    "Falling stars",
     "Cat's moon",
     // 2026-12-06 (owner): more skin details (x3 A, x4 RGBA, x5 RGB), in the Skin tab with the natural marks above.
     "Nose freckles",
@@ -158,8 +157,8 @@ pub fn race_marks(race: u8) -> &'static [(&'static str, Kind)] {
             ("Bridge band", Ink),
             ("Forehead seal", Ink),
             ("Hunter stars", Ink),
-            ("Temple stars", Ink),
-            ("Warrior moon", Ink),
+            ("Comet trail", Ink),
+            ("Eclipse moon", Ink),
             ("Nose freckles", Freckle),
             ("Brow scar", Scar),
             ("Sun flush", Flush),
@@ -205,7 +204,7 @@ pub fn race_marks(race: u8) -> &'static [(&'static str, Kind)] {
             ("Crest chevron", Ink),
             ("Jaw guard", Ink),
             ("Brow spikes", Ink),
-            ("Cheek shield", Ink),
+            ("Aegis star", Ink),
             ("Battle tears", Ink),
             ("Cheek blades", Ink),
             ("Chin spear", Ink),
@@ -237,7 +236,7 @@ pub fn race_marks(race: u8) -> &'static [(&'static str, Kind)] {
             ("Blade flick", Ink),
             ("Pearl stars", Ink),
             ("Brow crown", Ink),
-            ("Brow moon", Ink),
+            ("Silver moon", Ink),
             ("Freckles", Freckle),
             ("Jaw scar", Scar),
             ("Cheekbone shade", Shade),
@@ -259,7 +258,7 @@ pub fn race_marks(race: u8) -> &'static [(&'static str, Kind)] {
             ("Star mark", Ink),
             ("Nose band", Ink),
             ("Cheek ticks", Ink),
-            ("Leaf vein", Ink),
+            ("Windleaf", Ink),
             ("Chin rune", Ink),
             ("Sage stars", Ink),
             ("Wizard stars", Ink),
@@ -278,7 +277,7 @@ pub fn race_marks(race: u8) -> &'static [(&'static str, Kind)] {
             ("Birthmark", Freckle),
         ],
         6 => &[
-            ("Clover cheek", Ink),
+            ("Lucky clover", Ink),
             ("Mana drop", Ink),
             ("Petal spray", Ink),
             ("Rosy swirl", Ink),
@@ -350,6 +349,178 @@ fn mark_slot(race: u8, k: usize) -> usize {
     if race == 7 || k < old { k } else { 12 + k - old }
 }
 
+// The same scar can cross a bright cheek and a shaded jaw. Conserve
+// local contrast and skin hue, with a fine recessed centre and a
+// softer raised margin. A stronger slider changes the tissue response,
+// independently of the coverage at the edge.
+fn healed(skin: [f32; 3], cover: f32, level: f32, relief: f32) -> [f32; 3] {
+    if level <= 0. || cover <= 0. {return skin;}
+    let lum = luma(skin).clamp(0.,1.);
+    let depth = 0.61 * level.min(1.) + 0.39 * ((level - 1.).max(0.) * 0.5).sqrt();
+    // Hold the soft edge of narrow strokes through the first two mips.
+    // Leave the original contour and completely clear texels alone.
+    let ink = cover.clamp(0.,1.);
+    let mix_in = depth * (ink + 0.76 * ink * (1. - ink));
+    // A narrow line of desaturated healed tissue with a warm undertone.
+    // The scar follows the original pores even at maximum intensity.
+    let lift = (0.078 + 0.143*lum) * (1. - 0.68*smoothstep(0.54,0.98,lum));
+    let light = (lift + 0.109*relief.clamp(-1.,1.)*lum.sqrt()) * smoothstep(0.,0.09,lum);
+    let warmth = [0.052, -0.039, -0.009];
+    std::array::from_fn(|j| {
+        let v = skin[j];
+        let delta = light + warmth[j]*(0.22+0.94*lum) + 0.115*(lum-v);
+        let room = if delta>0. {1.-v} else {v};
+        let extent = room.max(0.001);
+        (v + mix_in*extent*(delta/extent).tanh()).clamp(0.,1.)
+    })
+}
+
+// Atlas positions on the visible skin of each specific head. The source
+// UV runs from 0 to 1 across the full face texture regardless of HD scale.
+// The taper terminates at the brow. Never change the user's side or level.
+#[derive(Clone, Copy)]
+struct BrowStroke {
+    slot: usize,
+    origin: [f32; 2],
+    delta: [f32; 2],
+    radius: f32,
+    inv_len2: f32,
+}
+
+fn brow_stroke(style: u8) -> Option<BrowStroke> {
+    // One unit is 1/255 of a full atlas. Left and right use the same
+    // surface coordinates and separate, existing material passes.
+    let (slot, x, y, x1, y1, radius): (usize, f32, f32, f32, f32, f32) = match style {
+        14 => (13, 12., 136.5, 17.8, 149., 1.43),
+        38 => (19, 54., 99., 44., 118., 1.29),
+        44 => (19, 26., 114., 17., 128., 1.5),
+        45 => (19, 50., 89.3, 39.5, 97., 1.23),
+        48 => (19, 25., 111., 34., 125., 1.37),
+        64 => (14, 26., 117., 18.3, 132., 1.5),
+        68 => (14, 29., 118., 22., 133., 1.12),
+        71 => (27, 78., 81., 66., 112., 1.95),
+        72 => (27, 85., 84., 72., 110., 1.96),
+        73 => (27, 57., 96., 46., 114.5, 2.05),
+        83 => (22, 40., 62., 32., 84., 1.53),
+        85 => (22, 74., 83., 56., 100., 1.65),
+        _ => return None,
+    };
+    let delta = [x1 - x, y1 - y];
+    Some(BrowStroke {
+        slot,
+        origin: [x, y],
+        delta,
+        radius,
+        inv_len2: 1. / (delta[0] * delta[0] + delta[1] * delta[1]),
+    })
+}
+
+impl BrowStroke {
+    fn coverage(self, u: f32, v: f32) -> f32 {
+        let x = 255. * u - self.origin[0];
+        let y = 255. * v - self.origin[1];
+        if x.abs() > self.delta[0].abs() + 3. || y.abs() > self.delta[1].abs() + 3. {
+            return 0.;
+        }
+        let [dx, dy] = self.delta;
+        let t = (x * dx + y * dy) * self.inv_len2;
+        if t <= 0. || t >= 1. {
+            return 0.;
+        }
+        let taper = smoothstep(0., 0.31, t) * (1. - smoothstep(0.63, 1., t));
+        let bend = 0.24 * (t * 8. - 0.85).sin() * taper;
+        let width = self.radius * (0.44 + 0.56 * taper);
+        let d = ((x * dy - y * dx) * self.inv_len2.sqrt() - bend).abs();
+        0.94 * taper * (1. - smoothstep(width - 0.42, width + 0.42, d))
+    }
+}
+
+#[test]
+fn fringe_brow_strokes_reach_only_their_scar_slot() {
+    let mut n = 0;
+    for r in 1..=8u8 {
+        for cut in 1..=8u8 {
+            let Some(line) = brow_stroke(r * 10 + cut) else { continue };
+            n += 1;
+            let face = layers_of(r, u16::from(cut - 1) * 2);
+            assert_eq!(face.detail(line.slot), Some(Kind::Scar));
+            let at = |t: f32| line.coverage((line.origin[0] + t * line.delta[0]) / 255.,
+                                           (line.origin[1] + t * line.delta[1]) / 255.);
+            assert_eq!(at(-0.1), 0.);
+            assert_eq!(at(1.1), 0.);
+            assert!(at(0.5) > 0.8);
+            assert_eq!(line.coverage(0., 0.), 0.);
+        }
+    }
+    assert_eq!(n, 12);
+}
+
+
+// Cache only signed relief for the scar slots. Each face has at most
+// seven. Mirrored and unmirrored assets share the same left/right test.
+fn scar_relief(marks: &mut [(u32,[u8;32],[i8;7])], race:u8, w:usize, h:usize) {
+    let mut plane = vec![0u8; w*h];
+    let d = (w / 512).max(1);
+    for (id,k) in (0..32).filter(|&k| mark_kind(race,k)==Some(Scar)).take(7).enumerate() {
+        let j=mark_slot(race,k);
+        for &(i,ref mask,_) in marks.iter(){plane[i as usize]=mask[j];}
+        for (i,mask,relief) in marks.iter_mut(){
+            if mask[j]==0 {continue;}
+            let i=*i as usize;
+            let (x,y)=(i%w,i/w);
+            if x<d || x+d>=w || y<d || y+d>=h {continue;}
+            let centre=plane[i] as f32;
+            let avg=(plane[i-d] as f32+plane[i+d] as f32+plane[i-w*d] as f32+plane[i+w*d] as f32)*0.25;
+            let slope=(plane[i+w*d] as f32-plane[i-w*d] as f32)/255.;
+            // A shallow trough where the mask peaks, a soft rim either side.
+            let rim=4.*(centre/255.)*(1.-centre/255.);
+            let flank=(plane[i+d] as f32-plane[i-d] as f32)/255.;
+            let height=0.39*rim+(avg-centre)/168.+0.54*slope+0.30*flank;
+            relief[id]=(127.*height.clamp(-1.,1.)).round() as i8;
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn scar_edges_do_not_leak_on_to_unmarked_skin() {
+    let mut marks = vec![(12u32,[0u8;32],[0i8;7]), (13,[0;32],[0;7]), (18,[0;32],[0;7])];
+    marks[0].1[13] = 255;
+    marks[1].1[13] = 91;
+    scar_relief(&mut marks,1,5,5);
+    assert!(marks[0].2[0]<0 && marks[1].2[0]>marks[0].2[0]);
+    assert_eq!(marks[2].2,[0;7]);
+    assert_eq!(&marks[0].2[1..], &[0i8;6]);
+    for skin in [[0.,0.,0.], [0.35,0.2,0.14], [0.91,0.81,0.7]] {
+        for edge in [-1.,0.,1.] {
+            assert_eq!(healed(skin,0.,3.,edge),skin);
+            assert_eq!(healed(skin,0.25,0.,edge),skin);
+            for level in [0.1,0.5,1.,2.,3.] {
+                assert!(healed(skin,0.3,level,edge).iter().all(|v| (0.0..=1.0).contains(v)));
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn texture_responds_to_scar_level_without_turning_white() {
+    for base in [[0.16,0.09,0.07],[0.53,0.39,0.31],[0.86,0.77,0.68]] {
+        assert_eq!(healed(base, 0., 3., 1.), base);
+        assert_eq!(healed(base, 1., 0., 1.), base);
+        let weak=healed(base,1.,0.5,0.);
+        let mid=healed(base,1.,1.,0.);
+        let high=healed(base,1.,3.,0.);
+        assert!(luma(high)>luma(mid) && luma(mid)>luma(weak) && luma(weak)>luma(base));
+        assert!(high.iter().all(|&v|v<0.99));
+        assert!(luma(healed(base,1.,1.,0.7))>luma(healed(base,1.,1.,-0.7)));
+    }
+    for race in 1..=8 {
+        assert!((0..32).filter(|&k|mark_kind(race,k)==Some(Scar)).count()<=7);
+    }
+}
+
+
 /// A marking's colour over the skin `c` (all 0..1): `mc` the marking colour at this texel's shading, `a` its weight.
 fn mark_blend(kind: Kind, c: [f32; 3], mc: [f32; 3], a: f32, rosy: bool) -> [f32; 3] {
     match kind {
@@ -363,24 +534,20 @@ fn mark_blend(kind: Kind, c: [f32; 3], mc: [f32; 3], a: f32, rosy: bool) -> [f32
             // An ink darker than the skin soaks in deeper (pigment absorbs): dark inks read on dark skin too.
             let dark = ((lc - lm) / lc).clamp(0.0, 1.0);
             let t = mix(mc, hued, 0.3).map(|v| v * (1.0 - 0.35 * dark));
-            mix(c, t, a * 0.82)
+            // Ease the edge without losing fine star points. Transfer
+            // a little of the local complexion into lighter pigments.
+            let strength = (0.80-0.105*smoothstep(0.01,0.44,lm-lc))*a;
+            let pigment = std::array::from_fn(|i| t[i]*(1.+0.10*(c[i]-lc)));
+            mix(c, pigment, strength)
         }
         // The skin itself, darker and warmer (Tarutaru: rosy). A skin detail's weight runs past 1 when its intensity
         // is turned up (owner 2026-12-06 evening: "a stronger intensity slider"): then it covers more and goes deeper.
         Freckle => {
             let t = if rosy { [0.78, 0.6, 0.55] } else { [0.66, 0.55, 0.48] };
             let t = t.map(|v: f32| v.powf(1.0 + 1.3 * (a - 1.0).max(0.0)));
-            mix(c, [c[0] * t[0], c[1] * t[1], c[2] * t[2]], (a * 0.6).min(0.95))
+            mix(c, [c[0] * t[0], c[1] * t[1], c[2] * t[2]], (a * 0.78).min(0.95))
         }
-        // A healed scar: raised, lighter and pinker than the skin round it.
-        // 2026-12-06 (owner: scars that "look and feel like skin", subtle): the skin a little lighter and pinker, its own
-        // shading and pores kept; the mask carries the tattoo-style pore edge.
-        Scar => {
-            let x = 1.0 + 1.8 * (a - 1.0).max(0.0);
-            // 2026-12-07 (owner: "I don't see anything for lip scar"): a touch lighter and pinker at the default level.
-            let t = [c[0] * (1.0 + 0.14 * x) + 0.05 * x, c[1] * (1.0 + 0.06 * x) + 0.014 * x, c[2] * (1.0 + 0.06 * x) + 0.022 * x];
-            mix(c, t.map(|v| v.min(1.0)), (a * 0.8).min(0.95))
-        }
+        Scar => healed(c,a.min(1.),a.max(1.),0.),
         // The skin in shadow (hollows, creases, tabby bands).
         Shade => {
             let e = 1.0 + 1.3 * (a - 1.0).max(0.0);
@@ -447,6 +614,19 @@ pub struct Settings {
     /// A Mithra of another face style shows face 6 (this client only) to try the look.
     pub try_on: bool,
     pub hair: [u8; 3],
+    #[serde(default)]
+    pub native_ink: [u8;3],
+    /// HD lobe studs. Zero keeps the original ear.
+    #[serde(default)]
+    pub earrings: u8,
+    /// Original pigment family. The physical HD head may be the A mesh
+    /// in both cases. Keep this separate from the editable hair colour.
+    #[serde(default)]
+    pub palette_b: bool,
+    #[serde(default)]
+    pub brows: Option<[u8;3]>,
+    #[serde(default)]
+    pub beard: Option<[u8;3]>,
     pub two_tone: bool,
     pub tip: [u8; 3],
     /// Where the tip colour starts (0 crown .. 1 hair ends) and how wide the blend is.
@@ -483,6 +663,7 @@ impl Default for Settings {
         Settings {
             on: false,
             try_on: false,
+            earrings:0, palette_b:false, native_ink:[0;3], brows: None, beard: None,
             hair: [232, 226, 216],
             two_tone: false,
             tip: [214, 178, 118],
@@ -491,7 +672,7 @@ impl Default for Settings {
             eyes: [111, 143, 168],
             lips: [154, 106, 90],
             nose: 0.6,
-            marks: vec![0; 9],   // 2026-12-06: no markings until picked (the slots were renumbered)
+            marks: vec![0; MARKS.len()],   // 2026-12-06: no markings until picked (the slots were renumbered)
             mark_colour: [62, 36, 24],   // 2026-12-06: deep umber reads on every skin with the tattoo blend
             mark_colours: Vec::new(),
             mark_levels: Vec::new(),
@@ -544,7 +725,7 @@ pub fn seed(face: u16, keep: &Settings) -> Option<Settings> {
         try_on: keep.try_on,
         retail: keep.retail,
         hair: f.hair,
-        two_tone: f.two_tone,
+        two_tone: false,
         tip: f.tip,
         eyes: f.eyes,
         lips: f.lips,
@@ -635,12 +816,29 @@ pub fn race_face(race: u8, face: u16) -> Option<&'static RaceFace> {
     race_faces().get(&format!("{race}_{face}"))
 }
 
+/// Median along this style's hair flow, calibrated against the visible ends.
+pub fn gradient_center(has:Has)->f32 {
+    const MID: [[f32;8];8] = [
+                    [0.727, 0.699, 0.608, 0.699, 0.790, 0.510, 0.625, 0.592],
+                    [0.769, 0.704, 0.662, 0.600, 0.637, 0.744, 0.645, 0.659],
+                    [0.790, 0.755, 0.589, 0.453, 0.507, 0.693, 0.518, 0.676],
+                    [0.744, 0.719, 0.790, 0.704, 0.747, 0.790, 0.727, 0.648],
+                    [0.772, 0.631, 0.736, 0.790, 0.769, 0.625, 0.736, 0.790],
+                    [0.790, 0.733, 0.614, 0.747, 0.790, 0.727, 0.611, 0.744],
+                    [0.790, 0.724, 0.752, 0.790, 0.676, 0.648, 0.790, 0.651],
+                    [0.784, 0.758, 0.645, 0.645, 0.704, 0.637, 0.786, 0.679],
+                    ];
+                    MID.get(has.race.wrapping_sub(1) as usize)
+                        .and_then(|row| row.get(has.style.wrapping_sub(1) as usize))
+                        .copied().unwrap_or(0.6)
+}
 impl Has {
     pub fn detail(self, k: usize) -> Option<Kind> {
         // Galka x3 blue is empty on these faces. Keep the saved slot in place.
         if self.race == 8 && matches!(self.style, 1 | 2 | 7 | 8) && k == 22 {
             return None;
         }
+        if matches!((self.race,self.style,k),(1,7,1|18)) {return None;}
         mark_kind(self.race, k)
     }
 }
@@ -649,7 +847,7 @@ impl Has {
 pub fn layers_of(race: u8, face: u16) -> Has {
     match race_face(race, face) {
         Some(f) if race != 7 => Has { style: f.style, marks: !race_marks(race).is_empty(), race, ..f.has },
-        _ => Has { style: 0, iris: true, lips: true, nose: true, marks: true, race: 7 },
+        _ => Has { style: race_face(7,face).map_or(0,|f| f.style), iris: true, lips: true, nose: true, marks: true, race: 7 },
     }
 }
 
@@ -660,8 +858,11 @@ pub fn seed_any(race: u8, face: u16, keep: &Settings) -> Option<Settings> {
     }
     let f = race_face(race, face)?;
     Some(Settings {
+        earrings: if earring_options(race,f.style).iter().any(|x|x.0==keep.earrings) { keep.earrings } else { 0 },
+        palette_b: face<16 && face%2==1,
+        native_ink: if race==1 && f.style==5 {[1,0,0]} else {[0;3]},
         hair: f.hair,
-        two_tone: f.two_tone,
+        two_tone: false,
         tip: f.tip,
         eyes: f.eyes,
         lips: f.lips,
@@ -805,6 +1006,24 @@ impl FreeCam {
 }
 
 type MadeKey = (u8, u16, String);
+type FaceRequest = (MadeKey, Settings);
+
+// Keep slider feedback on the same face. A finished upload for a different
+// atlas, or for a change already undone, must never replace the selected face.
+fn align_face<T>(
+    want: &FaceRequest,
+    made: &mut Option<FaceRequest>,
+    current: &mut Option<(T, Option<T>)>,
+    pending: &mut Option<(u64, T, Option<T>, FaceRequest)>,
+) {
+    if made.as_ref().is_some_and(|shown| shown.0 != want.0) {
+        *current = None;
+        *made = None;
+    }
+    if pending.as_ref().is_some_and(|p| p.3.0 != want.0 || (made.as_ref() == Some(want) && &p.3 != want)) {
+        *pending = None;
+    }
+}
 type PrepKey = (u8, u16, String, u32, u32);
 
 /// A look made on the worker: for these settings, its left (and when one-sided, right) texture, w x h, and the Prep it
@@ -926,6 +1145,8 @@ pub fn compose_race(rl: &'static RaceLayers, f: &'static RaceFace, tex: &[u8], w
 /// lips / nose masks at the texture's size and the hair's grey (the strands' shading). Making a look is then a few mixes
 /// a texel (the /look sliders: 2026-11-22, a look took 100+ ms a move and stuttered the game).
 pub struct Prep {
+    heritage: Option<heritage::Guide>,
+    fibre_view: std::sync::OnceLock<wgpu::TextureView>,
     rl: &'static RaceLayers,
     f: &'static RaceFace,
     w: u32,
@@ -936,13 +1157,37 @@ pub struct Prep {
     b: Vec<[u8; 4]>,
     /// The hair's grey at each texel (0..255, middle tone 128).
     g: Vec<u8>,
+    region: Vec<u8>,
+    stripes: [Vec<native::Stripe>;2],
+    native: Vec<native::Patch>,
+    lip_surface: Vec<mouth::Lip>,
+
     /// The cheek blush weight at each texel (empty: none).
     bl: Vec<u8>,
-    /// The texels with any marking: index, every slot's cover (m2..m4's twelve, then x1 / x2's eight), the
-    /// right-side masks' seven, and (a face with sides of its own) the texel's side: LEFT, RIGHT or 0 not known.
-    marks: Vec<(u32, [u8; 32], [u8; 7], u8)>,
+    /// Sparse coverage for all motifs and signed relief for the scars.
+    marks: Vec<(u32, [u8;32], [i8;7])>,
 }
 
+pub mod groom;
+mod native;
+mod mouth;
+mod inner_uv;
+mod complexion;
+mod tip_texels;
+mod auricle;
+
+/// Stable IDs for look codes. Hair-covered ears never expose controls.
+pub fn earring_options(race:u8,style:u8) -> &'static [(u8,&'static str)] {
+    if !(1..=8).contains(&style) {return &[];}
+    match (race,style) {
+        (1,1)|(2,3|4) => &[],
+        (1,_) => &[(0,"Off"),(1,"Gold"),(2,"Silver"),(3,"Trio"),(4,"Garnet")],
+        (3|5,_) => &[(0,"Off"),(1,"Gold"),(2,"Silver"),(3,"Trio")],
+        (2|4|6|7,_) => &[(0,"Off"),(1,"Gold"),(2,"Silver"),(3,"Trio"),(5,"Star"),(6,"Timeless")],
+        _ => &[],
+    }
+}
+mod ear_uv;
 impl Prep {
     pub fn new(rl: &'static RaceLayers, f: &'static RaceFace, tex: Vec<u8>, w: u32, h: u32) -> Self {
         let n = (w * h) as usize;
@@ -950,10 +1195,12 @@ impl Prep {
         // markings take their place.
         let un = mithra_unmark(f, w, h);
         let mut tex = tex;
+
         if let Some(un) = &un {
-            for (t, u) in tex.chunks_exact_mut(4).zip(un.chunks_exact(4)) {
+            for (t,u) in tex.chunks_exact_mut(4).zip(un.chunks_exact(4)) {
                 if u[3] > 0 {
                     let k = u[3] as f32 / 255.0;
+
                     for c in 0..3 {
                         t[c] = (t[c] as f32 * (1.0 - k) + u[c] as f32 * k + 0.5) as u8;
                     }
@@ -1000,12 +1247,31 @@ impl Prep {
         }
         // Markings: a short list of the texels they touch.
         let mut marks = Vec::new();
-        let (m3, m4, m5, m6) = (rl.m.get(2), rl.m.get(3), rl.m.get(4), rl.m.get(5));
+        let (m3,m4) = (rl.m.get(2),rl.m.get(3));
         if let (Some(m3), Some(m4)) = (m3, m4) {
             let ks = mask_scale(rl, w, f.race);
+            // Sparse projection of the cheek motifs from each posed head.
+            let style=10*f.race+f.style;
+            let mut sky=vec![[0u8;6];512*512];
+            for record in celestial_stencil(style).chunks_exact(8) {
+                // Low 20 bits store the pixel index, the next 8 the secondary detail.
+                let index=celestial_word(record);
+                sky[index&0xfffff]=[record[4],record[5],record[6],record[7],(index>>20) as u8,0];
+            }
+            under_fringe(style,&mut sky);
+            let brow = brow_stroke(style);
+            let sky_at=|x:usize,y:usize,ch:usize| {
+                let u=((x as f32+0.5)*512./w as f32-0.5).clamp(0.,511.);
+                let v=((y as f32+0.5)*512./h as f32-0.5).clamp(0.,511.);
+                let row=|r:usize| {
+                    let a=sky[r*512+u as usize][ch] as f32;
+                    a+(sky[r*512+(u as usize+1).min(511)][ch] as f32-a)*u.fract()
+                };
+                let a=row(v as usize);
+                (a+(row((v as usize+1).min(511))-a)*v.fract()).round() as u8
+            };
             // Mithra's x1..x5 are markings; another race's x1..x3 are, and its fourth (sd) is each texel's side.
             let p_x = &rl.x[..rl.x.len().min(if f.race == 7 { 5 } else { 3 })];
-            let sd: Option<&Vec<u8>> = None;
             for i in 0..n {
                 let (x, y) = (i % w as usize, i / w as usize);
                 let (u, v) = (ks * (x as f32 + 0.5) / w as f32, ks * (y as f32 + 0.5) / h as f32);
@@ -1026,20 +1292,61 @@ impl Prep {
                         }
                     }
                 }
-                let mut right = [0u8; 7];
-                if let (Some(m5), Some(m6)) = (m5.filter(|m| !m.is_empty()), m6.filter(|m| !m.is_empty())) {
-                    let (e, g6) = (sample(m5, u, v), sample(m6, u, v));
-                    right = [q(e[0]), q(e[1]), q(e[2]), q(e[3]), q(g6[0]), q(g6[1]), q(g6[2])];
+                if let Some(stroke) = brow {
+                    let u = (x as f32 + 0.5) / w as f32;
+                    let v = (y as f32 + 0.5) / h as f32;
+                    left[stroke.slot] = q(stroke.coverage(u, v));
                 }
-                if left.iter().chain(&right).any(|v| *v > 0) {
-                    let ts = sd.map_or(0, |m| match sample(m, u, v)[0] {
-                        x if x > 0.75 => LEFT,
-                        x if x > 0.25 => RIGHT,
-                        _ => 0,
-                    });
-                    marks.push((i as u32, left, right, ts));
+                if style==75 && w==1024 && h==1024 {
+                    // The old nick was outside the tail of the eyebrow.
+                    // End just above the dark brow and fade into it.
+                    let phase=(y as f32-359.)/63.;
+                    let mid=187.-28.*phase+0.9*(phase*8.).sin();
+                    let d=(x as f32-mid).abs();
+                    let taper=smoothstep(0.,0.34,phase)*(1.-smoothstep(0.66,1.,phase));
+                    let width=1.4+2.95*taper;
+                    left[27]=q((1.-smoothstep(width-1.1,width+1.2,d))*taper*0.93);
+                }
+                let slot=if f.race==7 {22} else {11};
+                left[if f.race==6 {6} else {slot}]=sky_at(x,y,1);
+                left[match f.race {4|6=>9, _=>slot-1}]=sky_at(x,y,0);
+                if let Some(k)=match f.race {3=>Some(5),5=>Some(7),6=>Some(0),8=>Some(8),_=>None} {
+                    left[k]=sky_at(x,y,2);
+                }
+                // Only the styles where the fringe completely obscures a
+                // design receive its cheek variant. Keep the saved side and ID.
+                let alternate=match style {
+                    14=>Some(19),21=>Some(3),32|37|44|48=>Some(2),51|52|54|55|56|58|62|64|66|68=>Some(1),
+                    71|72|73|77=>Some(10),88=>Some(13),_=>None
+                };
+                if let Some(k)=alternate {left[k]=sky_at(x,y,3);}
+                let detail=match style {14=>Some(5),37=>Some(13),44|48=>Some(10),54|58=>Some(23),56=>Some(14),62|64|66|68=>Some(11),77=>Some(27),_=>None};
+                if let Some(k)=detail {left[k]=sky_at(x,y,4);}
+                if matches!(style,62|64|66|68) {left[10]=sky_at(x,y,5);}
+                if let Some(k)=cheek_slot(style) {left[k]=sky_at(x,y,5);}
+                // Two halves of the high-resolution chin meet at mask
+                // texel four. The thin source line fell between samples.
+                // Keep the four satellites, rebuild the center stroke only.
+                if matches!(style,21|22|26|34) && u<0.013 && v>0.34 && v<0.49 {
+                    let (top,end)=match style {
+                        21=>(438.,471.),22=>(414.,450.),26=>(380.,423.),_=>(445.,485.)
+                    };
+                    let t=(1024.*v-top)/(end-top);
+                    if (0.0..=1.0).contains(&t) {
+                        let stem=(1024.*u-4.).abs();
+                        let taper=(1.-smoothstep(0.80,1.,t))*(1.-0.22*t);
+                        let r=3.2*taper+2.65*(1.-smoothstep(0.0,0.17,(t-0.16).abs()));
+                        let head=smoothstep(0.,0.075,t)*(1.-smoothstep(0.90,1.,t));
+                        let weight=head*(1.-smoothstep(r-1.,r+1.,stem));
+                        let slot=if style==34 {8} else {5};
+                        left[slot]=left[slot].max(q(weight));
+                    }
+                }
+                if left.iter().any(|&v|v!=0) {
+                    marks.push((i as u32,left,[0i8;7]));
                 }
             }
+            scar_relief(&mut marks,f.race,w as usize,h as usize);
         }
         let mut bl = Vec::new();
         if !rl.blush.is_empty() {
@@ -1052,7 +1359,269 @@ impl Prep {
                 })
                 .collect();
         }
-        Prep { rl, f, w, h, tex, a, b, g, bl, marks }
+        let mut region = groom::prepare(f,w,h,&mut tex,&mut a,&mut g);
+        if (f.race,f.style,w,h)==(1,5,1024,1024) {
+            finish_goatee(&tex, &mut a, &mut g, &mut region);
+        }
+        if matches!((f.race, f.style, w, h), (6, 2 | 6, 1024, 1024)) {
+            repair_wrap(f.style == 2, &mut tex, &mut a);
+        }
+        // Two isolated flecks immediately below the ear, disconnected
+        // from both the sideburn material and the nape on Elvaan M8.
+        if (f.race, f.style, w, h) == (3, 8, 1024, 1024) {
+            for y in 678usize..733 {
+                for x in 532..555 {
+                    let i = y * 1024 + x;
+                    if a[i][0] > 0 {
+                        a[i][0] = 0;
+                        let donor = y * 1024 + 557 + (x - 532) / 5;
+                        tex.copy_within(4*donor..4*donor+3,4*i);
+                    }
+                }
+            }
+            for y in 686usize..699 {
+                for x in 564..586 {
+                    let i = y*1024+x;
+                    if a[i][0] > 0 {
+                        a[i][0] = 0;
+                        let donor = (y+12)*1024+x;
+                        tex.copy_within(4*donor..4*donor+3,4*i);
+                    }
+                }
+            }
+        }
+        if (f.race,f.style,w,h)==(7,8,1024,1024) {
+            temple_sweep(&mut tex,&mut a,&mut g,&region);
+        }
+        if matches!((f.race,f.style,w,h),(6,4|8,1024,1024)) {
+            pigtail_cuff(f.style,&mut tex,&mut a,&mut g);
+        }
+        // Isolated hair-mask island on the bridge of Galka 6's nose.
+        if (f.race, f.style, w, h) == (8, 6, 1024, 1024) {
+            for y in 452..485 {
+                for x in 40..66 {
+                    a[y * 1024 + x][0] = 0;
+                }
+            }
+        }
+        if w==h {
+            complexion::prepare(f,w as usize,&mut tex,&a);
+            eye_study::cheek_light(f.race*10+f.style,w as usize,&mut tex,&a);
+            auricle::prepare(f,w as usize,&mut tex,&mut a,&mut g);
+        }
+        let lip_surface = if w == h { mouth::prepare(f,w as usize,&mut tex,&mut a) } else { Vec::new() };
+        if w == h {
+            feathers::isolate(f.race * 10 + f.style, w as usize, &mut a, &mut region);
+        }
+        let heritage=if (f.race,f.style,w,h)==(2,8,1024,1024) && crate::render::hf8_study()!=0 {
+            None
+        } else {heritage::prepare(f,w,h,&tex,&a,&g,&region)};
+        Prep { stripes:[native::stripes(f,w,&a,false),native::stripes(f,w,&a,true)], heritage, fibre_view: Default::default(), rl, f, w, h, lip_surface, native:native::prepare(f,w,h,&tex), tex, a, b, g, region, bl, marks }
+    }
+}
+
+// Hair can hide an otherwise valid marking. Retain the original slot,
+// side, tint and strength. Only change its projection on the affected cuts.
+fn celestial_word(bytes:&[u8])->usize {
+    u32::from_le_bytes(bytes[..4].try_into().unwrap()) as usize
+}
+
+fn celestial_stencil(style:u8)->&'static [u8] {
+    let mut bytes=&include_bytes!("looks/celestial.bin")[..];
+    for _ in 0..(style/10-1)*8+(style%10-1) {
+        bytes=&bytes[4+8*celestial_word(bytes)..];
+    }
+    &bytes[4..4+8*celestial_word(bytes)]
+}
+
+fn cheek_slot(style:u8)->Option<usize> {
+    match style {
+        12|13=>Some(8),
+        17|28|86=>Some(3),
+        44|48=>Some(4),
+        71|72|73|77=>Some(13),
+        _=>None,
+    }
+}
+
+// Each UV window follows a clear region below the eye, measured
+// independently on the posed head. Falloff is in local design units.
+fn cheek_seal(style:u8,sky:&mut [[u8;6]]) {
+    let (x0,x1,y0,y1)=match style {
+        12=>(76,138,283,341),
+        13=>(71,142,344,393),
+        17=>(91,172,321,362),
+        28=>(87,159,305,354),
+        44=>(69,130,344,386),
+        48=>(71,143,348,386),
+        86=>(70,128,262,309),
+        71|72|73|77=>(80,156,282,337),
+        _=>return,
+    };
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let u=2.*(x-x0)as f32/(x1-x0)as f32-1.;
+            let v=2.*(y-y0)as f32/(y1-y0)as f32-1.;
+            let aa=|d:f32,w:f32|1.-smoothstep(w-0.042,w+0.042,d);
+            let ink=if style/10==7 {
+                // A small ember curling back towards the ear with two
+                // falling sparks on the cheek. Keep the eye socket clear.
+                let ember=|a:f32,b:f32| {
+                    let dx=a-0.19*b*b+0.26*b;
+                    let taper=1.-smoothstep(-0.15,0.90,-b);
+                    let flame=if b<0.14 {dx.abs()-0.31*taper} else {
+                        (1.28*dx).hypot(b-0.14)-0.39
+                    };
+                    (1.-smoothstep(-0.06,0.07,flame))*
+                        smoothstep(0.095,0.21,(1.45*dx).hypot(b-0.18))
+                };
+                let spark=aa((u-0.51).abs()+(v-0.34).abs(),0.155)
+                    .max(aa((u-0.66).abs()+(v+0.17).abs(),0.10));
+                ember(u+0.19,v-0.08).max(spark)
+            } else if style==86 {
+                let slant=u-0.27*v;
+                let bars=aa(slant.abs(),0.117)
+                    .max(aa((slant.abs()-0.413).abs(),0.115));
+                bars*(1.-smoothstep(0.42,0.53,v.abs()+0.33*slant.abs()))
+            } else if style==28 {
+                let d=(u*1.6).hypot(v-0.29);
+                let taper=(0.89+v)*0.535;
+                let shape=if v>0.12 {d-0.59} else {u.abs()-taper.min(0.36)};
+                let hollow=(1.45*u).hypot(v-0.29);
+                (1.-smoothstep(-0.05,0.04,shape))*smoothstep(0.16,0.26,hollow)
+            } else if style==44 || style==48 {
+                let blade=|phase:f32,size:f32| {
+                    let t=0.5+0.5*(u-phase)/size;
+                    let rise=v+0.84*t*t-0.34+phase*1.3;
+                    aa(rise.abs(),0.245*(1.-t))*smoothstep(0.,0.25,t)*(1.-smoothstep(0.78,1.,t))
+                };
+                let bead=aa((u+0.70).abs()+(v-0.13).abs(),0.155);
+                blade(-0.12,0.90).max(blade(0.22,0.63)).max(bead)
+            } else if style==17 {
+                let t=(u+1.)*0.5;
+                let lead=v-0.46+0.87*t;
+                let sweep=aa(lead.abs(),0.178*t)*(1.-smoothstep(0.53,0.92,u));
+                let flag=aa((lead+0.32).abs(),0.118*t)*smoothstep(-0.54,0.02,u)
+                    *(1.-smoothstep(0.39,0.78,u));
+                flag.max(sweep).max(aa((u-0.64).abs()+(v+0.68).abs(),0.17))
+            } else {
+                let d=u.abs()+0.74*(v+0.04).abs();
+                let outline=aa((d-0.35).abs(),0.071);
+                let jewel=aa(d,0.127);
+                let shoulder=(u.abs()-0.43)/0.54;
+                let wing=aa((v+0.02+0.48*shoulder).abs(),0.14*(1.-shoulder))
+                    *smoothstep(-0.04,0.15,shoulder)*(1.-smoothstep(0.76,1.,shoulder));
+                let drop=aa(u.abs()+0.80*(v-0.78).abs(),0.13);
+                outline.max(jewel).max(wing).max(drop)
+            };
+            sky[y*512+x][5]=(255.*ink).round() as u8;
+        }
+    }
+}
+fn under_fringe(style:u8,sky:&mut [[u8;6]]) {
+    if matches!(style,71|72|73) {
+        for record in celestial_stencil(77).chunks_exact(8) {
+            sky[celestial_word(record)&0xfffff][3]=record[7];
+        }
+    }
+    if cheek_slot(style).is_some(){cheek_seal(style,sky);return;}
+    if matches!(style,51|52|55) {
+        // Paired twins use the same cheek island. Move only the drop
+        // under the fringe, preserving the rest of their own atlas.
+        let donor=if style==52 {56}else{54};
+        for record in celestial_stencil(donor).chunks_exact(8) {
+            sky[celestial_word(record)&0xfffff][3]=record[7];
+        }
+        return;
+    }
+    if matches!(style,62|66) {
+        // The paired lower-cheek stencils from Tarutaru F4. These two
+        // heads have a wider and slightly shorter face island.
+        for record in celestial_stencil(64).chunks_exact(8) {
+            let index=celestial_word(record);
+            let i=index&0xfffff;
+            let x=(i%512)+3;
+            let y=366.+0.81*((i/512) as f32-366.);
+            if x>=512 || !(320.0..410.).contains(&y) {continue;}
+            let pixel=&mut sky[(y.round() as usize)*512+x];
+            pixel[3]=pixel[3].max(record[7]);
+            pixel[4]=pixel[4].max((index>>20) as u8);
+        }
+    }
+    if !matches!(style,62|64|66|68) {return;}
+    // Little Bear. Draw seven lights and one fine arc. Keep enough space
+    // between the dots for the motif to resolve at normal camera distance.
+    let tall=matches!(style,64|68);
+    for y in 329..402 {
+        for x in 40..110 {
+            let u=(x as f32-if tall {73.} else {76.})/if tall {25.}else{28.};
+            let v=(y as f32-366.)/if tall {35.}else{28.};
+            let stars=[(-0.78,-0.47),(-0.44,-0.35),(-0.19,-0.04),(0.08,0.17),
+                       (0.49,-0.11),(0.78,0.29),(0.36,0.61)];
+            let mut brightness=0f32;
+            for (j,&(a,b)) in stars.iter().enumerate() {
+                let dx=(u-a).abs();
+                let dy=(v-b).abs();
+                let d=dx.hypot(dy);
+                let point=if j==0 || j==6 {
+                    let r=if j==0 {0.31} else {0.24};
+                    1.-smoothstep(r-0.09,r,dx+dy+6.*dx*dy)
+                } else {1.-smoothstep(0.067,0.144,d)};
+                brightness=brightness.max(point);
+                let (c,e)=stars[if j==6 {3}else{j+1}];
+                let t=(((u-a)*(c-a)+(v-b)*(e-b))/((c-a).powi(2)+(e-b).powi(2))).clamp(0.,1.);
+                let distance=(u-a-t*(c-a)).hypot(v-b-t*(e-b));
+                brightness=brightness.max(0.55*(1.-smoothstep(0.016,0.064,distance)));
+            }
+            sky[y*512+x][5]=(255.*brightness).round() as u8;
+        }
+    }
+}
+
+// Hume M 5. One continuous hair bed from the central tuft through the chin.
+// The old mask left skin between islands, particularly obvious with silver.
+// Keep the feathering at the silhouette and put strand detail in luminance.
+fn finish_goatee(tex: &[u8], mask: &mut [[u8; 4]], grey: &mut [u8], region: &mut [u8]) {
+    for y in 904..1024 {
+        for x in 0..216 {
+            let i = y * 1024 + x;
+            if tex[i*4+3] < 77 || mask[i][2] > 0 || mask[i][3] > 0 {continue;}
+            let u = (x as f32 + 0.5) * 0.5;
+            let v = (y as f32 + 0.5) * 0.5;
+            let spread = smoothstep(6., 63., u);
+            let strand = u - (v - 473.) * (0.08 + 0.44 * spread) + 0.38 * (0.31*u - 0.14*v).sin();
+            let fibre = 0.47 * (strand * 2.21).sin() + 0.33 * (strand * 3.97 + 1.6).sin()
+                + 0.20 * (strand * 0.83 - v * 0.07).sin();
+            let top = 456. + 21. * smoothstep(6., 48., u) + 2.6 * fibre;
+            let density = smoothstep(top, top+3.6, v) * (1.-smoothstep(73., 89., u));
+            let weight = mask[i][0].max((density*255.).round() as u8);
+            if weight == 0 {continue;}
+            let native = tex[4*i+1] as f32 - 0.5 * (tex[4*(i+x.min(4))+1] as f32
+                + tex[4*(i-x.min(4))+1] as f32);
+            let root = 1. - smoothstep(top, top + 9., v);
+            // The bare scalp has no hair cards. Under the lip, the
+            // short central tuft sits above the two halves of the chin.
+            // Work inside the existing mask without eroding pale dyes.
+            let seam = (v - top - 13. - 2.5*fibre - 0.09*u)/5.7;
+            let contact = (-seam*seam).exp()*(1.-smoothstep(29.,61.,u));
+            mask[i][0] = weight;
+            region[i] = 2;
+            // Shorter, interleaved chin hairs. Vary the phase along the
+            // fall and leave the edge density independent of pigment.
+            let tuft = strand + 0.84*(u*0.21 + v*0.19).sin();
+            let fine = (tuft*5.21 + 0.4*(v*0.21).sin()).cos();
+            let valley = ((tuft*0.63+1.3).sin()-0.48).max(0.);
+            // Break up the parallel comb on the Hume 5 chin. Short arcs
+            // under the lip widen into irregular clusters, with a darker
+            // channel between them. Density is independent of dye and light.
+            let arc = tuft + 1.43*(0.114*tuft+v*0.142).cos();
+            let curl = (arc*0.58+0.94*(0.317*u+0.11*v).sin()).sin();
+            let flash = (arc*2.56-0.23*v).sin()*(0.78+0.22*(0.37*v).cos());
+            let flank = smoothstep(30.,83.,u);
+            grey[i] = (129. + 10.*fibre + 5.3*fine - 9.*valley + 6.6*curl + 5.7*flash
+                + 0.15*native.clamp(-28.,28.) - 10.*root - 3.7*flank - 8.*contact)
+                .round().clamp(110., 149.) as u8;
+        }
     }
 }
 
@@ -1076,7 +1645,16 @@ pub fn compose_prep(p: &Prep, s: &Settings, side: u8) -> Vec<u8> {
             sc.spawn(move || compose_race_rows(p, chunk, k * per / 4, s, side));
         }
     });
+    let lip=original_lips(p.f,s.lips);
+    mouth::paint(&p.lip_surface,&mut out,lip);
+    native::apply(&p.native,s,&mut out);
+    fasteners(p,s,&mut out);
+    eye_study::paint(&mut out,p.w as usize,p.f.race,p.f.style,s.eyes,true);
     marks_pass(p, &mut out, s, side);
+    feathers::paint(p,s,&mut out);
+    if p.w==p.h && matches!(p.w,1024|2048) && !s.retail && s.on {
+        auricle::studs(p.f.race,p.f.style,p.w as usize,s.earrings,&mut out);
+    }
     bleed_edges(&mut out, p.w as usize, p.h as usize);
     if hair_debug() {
         dump_look(p, &out, side);
@@ -1146,6 +1724,10 @@ fn dump_look(p: &Prep, out: &[u8], side: u8) {
 }
 
 /// The markings over a composed look (only the texels they touch).
+pub fn ancestral_tint(s:&Settings,k:usize)->[u8;3] {
+    const INK:[[u8;3];7]=[[137,189,211],[88,52,121],[190,102,43],[111,62,138],[151,38,54],[34,115,111],[187,125,54]];
+    s.mark_colours.get(k).copied().flatten().unwrap_or_else(||INK.get(k).copied().unwrap_or(s.mark_colour))
+}
 fn marks_pass(p: &Prep, out: &mut [u8], s: &Settings, side: u8) {
     let f = p.f;
     // Each race's own markings (2026-11-23): drawn on both sides, in the nine slots; no right-side masks.
@@ -1162,6 +1744,21 @@ fn marks_pass(p: &Prep, out: &mut [u8], s: &Settings, side: u8) {
                 (on[k], sides[k], cols[k], lv[k]) = (Some(MITHRA_KINDS[k]), s.mark(k), unit(s.mark_colour_of(k)), s.level_of(k, MITHRA_KINDS[k]));
             }
         }
+        if (2..=8).contains(&f.style) && s.native_ink[0]!=0 {
+            let k=f.style as usize-2;
+            // The generic motifs are separate from the original atlas
+            // stripes. Style 7A has no cheek paint in the original.
+            let stripes=&p.stripes[s.palette_b as usize];
+            if !stripes.is_empty() {
+                on[k]=None;
+                native::paint(stripes,s,k,out);
+            } else if f.style!=7 || s.native_ink[0]==2 {
+                on[k]=Some(Ink);
+                sides[k]=BOTH;
+                cols[k]=unit(ancestral_tint(s,k));
+                lv[k]=s.mark_strength.clamp(0.,1.);
+            }
+        }
     } else {
         for (k, m) in race_marks(f.race).iter().enumerate() {
             if s.mark(k) != 0 {
@@ -1170,43 +1767,41 @@ fn marks_pass(p: &Prep, out: &mut [u8], s: &Settings, side: u8) {
             }
         }
     }
-    let right_on = [false; 12];
-    let right = false;
+    let mut sculpt=[None;32];
+    for (index,k) in (0..32).filter(|&k|mark_kind(f.race,k)==Some(Scar)).take(7).enumerate(){
+        sculpt[mark_slot(f.race,k)]=Some(index);
+    }
     if !on.iter().any(|o| o.is_some()) {
         return;
     }
     let rosy = matches!(f.race, 5 | 6);
-    let strength = s.mark_strength.clamp(0.0, 1.0);
-    let _ = strength;
     let msk = f.med[4].max(20.0) / 255.0;
-    let mark = unit(s.mark_colour);
-    for (i, left, rt, ts) in &p.marks {
+    for (i,left,relief) in &p.marks {
         let i = *i as usize;
+        if p.a[i][0]>110 || p.a[i][2]>80 { continue; }
         let t = &p.tex[i * 4..i * 4 + 3];
         let l = (0.299 * t[0] as f32 + 0.587 * t[1] as f32 + 0.114 * t[2] as f32) / 255.0;
         let px = &mut out[i * 4..i * 4 + 3];
         let mut c = [px[0] as f32 / 255.0, px[1] as f32 / 255.0, px[2] as f32 / 255.0];
         let sk = l / msk;
-        let mc = mark.map(|x| (x * sk).min(1.0));
         // This texture's side: the mirrored copy draws with the right one; a face that paints both sides from the same
         // texels has its other side's triangles drawn as that copy too (render SkinMesh::build, 2026-12-06).
-        let _ = ts;
         let here = side;
         for (j, (kind, v)) in on.iter().zip(left).enumerate() {
             if let Some(kind) = kind
                 && *v > 0
                 && sides[j] & here != 0
             {
+                if let Some(id)=sculpt[j] {
+                    // Broad Galka weathering already covers more skin than
+                    // an eyelid nick. Retain the softer mark on those faces.
+                    let cover=*v as f32/255.;
+                    let coverage=if f.race==8 {cover*0.78} else {cover};
+                    c=healed(c,coverage,lv[j],relief[id] as f32/127.);
+                    continue;
+                }
                 let mcj = cols[j].map(|x| (x * sk).min(1.0));
                 c = mark_blend(*kind, c, mcj, (*v as f32 / 255.0 * lv[j]).min(3.0), rosy);
-            }
-        }
-        if right {
-            // Right-side masks, MARKS order: cheeks, brow, arc, slash, crescent, chevrons, constellation.
-            for (k, v) in [1usize, 2, 3, 4, 6, 7, 8].iter().zip(rt) {
-                if right_on[*k] && *v > 0 {
-                    c = mix(c, mc, *v as f32 / 255.0 * strength);
-                }
             }
         }
         for k in 0..3 {
@@ -1304,12 +1899,13 @@ fn hair_debug() -> bool {
 
 fn compose_race_rows(p: &Prep, out: &mut [u8], at: usize, s: &Settings, _side: u8) {
     let f = p.f;
+    let mapped_eye=eye_study::supported(f.race,f.style,p.w as usize,p.h as usize);
     if p.rl.m.first().is_none_or(|m| m.is_empty()) {
         return;
     }
-    let (hair, tip, eyes, lips) = (tone(unit(s.hair), Tone::Hair), tone(unit(s.tip), Tone::Hair), tone(unit(s.eyes), Tone::Eyes), tone(unit(s.lips), Tone::Lips));
+    let (hair, tip, eyes, lips) = (tone(unit(s.hair), Tone::Hair), tone(unit(s.tip), Tone::Hair), tone(unit(s.eyes), Tone::Eyes), original_lips(f,s.lips));
     let nose = [nose_grey(s.nose); 3];
-    let (t0, t1) = (s.tip_start - s.tip_blend, s.tip_start + s.tip_blend.max(0.005));
+    let (t0, t1) = (s.tip_start - s.tip_blend.max(0.14), s.tip_start + s.tip_blend.max(0.14));
     // Floors (hair and skin 20, iris, lips and nose 40, as the tools' preview): a layer nearly black on the face
     // (Galka lips) would blow every texel of it to white.
     let fl = [20.0, 40.0, 40.0, 40.0, 20.0];
@@ -1318,6 +1914,19 @@ fn compose_race_rows(p: &Prep, out: &mut [u8], at: usize, s: &Settings, _side: u
     let un = |v: u8| v as f32 / 255.0;
     // The hair colour at each grey, worked out once (two-tone: per texel, by its tip level).
     let two = s.two_tone && TWO_TONE;
+    let exposure=groom::exposure(f);
+    let hair_gain=groom::hair_gain(f);
+    // Two pigment swatches, no spatial source from the retail atlas.
+    // Keep manual dyes and both stops of a custom gradient independent.
+    let hf8=if (f.race,f.style,p.w,p.h)==(2,8,1024,1024) && !two {crate::render::hf8_study()} else {0};
+    let pigment=match (hf8,s.hair) {
+        (2..=4,[74,42,24]) => [1.228,1.055,0.976],
+        (2..=4,[93,56,33]) => [1.387,1.204,1.054],
+        _ => [1.;3],
+    };
+    let brush=p.heritage.as_ref().and_then(|v|v.brush(s));
+    let brow = tone(unit(s.brows.unwrap_or(s.hair)),Tone::Hair);
+    let beard = tone(unit(s.beard.unwrap_or(s.hair)),Tone::Hair);
     let one: Vec<[f32; 3]> = if two { Vec::new() } else { (0..256).map(|g| hair_shade(g as f32 / 255.0, hair)).collect() };
     for (i, px) in out.chunks_exact_mut(4).enumerate() {
         let k = at + i;
@@ -1334,24 +1943,84 @@ fn compose_race_rows(p: &Prep, out: &mut [u8], at: usize, s: &Settings, _side: u
             // mask weight, so what isn't taking the colour shows in game.
             c = mix(c, [1.0, 0.0, 1.0], un(a[0]));
         } else if a[0] > 0 {
-            let hc = if two {
+            // The actor shader alpha-tests this material. Reserve its
+            // existing hair tag only on opaque, fully covered strands.
+            if a[0] >= 208 && px[3] == 255 && (p.region[k] == 0 || (f.race == 8 && p.region[k] >= 3)) {
+                px[3] = 238;
+            } else if p.region[k] == 2 && (f.race, f.style) == (1, 7)
+                && brush.is_none() && s.beard.is_none() && a[0] >= 208 && px[3] == 255 {
+                // A bright dye exposes a straight reflection break at the top
+                // of the sideburn. Continue the scalp tag into the joined
+                // beard and taper it out before the jaw. Preserve cutouts,
+                // painted HD palettes and the independent beard material.
+                let y = (k / p.w as usize) as f32 / p.h as f32;
+                let amount = 1. - smoothstep(0.619, 0.732, y);
+                px[3] = 255 - (17. * amount).round() as u8;
+            }
+            let hc = if p.region[k]==1 || (p.region[k]==2 && (s.beard.is_some() || (f.race,f.style)==(1,5))) {
+                hair_shade(un(p.g[k]),if p.region[k]==1 {brow} else {beard})
+            } else if two && p.region[k] == 2 && matches!((f.race, f.style), (1, 7) | (3, 8)) {
+                // Facial hair follows its own shorter fall. The atlas's scalp
+                // distance already starts near the tips on these two faces.
+                let y = ((k / p.w as usize) as f32 + 0.5) / p.h as f32;
+                let length = groom::beard_fall(f.race, y, un(a[1]));
+                let blend = smoothstep(t0, t1, length);
+                hair_shade(un(p.g[k]), mix(hair, tip, blend))
+            } else if two {
                 hair_shade(un(p.g[k]), mix(hair, tip, smoothstep(t0, t1, un(a[1]))))
             } else {
                 one[p.g[k] as usize]
             };
-            c = mix(c, hc, un(a[0]));
+            let hc = if p.region[k] >= 3 && s.beard.is_some() {
+                mix(hc, hair_shade(un(p.g[k]), beard), (p.region[k] - 3) as f32 / 252.)
+            } else { hc };
+            // The calibration sample is scalp hair. Its lift on silver
+            // facial hair was clipping the jaw before the sun hit it.
+            let gain = if p.region[k] == 2 && matches!((f.race, f.style), (1, 7) | (3, 8)) {
+                1.0 + 0.28 * (exposure - 1.0)
+            } else if f.race == 8 && p.region[k] != 1 {
+                // A silver mane needs less compensation than the near-black
+                // reference sample. Ease each shade independently on a fade.
+                let pale = smoothstep(0.19, 0.53, luma(hc));
+                exposure * (1. - 0.19*pale)
+            } else { exposure };
+            let gain = if p.region[k] == 1 { gain }
+                else if p.region[k] == 2 && (f.race, f.style) != (1,5) {
+                    gain * (0.65 + 0.35 * hair_gain)
+                } else { gain * hair_gain };
+            // Match hair follows the scalp response across the top of the
+            // sideburn. Ease into the lower beard calibration by the jaw.
+            // The independent beard control retains its original response.
+            let gain = if p.region[k] == 2 && s.beard.is_none()
+                && matches!((f.race, f.style), (1, 7) | (3, 8)) {
+                let y = ((k / p.w as usize) as f32 + 0.5) / p.h as f32;
+                let fade = smoothstep(0.622, 0.744, y);
+                gain + (1. - fade) * (exposure * hair_gain - gain)
+            } else { gain };
+            let hc=if hf8>=2 && p.region[k]==0 {
+                std::array::from_fn(|j| hc[j]*pigment[j])
+            } else {hc};
+            let corrected=hc.map(|v| {
+                let linear=v*gain;
+                if linear>0.88 {0.88+0.12*((linear-0.88)/0.12).tanh()} else {linear}
+            });
+            let corrected=if let Some(brush)=&brush {
+                brush.apply(k,p.g[k],p.region[k],corrected)
+            } else {corrected};
+            c = mix(c, corrected, un(a[0]));
         }
         // Iris, lips, nose: their highlights eased (a dark layer's median would blow them to white).
         let knee = |g: f32| if g > 0.5 { 0.5 + (g - 0.5) * 0.4 } else { g };
-        if a[2] > 0 {
+        if !mapped_eye && a[2] > 0 {
             c = mix(c, iris_shade(hw(knee(l * 0.5 / mi)), l, eyes), un(a[2]));
         }
-        if a[3] > 0 {
+        if a[3] > 0 && p.lip_surface.is_empty() && f.has.lips {
             // 2026-12-07: capped, so the mask's edge on lighter skin (the mouth corners) doesn't lift to white specks.
             c = mix(c, shade(hw(knee(l * 0.5 / ml).min(0.6)), lips), un(a[3]));
         }
-        if bw > 0 {
-            c = blush(c, un(bw) * s.blush.clamp(0.0, 1.0) * 1.8);
+        if bw > 0 && a[0]<96 && a[2]<64 && a[3]<64 {
+            // Avoid a clipped flat centre at full strength.
+            c = blush(c, un(bw).powf(0.82) * s.blush.clamp(0.0, 1.0));
         }
         // Nose: left as the model's own (owner 2026-11-23, every race) - no recolour.
         let _ = (n0, mn, nose);
@@ -1375,7 +2044,7 @@ fn hair_shade(g: f32, col: [f32; 3]) -> [f32; 3] {
     let t = (g - 0.5) * 2.0;
     let dark = (t.min(0.0) * (1.25 + 0.85 * k)).exp();
     let lite = t.max(0.0);
-    let wl = (0.22 + 0.2 * (1.0 - k)) * (1.0 - 0.7 * k);
+    let wl = (0.22 + 0.23 * (1.0 - k)) * (1.0 - 0.7 * k);
     // the body sits under the swatch only for whites and silvers: blondes and pastels keep their own colour
     let (mx, mn) = (col[0].max(col[1]).max(col[2]), col[0].min(col[1]).min(col[2]));
     let sat = if mx > 1e-4 { (mx - mn) / mx } else { 0.0 };
@@ -1491,7 +2160,7 @@ macro_rules! style_layers {
 fn layers(style: u8) -> &'static Layers {
     static L: [OnceLock<Layers>; 8] = [const { OnceLock::new() }; 8];
     let k = style.clamp(1, 8);
-    L[k as usize - 1].get_or_init(|| match k {
+    L[k as usize - 1].get_or_init(|| { let mut layer=match k {
         1 => style_layers!("1"),
         2 => style_layers!("2"),
         3 => style_layers!("3"),
@@ -1500,6 +2169,14 @@ fn layers(style: u8) -> &'static Layers {
         6 => style_layers!("6"),
         7 => style_layers!("7"),
         _ => style_layers!("8"),
+        };
+        // Legacy preview atlases predate the separate dye maps.
+        let at=(48+k as usize-1)*512*512;
+        let map=&include_bytes!("looks/style_dye.bin")[at..at+512*512];
+        for (i,pixel) in layer.m1.chunks_exact_mut(4).enumerate(){
+            if pixel[0]>0 {pixel[1]=map[(i/1024/2)*512+(i%1024)/2];}
+        }
+        layer
     })
 }
 
@@ -1564,6 +2241,7 @@ pub fn compose(style: u8, s: &Settings, side: u8) -> Vec<u8> {
             sc.spawn(move || compose_into(l, s, side, skin_mid, at, chunk));
         }
     });
+    eye_study::paint(&mut out,rows,7,style,s.eyes,false);
     out
 }
 
@@ -1574,7 +2252,7 @@ fn compose_into(l: &Layers, s: &Settings, side: u8, skin_mid: f32, at: usize, ou
         (tone(unit(s.hair), Tone::Hair), tone(unit(s.tip), Tone::Hair), tone(unit(s.eyes), Tone::Eyes), tone(unit(s.lips), Tone::Lips), unit(s.mark_colour));
     let ng = nose_grey(s.nose);
     let nose = [ng; 3];
-    let (t0, t1) = (s.tip_start - s.tip_blend, s.tip_start + s.tip_blend.max(0.005));
+    let (t0, t1) = (s.tip_start - s.tip_blend.max(0.14), s.tip_start + s.tip_blend.max(0.14));
     for (i, px) in out.chunks_exact_mut(4).enumerate() {
         let o = at + i * 4;
         let b = &l.base[o..o + 4];
@@ -1862,7 +2540,7 @@ pub fn apply(gpu: &crate::render::Gpu, w: &mut World, r: &crate::render::ZoneRen
                     l.prep = m.prep;
                 }
                 let up = |rgba: Vec<u8>| {
-                    r.actor_texture(gpu, &crate::dat::zone::Texture::new("timeless look".into(), 0, m.w, m.h, rgba))
+                    r.actor_texture(gpu, race, style, palette_light(race,face,&m.want.1), m.want.1.earrings, l.prep.as_ref().and_then(|(_,p)|p.hair_field(&m.want.1)), &crate::dat::zone::Texture::new("timeless look".into(), 0, m.w, m.h, rgba))
                 };
                 let (left, seq) = up(m.left);
                 let right = m.right.map(up);
@@ -1873,6 +2551,7 @@ pub fn apply(gpu: &crate::render::Gpu, w: &mut World, r: &crate::render::ZoneRen
             Err(std::sync::mpsc::TryRecvError::Disconnected) => l.job = None,
         }
     }
+    align_face(&want, &mut l.made, &mut l.current, &mut l.pending);
     // A new look wanted: one worker at a time, so a fast slider skips straight to its latest value.
     if l.job.is_none() && l.made.as_ref() != Some(&want) && l.pending.as_ref().is_none_or(|p| p.3 != want) {
         let one_sided = want.1.one_sided();
@@ -2000,7 +2679,7 @@ impl ActorLook {
                         self.prep = m.prep;
                     }
                     let up = |rgba: Vec<u8>| {
-                        r.actor_texture(gpu, &crate::dat::zone::Texture::new("timeless look".into(), 0, m.w, m.h, rgba))
+                        r.actor_texture(gpu, race, style, palette_light(race,face,&m.want.1), m.want.1.earrings, self.prep.as_ref().and_then(|(_,p)|p.hair_field(&m.want.1)), &crate::dat::zone::Texture::new("timeless look".into(), 0, m.w, m.h, rgba))
                     };
                     let (left, seq) = up(m.left);
                     let right = m.right.map(up);
@@ -2011,6 +2690,7 @@ impl ActorLook {
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => self.job = None,
             }
         }
+        align_face(&want, &mut self.made, &mut self.current, &mut self.pending);
         if self.job.is_none() && self.made.as_ref() != Some(&want) && self.pending.as_ref().is_none_or(|p| p.3 != want) {
             let one_sided = want.1.one_sided();
             let (tx, rx) = std::sync::mpsc::channel();
@@ -2105,6 +2785,16 @@ pub fn premake(ch: &crate::dat::character::Character, race: u8, face: u16, s: &S
 /// The settings a new character's look starts from: its face's own colours, on (None: no look for this face).
 pub fn start_for(race: u8, face: u16) -> Option<Settings> {
     let mut s = seed_any(race, face, &Settings::default())?;
+    // Default portraits and Reset tab only. Loaded looks keep their own
+    // Original, Off, Tint or sided placement without any migration.
+    if face < 16 {
+        match (race,face/2+1) {
+            (1,5) => s.native_ink=[0;3],
+            (1,6) => s.earrings=4,
+            (7,2..=8) => s.native_ink=[1,0,0],
+            _ => {}
+        }
+    }
     s.on = true;
     Some(s)
 }
@@ -2208,6 +2898,115 @@ pub fn face_for(name: &str, face: u16) -> u16 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn late_face_upload_cannot_reverse_undo() {
+        let original = ((2, 2, "ponytail".to_string()), Settings::default());
+        let mut changed = original.clone();
+        changed.1.eyes = [1, 2, 3];
+        let mut shown = Some(original.clone());
+        let mut gpu = Some((1, Some(2)));
+        let mut next = Some((3, 4, Some(5), changed));
+        align_face(&original, &mut shown, &mut gpu, &mut next);
+        assert!(next.is_none());
+        assert_eq!(gpu, Some((1, Some(2))));
+    }
+
+    #[test]
+    fn changing_face_drops_both_old_sides_and_stale_uploads() {
+        let old = ((7, 8, "old".to_string()), Settings::default());
+        for model in [(7, 10, "old"), (7, 8, "new"), (1, 8, "old")] {
+            let want = ((model.0, model.1, model.2.to_string()), old.1.clone());
+            let mut shown = Some(old.clone());
+            let mut gpu = Some((1, Some(2)));
+            let mut next = Some((3, 4, None, old.clone()));
+            align_face(&want, &mut shown, &mut gpu, &mut next);
+            assert!(shown.is_none() && gpu.is_none() && next.is_none());
+            next = Some((4, 5, None, want.clone()));
+            align_face(&want, &mut shown, &mut gpu, &mut next);
+            assert!(next.is_some());
+        }
+    }
+
+    #[test]
+    fn continuous_face_slider_keeps_matching_atlas_in_flight() {
+        let mut want = ((3, 14, "beard".to_string()), Settings::default());
+        let mut shown = Some(want.clone());
+        let mut gpu = Some((1, None));
+        want.1.tip_start = 0.12;
+        let mut next = Some((3, 4, None, want.clone()));
+        want.1.tip_start = 0.24;
+        align_face(&want, &mut shown, &mut gpu, &mut next);
+        assert!(gpu.is_some() && next.is_some());
+    }
+
+    #[test]
+    fn hd_portrait_maps_stay_inside_matching_atlases() {
+        for race in 1..=8u8 {
+            for style in 1..=8u8 {
+                let rl = race_layers(race,style).unwrap();
+                let n=if rl.m[0].len()==1024*1024*4 && race!=7 {2048} else {1024};
+                let mouth=inner_uv::patches(race,style,n);
+                assert!(!mouth.is_empty(),"missing inner mouth {race} {style} at {n}");
+                assert!(mouth.iter().flatten().flatten().all(|&q| 2*q as usize<=n));
+                for &(i,j) in tip_texels::pairs(race,style,n) {
+                    assert!(i<n*n && j<n*n && i!=j);
+                }
+                let open=crate::dat::character::pinna::panels(race,style,n);
+                assert_eq!(open.len(),if matches!(race,3|4) {3} else {0});
+                for tri in open {
+                    assert!(tri.iter().flatten().all(|&q|(0.0..=512.0).contains(&q)));
+                }
+                for v in ear_uv::panels(race,style).iter().flatten() {
+                    assert!((0..=1024).contains(&v[0]) && (0..=1024).contains(&v[1]));
+                }
+                assert!(inner_uv::patches(race,style,512).is_empty());
+                assert!(tip_texels::pairs(race,style,512).is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn dye_recovers_taru_crown_and_follows_the_whole_cut_on_two() {
+        for style in [2u8,5] {
+            let f=race_face(5,2*(style as u16-1)).unwrap();
+            let n=1024usize;
+            let mut tex=vec![145;n*n*4];
+            let mut a=vec![[255,0,0,0];n*n];
+            let mut grey=vec![127;n*n];
+            let i=228*n+360;
+            a[i][0]=0;
+            let _=groom::prepare(f,n as u32,n as u32,&mut tex,&mut a,&mut grey);
+            if style==5 {assert_eq!(a[i][0],255);}
+            if style==2 {
+                assert!(a[..700*n].iter().any(|q|q[1]>150));
+                assert!(a[..700*n].iter().any(|q|q[1]<10));
+                assert!(a[810*n..].iter().any(|q|q[1]>175));
+            }
+        }
+    }
+
+
+    #[test]
+    fn goatee_keeps_a_solid_core_and_respects_exclusions() {
+        const N: usize = 1024 * 1024;
+        let mut tex = vec![255; 4 * N];
+        let mut mask = vec![[0; 4]; N];
+        let mut grey = vec![0; N];
+        let mut region = vec![0; N];
+        let first = 980 * 1024;
+        tex[first * 4 + 3] = 0;
+        mask[first + 1][2] = 255;
+        mask[first + 2][3] = 255;
+        finish_goatee(&tex, &mut mask, &mut grey, &mut region);
+        for i in first + 3..first + 146 {
+            assert_eq!((mask[i][0], region[i]), (255, 2));
+            assert!((110..=149).contains(&grey[i]));
+        }
+        for i in [first, first + 1, first + 2, first + 190, 904 * 1024] {
+            assert_eq!((mask[i][0], region[i]), (0, 0));
+        }
+    }
 
     #[test]
     fn creation_draft_requires_a_matching_new_character() {
@@ -2482,6 +3281,129 @@ mod haircheck {
     }
 
     #[test]
+    fn pigtail_wrap_is_separate_from_dye() {
+        let mut tex=vec![255;1024*1024*4];
+        let mut mask=vec![[255,0,0,0];1024*1024];
+        let mut grey=vec![128;1024*1024];
+        for style in [4,8] {
+            pigtail_cuff(style,&mut tex,&mut mask,&mut grey);
+            for x in 528..636 {
+                for y in 800..944 {
+                    let i=y*1024+x;
+                    assert_eq!(mask[i][0],0);
+                    assert_eq!(tex[4*i+3],255);
+                }
+                let i=755*1024+x;
+                assert_eq!(mask[i][0],255);
+                assert!(grey[i]<145 && grey[i]>89);
+            }
+        }
+    }
+
+    #[test]
+    fn mithra_eight_diagonal_clears_center_and_brow() {
+        let n=1024*1024;
+        let mut tex=vec![255;n*4];
+        let mut mask=vec![[0;4];n];
+        let mut grey=vec![0;n];
+        let mut region=vec![0;n];
+        region[266*1024+282]=1;
+        temple_sweep(&mut tex,&mut mask,&mut grey,&region);
+        assert_eq!(mask[266*1024+282][0],0);
+        // The same diagonal crosses UV islands of different scales.
+        for (y, center) in [(264usize,165),(298,236),(332,289),(351,308)] {
+            let row=&mask[y*1024..(y+1)*1024];
+            assert!(row[..155].iter().all(|p|p[0]==0));
+            let edge=row.iter().position(|p|p[0]>127).unwrap();
+            assert!(edge.abs_diff(center)<=6,"at row {y} found {edge}");
+        }
+        assert!(mask[377*1024..].iter().all(|p|p[0]==0));
+    }
+
+    // CPU-only audit. Load the installed DATs through the real character
+    // loader, exercise the prepared masks, and optionally keep labelled
+    // geometry and colour samples for offline inspection.
+    #[test]
+    #[ignore = "requires installed HD faces and HUME_SHELL_TEST_GAME"]
+    fn installed_appearance_matrix() {
+        use crate::dat::character::{Look, load_character, pose, skin};
+        use crate::dat::DatIndex;
+        use std::io::Write;
+        let game=std::env::var_os("HUME_SHELL_TEST_GAME").unwrap();
+        let index=DatIndex::open_stock(std::path::Path::new(&game)).unwrap();
+        let output=std::env::var_os("HUME_AUDIT_DIR").map(std::path::PathBuf::from);
+        let subset=std::env::var("HUME_AUDIT_STYLES").unwrap_or_default();
+        for race in 1..=8u8 {
+            for style in 1..=8u8 {
+                let code=race*10+style;
+                if !subset.is_empty() && !subset.split(',').any(|s|s.parse::<u8>()==Ok(code)) {continue;}
+                let face=2*(style-1) as u16;
+                let ch=load_character(&index,&Look{race,face,..Default::default()}).unwrap();
+                let name=ch.face_texture.as_ref().unwrap();
+                let Some(t)=ch.textures.iter().find(|t|t.name==*name) else {panic!("no face on {code}")};
+                let (w,h)=(t.width,t.height);
+                assert!(w==h && matches!(w,1024|2048),"{code}: {w}x{h}");
+                let f=race_face(race,face).unwrap();
+                let prep=Prep::new(race_layers(race,style).unwrap(),f,t.rgba().to_vec(),w,h);
+                let mut s=start_for(race,face).unwrap();
+                let list=earring_options(race,style);
+                let mut area=0;
+                let mut overlap=0;
+                for &(choice,_) in list {
+                    if choice==0 || choice==4 {continue;}
+                    let mut changed=0;
+                    // Check the actual pixel effects including masks at the mount.
+                    auricle::jewel_pixels(race,style,w as usize,choice,|i,x,y| {
+                        if x*x+y*y<0.8 {
+                            changed+=1;
+                            area+=1;
+                            if prep.a[i][0]>64 || prep.tex[4*i+3]<123 {overlap+=1;}
+                        }
+                    });
+                    assert!(changed>5,"{code}/{choice}");
+                }
+                eprintln!("audit {code} {w} area {area} crossed {overlap} options {}",list.len());
+                assert_eq!(overlap,0,"{code}: earring mount reaches hair or transparent pixels");
+                let Some(dir)=&output else {continue};
+                let bone=match race {1=>52,2|3=>30,4=>57,5|6=>7,_=>40};
+                let world=pose(&ch.skeleton,&[]);
+                let b=world[bone];
+                let mut file=std::io::BufWriter::new(std::fs::File::create_new(dir.join(format!("{code}.head"))).unwrap());
+                for p in &ch.parts {
+                    let positions=skin(p,&world);
+                    for g in &p.groups {
+                        if g.texture!=*name {continue;}
+                        for tri in &g.triangles {
+                            for q in tri {
+                                let (point,normal)=positions[q.vertex as usize];
+                                let v=(b.q.conjugate()*(point-b.t))*1000.;
+                                let n=b.q.conjugate()*normal;
+                                for f in [v.x,v.y,v.z,n.x,n.y,n.z,q.uv[0],q.uv[1],g.part as f32,g.light] {
+                                    file.write_all(&f.to_le_bytes()).unwrap();
+                                }
+                            }
+                        }
+                    }
+                }
+                file.flush().unwrap();
+                s.earrings=list.last().map_or(0,|opt|opt.0);
+                let rgba=compose_prep(&prep,&s,LEFT);
+                write_png(&dir.join(format!("{code}.png")),&rgba,w,h);
+                if matches!(code,13|18|21|22|24|25|26|27|28|38|87) {
+                    s.hair=[244,236,229];
+                    s.tip=[91,65,183];
+                    s.two_tone=matches!(code,21|22|25|26);
+                    s.beard=Some([234,197,244]);
+                    if race==2 {s.earrings=5;}
+                    let check=compose_prep(&prep,&s,LEFT);
+                    write_png(&dir.join(format!("{code}d.png")),&check,w,h);
+                }
+            }
+        }
+    }
+
+
+    #[test]
     #[ignore]
     fn haircheck() {
         let Ok(dir) = std::env::var("HAIRCHECK_DIR") else { return };
@@ -2512,6 +3434,796 @@ mod haircheck {
                     write_png(&dir.join(format!("out/r{race}_s{}_{name}.png", st + 1)), &out, w, h);
                 }
                 eprintln!("r{race} s{}: done {w}x{h}", st + 1);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn night_creator_matrix() {
+    fn p_clear(p:&Prep,i:usize)->bool {p.a[i][0]<=110 && p.a[i][2]<=80}
+    for race in 1..=8u8 {
+        for style in 1..=8u8 {
+            let face=2*(style as u16-1);
+            let has=layers_of(race,face);
+            assert_eq!(has.style,style);
+            let f=race_face(race,face).unwrap();
+            let rl=race_layers(race,style).unwrap();
+            let n=if rl.m[0].len()==1024*1024*4 && race!=7 {2048} else {1024};
+            let prep=Prep::new(rl,f,vec![145;n*n*4],n as u32,n as u32);
+            let mut s=start_for(race,face).unwrap();
+            // Manual motifs in the creator are tested with native paint off.
+            if race==7 {s.native_ink=[0;3];}
+            s.marks=vec![0;31];
+            s.mark_strength=1.;
+            s.mark_colour=[232,32,69];
+            let mut off=vec![145;n*n*4];
+            for k in 0..31 {
+                if has.detail(k).is_none(){continue}
+                let j=mark_slot(race,k);
+                let hits=prep.marks.iter().filter(|v|v.1[j]>16).count();
+                assert!(hits>=4,"empty {race}{style} {k}");
+                let probe=prep.marks.iter().filter(|v|p_clear(&prep,v.0 as usize)).max_by_key(|v|v.1[j]).unwrap().0 as usize*4;
+                for side in [LEFT,RIGHT,BOTH] {
+                    s.marks[k]=side;
+                    for here in [LEFT,RIGHT] {
+                        off[probe..probe+3].fill(145);
+                        marks_pass(&prep,&mut off,&s,here);
+                        assert_eq!(off[probe..probe+3]!=[145;3],side&here!=0,"side {race}{style} {k} {side} {here}");
+                    }
+                }
+                s.marks[k]=0;
+            }
+            println!("CHECKED {race}{style}");
+        }
+    }
+}
+
+#[path="eye_study.rs"] mod eye_study;
+
+#[path="feathers.rs"] mod feathers;
+
+// Most styles draw both settings on the same A model. Retain the
+// original material response for each shade, regardless of the active
+// mesh ID. Only a stock single colour can opt into this adjustment.
+fn palette_light(race:u8, face:u16, s:&Settings)->u8 {
+    if s.retail || s.two_tone || face>=16 {return 0;}
+    let Some(f)=race_face(race,face) else {return 0;};
+    if !(1..=8).contains(&f.style) {return 0;}
+    let a=(f.style as u16-1)*2;
+    for id in a..=a+1 {
+        if race_face(race,id).is_some_and(|p|p.hair==s.hair)
+            && crate::dat::character::face_guide(race,id).is_some(){
+            return if id==a {2} else {3};
+        }
+    }
+    // Fallback for a missing original file on the white Galka crest.
+    u8::from(race==8 && f.style==3 && f.hair==s.hair)
+}
+
+// Evaluate the two temple locks in frontal head coordinates. A line
+// of constant height + lateral distance descends outwards at 45 degrees.
+// This crosses three different texture scales between the band and brow.
+fn temple_sweep(tex:&mut [u8],a:&mut [[u8;4]],grey:&mut [u8],region:&[u8]) {
+    // Atlas pixels, height and lateral distance in mm, measured on the HD head.
+    const PATCHES:[[[f32;4];3];6]=[
+        [[248.,304.,64.43,32.08],[232.,240.,78.70,30.],[120.,240.,78.71,17.90]],
+        [[248.,304.,64.43,32.08],[368.,240.,78.42,45.8],[232.,240.,78.70,30.]],
+        [[366.,243.,78.42,45.8],[252.,304.,64.43,32.08],[366.,357.,55.33,50.22]],
+        [[256.,376.,52.96,33.56],[368.,360.,55.33,50.22],[248.,304.,64.43,32.08]],
+        [[112.,416.,45.6,12.99],[256.,376.,52.96,33.56],[248.,304.,64.43,32.08]],
+        [[120.,240.,78.71,17.9],[8.,384.,49.81,0.],[248.,304.,64.43,32.08]],
+    ];
+    for y in 241usize..373 {
+        for x in 133usize..370 {
+            let i=y*1024+x;
+            if a[i][2]!=0 || a[i][3]!=0 || region[i]!=0 || tex[4*i+3]<100 {continue;}
+            let mut score= -0.067;
+            let (mut h,mut z)=(0.,0.);
+            for [p,q,r] in PATCHES {
+                let (dx,dy)=(x as f32+0.5-p[0],y as f32+0.5-p[1]);
+                let (ax,ay,bx,by)=(q[0]-p[0],q[1]-p[1],r[0]-p[0],r[1]-p[1]);
+                let det=ax*by-ay*bx;
+                let (s,t)=((dx*by-dy*bx)/det,(ax*dy-ay*dx)/det);
+                let w=1.-s-t;
+                let edge=s.min(t).min(w);
+                if edge>score {
+                    score=edge;
+                    h=w*p[2]+s*q[2]+t*r[2];
+                    z=w*p[3]+s*q[3]+t*r[3];
+                }
+            }
+            if h<52. || z<15. {continue;}
+            let run=77.-h;
+            let across=h+z-96.35+0.31*(run*0.24).sin();
+            let fibre=across+0.19*(run*0.28+across*0.69).sin();
+            let grain=0.49*(fibre*4.6).sin()+0.28*(fibre*7.57+0.08*run).sin()
+                +0.23*(fibre*2.1+0.9).cos();
+            let fade=smoothstep(7.,21.,run);
+            let border=across+(0.36+0.28*fade)*grain+0.24*(run*0.92).sin()
+                -1.16*fade+0.52*fade*(run*0.61).sin();
+            if border < -8. && a[i][0]==0 {continue;}
+            let cover=smoothstep(-0.61,0.57,border);
+            // The original silvery base must not show between the wisps.
+            // Borrow nearby forehead pigment only where replacing a lock.
+            if cover<1. && (a[i][0]>0 || tex[4*i].abs_diff(tex[4*i+2])<46) {
+                let donor=y*1024+((x as f32-74.).max(84.) as usize).min(164);
+                if tex[donor*4].saturating_sub(tex[donor*4+2])>49 {
+                    tex.copy_within(4*donor..4*donor+3,4*i);
+                }
+            }
+            a[i][0]=(255.*cover).round() as u8;
+            if cover>0. {
+                let contact=1.-smoothstep(0.,6.5,run);
+                let tuck=smoothstep(41.,49.,z);
+                grey[i]=(126.+15.3*grain+3.5*(fibre*1.57).sin()-7.*contact-7.3*tuck).round() as u8;
+                a[i][1]=(78.+run*1.12+0.31*z+2.*grain).clamp(48.,145.) as u8;
+            }
+        }
+    }
+}
+
+// Maps to fit_pigtail_wrap. The woven cuff is not part of either dye.
+// Its lower UV edge has its own gutter, separate from the roots below.
+fn pigtail_cuff(style:u8,tex:&mut [u8],mask:&mut [[u8;4]],grey:&mut [u8]) {
+    for y in 696usize..=764 {
+        let v=(y as f32+0.5)/8.;
+        let lo=60.7+(v-88.).max(0.)*0.75;
+        let hi=91.4-(v-88.).max(0.)*0.76;
+        for x in (8.*lo) as usize..=(8.*hi) as usize {
+            let i=y*1024+x;
+            if tex[4*i+3]<200 {continue;}
+            let reach=smoothstep(89.,94.6,v);
+            let lane=(x as f32-608.)/(1.+0.039*(94.6-v));
+            let seed=lane+0.66*(v*0.57+0.045*lane).sin();
+            let filaments=6.*(seed*1.16).sin()+4.5*(seed*2.25).cos()+4.*(seed*0.39).sin();
+            let contact=1.-smoothstep(0.,1.9,94.6-v);
+            let g=126.+filaments-13.*contact;
+            let mix=if mask[i][0]<200 {1.} else {reach};
+            grey[i]=(grey[i] as f32*(1.-mix)+g*mix).round() as u8;
+            mask[i][0]=255;
+            mask[i][1]=(mask[i][1] as f32*(1.-mix)+(99.-31.*reach)*mix).round() as u8;
+        }
+    }
+    for y in 792usize..952 {
+        let v=((y as f32+0.5-800.)/144.).clamp(0.,1.);
+        for x in 520usize..644 {
+            let i=y*1024+x;
+            let u=((x as f32+0.5-528.)/108.).clamp(0.,1.);
+            let warp=(u*257.6+0.42*(v*42.).sin()).sin();
+            let weft=(v*272.+0.31*warp).cos();
+            let fold=0.82+0.21*(u*std::f32::consts::PI).sin()+0.034*warp+0.029*weft+0.044*(u*21.+2.6*v).cos();
+            let chevron=v-0.64+0.36*(1.-u);
+            let line=|d:f32,w:f32|1.-smoothstep(w-0.006,w+0.006,d.abs());
+            let edge=line(v-0.108,0.037).max(line(chevron,0.037)).max(line(chevron-0.105,0.010));
+            let seam=line(v-0.035,0.018).max(line(v-0.183,0.018)).max(line(chevron+0.05,0.023));
+            let stitches=line(v-0.147,0.012)*smoothstep(-0.32,0.1,(u*88.).sin());
+            let gold=edge.max(0.82*stitches);
+            let satin=if style==4 {[69.,78.,121.]} else {[130.,67.,44.]};
+            let cord=if style==4 {[161.,78.,59.]} else {[45.,62.,93.]};
+            let glint=0.91+0.10*(u*13.+v*2.).sin()+0.11*((v-0.093)*56.).cos();
+            let under=0.74+0.26*smoothstep(0.,0.08,v);
+            for ch in 0..3 {
+                let weave=satin[ch]+(cord[ch]-satin[ch])*line(v-0.264,0.053);
+                let thread=[241.,192.,115.][ch]*glint;
+                let light=weave*(1.-seam*0.52)*(1.-gold)+thread*gold;
+                tex[4*i+ch]=(light*under*fold).round() as u8;
+            }
+            mask[i][0]=0;
+        }
+    }
+}
+
+// Restore the wrap on Tarutaru F2 and F6. The two knots occupy the
+// same panels. Keep F2's original copper and silver weave, extending
+// intact threads over the damaged triangle. F6 has vertical hair in
+// the uncoloured strip, so wind a russet leather cord around it.
+fn repair_wrap(copper: bool, tex: &mut [u8], mask: &mut [[u8; 4]]) {
+    for y in 568usize..=664 {
+        let lo = if copper { 571 } else { 574 };
+        let hi = if copper { 650 } else { 662 };
+        if y < lo || y >= hi { continue; }
+        let mut row = [[0u8; 3]; 32];
+        for (k, s) in row.iter_mut().enumerate() {
+            let i = 4 * (y * 1024 + 370 + k);
+            s.copy_from_slice(&tex[i..i+3]);
+        }
+        for x in 343usize..=458 {
+            let i = y * 1024 + x;
+            let u = (x as f32 - 400.) / 57.;
+            let v = (y - lo) as f32 / (hi - lo) as f32;
+            let sample = (x as isize - 370).rem_euclid(62);
+            let thread = row[31 - sample.abs_diff(31)];
+            let t = ((x as f32 - 387.) / 14.).clamp(0.,1.)
+                + ((378.-x as f32) / 8.).clamp(0.,1.);
+            let turns = 7. * v + 0.27 * u * (std::f32::consts::PI * v).sin();
+            let roll = (turns.fract() * std::f32::consts::PI).sin();
+            let detail = 0.03 * (turns * 19. + u * 1.4).sin();
+            let rim = !(0.15..0.85).contains(&v);
+            let colour = if rim { [165., 116., 75.] } else { [108., 64., 48.] };
+            let light = (0.56 + 0.48 * roll + detail) * (1. - 0.09 * u * u);
+            for ch in 0..3 {
+                let dst = tex[4*i+ch] as f32;
+                let pixel = if copper {
+                    dst + (thread[ch] as f32 - dst) * t
+                } else {
+                    colour[ch] * light
+                };
+                tex[4*i+ch] = pixel.round() as u8;
+            }
+            mask[i][0] = 0;
+        }
+    }
+}
+
+
+impl Prep {
+    // Bias, vertical slope and fore/aft slope of the dye line in the
+    // rest frame. The two sides always evaluate the same continuous
+    // curve, even on cards whose painted texels overlap in the atlas.
+    fn hair_field(&self, s: &Settings) -> Option<crate::render::HairField<'_>> {
+        if s.retail || self.w != self.h || !matches!(self.w, 1024 | 2048) { return None; }
+        let single = !s.two_tone || !TWO_TONE;
+        // Supply the original dye to rest-space strokes even for a single
+        // shade. This reuses the fibre map and adds no allocation on that path.
+        if single && !matches!(10*self.f.race+self.f.style,
+            11 | 21..=24 | 26 | 31..=33 | 37 | 42..=44 | 46 | 47 | 51..=58 | 61..=68 | 72 | 73 | 77) {
+            return None;
+        }
+        // A separate beard overrides the continuous mane. Keep that
+        // split on its authored region map, independent from the crown.
+        let joined = matches!((self.f.race,self.f.style), (1,7) | (3,8));
+        if (self.f.race == 8 || joined) && s.beard.is_some() { return None; }
+        let [bias, fall, slope] = match 10 * self.f.race + self.f.style {
+            81 => [-0.06571, 1.43470, -0.36813],
+            82 => [-0.10280, 1.76617, -0.36949],
+            83 => [-0.10153, 1.49275, -0.35010],
+            84 => [-0.09118, 1.73074, -0.36829],
+            85 => [-0.12874, 1.45972, -0.44041],
+            86 => [-0.05749, 1.56417, -0.38404],
+            87 => [-0.06058, 1.53007, -0.39828],
+            88 => [-0.08131, 1.55452, -0.41042],
+            11 => [-0.46965, 2.11013, -0.67270],
+            12 => [-0.86904, 2.84516, -1.32196],
+            13 => [-1.00143, 3.03072, -1.40818],
+            14 => [-0.70784, 2.54556, -0.95159],
+            17 => [-0.59979, 2.35417, 0.29283],
+            18 => [-0.87358, 2.71740, -1.19142],
+            21 => [-1.18966, 3.50362, -1.04737],
+            22 => [-0.53458, 1.87136, -0.50307],
+            23 => [-0.51026, 2.08498, -0.45829],
+            24 => [-0.75529, 2.75384, -0.49085],
+            25 => [-0.82001, 3.00959, -0.57058],
+            26 => [-0.85491, 2.69081, -0.71323],
+            28 => [-0.72924, 2.62170, -0.51685],
+            31 => [-0.14785, 1.58348, -1.01760],
+            32 => [-0.14681, 1.58780, -1.04639],
+            33 => [-0.44938, 2.31267, -1.52409],
+            35 => [-0.26000, 1.42700, -0.84900],
+            36 => [-0.35175, 1.79103, -1.50056],
+            37 => [-0.45938, 2.11863, -1.29307],
+            38 => [-0.41057, 1.94303, -0.18941],
+            41 => [-0.01559, 1.45229, -1.69215],
+            42 => [-0.05368, 1.85957, -2.39978],
+            43 => [0.07900, 1.35741, -1.55845],
+            44 => [0.03670, 1.46904, -1.82821],
+            45 => [0.04215, 1.34419, -1.72216],
+            46 => [0.08073, 1.05721, -1.33497],
+            47 => [-0.00886, 1.29422, -1.50797],
+            48 => [-0.16637, 1.77485, -2.27392],
+            51 => [-0.90319, 3.15040, -0.78917],
+            52 => [-0.69537, 2.78735, -0.66972],
+            53 => [-0.70600, 2.81751, -0.68934],
+            54 => [-0.72440, 2.85632, -0.79115],
+            55 => [-0.90319, 3.15040, -0.78917],
+            56 => [-0.68476, 2.77428, -0.65873],
+            57 => [-0.70600, 2.81751, -0.68934],
+            58 => [-0.72440, 2.85632, -0.79115],
+            61 => [-1.03721, 3.24868, -0.74813],
+            62 => [-1.03165, 3.05009, -0.70681],
+            63 => [-1.38787, 3.82799, -0.90927],
+            64 => [-1.09225, 3.51155, -0.66303],
+            65 => [-1.03721, 3.24868, -0.74813],
+            66 => [-1.03165, 3.05009, -0.70681],
+            67 => [-1.38787, 3.82799, -0.90927],
+            68 => [-1.09225, 3.51155, -0.66303],
+            71 => [-0.40613, 2.28396, -0.74630],
+            72 => [-0.43857, 2.16980, -0.86272],
+            73 => [-0.60969, 2.53979, -1.01990],
+            74 => [-0.40334, 2.19491, -0.59765],
+            75 => [-0.42811, 2.23202, -0.73806],
+            76 => [-0.36433, 1.94711, -0.72800],
+            77 => [-0.36249, 2.00804, -0.65615],
+            78 => [-0.44069, 2.21150, -0.77463],
+            _ => return None,
+        };
+        let [r,g,b] = tone(unit(s.hair),Tone::Hair);
+        let [u,v,w] = if single { [r,g,b] } else { tone(unit(s.tip),Tone::Hair) };
+        let blend = s.tip_blend.max(0.14);
+        Some(crate::render::HairField {
+            local_shade:false,
+            join_beard: joined, view: &self.fibre_view, mask: &self.a, shade: &self.g, region: &self.region,
+            params: [r,g,b,s.tip_start-blend, u,v,w,s.tip_start+blend,
+                bias,if single {0.} else {fall},slope,groom::exposure(self.f)*groom::hair_gain(self.f)],
+        })
+    }
+}
+
+
+// Keep the retail lock structure separate from the individual HD fibres.
+// Only hair samples with a matching opaque source may contribute. The
+// normalized convolution extends across narrow gaps in the UV coverage
+// without borrowing the colour of an ear, eye, or transparent fringe.
+fn original_lips(f:&RaceFace,pick:[u8;3])->[f32;3] {
+    let normal=tone(unit(pick),Tone::Lips);
+    if !f.has.lips || f.face>=16 || !(1..=8).contains(&f.style) {return normal;}
+    let base=(f.style as u16-1)*2;
+    if !(base..=base+1).any(|i|race_face(f.race,i).is_some_and(|src|src.lips==pick)){return normal;}
+    let (lift,warm)=match f.race {
+        1 => (0.052,0.036),
+        2 if matches!(f.style,1|2|4|8) => (0.097,0.091),
+        2 => (0.095,0.074),
+        3 => (0.044,0.029),
+        4 if f.style == 6 => (0.088,0.126),
+        4 => (0.069,0.046),
+        7 if f.style == 5 => (0.061,0.063),
+        7 => (0.051,0.041),
+        _ => return normal,
+    };
+    [normal[0]+lift+warm,normal[1]+lift,normal[2]+0.78*lift]
+}
+
+mod heritage {
+    use super::{RaceFace,Settings,race_face};
+
+    type Cell=[f32;4];
+    pub(super) struct Guide {
+        palette:[Option<([u8;3], Vec<Cell>)>;2],
+        grade:[[f32;3];2],
+        width:usize,
+        code:u8,
+    }
+
+    // Six or seven small UV islands form the back of an ear. Their
+    // order differs from the original and between styles. Third coordinate
+    // is distance projected along the ear in bind pose, from point to root.
+    // Blend in that coordinate system, leaving the HD fur and inner ear.
+    fn ear_back(data:&mut [Cell],code:u8) {
+        let chart:&[[[f32;3];3]]=match code {
+            71=>&[
+                [[78.375, 7.125, 1.078], [85.837, 12.227, 0.6], [89.36, 8.68, 0.532]],
+                [[116.34, 1.25, 1.078], [105.25, 1.561, 0.532], [111.312, 6.407, 0.922]],
+                [[69.25, 1.399, 1.078], [83.568, 1.25, 0.547], [76.718, 6.492, 0.6]],
+                [[92.442, 6.635, 0.547], [78.125, 6.399, 1.078], [85.763, 1.25, 1.001]],
+                [[110.25, 8.236, 0.0], [119.34, 1.25, 0.6], [121.705, 9.545, 0.547]],
+                [[101.435, 8.875, 0.922], [95.875, 15.413, 1.382], [104.16, 15.542, 1.078]],
+            ],
+            72=>&[
+                [[69.5, 11.803, 1.018], [76.787, 14.711, 0.6], [79.814, 10.875, 0.532]],
+                [[69.25, 1.25, 1.018], [82.795, 1.432, 0.547], [75.611, 5.842, 0.6]],
+                [[90.382, 7.045, 0.547], [76.875, 6.009, 1.018], [85.617, 1.25, 0.961]],
+                [[106.381, 7.5, 1.018], [96.375, 10.168, 0.532], [102.798, 14.202, 0.922]],
+                [[100.608, 14.33, 0.0], [89.5, 15.801, 0.6], [91.551, 7.625, 0.547]],
+                [[115.742, 1.25, 0.922], [112.75, 9.24, 1.389], [121.795, 5.845, 1.018]],
+            ],
+            73=>&[
+                [[103.25, 1.587, 1.098], [110.111, 7.48, 0.606], [115.915, 1.25, 0.574]],
+                [[68.25, 8.0, 1.098], [78.367, 15.627, 0.574], [78.335, 8.977, 0.925]],
+                [[68.25, 9.0, 0.925], [68.782, 15.629, 0.574], [74.785, 14.876, 0.542]],
+                [[118.754, 8.375, 0.925], [110.0, 9.151, 0.542], [114.545, 15.338, 0.907]],
+                [[90.836, 16.432, 0.0], [84.598, 7.0, 0.574], [79.125, 13.524, 0.606]],
+                [[117.207, 1.625, 0.907], [111.125, 7.448, 1.366], [122.66, 7.663, 0.925]],
+            ],
+            74=>&[
+                [[102.25, 1.576, 1.098], [108.891, 7.281, 0.606], [114.51, 1.25, 0.574]],
+                [[109.75, 7.484, 1.098], [121.895, 5.78, 0.574], [117.322, 1.25, 0.925]],
+                [[68.25, 9.5, 0.925], [68.765, 15.916, 0.574], [74.576, 15.187, 0.542]],
+                [[118.973, 7.375, 0.925], [110.5, 8.126, 0.542], [114.899, 14.115, 0.907]],
+                [[68.25, 8.465, 0.0], [76.446, 15.721, 0.574], [79.928, 8.25, 0.606]],
+                [[106.637, 6.625, 0.907], [100.75, 12.261, 1.366], [111.916, 12.47, 0.925]],
+            ],
+            75=>&[
+                [[75.5, 15.604, 0.934], [81.721, 16.513, 0.58], [83.192, 10.875, 0.545]],
+                [[112.625, 1.25, 0.934], [118.279, 8.29, 0.545], [121.437, 1.605, 0.92]],
+                [[116.013, 6.783, 1.09], [108.777, 1.25, 0.574], [103.625, 7.441, 0.58]],
+                [[91.875, 11.404, 1.09], [104.212, 12.703, 0.58], [100.684, 7.5, 0.934]],
+                [[115.272, 8.88, 0.0], [104.125, 8.125, 0.58], [106.856, 15.702, 0.574]],
+                [[101.69, 7.466, 0.92], [107.824, 1.25, 1.413], [95.375, 1.31, 0.934]],
+            ],
+            76=>&[
+                [[69.472, 1.25, 0.929], [82.996, 4.0, 1.044], [69.25, 6.619, 1.217]],
+                [[121.671, 1.952, 0.929], [111.25, 1.25, 0.625], [115.067, 5.54, 0.569]],
+                [[102.875, 6.578, 1.044], [108.971, 1.25, 0.61], [115.041, 6.585, 0.625]],
+                [[92.659, 8.62, 1.044], [81.5, 13.466, 0.625], [82.591, 7.25, 0.958]],
+                [[86.375, 13.347, 0.0], [97.003, 6.875, 0.625], [98.14, 14.876, 0.61]],
+                [[99.037, 16.703, 0.929], [104.409, 16.834, 1.217], [98.875, 9.375, 0.958]],
+                [[79.683, 15.967, 0.929], [73.602, 11.875, 0.958], [69.25, 16.445, 0.625]],
+            ],
+            77=>&[
+                [[97.625, 1.358, 1.08], [104.383, 7.168, 0.606], [110.779, 1.25, 0.574]],
+                [[104.625, 7.943, 1.08], [117.684, 6.361, 0.574], [113.191, 1.25, 0.925]],
+                [[87.5, 9.5, 0.925], [91.363, 15.102, 0.574], [96.298, 11.363, 0.542]],
+                [[117.824, 17.111, 0.925], [112.658, 9.75, 0.542], [109.5, 16.944, 0.907]],
+                [[109.846, 13.796, 0.0], [101.182, 6.125, 0.574], [97.5, 14.023, 0.606]],
+                [[122.681, 11.319, 0.907], [122.902, 2.625, 1.37], [114.375, 10.739, 0.925]],
+            ],
+            78=>&[
+                [[113.25, 1.441, 0.931], [117.308, 5.073, 0.59], [120.787, 1.25, 0.547]],
+                [[81.367, 8.5, 0.931], [77.125, 14.734, 0.547], [83.649, 15.418, 0.911]],
+                [[106.691, 1.891, 1.109], [100.461, 6.93, 0.601], [96.125, 1.25, 0.59]],
+                [[115.424, 4.599, 1.109], [104.875, 5.487, 0.59], [108.297, 1.25, 0.931]],
+                [[69.25, 7.5, 0.0], [76.349, 14.602, 0.547], [78.968, 10.145, 0.59]],
+                [[99.125, 11.943, 0.0], [107.256, 6.0, 0.59], [109.214, 12.872, 0.601]],
+                [[83.467, 12.173, 0.911], [90.455, 10.203, 1.372], [81.625, 5.125, 0.931]],
+            ],
+            _=>return,
+        };
+        let mut scores=[0f32;128*19];
+        for &[[x0,y0,l0],[x1,y1,l1],[x2,y2,l2]] in chart {
+            let det=(x1-x0)*(y2-y0)-(x2-x0)*(y1-y0);
+            if det.abs()<0.003 {continue;}
+            for y in 0..19 {
+                for x in 66..128 {
+                    let i=y*128+x;
+                    let d=&mut data[i];
+                    if d[3]<=0. {continue;}
+                    let dx=x as f32+0.5-x0;
+                    let dy=y as f32+0.5-y0;
+                    let u=(dx*(y2-y0)-dy*(x2-x0))/det;
+                    let v=(dy*(x1-x0)-dx*(y1-y0))/det;
+                    let border=u.min(v).min(1.-u-v);
+                    if border+0.23<=scores[i] {continue;}
+                    scores[i]=border+0.23;
+                    let h=l0+u*(l1-l0)+v*(l2-l0);
+                    let rise=super::smoothstep(0.19,0.87,h);
+                    let root=1.-0.23*super::smoothstep(1.02,1.44,h);
+                    for k in 0..3 {
+                        let colour=[24.,18.,17.][k]+[129.,81.,43.][k]*rise;
+                        d[k]=d[3]*root*colour;
+                    }
+                }
+            }
+        }
+    }
+    // Broad colour and contrast of a lock are independent of the
+    // strand microstructure. Use a pigment-space pivot so the adjustment
+    // is the same in shadow, direct sun, and the creator's lamp.
+    fn refine(data:&mut [Cell], dim:usize, code:u8, variant:usize) {
+        let (gain,slope,balance):(f32,f32,[f32;3])=match (code,variant) {
+            (11,0) => (1.097,0.182,[0.953,1.014,1.002]),
+            (12,1) => (1.028,0.164,[1.0,1.0,1.0]),
+            (13,0) => (1.0,0.13,[1.0,1.0,1.0]),
+            (14,1) => (1.054,0.188,[1.0,1.0,1.0]),
+            (18,0) => (0.93,0.137,[1.0,1.0,1.0]),
+            (18,1) => (0.94,0.34,[1.0,1.0,1.0]),
+            (21,0) => (0.964,0.179,[1.0,1.0,1.0]),
+            (21,1) => (1.0,0.105,[1.0,1.0,1.0]),
+            (22,0) => (0.985,0.035,[1.0,1.0,1.0]),
+            (22,1) => (0.88,0.105,[1.0,1.0,1.0]),
+            (24,1) => (1.082,0.284,[0.964,1.011,0.998]),
+            (25,0) => (1.0,0.099,[1.0,1.0,1.0]),
+            (26,0) => (0.927,0.186,[1.0,1.0,1.0]),
+            (26,1) => (1.0,0.163,[0.97,1.004,1.045]),
+            (27,1) => (1.039,0.193,[1.0,1.0,1.0]),
+            (31,0) => (1.05,0.055,[1.0,1.0,1.0]),
+            (32,0) => (1.0,0.195,[1.0,1.0,1.0]),
+            (33,1) => (1.0,0.284,[1.0,1.0,1.0]),
+            (34,0) => (0.965,0.428,[1.0,1.0,1.0]),
+            (35,1) => (0.961,0.17,[1.0,1.0,1.0]),
+            (36,0) => (0.971,0.287,[1.0,1.0,1.0]),
+            (37,0) => (1.032,0.0,[1.0,1.0,1.0]),
+            (37,1) => (1.0,0.0,[1.029,0.993,0.982]),
+            (38,0) => (0.941,0.353,[1.0,1.0,1.0]),
+            (38,1) => (1.0,0.164,[1.0,1.0,1.0]),
+            (41,0) => (1.048,0.086,[1.0,1.0,1.0]),
+            (41,1) => (1.0,0.0,[1.031,0.992,0.983]),
+            (42,0) => (0.967,0.277,[1.0,1.0,1.0]),
+            (42,1) => (1.0,0.096,[1.0,1.0,1.0]),
+            (43,0) => (1.057,0.05,[1.0,1.0,1.0]),
+            (43,1) => (1.0,0.0,[1.034,0.992,0.98]),
+            (44,0) => (1.046,0.099,[1.0,1.0,1.0]),
+            (44,1) => (1.0,0.0,[1.033,0.992,0.98]),
+            (45,0) => (1.032,0.0,[1.0,1.0,1.0]),
+            (45,1) => (1.0,0.0,[1.035,0.992,0.981]),
+            (46,0) => (1.051,0.05,[1.0,1.0,1.0]),
+            (47,0) => (0.959,0.201,[1.0,1.0,1.0]),
+            (51,0) => (1.069,0.091,[1.0,1.0,1.0]),
+            (52,1) => (1.0,0.132,[1.0,1.0,1.0]),
+            (58,0) => (1.08,0.181,[0.965,1.011,0.995]),
+            (58,1) => (1.041,0.113,[1.0,1.0,1.0]),
+            (61,0) => (1.0,0.0,[1.043,0.99,0.977]),
+            (61,1) => (1.036,0.089,[1.0,1.0,1.0]),
+            (63,1) => (1.0,0.116,[1.0,1.0,1.0]),
+            (64,0) => (1.077,0.191,[0.96,1.012,0.997]),
+            (64,1) => (1.0,0.124,[1.0,1.0,1.0]),
+            (67,1) => (1.0,0.424,[0.967,1.01,1.001]),
+            (68,0) => (1.0,0.0,[1.032,0.993,0.976]),
+            (74,0) => (1.046,0.09,[1.0,1.0,1.0]),
+            (76,0) => (1.025,0.107,[1.0,1.0,1.0]),
+            (77,0) => (1.05,0.138,[1.0,1.0,1.0]),
+            (78,0) => (1.0,0.117,[1.0,1.0,1.0]),
+            (78,1) => (1.027,0.127,[1.0,1.0,1.0]),
+            (82,1) => (1.039,0.0,[1.0,1.0,1.0]),
+            (85,0) => (1.0,0.0,[1.03,0.993,0.976]),
+            (88,1) => (1.045,0.0,[1.0,1.0,1.0]),
+            _=>(1.,0.,[1.;3]),
+        };
+        let mut wide=data.to_vec();
+        smooth(&mut wide,7,dim);
+        let lum=|q:&Cell|super::luma([q[0],q[1],q[2]]);
+        let mean=data.iter().map(lum).sum::<f32>()/data.iter().map(|p|p[3]).sum::<f32>().max(1.);
+        for (p,q) in data.iter_mut().zip(&wide) {
+            if p[3]<0.01 || q[3]<0.01 {continue;}
+            let level=lum(p)/p[3];
+            let low=lum(q)/q[3];
+            // Expand the soft divisions between locks. Limit correction
+            // near seams and prevent bright hair from turning to chalk.
+            let separation=(level-low).clamp(-42.,36.)*(0.23+0.40*slope.max(0.));
+            let broad=(level-mean).clamp(-78.,68.)*slope;
+            let scale=(1.+(separation+broad)/level.max(45.)).clamp(0.66,1.31);
+            let factor=scale*gain;
+            for k in 0..3 {
+                let value=p[k]/p[3]*factor*balance[k];
+                let hi=(value-224.).max(0.);
+                p[k]=p[3]*(value.min(224.)+hi/(1.+hi/40.));
+            }
+        }
+    }
+
+    fn smooth(buf:&mut [Cell],count:usize,dim:usize) {
+        let mut scratch=vec![[0.;4];dim*dim];
+        for _ in 0..count {
+            { let from=&*buf; let to=&mut scratch[..]; let step=1usize;
+                for y in 0..dim {
+                    for x in 0..dim {
+                        let k=y*dim+x;
+                        let a=from[k-step.min(x)];
+                        let b=from[k];
+                        let c=from[k+step.min(dim-1-x)];
+                        to[k]=std::array::from_fn(|i|(a[i]+b[i]*2.+c[i])*0.25);
+                    }
+                }
+            }
+            for y in 0..dim {
+                for x in 0..dim {
+                    let k=y*dim+x;
+                    let a=scratch[y.saturating_sub(1)*dim+x];
+                    let b=scratch[k];
+                    let c=scratch[(y+1).min(dim-1)*dim+x];
+                    buf[k]=std::array::from_fn(|i|(a[i]+b[i]*2.+c[i])*0.25);
+                }
+            }
+        }
+    }
+    fn read(data:&[Cell],x:f32,y:f32,dim:usize)->Cell {
+        let i=x as usize;
+        let j=y as usize;
+        let u=x.fract();
+        let v=y.fract();
+        let lo=j*dim;
+        let hi=(j+1).min(dim-1)*dim;
+        let k=(i+1).min(dim-1);
+        let (a,b,c,d)=(data[lo+i],data[lo+k],data[hi+i],data[hi+k]);
+        std::array::from_fn(|m| {
+            let l=a[m]+u*(b[m]-a[m]);
+            let h=c[m]+u*(d[m]-c[m]);
+            l+v*(h-l)
+        })
+    }
+
+    pub(super) fn prepare(f:&RaceFace,w:u32,h:u32,tex:&[u8],mask:&[[u8;4]],g:&[u8],region:&[u8])->Option<Guide>{
+        if w!=h || !matches!(w,1024|2048) || f.face>=16 || !(1..=8).contains(&f.style)
+            || f.face/2+1!=f.style as u16 {return None;}
+        let width=w as usize;
+        let dim=width/8;
+        let factor=8usize;
+        let pair=(f.style as u16-1)*2;
+        let mut local=vec![[0.;4];dim*dim];
+        for (i,m) in mask.iter().enumerate(){
+            if m[0]<128 || m[2]>32 || m[3]>32 || region[i]==1 || tex[4*i+3]<77 {continue;}
+            let p=&mut local[(i/width/factor)*dim+(i%width)/factor];
+            p[0]+=g[i] as f32;
+            p[3]+=1.;
+        }
+        let palette=std::array::from_fn(|b| {
+            let id=pair+b as u16;
+            let src=crate::dat::character::face_guide(f.race,id)?;
+            if src.len()!=4*dim*dim {return None;}
+            let original=race_face(f.race,id)?;
+            let mut data=vec![[0.;4];dim*dim];
+            for (i,v) in data.iter_mut().enumerate(){
+                let support=local[i][3]/(factor*factor) as f32;
+                if support<0.16 {continue;}
+                let translucent=src[i*4+3]<77;
+                // The cap and fan overlap. The HD ends extend below a
+                // cutout on the old cap, exposing unrelated flat colour
+                // in a chevron. Continue those fibres toward the root tone.
+                let cap=f.race==7 && f.style==5 && dim==128
+                    && (34..=52).contains(&(i%dim)) && (24..=35).contains(&(i/dim));
+                let tail=f.race==3 && f.style==8 && dim==128 && i%dim>=96 && i/dim>=96;
+                if translucent && !cap && !tail {continue;}
+                let weight=(support*1.8).min(1.);
+                // In F4 the HD under-layer extends down over the skin
+                // band in the original. Follow the painted root instead.
+                let (x,y)=(i%dim,i/dim);
+                let donor=if (f.race,f.style,dim)==(2,4,128) && x<59 && (46..=65).contains(&y) {
+                    let row=45+(x.saturating_sub(32)*2/9);
+                    x+dim*y.min(row)
+                } else {i};
+                let donor=if cap && translucent {x+dim*23} else {donor};
+                let rgb=&src[4*donor..4*donor+3];
+                let scale=if cap && !translucent {
+                    // Soften the exposed edge where two panels overlap.
+                    1.-0.11*super::smoothstep(23.,29.,y as f32)
+                } else if cap && translucent {
+                    0.79-0.18*super::smoothstep(24.,33.,y as f32)
+                } else if tail && translucent {
+                    // The HD bun has a longer edge than its source. The
+                    // old dark keyline should feather into the pale lock.
+                    1.12
+                } else if f.race==7 && f.style==5 && x>105 && y>=94 {
+                    1.+0.39*super::smoothstep(105.,111.,x as f32)
+                        *(1.-super::smoothstep(101.,111.,y as f32))
+                } else {1.};
+                let m=scale*weight;
+                *v=[rgb[0] as f32*m,rgb[1] as f32*m,rgb[2] as f32*m,weight];
+            }
+            if dim==128 && f.race==7 {ear_back(&mut data,70+f.style);}
+            refine(&mut data,dim,f.race*10+f.style,b);
+            smooth(&mut data,1,dim);
+            Some((original.hair,data))
+        });
+        if palette.iter().all(Option::is_none){return None;}
+        // Reduce the palette to a single colour transform for each
+        // stock swatch. No source luminance is projected onto a lock.
+        let grade = std::array::from_fn(|b| {
+            let Some((colour, cells))=&palette[b] else {return [1.;3]};
+            let tone=super::tone(super::unit(*colour),super::Tone::Hair);
+            let gain=super::groom::exposure(f)*super::groom::hair_gain(f);
+            let table:[[f32;3];256]=std::array::from_fn(|i| super::hair_shade(i as f32/255.,tone));
+            let mut sum=[0.;3];
+            let mut hd=[0.;3];
+            for (v,m) in cells.iter().zip(&local) {
+                if m[3]<24. || v[3]<0.33 {continue;}
+                let i=(m[0]/m[3]).round() as usize;
+                for j in 0..3 {
+                    sum[j]+=v[j]/255.;
+                    hd[j]+=v[3]*gain*table[i.min(255)][j];
+                }
+            }
+            let weight=match (f.race,f.style){(2,2)=>0.45,(8,_)=>0.48,(7,_)=>0.63,_=>0.70};
+            std::array::from_fn(|j| {
+                let ratio=((sum[j]+3.)/(hd[j]+3.)).clamp(0.68,1.66);
+                1.+weight*(ratio-1.)
+            })
+        });
+        Some(Guide{palette,grade,width,code:f.race*10+f.style})
+    }
+
+    pub(super) struct Brush<'a>{base:&'a Guide,cells:&'a [Cell],beard:bool}
+    impl Guide {
+        pub(super) fn brush(&self,s:&Settings)->Option<Brush<'_>>{
+            if s.two_tone || s.retail {return None;}
+            let (_,cells)=self.palette.iter().flatten().find(|(hair,_)|*hair==s.hair)?;
+            Some(Brush{base:self,cells,beard:s.beard.is_none()})
+        }
+    }
+    impl Brush<'_>{
+        #[inline]
+        pub(super) fn apply(&self,i:usize,g:u8,region:u8,old:[f32;3])->[f32;3]{
+            if region==1 || (region==2 && !self.beard) {return old;}
+            let code=self.base.code;
+            let n=self.base.width;
+            let dim=n/8;
+            let axis=|j:usize| ((j as f32+0.5)*(dim as f32/n as f32)-0.5).clamp(0.,(dim-1) as f32);
+            let (x,y)=(axis(i%n),axis(i/n));
+            let a=self.base.palette[0].as_ref().is_some_and(|(_,p)|std::ptr::eq(p.as_slice(),self.cells));
+            let grade=self.base.grade[usize::from(!a)];
+            let cover=if region>=3 && !self.beard {1.-(region-3) as f32/252.} else {1.};
+            // Warm and cool markings in the ear and fur are pigment.
+            // Separate chromaticity from brightness. No fixed highlight
+            // can follow the camera or reappear on a reused UV island.
+            let tint:[f32;3]=if code>=71 {
+                let p=read(self.cells,x,y,dim);
+                let chroma=[p[0],p[1],p[2]];
+                let l=super::luma(chroma);
+                let weight=0.56*super::smoothstep(6.,30.,l)*p[3].min(1.);
+                let lum=super::luma(old);
+                // The contrasting Galka crest and outer coat are two
+                // distinct pigments. Recover the family, not the baked
+                // highlights. Let the strand field carry the light.
+                let tone=l/p[3].max(0.1);
+                let coat = match code {
+                    83 if a => 0.46+0.69*super::smoothstep(89.,158.,tone),
+                    86 if a => 0.81+0.53*super::smoothstep(140.,194.,tone),
+                    85|87 => 0.79+0.34*super::smoothstep(45.,106.,tone),
+                    81|82|84|88 => 0.87+0.22*super::smoothstep(38.,100.,tone),
+                    _ => 1.,
+                };
+                std::array::from_fn(|j| {
+                    let hue=(chroma[j]/l.max(1.)*lum-old[j]).clamp(-0.12,0.12)*weight;
+                    (old[j]+hue)*coat-old[j]
+                })
+            } else {[0.;3]};
+            let bias=match (code,a) {
+                (22,true)=>[1.125,1.108,1.045],
+                (75,true)=>[1.136,1.016,0.978],
+                (52,true)=>[1.087,1.022,0.96],
+                (38,true)=>[1.047,1.038,1.018],
+                (42,true)=>[1.032,1.023,1.041],
+                (14,false)=>[0.956,0.922,0.915],
+                _=>[1.;3],
+            };
+            let _=g;
+            std::array::from_fn(|j|{
+                let v=(old[j]*grade[j]+tint[j])*bias[j];
+                let v=if v>0.87 {0.87+0.13*((v-0.87)/0.13).tanh()} else {v};
+                (old[j]+cover*(v-old[j])).clamp(0.,1.)
+            })
+        }
+    }
+}
+
+// Narrow accessory islands on the 1024 atlas. Preserve the weave on
+// the fastener and the highlights in the enamel. The paint belongs to
+// the fastener and should never travel along the hair or brow masks.
+fn fasteners(p:&Prep,s:&Settings,out:&mut [u8]){
+    let f=p.f;
+    if p.w!=1024 || p.h!=1024 || f.face>=16 || s.retail {return;}
+    let code=f.race*10+f.style;
+    let (x0,y0,x1,y1)=match code {
+        45=>(120,37,128,53),
+        62|66=>(42,71,58,83),
+        75=>(59,40,100,98),
+        76=>(0,29,48,36),
+        78=>(60,70,128,77),
+        _=>return,
+    };
+    let id=(f.face&!1)+u16::from(s.palette_b);
+    let Some(src)=crate::dat::character::face_guide(f.race,id) else {return;};
+    if src.len()!=128*128*4 {return;}
+    for y in y0*8..y1*8 {
+        for x in x0*8..x1*8 {
+            let i=y*1024+x;
+            if p.a[i][0]>15 || p.a[i][2]>15 || out[4*i+3]<200 {continue;}
+            let u=(x as f32+0.5)/8.;
+            let v=(y as f32+0.5)/8.;
+            let k=i*4;
+            let old=[out[k] as f32,out[k+1] as f32,out[k+2] as f32];
+            let light=luma(old);
+            let a=match code {
+                45=>smoothstep(120.,122.,u)*smoothstep(37.,38.5,v)*(1.-smoothstep(51.,53.,v)),
+                62|66=>{
+                    let (lo,hi)=if code==62 {(571.,650.)} else {(574.,662.)};
+                    let y=y as f32;
+                    smoothstep(42.6,43.7,u)*(1.-smoothstep(56.,57.25,u))
+                        *smoothstep(lo,lo+6.,y)*(1.-smoothstep(hi-5.,hi,y))
+                },
+                76=>smoothstep(29.,31.5,v)*(1.-smoothstep(35.3,36.,v))*(1.-smoothstep(44.,48.,u)),
+                75=>smoothstep(2.,8.,old[2]-old[0])*smoothstep(39.5,42.,v)*(1.-smoothstep(91.,96.,v)),
+                _=>smoothstep(70.,72.,v)*(1.-smoothstep(75.,77.,v)),
+            };
+            if a<0.005 {continue;}
+            let mut sampled=[0.;3];
+            let xx=(u-0.5) as usize;
+            let yy=(v-0.5) as usize;
+            for dy in 0..=1 {
+                for dx in 0..=1 {
+                    let j=(128*(yy+dy)+(xx+dx).min(127))*4;
+                    let w=(1.-(u-0.5-(xx+dx) as f32).abs())*(1.-(v-0.5-(yy+dy) as f32).abs());
+                    for c in 0..3 {sampled[c]+=w*src[j+c] as f32;}
+                }
+            }
+            for c in 0..3 {
+                let (goal,weight)=match code {
+                    45=>(sampled[c]+(light-68.).clamp(-35.,38.)*0.37,0.92),
+                    62|66=>(sampled[c]+(light-70.).clamp(-28.,38.)*0.31,0.87),
+                    76=>(sampled[c]+(light-66.).clamp(-30.,28.)*0.13,0.95),
+                    75=>(sampled[c]+(light-31.).clamp(-12.,26.)*0.48,0.81),
+                    _=>(sampled[c]+(light-93.).clamp(-48.,38.)*0.24,0.51),
+                };
+                out[k+c]=(old[c]+a*weight*(goal-old[c])).round() as u8;
             }
         }
     }
