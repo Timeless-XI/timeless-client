@@ -392,6 +392,9 @@ fn menu_swap(w: &World) -> Vec<(u16, usize)> {
 /// The text engine has the keyboard (FUN_101adbd0: mode 4 the chat line, 5 a window's field): key functions with mask
 /// 0x41 and movement stay off, as while typing in the chat line.
 fn composing_macro(w:&World)->bool {
+    if (w.tl_bar.layout && w.tl_bar.import_text.is_some()) || w.tl_bar.menu_edit.is_some() {
+        return true;
+    }
     w.timeless && timeless::hotbar::active(w) && w.tl_bar.book.is_some_and(|b| b.book==5)
         && w.tl_bar.macro_edit.is_some() && !w.lua.focused() && w.config.is_none()
         && w.menu.is_none() && w.tour.page.is_none() && !event::active(w)
@@ -7082,6 +7085,41 @@ fn near_fade_tail(f: f32, led: bool, fishing: Option<f32>, half: bool) -> f32 {
         _ => f,
     };
     if half { 0.5 } else { f.min(1.0) }
+}
+
+// Project a party member onto the segment from the camera to the player's torso.
+// The world uses negative Y for height. Leave actors on other floors alone.
+fn party_sightline(eye: Vec3, player: Vec3, feet: Vec3) -> f32 {
+    let axis = (player - eye).with_y(0.0);
+    let len = axis.length();
+    if len < 0.25 {
+        return 1.0;
+    }
+    let along = (feet - eye).dot(axis) / len;
+    if along <= 0.0 || along >= len {
+        return 1.0;
+    }
+    let at = eye.lerp(player - Vec3::Y, along / len);
+    let lateral = (feet - at).with_y(0.0).length();
+    let height = feet.y - at.y;
+    let edge = ((lateral - 0.32) / 0.5)
+        .max((height - 2.0) / 0.5)
+        .max(-height / 0.4)
+        .max(1.0 - (len - along) / 0.45)
+        .max(1.0 - along / 0.25)
+        .clamp(0.0, 1.0);
+    0.18 + 0.82 * edge
+}
+
+#[test]
+fn party_sightline_keeps_clear_actors_opaque() {
+    let fade = |x, y, z| party_sightline(Vec3::new(0.0, -1.0, -4.0), Vec3::ZERO, Vec3::new(x, y, z));
+    assert!(fade(0.0, 0.0, -2.0) < 0.2);
+    assert!(fade(0.6, 0.0, -2.0) > fade(0.4, 0.0, -2.0));
+    for point in [(1.0, 0.0, -2.0), (0.0, 4.0, -2.0), (0.0, -4.0, -2.0), (0.0, 0.0, 1.0), (0.0, 0.0, -5.0)] {
+        assert_eq!(fade(point.0, point.1, point.2), 1.0);
+    }
+    assert_eq!(party_sightline(Vec3::ZERO, Vec3::ZERO, Vec3::ZERO), 1.0);
 }
 
 /// FUN_100cd040 with R 0.5 / r 0.2 (the 0x5e-chunk radii of a few large models are not kept): the eye's horizontal
@@ -17581,7 +17619,8 @@ impl App {
             getting_started::almanac_back(w, ctx);
         }
         let reporting = matches!(&self.phase, Phase::World(w) if w.report.open || (w.tour.page.is_some() && w.event.is_none() && !w.typing && w.menu.is_none() && !w.ko_open && w.settings.is_none() && w.config.is_none()));
-        // Let egui own text, paste and editing keys while composing in Actions.
+        // Imported codes can contain private macro text. Never forward an editor's
+        // paste or Enter into the chat line, even before the field gains focus.
         let composing = matches!(&self.phase, Phase::World(w) if composing_macro(w));
         let mine = mine && !reporting;
         let mut input = ctx.input(|i| UiInput {
@@ -24626,6 +24665,15 @@ fn pose_actors(gfx: &Gfx, fg: &mut FrameGpu, w: &mut World, r: &mut ZoneRenderer
             } else {
                 near_camera_fade(at(&a.bones), eye)
             }
+        };
+        // Keep the player visible when a party trust crosses the camera line.
+        let cam_fade = if !in_event && !fish && !w.camst.first && *id != w.my_id
+            && w.entities.get(id).is_some_and(|e| e.index >= 0x700)
+            && w.party.party().any(|m| m.id == *id)
+        {
+            cam_fade.min(party_sightline(eye, my_pos, pos))
+        } else {
+            cam_fade
         };
         let cam_fade = if w.entities.get(id).is_some_and(|e| e.no_near_fade) {
             1.0

@@ -893,6 +893,9 @@ mod tests {
             let model = Mat4::from_rotation_translation(glam::Quat::from_rotation_y(0.3), at);
             let mut words: Vec<[f32; 4]> = model.to_cols_array_2d().to_vec();
             words.extend([[1.0, 0.0, 1.0, 0.0], [0.0, 1.0, 1.0, 1.0]]);
+            // Match the renderer's extra per-instance vector before the first bone.
+            words.push([0.0; 4]);
+            assert_eq!(words.len(), POSE_HEAD);
             for i in 0..bones_n {
                 let b = bones.get(i).copied().unwrap_or(BoneXf::IDENTITY);
                 words.extend([b.q.to_array(), b.t.extend(0.0).to_array(), b.s.extend(0.0).to_array()]);

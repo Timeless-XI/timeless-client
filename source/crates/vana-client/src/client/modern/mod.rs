@@ -1602,6 +1602,20 @@ impl<'a> Panels<'a> {
         // An explicit drag or dock always takes precedence over our default.
         if id == "tl_mission" && !self.layout.contains_key(id) {
             right = (s.width() - (s.width() * 0.012).max(24.0 / ppp) - 44.0 - 8.0).max(w);
+            // Keep a stable lane for the target even between pulls. A saved
+            // Journal position takes precedence over this automatic clearance.
+            let bottom = y + rects.get(id).map_or(h, |r| r.height().max(h));
+            for (panel, reserve) in [("party", 84.0), ("target", 0.0)] {
+                if let Some(r) = self.this.get(panel).or_else(|| rects.get(panel))
+                    && bottom > r.min.y - reserve
+                    && y < r.max.y
+                    && right > r.min.x
+                    && right - w < r.max.x
+                    && r.min.x >= w + 8.0
+                {
+                    right = r.min.x - 8.0;
+                }
+            }
         }
         if !COLUMN.contains(&id) {
             for r in COLUMN.iter().filter_map(|c| self.this.get(*c).or(rects.get(*c))) {

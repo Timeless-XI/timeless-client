@@ -1114,7 +1114,7 @@ mod tests {
     /// leaving the keys dead), and the keys zoom 6 a tick at 300 fps as at 30.
     #[test]
     fn zoom_resets_and_runs_at_any_frame_rate() {
-        for fps in [30.0f32, 60.0, 144.0, 300.0] {
+        for fps in [30.0f32, 60.0, 75.0, 90.0, 120.0, 144.0, 165.0, 240.0, 300.0, 360.0] {
             let ticks = 60.0 / fps;
             let (mut f, mut reset) = (900.0, false);
             f = zoom_step(f, &mut reset, &Inputs { zoom_in: true, zoom_out: true, ..Default::default() }, ticks);
@@ -1198,6 +1198,22 @@ mod tests {
         assert_eq!(run(24.0, 4), [2.0, 3.0, 2.0, 3.0]);
         assert_eq!(run(5.0, 2), [8.0; 2]);
         assert_eq!(run(144.0, 12).len(), 2);
+    }
+
+    #[test]
+    fn lift_round_trip_keeps_pitch_at_high_refresh() {
+        for fps in [30, 60, 75, 120, 144, 165, 240, 300, 360] {
+            let mut c = LockCam { eye: Vec3::new(3.0, -2.0, 0.0), look: Vec3::NEG_Y };
+            let start = c.eye;
+            let view = c.eye - c.look;
+            for speed in [3.25, 0.0, -3.25] {
+                for _ in 0..4 * fps {
+                    lift_frame(&mut c, speed / fps as f32);
+                    assert!((c.eye - c.look - view).length() < 0.001, "{fps} fps");
+                }
+            }
+            assert!((c.eye - start).length() < 0.001, "{fps} fps");
+        }
     }
 
     #[test]

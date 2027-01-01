@@ -1097,8 +1097,15 @@ mod tests {
     #[test]
     #[ignore]
     fn rumble_reaches_a_pad() {
-        let g = Gilrs::new().unwrap();
-        let active = g.gamepads().map(|(id, _)| id).next();
+        let mut g = Gilrs::new().unwrap();
+        // On Windows the first Connected event can arrive after Gilrs::new returns.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        let active = loop {
+            while g.next_event().is_some() {}
+            if let Some((id, _)) = g.gamepads().next() { break Some(id); }
+            assert!(std::time::Instant::now() < deadline, "no controller detected within three seconds");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        };
         let mut pad = Gamepad { gilrs: Some(g), active, ..Default::default() };
         pad.motors(18748);
         assert!(pad.ff.is_some(), "no pad that rumbles (refused: {:?})", pad.ff_refused);

@@ -71,11 +71,22 @@ pub fn draw(p: &mut Panels, w: &mut World) {
         (Some(a), _) if !a.is_empty() => a.to_string(),
         _ => String::new(),
     };
+    if w.tl_bar.preset_book.is_some() {
+        preset_panel(p,w);
+        return;
+    }
+    let mut open_presets=false;
+    if w.tl_bar.assigning.is_some() {
+        assign_panel(p,w);
+        return;
+    }
+    let mut to_pad=w.tl_bar.actions_to_pad && w.tl_bar.cross;
     let mut place=None;
     let mut apply_layout=None;
     let mut mouse = Mouse::default();
     // Timeless XI: the macro editor's text is changed in place while the window draws.
     let mut edit = w.tl_bar.macro_edit.take();
+    let uses = edit.as_ref().and_then(|e|e.was.as_deref()).map(|n|w.tl_bar.macro_uses(n));
     let mut learned = Vec::new();
     if st.book == 5 && edit.is_some() {
         for a in &book::data().abilities {
@@ -122,6 +133,13 @@ pub fn draw(p: &mut Panels, w: &mut World) {
             }
             if main!=0 && main==w.tl_bar.job && edit.is_none() {
                 ui.horizontal_wrapped(|ui|{
+                    if w.tl_bar.cross {
+                        ui.label("Assign to");
+                        if ui.selectable_label(!to_pad,"Keyboard").pad_click(Actions){to_pad=false;}
+                        if ui.selectable_label(to_pad,"Controller").pad_click(Actions){to_pad=true;}
+                        ui.separator();
+                    }
+                    open_presets=ui.button("Presets").pad_click(Actions);
                     ui.menu_button(format!("Suggested for {}",hotbar::job_name(main)),|ui|{
                         ui.weak("Add one action to the next empty slot.");
                         let pad=w.tl_bar.pad.get(&main).cloned().unwrap_or_else(||hotbar::PadJob::from_bars(&w.tl_bar.bars));
@@ -140,7 +158,7 @@ pub fn draw(p: &mut Panels, w: &mut World) {
                                 }
                             });
                         }
-                        let keyboard=w.tl_bar.bars.iter().enumerate().any(|(i,row)|!w.tl_bar.shared_on[i] && w.tl_bar.looks[i].show==0 && row.iter().any(Option::is_none));
+                        let keyboard=w.tl_bar.bars.iter().enumerate().any(|(i,row)|!w.tl_bar.shared_on[i] && !w.tl_bar.looks[i].protected && w.tl_bar.looks[i].show==0 && row.iter().any(Option::is_none));
                         if w.tl_bar.locked {ui.label("Unlock your hotbars to add actions.");}
                         egui::ScrollArea::vertical().max_height(260.).show(ui,|ui|{
                             for s in suggestions {
@@ -160,7 +178,7 @@ pub fn draw(p: &mut Panels, w: &mut World) {
                     });
                     if w.tl_bar.cross {
                         let keys=super::super::timeless::padx::names(w);
-                        ui.weak(format!("Hold {} or {}, then hold {} and press a slot to assign.",keys.lt,keys.rt,keys.view));
+                        ui.weak(format!("Quick edit in the field · {} or {} + {} + slot",keys.lt,keys.rt,keys.view));
                     }
                 });
             }
@@ -193,7 +211,7 @@ pub fn draw(p: &mut Panels, w: &mut World) {
             }
             match st.book {
                 2 => item_book(ui, m, &mut mouse),
-                5 => macro_book(ui, m, &st, &tiles, &mut edit, &choices, &learned, &mut mouse),
+                5 => macro_book(ui, m, &st, &tiles, &mut edit, &choices, &learned, uses, &mut mouse),
                 _ => {
                     egui::ScrollArea::vertical()
                         .id_salt(("tl book", st.book, st.page, st.job, st.weapon, st.magic))
@@ -231,7 +249,9 @@ pub fn draw(p: &mut Panels, w: &mut World) {
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 ui.label(
-                    RichText::new("Click a tile to put it on the next empty slot, or drag it onto one. Lit tiles are ones you have now.")
+                    RichText::new(if w.tl_bar.locked {"Unlock your hotbars to assign actions."}
+                        else if to_pad {"Choose a tile, then choose its controller slot. Drag to place on a keyboard bar."}
+                        else {"Select a tile for the next empty slot or drag it onto a bar. Lit actions are learned."})
                         .size(m.theme.small)
                         .color(m.theme.color("muted")),
                 );
@@ -243,6 +263,14 @@ pub fn draw(p: &mut Panels, w: &mut World) {
             });
         },
     );
+    if open_presets {
+        w.tl_bar.note=None;
+        w.tl_bar.preset_book=Some(hotbar::library::Library{tab:3,..Default::default()});
+    }
+    if w.tl_bar.cross && to_pad!=w.tl_bar.actions_to_pad {
+        w.tl_bar.actions_to_pad=to_pad;
+        w.tl_bar.save();
+    }
     if let Some(layout)=apply_layout {w.tl_bar.add_layout(&layout);}
     if let Some((s,at))=place {
         if let Some(i)=at {hotbar::pad_put(w,i/8,i%8,Some(s));}
@@ -275,13 +303,20 @@ pub fn draw(p: &mut Panels, w: &mut World) {
     if let Some(k) = mouse.add
         && let Some(t) = tiles.get(k)
     {
-        add_next(w, t.slot.clone());
+        if to_pad && !w.tl_bar.locked && w.tl_bar.job!=0 {
+            w.tl_bar.pad_guard=None;
+            w.tl_bar.pad_job();
+            w.tl_bar.assigning=Some((t.slot.clone(),0));
+        } else {add_next(w, t.slot.clone());}
     }
     if let Some((k, at)) = mouse.hover
         && w.tl_bar.carry.is_none()
         && let Some(t) = tiles.get(k)
     {
-        m.tip_at(&ctx, at, &t.title, &t.body);
+        let extra=hotbar::library::detail(w,&t.slot);
+        let mut detail=t.body.clone();
+        if !extra.is_empty(){detail.push_str(&format!("\n{extra}"));}
+        m.tip_at(&ctx, at, &t.title, &detail);
     }
     if mouse.items {
         book::run_misc(w, "items");
@@ -314,10 +349,12 @@ pub fn draw(p: &mut Panels, w: &mut World) {
     if mouse.delete_macro
         && let Some(e) = edit.take()
     {
-        if let Some(was) = &e.was {
-            w.tl_bar.delete_macro(was);
+        if let Some(was) = &e.was && !w.tl_bar.delete_macro(was) {
+            edit = Some(hotbar::MacroEdit { note: Some("Backup or save failed. Macro kept.".into()), ..e });
+            w.sounds.push(crate::audio::Ui::Error as u32);
+        } else {
+            w.sounds.push(crate::audio::Ui::Cancel as u32);
         }
-        w.sounds.push(crate::audio::Ui::Cancel as u32);
     }
     if mouse.save_macro
         && let Some(mut e) = edit.take()
@@ -336,6 +373,190 @@ pub fn draw(p: &mut Panels, w: &mut World) {
     w.tl_bar.book = if mouse.close { None } else { Some(st) };
     if mouse.close {
         w.sounds.push(crate::audio::Ui::Cancel as u32);
+    }
+}
+
+fn preset_panel(p: &mut Panels, w: &mut World) {
+    use super::tlbar::library_ui::{self, Action};
+    let Some(mut lib) = w.tl_bar.preset_book.take() else {
+        return;
+    };
+    let mut result = None;
+    let mut note = w.tl_bar.note.take();
+    let mut back = false;
+    p.panel_closable(
+        "tl_actions",
+        Some(Title {
+            icon: Some("icons/abilities"),
+            text: "Action presets",
+            note: None,
+            name: false,
+        }),
+        480.,
+        |ui| {
+            if lib.preview.is_none() {
+                let names = super::super::timeless::padx::names(w);
+                ui.weak(format!(
+                    "{}/{} Preset    D-pad Move    Confirm Select    Cancel Back",
+                    names.lb, names.rb
+                ));
+            }
+            if w.tl_bar.locked {
+                ui.label("Unlock your hotbars to load a preset.");
+            }
+            result = library_ui::draw(ui, w, &mut lib, &mut None, &mut note);
+            if let Some(n) = &note {
+                ui.label(n);
+            }
+            if lib.preview.is_none() {
+                back = ui.button("Back to Actions").pad_click(Actions);
+            }
+        },
+    );
+    if let Some(action) = result {
+        let outcome = if matches!(action, Action::Apply) {
+            if let Some(data) = lib.preview.as_ref() {
+                w.tl_bar.apply_layout(data, lib.scope).map(|n| {
+                    lib.preview = None;
+                    format!(
+                        "{} applied · {n} slots changed. Undo from Backups.",
+                        hotbar::library::NAMES[lib.preset]
+                    )
+                })
+            } else {
+                Err("Select a preset.".into())
+            }
+        } else {
+            library_ui::apply(&mut w.tl_bar, action, &p.ctx)
+        };
+        note = Some(outcome.unwrap_or_else(|e| e));
+    }
+    w.tl_bar.note = note;
+    if !p.m.take_closed("tl_actions") && !back {
+        w.tl_bar.preset_book = Some(lib);
+    }
+}
+
+/// Choose the destination visually. No trigger chords needed to edit a shortcut.
+fn assign_panel(p: &mut Panels, w: &mut World) {
+    let Some((action, view)) = w.tl_bar.assigning.clone() else {
+        return;
+    };
+    let pad = w
+        .tl_bar
+        .pad
+        .get(&w.tl_bar.job)
+        .cloned()
+        .unwrap_or_else(|| hotbar::PadJob::from_bars(&w.tl_bar.bars));
+    let n = super::super::timeless::padx::names(w);
+    let title = format!("Assign {}", hotbar::name(w, &action));
+    let mut to = None;
+    let mut back = false;
+    let mut page = view;
+    let mut set = pad.set;
+    let labels = [
+        n.lt.to_string(),
+        n.rt.to_string(),
+        format!("{} → {}", n.lt, n.rt),
+        format!("{} → {}", n.rt, n.lt),
+    ];
+    let buttons = if n.ps {
+        ["↑", "→", "↓", "←", "Triangle", "Circle", "Cross", "Square"]
+    } else {
+        ["↑", "→", "↓", "←", "Y", "B", "A", "X"]
+    };
+    p.panel_closable(
+        "tl_actions",
+        Some(Title {
+            icon: Some("icons/abilities"),
+            text: "Controller shortcut",
+            note: None,
+            name: false,
+        }),
+        CELL.x * 10. + 24.,
+        |ui| {
+            ui.strong(&title);
+            ui.label(hotbar::library::detail(w, &action));
+            ui.horizontal_wrapped(|ui| {
+                ui.weak(format!("{}/{}", n.lb, n.rb));
+                for (i, label) in labels.iter().enumerate() {
+                    if ui
+                        .selectable_label(i == view, label)
+                        .pad_option(Actions, i == view)
+                    {
+                        page = i;
+                    }
+                }
+            });
+            if view < 2 {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label("Active set");
+                    for i in 0..hotbar::PAD_SETS {
+                        if ui
+                            .selectable_label(i == pad.set, format!("{}", i + 1))
+                            .pad_click(Actions)
+                        {
+                            set = i;
+                        }
+                    }
+                });
+            } else {
+                let (first, next) = if view == 2 { (n.lt, n.rt) } else { (n.rt, n.lt) };
+                ui.label(format!("Hold {first}, then {next}. Shared across all four sets for this job."));
+            }
+            ui.separator();
+            for i in 0..4 {
+                ui.horizontal(|ui| {
+                    for k in [i, i + 4] {
+                        let current = pad.get(view, k);
+                        let label = match current {
+                            Some(Slot::Command { .. }) => "Command".into(),
+                            Some(s) => hotbar::name(w, s),
+                            None => "Empty".into(),
+                        };
+                        let armed =
+                            w.tl_bar.pending_pad_change(view, k) == Some(&Some(action.clone()));
+                        let text = if armed {
+                            format!("{}   Confirm replacement", buttons[k])
+                        } else {
+                            format!("{}   {label}", buttons[k])
+                        };
+                        let button = egui::Button::new(text).wrap().min_size(vec2(280., 36.));
+                        if ui
+                            .push_id((view, set, k), |ui| ui.add(button).pad_click(Actions))
+                            .inner
+                        {
+                            to = Some(k);
+                        }
+                    }
+                });
+            }
+            ui.separator();
+            if view < 2 {
+                ui.label(format!("In combat, hold {} and press the assigned button.", labels[view]));
+            }
+            ui.label("Select once to assign. Confirm twice to replace.");
+            if let Some((message, t)) = &w.tl_bar.pad_note
+                && t.elapsed().as_secs() < 3
+            {
+                ui.label(message);
+            }
+            back = ui.button("Back to Actions").pad_click(Actions);
+        },
+    );
+    if back || p.m.take_closed("tl_actions") || w.tl_bar.locked {
+        w.tl_bar.assigning = None;
+        w.tl_bar.pad_guard = None;
+    } else if page != view || set != pad.set {
+        if set != pad.set {
+            w.tl_bar.select_pad_set(set);
+        }
+        w.tl_bar.assigning = Some((action, page));
+        w.tl_bar.pad_guard = None;
+    } else if let Some(k) = to
+        && hotbar::pad_put(w, view, k, Some(action))
+    {
+        w.tl_bar.assigning = None;
     }
 }
 
@@ -659,6 +880,7 @@ fn macro_book(
     edit: &mut Option<hotbar::MacroEdit>,
     choices: &[(&'static str, Option<(egui::TextureId, Rect)>)],
     learned: &[(&str, String, bool)],
+    uses: Option<usize>,
     mouse: &mut Mouse,
 ) {
     if edit.is_none() {
@@ -718,6 +940,9 @@ fn macro_book(
     let blue = m.theme.color("focus");
     let muted = m.theme.color("muted");
     e.def.lines.resize(hotbar::MACRO_LINES, String::new());
+    if let Some(n)=uses {
+        ui.label(format!("Save updates matching slots across jobs ({n}). Delete keeps slot copies."));
+    }
     let used = e.def.lines.iter().filter(|l| !l.trim().is_empty()).count();
     let name_id = egui::Id::unique("actions macro name");
     let line_id = |i: usize| egui::Id::unique(("actions macro line", i));
@@ -918,6 +1143,12 @@ fn macro_book(
     ui.horizontal(|ui| {
         if ui.button("Save macro").on_hover_text("Ctrl+Enter").clicked() || shortcut {
             mouse.save_macro = true;
+        }
+        if e.was.is_some() && ui.button("Make a copy").on_hover_text("Edit a copy. Original shortcuts stay linked to the original macro.").clicked(){
+            e.was=None;
+            e.def.name.clear();
+            e.note=Some("Give the copy a new name.".into());
+            ui.memory_mut(|mem|mem.request_focus(name_id));
         }
         if e.was.is_some()
             && ui

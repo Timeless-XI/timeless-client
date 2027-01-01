@@ -1153,6 +1153,13 @@ impl Window {
                 return (vec![Event::Press { id: id.into(), index: 0 }], vec![Se::Cursor]);
             }
         }
+        if self.id == "companion_manager" && key == K::Escape {
+            let hidden = self.hidden();
+            if self.elems.iter().enumerate().any(|(i, el)| !hidden[i] &&
+                matches!(el, Elem::Canvas { id, nav, .. } if id == "kept" && nav.has_action("tactics_home"))) {
+                return (vec![Event::Press { id: "back_tactics".into(), index: 0 }], vec![Se::Cancel]);
+            }
+        }
         if self.id=="artisan" && key==K::Escape && self.elems.iter().any(|el|
             matches!(el,Elem::Canvas{nav,..} if nav.has_action("return"))) {
             return (vec![Event::Press{id:"back_material".into(),index:0}],vec![Se::Cancel]);
@@ -2434,6 +2441,22 @@ mod tests {
         assert_eq!(ev, vec![Event::Text { id: "name".into(), text: "bcd".into(), done: false }]);
         let Elem::Input { text, .. } = &w.elems[1] else { panic!() };
         assert_eq!(text, "bcd");
+    }
+
+    #[test]
+    fn back_only_unwinds_the_visible_tactics_editor() {
+        use crate::client::lua::canvas_nav::{Nav, Target};
+        let mut w = Window::new("companion_manager");
+        let mut nav = Nav::default();
+        nav.replace(vec![Target { key: "tactics_home".into(), rect: [0., 0., 80., 30.], tip: String::new() }]);
+        w.elems = vec![Elem::Canvas { id: "kept".into(), w: 592., h: 380., cmds: vec![], nav }];
+        w.open = true;
+        assert!(matches!(&w.key(egui::Key::Escape).0[..], [Event::Press { id, .. }] if id == "back_tactics"));
+        assert!(w.open);
+        w.meta.resize_with(1, Default::default);
+        w.meta[0].hidden = true;
+        assert!(matches!(&w.key(egui::Key::Escape).0[..], [Event::Close]));
+        assert!(!w.open);
     }
 
     #[test]

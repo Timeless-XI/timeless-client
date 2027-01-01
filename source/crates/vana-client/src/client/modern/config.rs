@@ -3177,6 +3177,8 @@ mod tests {
         let names: Vec<&str> = PAGES.iter().filter(|p| p.0 == "System").map(|p| p.1).collect();
         assert_eq!(names, ["Startup & Account", MODS]);
         let mut s = SettingsUi::open(&crate::config::Config::default(), [1920, 1080]);
+        // Navigation only. A real catalogue scan spawns network workers.
+        s.mods_ui = Some(crate::client::modsui::Mods::empty());
         s.goto_page(false);
         let st = mods_stops(&s);
         assert!(matches!(st[0], Stop::Buttons { n: 1, .. }) && matches!(st[1], Stop::Tabs { n: 2, at: 0 }));

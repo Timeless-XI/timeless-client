@@ -29,8 +29,8 @@ pub const KEYS: [egui::Key; SLOTS] = [
     egui::Key::Equals,
 ];
 const KEY_TEXT: [&str; SLOTS] = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "-", "="];
-/// Each bar's modifier, as the slot hints show it.
-const BAR_TEXT: [&str; BARS] = ["", "C", "A"];
+/// The strip uses the current key set, independent of the row's original name.
+pub const ROW_KEYS: [&str;7] = ["1","Ctrl","Alt","Shift","F","C+F","Click"];
 pub const BAR_NAMES: [&str; BARS] = ["Bar 1", "Ctrl", "Alt"];
 
 /// What a slot runs.
@@ -230,6 +230,9 @@ fn from_rows(rows: Vec<Vec<Option<Slot>>>, version: u32) -> Rows {
 /// fighting, 2 hidden).
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct BarLook {
+    /// Protect slot assignments on every page of this row.
+    #[serde(default)]
+    pub protected: bool,
     pub cols: u8,
     pub show: u8,
     /// The bar's keys (KEY_SETS index); none: the bar's own default (bar 1 the number row, Ctrl, Alt).
@@ -239,7 +242,7 @@ pub struct BarLook {
 
 impl Default for BarLook {
     fn default() -> Self {
-        BarLook { cols: 12, show: 0, keys: None }
+        BarLook { protected: false, cols: 12, show: 0, keys: None }
     }
 }
 
@@ -280,6 +283,10 @@ fn one() -> f32 {
 /// Version 1 (one set of bars) loads as the shared bars.
 #[derive(Default, Serialize, Deserialize)]
 struct SaveFile {
+    #[serde(default)]
+    actions_to_pad: bool,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    presets: std::collections::BTreeMap<String, Shared>,
     version: u32,
     #[serde(default)]
     shared_on: Vec<bool>,
@@ -322,15 +329,23 @@ fn yes() -> bool {
 }
 
 /// The picker's tabs.
-pub const TABS: [&str; 6] = ["Magic", "Abilities", "Weapon Skills", "Items", "Commands", "Suggested"];
+pub const TABS: [&str; 7] = ["Magic", "Abilities", "Weapon Skills", "Items", "Commands", "Suggested", "Macros"];
 
 const ARTISAN_LINKS: [(&str, &str); 2] = [
     ("//artisan storage", "Artisan Storage"),
     ("//artisan recipes", "Artisan Recipes"),
 ];
 
+const COMPANION_LINKS: [(&str,&str); 11] = [
+    ("//cmgr kept","Companion Tactics"), ("//cmgr party","Party orders"),
+    ("//cmgr watch","Tactical view"), ("//cmgr holdtp","Hold TP"),
+    ("//cmgr usetp","Release TP"), ("//cmgr savemp","Conserve MP"),
+    ("//cmgr freemp","Release MP"), ("//cmgr hold","Hold attackers"),
+    ("//cmgr go","Resume"), ("//cmgr heal","Cure me"), ("//cmgr run","Disengage"),
+];
+
 pub fn artisan_label(line: &str) -> Option<&'static str> {
-    ARTISAN_LINKS.iter().find_map(|&(cmd, label)| (line == cmd).then_some(label))
+    ARTISAN_LINKS.iter().chain(COMPANION_LINKS.iter()).find_map(|&(cmd, label)| (line == cmd).then_some(label))
 }
 
 /// The bars' state: every job's slots and the shared ones, the bars shown now (`bars`, for the main job), and what
@@ -338,6 +353,16 @@ pub fn artisan_label(line: &str) -> Option<&'static str> {
 #[derive(Default)]
 pub struct Hotbar {
     owner: String,
+    presets: std::collections::BTreeMap<String, Shared>,
+    pub library: library::Library,
+    pub preset_book: Option<library::Library>,
+    pub actions_to_pad: bool,
+    pub assigning: Option<(Slot,usize)>,
+    undo_slots: Option<(Box<Bars>,Box<Bars>)>,
+    pub(in crate::client) pad_guard: Option<(Instant,usize,usize,Option<Slot>,Option<Slot>)>,
+    read_only: bool,
+    pub recovery_note: Option<&'static str>,
+    unsaved: std::sync::atomic::AtomicBool,
     /// The main job the shown bars are for (0 before the stats come).
     pub job: u8,
     /// Each bar is the same on every job (true) or kept per main job (false, as FFXIV's default).
@@ -355,19 +380,17 @@ pub struct Hotbar {
     /// the trigger held, 0 LT / 1 RT; `cross_prev` last frame's pad word); mouse-over casting (`party_hover`: the party
     /// window slot under the pointer).
     pub confirm_sp: bool,
-    pub armed: Option<(usize, usize, Instant)>,
+    armed: Option<PendingPress>,
     pub cross: bool,
     pub cross_set: Option<usize>,
     pub cross_prev: u64,
     pub mouseover: bool,
     pub party_hover: Option<usize>,
-    /// The queued press's target (a party member under the pointer when it was pressed).
-    pub queued_to: Option<String>,
+
     /// The layout window's import field and its last message, the backups list open, the clear button armed.
     pub import_text: Option<String>,
     pub note: Option<String>,
-    pub backups_open: bool,
-    pub clear_armed: Option<Instant>,
+    copy_guard: Option<(Instant, u8, PadJob, PadJob)>,
     /// The layout window (the strip's gear), while open, and when it was opened or touched.
     pub layout: bool,
     pub layout_at: Option<Instant>,
@@ -415,7 +438,7 @@ pub struct Hotbar {
     /// The bar panel being dragged last frame (its snap is worked out when it is let go).
     pub moving: Option<String>,
     /// A slot pressed while we were busy (casting, using an item, just after an action): run once we can act.
-    pub queued: Option<(usize, usize, Instant)>,
+    pub queued: Option<PendingPress>,
     /// Our own cast or item use under way (its 0x028 start seen), and when we may act again after an action.
     pub busy: Option<Instant>,
     pub lock_until: Option<Instant>,
@@ -528,9 +551,13 @@ fn unb64(text: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// What an export code holds: every bar's pages as this job has them.
-#[derive(Serialize, Deserialize)]
-struct Shared {
+pub mod library;
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Shared {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pad: Option<PadJob>,
+    #[serde(default)]
+    pages: [usize; BARS],
     v: u32,
     rows: Vec<Vec<Option<Slot>>>,
 }
@@ -551,23 +578,66 @@ impl Hotbar {
             ..Default::default()
         };
         let p = path(name);
-        let Ok(text) = std::fs::read_to_string(&p) else { return };
-        match serde_json::from_str::<SaveFile>(&text) {
-            Ok(f) => {
+        self.read_layout(&p, || backups(name));
+    }
+
+    fn read_layout(&mut self, p: &std::path::Path, history: impl FnOnce() -> Vec<(PathBuf, u64)>) {
+        let bytes = match std::fs::read(p) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
+            Err(_) => {
+                self.protect_layout("Cannot read your hotbars. Check file access and restart. Saving paused.");
+                return;
+            }
+        };
+        match serde_json::from_slice::<SaveFile>(&bytes) {
+            Ok(f) if (1..=5).contains(&f.version) => {
                 self.load(f);
-                // A backup at most every six hours of play, so a bad change can be undone.
-                if backups(name).first().is_none_or(|b| now_secs().saturating_sub(b.1) > 6 * 3600) {
+                if history().first().is_none_or(|b| now_secs().saturating_sub(b.1) > 6 * 3600) {
                     self.backup();
                 }
             }
-            Err(e) => {
-                log::error!("{}: {e}; the hotbars start empty (the file is kept as .bad)", p.display());
-                let _ = std::fs::rename(&p, p.with_extension("json.bad"));
+            Ok(_) => self.protect_layout("Unsupported hotbar version. Update the client. Saving paused."),
+            Err(_) => {
+                // Keep the damaged original until we have a readable snapshot and a verified copy.
+                let Some(f) = history().into_iter().find_map(|(file, _)| {
+                    let f = serde_json::from_slice::<SaveFile>(&std::fs::read(file).ok()?).ok()?;
+                    (1..=5).contains(&f.version).then_some(f)
+                }) else {
+                    self.protect_layout("No readable hotbar backup. Your original file is safe. Saving paused.");
+                    return;
+                };
+                use std::io::Write;
+                let copy = p.with_extension(format!("json.bad-{}", now_secs()));
+                let saved = std::fs::OpenOptions::new().create_new(true).write(true).open(&copy)
+                    .and_then(|mut out| { out.write_all(&bytes)?; out.sync_all() });
+                self.load(f);
+                if saved.is_err() || std::fs::read(&copy).ok().as_ref() != Some(&bytes) {
+                    self.protect_layout("Using a backup. Could not preserve the damaged file. Saving paused.");
+                    return;
+                }
+                self.recovery_note = Some("Recovered the latest readable backup. Check shortcuts before combat.");
+                if !self.write_layout(p) {
+                    self.unsaved.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
             }
         }
     }
 
+    pub fn layout_read_only(&self) -> bool { self.read_only }
+
+    fn protect_layout(&mut self, reason: &'static str) {
+        self.read_only = true;
+        self.recovery_note = Some(reason);
+        self.unsaved.store(true, std::sync::atomic::Ordering::Relaxed);
+        log::warn!("{reason}");
+    }
+
     fn load(&mut self, f: SaveFile) {
+        self.cancel_pending();
+        self.assigning = None;
+        self.actions_to_pad = f.actions_to_pad;
+        self.presets = f.presets;
         self.locked = f.locked;
         // Version 5 stacks the bars the other way (bar 1 at the bottom): the old places go once.
         self.reset_place = f.version < 5;
@@ -578,7 +648,7 @@ impl Hotbar {
         for (b, l) in f.looks.into_iter().take(BARS).enumerate() {
             let cols = if [12, 6, 4, 3].contains(&l.cols) { l.cols } else { 12 };
             let keys = l.keys.filter(|&k| (k as usize) < KEY_SETS.len());
-            self.looks[b] = BarLook { cols, show: l.show.min(2), keys };
+            self.looks[b] = BarLook { protected: l.protected, cols, show: l.show.min(2), keys };
         }
         self.confirm_sp = f.confirm_sp;
         self.cross = f.cross;
@@ -604,6 +674,8 @@ impl Hotbar {
         SaveFile {
             locked: self.locked,
             version: 5,
+            presets: self.presets.clone(),
+            actions_to_pad: self.actions_to_pad,
             page: self.page.to_vec(),
             looks: self.looks.to_vec(),
             scale: self.scale,
@@ -620,19 +692,104 @@ impl Hotbar {
         }
     }
 
-    /// Timeless XI: this job's controller slots, made from its keyboard bars the first time.
-    pub fn pad_job(&mut self) -> &mut PadJob {
-        let bars = self.bars.clone();
-        self.pad.entry(self.job).or_insert_with(|| PadJob::from_bars(&bars))
+    pub fn back_from_presets(&mut self)->bool {
+        let Some(l)=self.preset_book.as_mut() else{return false};
+        l.confirm=None;
+        if l.preview.take().is_none(){self.preset_book=None;}
+        true
     }
 
-    /// Timeless XI: this job's controller slots made again from its keyboard bars (the set shown kept), saved.
-    pub fn pad_from_keyboard(&mut self) {
-        let set = self.pad.get(&self.job).map_or(0, |j| j.set);
-        let mut j = PadJob::from_bars(&self.bars);
-        j.set = set;
-        self.pad.insert(self.job, j);
+    pub fn select_pad_set(&mut self,set:usize){
+        if set>=PAD_SETS || self.job==0 {return}
+        self.cancel_pending();
+        self.pad_job().set=set;
+        self.pad_pressed=Default::default();
         self.save();
+    }
+
+    pub fn pad_job(&mut self) -> &mut PadJob {
+        self.pad.entry(self.job).or_insert_with(|| PadJob::from_bars(&self.bars))
+    }
+
+    fn cancel_bar(&mut self, bar: usize, slot: Option<usize>) {
+        let matches = |p: &PendingPress| p.bar == bar && slot.is_none_or(|k| p.slot == k);
+        if self.queued.as_ref().is_some_and(matches) { self.queued = None; }
+        if self.armed.as_ref().is_some_and(matches) { self.armed = None; }
+    }
+
+    fn cancel_pending(&mut self) {
+        self.copy_guard = None;
+        self.undo_slots = None;
+        self.pad_guard = None;
+        self.queued = None;
+        self.armed = None;
+    }
+
+    fn layer(&self, bar: usize) -> Option<usize> {
+        if bar >= PAD_BAR {
+            self.pad.get(&self.job).map(|j| j.set)
+        } else {
+            self.page.get(bar).copied()
+        }
+    }
+
+    pub fn copy_preview(&self) -> (usize, usize, usize) {
+        let pad = self.pad.get(&self.job);
+        let mut empty = 0;
+        let mut conflicts = 0;
+        for i in 0..16 {
+            if let Some(src) = &self.bars[1 + i / 8][i % 8] {
+                match pad.and_then(|p| p.get(i / 8, i % 8)) {
+                    None => empty += 1,
+                    Some(dst) if dst != src => conflicts += 1,
+                    _ => {}
+                }
+            }
+        }
+        (pad.map_or(0, |p| p.set), empty, conflicts)
+    }
+
+    pub fn replacing_pad(&self) -> bool {
+        self.copy_guard.as_ref().is_some_and(|(at, job, old, src)| {
+            at.elapsed().as_secs() < 6 && self.job == *job && !self.locked
+                && self.pad.get(job) == Some(old) && *src == PadJob::from_bars(&self.bars)
+        })
+    }
+
+    /// Only populated source slots go to the current set. Expanded triggers stay intact.
+    pub fn pad_from_keyboard(&mut self, replace: bool) -> usize {
+        if self.locked || self.job == 0 {
+            return 0;
+        }
+        let (_, empty, conflicts) = self.copy_preview();
+        let count = empty + if replace { conflicts } else { 0 };
+        if count == 0 {
+            return 0;
+        }
+        if replace && conflicts > 0 && !self.replacing_pad() {
+            self.copy_guard = self.pad.get(&self.job).map(|j| {
+                (Instant::now(), self.job, j.clone(), PadJob::from_bars(&self.bars))
+            });
+            return 0;
+        }
+        if !self.backup() {
+            self.note = Some("Backup failed. Controller unchanged.".into());
+            return 0;
+        }
+        let before = self.file();
+        self.cancel_pending();
+        let pad = self.pad.entry(self.job).or_insert_with(|| PadJob::default().tidy());
+        for i in 0..16 {
+            let dst = &mut pad.sets[pad.set][i];
+            if (replace || dst.is_none()) && let Some(src) = &self.bars[1 + i / 8][i % 8] {
+                *dst = Some(src.clone());
+            }
+        }
+        if self.commit_layout(before).is_err() {
+            self.note = Some("Save failed. Controller unchanged.".into());
+            return 0;
+        }
+        count
     }
 
     /// Timeless XI: keeps a macro written in the Macros book (replacing the one called `was`, or one of the same name)
@@ -649,43 +806,48 @@ impl Hotbar {
         if was != Some(def.name.as_str()) && self.macros.iter().any(|m| m.name == def.name) {
             return Err("Another macro has that name.");
         }
-        let old = was.unwrap_or(&def.name).to_string();
-        match self.macros.iter().position(|m| m.name == old) {
-            Some(i) => self.macros[i] = def.clone(),
-            None => self.macros.push(def.clone()),
+        let previous = was.and_then(|name| self.macros.iter().position(|m| m.name == name));
+        if was.is_some() && previous.is_none() {
+            return Err("This macro changed. Open it again.");
         }
-        let new = def.slot();
-        let rows = self.shared.iter_mut().chain(self.jobs.values_mut().flat_map(|r| r.iter_mut()));
-        for row in rows {
-            for s in row.iter_mut() {
-                if matches!(s, Some(Slot::Macro { name, .. }) if *name == old) {
-                    *s = Some(new.clone());
-                }
+        let before = self.file();
+        if let Some(i) = previous {
+            let original = self.macros[i].slot();
+            if self.macros[i] == def { return Ok(()); }
+            if !self.backup() { return Err("Backup failed. Your macro is unchanged."); }
+            self.cancel_pending();
+            self.macros[i] = def.clone();
+            for slot in self.shared.iter_mut().chain(self.jobs.values_mut().flatten()).flatten()
+                .chain(self.pad.values_mut().flat_map(|j| j.sets.iter_mut().flatten().chain(j.ex.iter_mut()))) {
+                if slot.as_ref() == Some(&original) { *slot = Some(def.slot()); }
             }
+            self.refresh();
+        } else {
+            self.macros.push(def);
         }
-        for j in self.pad.values_mut() {
-            for s in j.sets.iter_mut().flatten().chain(j.ex.iter_mut()) {
-                if matches!(s, Some(Slot::Macro { name, .. }) if *name == old) {
-                    *s = Some(new.clone());
-                }
-            }
-        }
-        self.refresh();
-        self.save();
-        Ok(())
+        self.commit_layout(before).map_err(|_| "Could not save. Your macro is unchanged.")
+    }
+
+    pub fn macro_uses(&self, name: &str) -> usize {
+        let Some(def) = self.macros.iter().find(|m| m.name == name) else { return 0 };
+        let original = def.slot();
+        self.shared.iter().chain(self.jobs.values().flatten()).flatten()
+            .chain(self.pad.values().flat_map(|j| j.sets.iter().flatten().chain(j.ex.iter())))
+            .filter(|s| s.as_ref() == Some(&original)).count()
     }
 
     /// Timeless XI: drops a macro from the list (slots holding it keep their copy).
-    pub fn delete_macro(&mut self, name: &str) {
+    pub fn delete_macro(&mut self, name: &str) -> bool {
+        if !self.backup() { return false; }
+        let before = self.file();
         self.macros.retain(|m| m.name != name);
-        self.save();
+        self.commit_layout(before).is_ok()
     }
 
     /// A copy of the bars as saved now, kept beside the save file (the newest few).
-    pub fn backup(&self) {
-        if self.owner.is_empty() {
-            return;
-        }
+    pub fn backup(&self) -> bool {
+        if self.read_only { return false; }
+        if self.owner.is_empty() { return true; }
         let mut at = now_secs();
         // Two in one second: the next second's name.
         while backups(&self.owner).iter().any(|b| b.1 == at) {
@@ -693,17 +855,11 @@ impl Hotbar {
         }
         let p =
             crate::config::config_path().with_file_name(format!("timeless-hotbar-{}.bak-{at}.json", safe(&self.owner)));
-        match serde_json::to_string_pretty(&self.file()) {
-            Ok(text) => {
-                if let Err(e) = std::fs::write(&p, text) {
-                    log::error!("{}: {e}", p.display());
-                }
-            }
-            Err(e) => log::error!("hotbar backup: {e}"),
-        }
+        if !self.write_layout(&p) { return false; }
         for (old, _) in backups(&self.owner).into_iter().skip(BACKUPS) {
             let _ = std::fs::remove_file(old);
         }
+        true
     }
 
     /// The bars from a backup (what they are now backed up first). False when it can't be read.
@@ -714,68 +870,18 @@ impl Hotbar {
         else {
             return false;
         };
-        self.backup();
-        let (job, layout, layout_at) = (self.job, self.layout, self.layout_at);
+        if self.locked || !(1..=5).contains(&f.version) || !self.backup() { return false; }
+        let before = self.file();
         self.load(f);
         self.reset_place = false;
-        (self.job, self.layout, self.layout_at) = (job, layout, layout_at);
-        self.refresh();
-        self.save();
-        true
-    }
-
-    /// Every bar's pages as this job has them (the shared rows where a bar is shared), as a code to share.
-    pub fn export(&self) -> String {
-        let mine = self.jobs.get(&self.job).cloned().unwrap_or_default();
-        let rows: Vec<Vec<Option<Slot>>> = (0..ROWS)
-            .map(|r| if self.shared_on[r / PAGES] { self.shared[r].to_vec() } else { mine[r].to_vec() })
-            .collect();
-        let json = serde_json::to_vec(&Shared { v: 1, rows }).unwrap_or_default();
-        use std::io::Write;
-        let mut z = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::best());
-        let _ = z.write_all(&json);
-        format!("{CODE}{}", b64(&z.finish().unwrap_or_default()))
-    }
-
-    /// A code from `export` onto this job's bars (a shared bar's rows go to the shared bar), backed up first. The
-    /// slots it filled, or why not.
-    pub fn import(&mut self, code: &str) -> Result<usize, String> {
-        if self.locked {
-            return Err("Unlock the bars first.".into());
-        }
-        let body = code.trim().strip_prefix(CODE).ok_or("That isn't a Timeless hotbar code.")?;
-        let raw = unb64(body).ok_or("The code is damaged (copy all of it).")?;
-        use std::io::Read;
-        let mut json = Vec::new();
-        flate2::read::DeflateDecoder::new(&raw[..])
-            .take(1 << 20)
-            .read_to_end(&mut json)
-            .map_err(|_| "The code is damaged (copy all of it).")?;
-        let shared: Shared = serde_json::from_slice(&json).map_err(|_| "The code is damaged (copy all of it).")?;
-        let rows = from_rows(shared.rows, 4);
-        self.backup();
-        let mut n = 0;
-        self.seed(self.job);
-        for (r, row) in rows.iter().enumerate() {
-            n += row.iter().filter(|s| s.is_some()).count();
-            if self.shared_on[r / PAGES] {
-                self.shared[r] = row.clone();
-            } else if let Some(j) = self.jobs.get_mut(&self.job) {
-                j[r] = row.clone();
-            }
-        }
-        self.recasting = Default::default();
-        self.refresh();
-        self.save();
-        Ok(n)
+        self.commit_layout(before).is_ok()
     }
 
     /// This job's own bars emptied, every page (shared bars stay), backed up first.
-    pub fn clear_job(&mut self) {
-        if self.locked {
-            return;
-        }
-        self.backup();
+    pub fn clear_job(&mut self) -> bool {
+        if self.locked || self.job == 0 || !self.backup() { return false; }
+        let before = self.file();
+        self.cancel_pending();
         self.seed(self.job);
         if let Some(j) = self.jobs.get_mut(&self.job) {
             for r in 0..ROWS {
@@ -785,11 +891,14 @@ impl Hotbar {
             }
         }
         self.refresh();
-        self.save();
+        self.commit_layout(before).is_ok()
     }
 
     /// The padlock: locks or unlocks the bars, saved.
     pub fn set_locked(&mut self, on: bool) {
+        self.assigning = None;
+        self.pad_pick = None;
+        self.pad_guard = None;
         self.locked = on;
         self.picking = None;
         self.drag = None;
@@ -798,17 +907,9 @@ impl Hotbar {
     }
 
     pub(in crate::client) fn save(&self) {
-        if self.owner.is_empty() {
-            return;
-        }
-        let p = path(&self.owner);
-        match serde_json::to_string_pretty(&self.file()) {
-            Ok(text) => {
-                if let Err(e) = std::fs::write(&p, text) {
-                    log::error!("{}: {e}", p.display());
-                }
-            }
-            Err(e) => log::error!("hotbar save: {e}"),
+        if self.read_only { return; }
+        if !self.owner.is_empty() {
+            self.unsaved.store(!self.write_layout(&path(&self.owner)), std::sync::atomic::Ordering::Relaxed);
         }
     }
 
@@ -831,13 +932,13 @@ impl Hotbar {
         if bar >= BARS || page >= PAGES || self.page[bar] == page {
             return;
         }
+        self.undo_slots = None;
+        self.drag = None;
         self.page[bar] = page;
         self.recasting[bar] = Default::default();
         self.pressed[bar] = Default::default();
         self.ready_at[bar] = Default::default();
-        if self.queued.is_some_and(|(b, _, _)| b == bar) {
-            self.queued = None;
-        }
+        self.cancel_bar(bar, None);
         self.refresh();
         self.save();
     }
@@ -847,6 +948,12 @@ impl Hotbar {
         if job == 0 || job == self.job {
             return;
         }
+        self.cancel_pending();
+        self.assigning = None;
+        self.pad_pick = None;
+        self.preset_book = None;
+        self.library = Default::default();
+        self.import_text = None;
         self.job = job;
         self.seed(job);
         self.refresh();
@@ -874,7 +981,7 @@ impl Hotbar {
         if self.locked {
             return None;
         }
-        let at = (0..BARS).flat_map(|b| (0..SLOTS).map(move |k| (b, k))).find(|&(b, k)| self.bars[b][k].is_none())?;
+        let at = (0..BARS).flat_map(|b| (0..SLOTS).map(move |k| (b, k))).find(|&(b, k)| self.bars[b][k].is_none() && !self.looks[b].protected)?;
         self.set(at.0, at.1, Some(s));
         Some(at)
     }
@@ -888,7 +995,7 @@ impl Hotbar {
             self.bars.iter().flatten().flatten().map(Slot::clone_key).collect();
         let candidates = choices.iter().filter(|s| seen.insert(s.clone_key()));
         (0..BARS)
-            .filter(|&b| !self.shared_on[b] && self.looks[b].show == 0)
+            .filter(|&b| !self.shared_on[b] && !self.looks[b].protected && self.looks[b].show == 0)
             .flat_map(|b| (0..SLOTS).map(move |k| (b,k)))
             .filter(|&(b,k)| self.bars[b][k].is_none())
             .zip(candidates)
@@ -900,12 +1007,14 @@ impl Hotbar {
     pub fn add_layout(&mut self, choices: &[Slot]) {
         let plan = self.layout_preview(choices);
         if plan.is_empty() { return; }
+        let old=Box::new(self.bars.clone());
         for (b,k,s) in plan {
             self.store(b)[k] = Some(s);
             self.recasting[b][k] = false;
             self.ready_at[b][k] = Some(Instant::now());
         }
         self.refresh();
+        self.undo_slots=Some((old,Box::new(self.bars.clone())));
         self.save();
     }
 
@@ -925,7 +1034,7 @@ impl Hotbar {
 
     /// A slot copied onto another job's own bar at the same place (a shared row is the same on every job already).
     pub fn copy_to_job(&mut self, bar: usize, slot: usize, job: u8) -> bool {
-        if self.locked || bar >= BARS || slot >= SLOTS || job == 0 || job == self.job || self.shared_on[bar] {
+        if self.locked || bar >= BARS || slot >= SLOTS || job == 0 || job == self.job || self.shared_on[bar] || self.looks[bar].protected {
             return false;
         }
         let s = self.bars[bar][slot].clone();
@@ -955,35 +1064,43 @@ impl Hotbar {
     }
 
     pub fn set(&mut self, bar: usize, slot: usize, s: Option<Slot>) {
-        if bar < BARS && slot < SLOTS && !self.locked {
+        if bar < BARS && slot < SLOTS && !self.locked && !self.looks[bar].protected {
+            let old=Box::new(self.bars.clone());
+            self.cancel_bar(bar, Some(slot));
             self.store(bar)[slot] = s;
             self.recasting[bar][slot] = false;
             self.refresh();
+            if *old!=self.bars {self.undo_slots=Some((old,Box::new(self.bars.clone())));}
             self.save();
         }
     }
 
     pub fn swap(&mut self, a: (usize, usize), b: (usize, usize)) {
-        if a == b || a.0 >= BARS || b.0 >= BARS || a.1 >= SLOTS || b.1 >= SLOTS || self.locked {
+        if a == b || a.0 >= BARS || b.0 >= BARS || a.1 >= SLOTS || b.1 >= SLOTS || self.locked || self.looks[a.0].protected || self.looks[b.0].protected {
             return;
         }
         let (x, y) = (self.bars[a.0][a.1].clone(), self.bars[b.0][b.1].clone());
+        let old=Box::new(self.bars.clone());
+        self.cancel_bar(a.0,Some(a.1));
+        self.cancel_bar(b.0,Some(b.1));
         self.store(a.0)[a.1] = y;
         self.store(b.0)[b.1] = x;
         self.recasting[a.0][a.1] = false;
         self.recasting[b.0][b.1] = false;
         self.refresh();
+        if *old!=self.bars {self.undo_slots=Some((old,Box::new(self.bars.clone())));}
         self.save();
     }
 
     /// A bar between shared and this job's. What it showed stays: switching to shared fills an empty shared bar from
     /// this job's; switching back fills this job's empty bar from the shared one.
     pub fn toggle_shared(&mut self, bar: usize) {
-        if bar >= BARS || self.locked {
+        if bar >= BARS || self.locked || self.looks[bar].protected {
             return;
         }
         let shown = self.bars[bar].clone();
         let empty = |r: &[Option<Slot>; SLOTS]| r.iter().all(Option::is_none);
+        self.cancel_pending();
         self.shared_on[bar] = !self.shared_on[bar];
         let target = self.store(bar);
         if empty(target) {
@@ -1045,8 +1162,8 @@ pub fn label_of(set: u8, slot: usize) -> String {
 }
 
 /// The slot hint with the default key sets.
+#[cfg(test)]
 pub fn label(bar: usize, slot: usize) -> String {
-    let _ = BAR_TEXT;
     label_of(bar.min(BARS - 1) as u8, slot)
 }
 
@@ -1150,6 +1267,11 @@ fn escape(w: &mut World) -> bool {
     match which {
         0 => w.tl_bar.picking = None,
         1 => {
+            if w.tl_bar.back_from_presets(){return true;}
+            if w.tl_bar.assigning.take().is_some(){
+                w.tl_bar.pad_guard=None;
+                return true;
+            }
             w.tl_bar.book = None;
             w.tl_bar.macro_edit = None;
         }
@@ -1159,6 +1281,7 @@ fn escape(w: &mut World) -> bool {
         }
         _ => {
             w.tl_bar.layout = false;
+            w.tl_bar.library = Default::default();
             w.tl_bar.import_text = None;
         }
     }
@@ -1188,28 +1311,77 @@ fn mark_pressed(w: &mut World, bar: usize, k: usize) {
     }
 }
 
+pub struct PendingPress {
+    pub bar: usize,
+    pub slot: usize,
+    at: Instant,
+    job: u8,
+    layer: Option<usize>,
+    action: Slot,
+    over: Option<String>,
+    target: Option<u32>,
+    zone: Option<u16>,
+    actor: u32,
+}
+
+impl PendingPress {
+    fn new(w: &World, bar: usize, slot: usize, action: Slot, over: Option<String>) -> Self {
+        Self {
+            bar, slot, at: Instant::now(), job: w.tl_bar.job, layer: w.tl_bar.layer(bar),
+            target: Self::recipient(w, &action, over.as_deref()), zone: w.zone, actor: w.my_id,
+            action, over,
+        }
+    }
+
+    fn recipient(w: &World, action: &Slot, over: Option<&str>) -> Option<u32> {
+        match over.or_else(|| target_tag(action)) {
+            Some("<me>") => Some(w.my_id),
+            Some(tag) if tag.starts_with("<p") && tag.ends_with('>') && tag.len() == 4 => {
+                let n = tag.get(2..3)?.parse::<usize>().ok()?;
+                w.party.slots().slots.get(n)?.as_ref().map(|member| member.id)
+            }
+            Some(tag) if over.is_some() => {
+                let id = tag.parse::<u32>().ok()?;
+                w.party.members().any(|member| member.id == id).then_some(id)
+            }
+            Some(tag) => textcmd::resolve(w, Some(tag), false, false, textcmd::Mode::Internal).map(|v| v.0),
+            None if matches!(action, Slot::Item { .. }) => Some(w.my_id),
+            None => w.target,
+        }
+    }
+
+    fn matches_slot(&self, h: &Hotbar, current: Option<&Slot>) -> bool {
+        self.job == h.job && self.layer == h.layer(self.bar) && current == Some(&self.action)
+    }
+
+    fn valid(&self, w: &World, limit: f32) -> bool {
+        self.at.elapsed().as_secs_f32() < limit && self.actor == w.my_id && self.zone == w.zone
+            && self.matches_slot(&w.tl_bar, slot_at(w, self.bar, self.slot).as_ref())
+            && self.target == Self::recipient(w, &self.action, self.over.as_deref())
+    }
+}
+
 pub fn press(w: &mut World, bar: usize, slot: usize) {
     sync(w);
     let Some(s) = slot_at(w, bar, slot) else { return };
+    let to = mouse_over(w, &s);
     // A two-hour takes a second press within a moment (the first arms it).
     if w.tl_bar.confirm_sp && two_hour(w, &s) {
-        let armed = w.tl_bar.armed.is_some_and(|(b, k, t)| (b, k) == (bar, slot) && t.elapsed().as_secs_f32() < ARM);
+        let armed = w.tl_bar.armed.as_ref().is_some_and(|p| (p.bar, p.slot) == (bar, slot) && p.over == to && p.valid(w, ARM));
         if !armed {
-            w.tl_bar.armed = Some((bar, slot, Instant::now()));
+            w.tl_bar.armed = Some(PendingPress::new(w, bar, slot, s, to));
             w.sounds.push(crate::audio::Ui::Cursor as u32);
             return;
         }
         w.tl_bar.armed = None;
     }
-    // Mouse-over casting: a party member under the pointer is the target.
-    let to = mouse_over(w, &s);
+
     // An action while we are casting or just after one waits its turn (one at a time: the newest press wins).
     if queues(&s) && busy(w) {
-        if w.tl_bar.queued.is_none_or(|(b, k, _)| (b, k) != (bar, slot)) {
+        if w.tl_bar.queued.as_ref().is_none_or(|p| (p.bar, p.slot) != (bar, slot)) {
             w.sounds.push(crate::audio::Ui::Cursor as u32);
         }
-        w.tl_bar.queued = Some((bar, slot, Instant::now()));
-        w.tl_bar.queued_to = to;
+        w.tl_bar.queued = Some(PendingPress::new(w, bar, slot, s, to));
         return;
     }
     mark_pressed(w, bar, slot);
@@ -1238,7 +1410,7 @@ pub fn two_hour(w: &World, s: &Slot) -> bool {
 
 /// The armed two-hour slot, while it waits for its second press.
 pub fn armed(w: &World) -> Option<(usize, usize)> {
-    w.tl_bar.armed.filter(|a| a.2.elapsed().as_secs_f32() < ARM).map(|a| (a.0, a.1))
+    w.tl_bar.armed.as_ref().filter(|a| a.valid(w, ARM)).map(|a| (a.bar, a.slot))
 }
 
 /// Mouse-over casting: the party member under the pointer, as a target for a spell, ability or item that may go to
@@ -1307,19 +1479,22 @@ pub fn on_action(w: &mut World, category: u8, arg: u32) {
 /// Every frame the bars are drawn: the queued press runs once we can act (or is forgotten when it waited too long or
 /// its slot changed).
 pub fn tick(w: &mut World) {
-    let Some((b, k, at)) = w.tl_bar.queued else { return };
-    if at.elapsed().as_secs_f32() > QUEUE_MAX || slot_at(w, b, k).as_ref().is_none_or(|s| !queues(s)) {
-        w.tl_bar.queued = None;
+    if w.tl_bar.queued.is_some() || w.tl_bar.armed.is_some() {
+        sync(w);
+    }
+    if w.tl_bar.armed.as_ref().is_some_and(|p| !p.valid(w, ARM)) {
+        w.tl_bar.armed = None;
+    }
+    let Some(p) = w.tl_bar.queued.take() else { return };
+    if !p.valid(w, QUEUE_MAX) {
         return;
     }
     if busy(w) {
+        w.tl_bar.queued = Some(p);
         return;
     }
-    w.tl_bar.queued = None;
-    let to = w.tl_bar.queued_to.take();
-    let Some(s) = slot_at(w, b, k) else { return };
-    mark_pressed(w, b, k);
-    run_to(w, &s, to);
+    mark_pressed(w, p.bar, p.slot);
+    run_to(w, &p.action, p.over);
 }
 
 /// The controller's cross hotbar (client/mod.rs, each frame with the pad word). Timeless XI (owner 2026-12-11): its
@@ -1352,6 +1527,11 @@ fn cross_take(w: &mut World, held: u64, menu: bool) -> u64 {
     w.tl_bar.cross_prev = held;
     let swap = w.pad_cfg.swap;
     let unswap = move |b: u64| if swap { super::super::gamepad::swap_confirm(b) } else { b };
+    // Editing a controller slot in Actions must never fire the old shortcut.
+    if (w.tl_bar.assigning.is_some() || w.tl_bar.preset_book.is_some()) && w.tl_bar.book.is_some() {
+        w.tl_bar.cross_set=None;
+        return held & (lt|rt);
+    }
     // The first-time notice and tour, then the slot picker, have the pad while they show.
     if w.padx.intro != 0 {
         w.tl_bar.cross_set = None;
@@ -1391,6 +1571,13 @@ fn cross_take(w: &mut World, held: u64, menu: bool) -> u64 {
         w.tl_bar.cross_first = None;
     }
     let guide=w.tour.page==Some(1) && !w.tour.topics;
+    // A spell may open a subtarget while both triggers are still down.
+    // Keep the triggers off the macro palette, but give fresh presses to targeting.
+    if c.on && active(w) && (w.prompt.is_some() || w.party_cursor.is_some()) {
+        w.tl_bar.cross_set = None;
+        w.tl_bar.cross_dbl = None;
+        return held & (lt | rt);
+    }
     let blocked = w.padcfg.open || w.config.is_some() || w.settings.is_some() || w.lua.journey_recipe_open() || w.master.is_some() || w.tlmap.book.open || (w.tour.page.is_some() && !guide)
         || !active(w)
         || !c.on
@@ -1418,6 +1605,7 @@ fn cross_take(w: &mut World, held: u64, menu: bool) -> u64 {
             0
         };
         if step != 0 {
+            for v in 0..4 { w.tl_bar.cancel_bar(PAD_BAR + v, None); }
             let j = w.tl_bar.pad_job();
             j.set = (j.set + step) % PAD_SETS;
             let note = format!("Set {} of {PAD_SETS}", j.set + 1);
@@ -1452,6 +1640,7 @@ fn cross_take(w: &mut World, held: u64, menu: bool) -> u64 {
                     }
                     let (tab, row) = selected.or(first).unwrap_or_default();
                     if guide {w.tour.visit(1,now);}
+                    w.tl_bar.pad_guard = None;
                     w.tl_bar.pad_pick = Some(PadPick { view, k, tab, row });
                     w.sounds.push(crate::audio::Ui::Select as u32);
                 }
@@ -1495,6 +1684,9 @@ fn pick_input(w: &mut World, new: u64, held: u64) -> u64 {
         p.tab = (p.tab + d) % TABS.len();
         p.row = 0;
     };
+    if new & (bit(slot::UP)|bit(slot::DOWN)|bit(slot::LEFT)|bit(slot::RIGHT)|bit(slot::TAB_NEXT)|bit(slot::TAB_BACK)|bit(slot::CANCEL))!=0 {
+        w.tl_bar.pad_guard=None;
+    }
     if new & bit(slot::UP) != 0 && p.row > 0 {
         p.row -= 1;
         w.sounds.push(Se::Cursor as u32);
@@ -1513,16 +1705,12 @@ fn pick_input(w: &mut World, new: u64, held: u64) -> u64 {
     }
     if new & bit(slot::CONFIRM) != 0 {
         if let Some(s) = choices(w, p.tab).into_iter().nth(p.row) {
-            pad_put(w, p.view, p.k, Some(s));
-            w.sounds.push(Se::Select as u32);
-            keep = false;
+            keep = !pad_put(w, p.view, p.k, Some(s));
         } else {
             w.sounds.push(Se::Cancel as u32);
         }
     } else if new & bit(2) != 0 {
-        pad_put(w, p.view, p.k, None);
-        w.sounds.push(Se::Cancel as u32);
-        keep = false;
+        keep = !pad_put(w, p.view, p.k, None);
     } else if new & bit(slot::CANCEL) != 0 {
         w.sounds.push(Se::Cancel as u32);
         keep = false;
@@ -1532,18 +1720,20 @@ fn pick_input(w: &mut World, new: u64, held: u64) -> u64 {
 }
 
 /// A cross slot set (or cleared), saved.
-pub fn pad_put(w: &mut World, view: usize, k: usize, s: Option<Slot>) {
-    if w.tl_bar.job == 0 {
-        return;
-    }
+pub fn pad_put(w: &mut World, view: usize, k: usize, s: Option<Slot>) -> bool {
     let note = match &s {
         Some(Slot::Command { line }) if artisan_label(line).is_none() => "Command assigned".to_owned(),
         Some(slot) => format!("Assigned {}", name(w, slot)),
         None => "Slot cleared".to_owned(),
     };
-    w.tl_bar.pad_note = Some((note, Instant::now()));
-    w.tl_bar.pad_job().put(view, k, s);
-    w.tl_bar.save();
+    let (message,sound,done) = match w.tl_bar.change_pad(view,k,s) {
+        Ok(true)=>(note,crate::audio::Ui::Select,true),
+        Ok(false)=>("Confirm the slot change".into(),crate::audio::Ui::Cursor,false),
+        Err(e)=>(e,crate::audio::Ui::Error,false)
+    };
+    w.tl_bar.pad_note = Some((message, Instant::now()));
+    w.sounds.push(sound as u32);
+    done
 }
 
 /// The cross hotbar's buttons in slot order: d-pad up, right, down, left; then the active-window, cancel, confirm and
@@ -1802,7 +1992,7 @@ impl Why {
             Why::Amnesia => "You have amnesia.",
             Why::Status => "Not while resting, mounted, fishing or sitting, or in this place.",
             Why::Mp => "Not enough MP.",
-            Why::Tp => "Not enough TP (weapon skills need 1000).",
+            Why::Tp => "Not enough TP.",
             Why::Engage => "Engage a target first.",
             Why::Target => "No target to use it on.",
             Why::Range => "Your target is out of range.",
@@ -2140,6 +2330,7 @@ pub fn choices(w: &World, tab: usize) -> Vec<Slot> {
             out
         }
         5 => suggested(w),
+        6 => w.tl_bar.macros.iter().map(MacroDef::slot).collect(),
         2 => ability(magic::ability_rows(w, 3)),
         3 => {
             let mut seen = std::collections::HashSet::new();
@@ -2155,6 +2346,7 @@ pub fn choices(w: &World, tab: usize) -> Vec<Slot> {
             ARTISAN_LINKS.into_iter()
                 .filter(|_| w.lua.takes("/artisan"))
                 .map(|(line, _)| line)
+                .chain(COMPANION_LINKS.into_iter().filter(|_| w.lua.takes("/cmgr")).map(|(line,_)| line))
                 .chain(recent.iter().map(String::as_str).filter(|l| l.starts_with('/')))
                 .chain(COMMANDS)
                 .filter(|l| seen.insert(l.to_string()))
@@ -2186,6 +2378,36 @@ impl Slot {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn damaged_layout_recovers_only_from_supported_backups() {
+        let dir = std::env::temp_dir().join(format!("tx68-layout-{}-{}", std::process::id(), now_secs()));
+        std::fs::create_dir(&dir).unwrap();
+        let p = dir.join("layout.json");
+        let future = dir.join("future.json");
+        let previous = dir.join("previous.json");
+        std::fs::write(&p, b"{").unwrap();
+        std::fs::write(&future, br#"{"version":99}"#).unwrap();
+        std::fs::write(&previous, br#"{"version":5,"locked":true}"#).unwrap();
+        let mut h = Hotbar::default();
+        h.read_layout(&future, || panic!());
+        assert!(h.layout_read_only() && h.unsaved() && !h.backup());
+        let mut h = Hotbar::default();
+        h.read_layout(&p, Vec::new);
+        assert!(h.layout_read_only());
+        let mut h = Hotbar::default();
+        h.read_layout(&p, || vec![(future.clone(), 2), (previous.clone(), 1)]);
+        assert!(h.locked && !h.unsaved() && h.recovery_note.is_some());
+        assert!(serde_json::from_slice::<SaveFile>(&std::fs::read(&p).unwrap()).unwrap().locked);
+        for e in std::fs::read_dir(&dir).unwrap() {
+            let file = e.unwrap().path();
+            if file.extension().unwrap().to_string_lossy().starts_with("bad-") {
+                assert_eq!(std::fs::read(&file).unwrap(), b"{");
+            }
+            std::fs::remove_file(file).unwrap();
+        }
+        std::fs::remove_dir(dir).unwrap();
+    }
 
     #[test]
     fn macros_save_update_their_slots_and_round_trip() {
@@ -2297,6 +2519,22 @@ mod tests {
     }
 
     #[test]
+    fn protected_rows_keep_slots_and_exclude_suggestions() {
+        let mut h=Hotbar::default();
+        h.set_job(1);
+        h.set(0,2,Some(Slot::Attack));
+        let old=h.bars[0].clone();
+        h.looks[0].protected=true;
+        h.set(0,2,None);
+        h.swap((0,2),(1,2));
+        h.toggle_shared(0);
+        assert_eq!(old,h.bars[0]);
+        assert!(!h.can_undo());
+        assert!(h.layout_preview(&[Slot::Spell{id:23,to:None}]).iter().all(|(b,_,_)| *b!=0));
+        for (cmd,label) in COMPANION_LINKS { assert_eq!(artisan_label(cmd),Some(label)); }
+    }
+
+    #[test]
     fn suggested_layout_preserves_targets_shared_hidden_locked_and_other_jobs() {
         let mut h=Hotbar::default();
         h.set_job(1);
@@ -2376,14 +2614,14 @@ mod tests {
         assert_eq!(h.bars[0][0], Some(Slot::Spell { id: 1, to: None }));
         // Through the file, with the page shown and the looks.
         h.set_page(0, 1);
-        h.looks[1] = BarLook { cols: 4, show: 1, keys: None };
+        h.looks[1] = BarLook { protected: false, cols: 4, show: 1, keys: None };
         h.scale = 1.25;
         let text = serde_json::to_string(&h.file()).unwrap();
         let mut back = Hotbar { job: 1, ..Default::default() };
         back.load(serde_json::from_str(&text).unwrap());
         assert_eq!(back.page[0], 1);
         assert_eq!(back.bars[0][0], Some(Slot::Spell { id: 2, to: None }));
-        assert_eq!(back.looks[1], BarLook { cols: 4, show: 1, keys: None });
+        assert_eq!(back.looks[1], BarLook { protected: false, cols: 4, show: 1, keys: None });
         assert_eq!(back.scale, 1.25);
         // A version 3 file (no pages): its rows are each bar's first page.
         let mut old = Hotbar { job: 1, ..Default::default() };
@@ -2464,18 +2702,18 @@ mod tests {
         h.set(2, 11, Some(Slot::Gear { name: "TP".into(), pieces: vec![(0, 16535)] }));
         h.shared_on[1] = true;
         h.set(1, 3, Some(Slot::Command { line: "/ma \"Cure\" <stpc>".into() }));
-        let code = h.export();
+        let code = h.export(false).unwrap();
         assert!(code.starts_with("TLXI1."));
         let mut other = Hotbar { job: 4, ..Default::default() };
         other.set_job(4);
-        assert_eq!(other.import(&code), Ok(3));
+        assert_eq!(other.import_replace(&code), Ok(3));
         assert_eq!(other.bars[0][0], Some(Slot::Spell { id: 1, to: Some("<p1>".into()) }));
         other.set_page(2, 2);
         assert_eq!(other.bars[2][11], Some(Slot::Gear { name: "TP".into(), pieces: vec![(0, 16535)] }));
-        assert!(other.import("hello").is_err());
-        assert!(other.import(&code[..code.len() / 2]).is_err());
+        assert!(other.import_replace("hello").is_err());
+        assert!(other.import_replace(&code[..code.len() / 2]).is_err());
         other.locked = true;
-        assert!(other.import(&code).is_err());
+        assert!(other.import_replace(&code).is_err());
         other.locked = false;
         other.clear_job();
         other.set_page(2, 2);
@@ -2503,6 +2741,18 @@ mod tests {
         let (_, m) = keep_taken(0, lt | a, lt | a);
         let (t, _) = keep_taken(m, 0, a | x);
         assert_eq!(t, a);
+    }
+
+    #[test]
+    fn expanded_targeting_waits_for_release_then_accepts_new_presses() {
+        use super::super::super::gamepad::{bit, slot};
+        let triggers = bit(slot::MACRO_CTRL) | bit(slot::MACRO_ALT);
+        let confirm = bit(slot::CONFIRM);
+        let (_, held) = keep_taken(0, triggers | confirm, triggers | confirm);
+        let (taken, held) = keep_taken(held, triggers, triggers | confirm);
+        assert_eq!(taken, triggers | confirm);
+        let (_, held) = keep_taken(held, triggers, triggers);
+        assert_eq!(keep_taken(held, triggers, triggers | confirm).0, triggers);
     }
 
     #[test]
@@ -2536,5 +2786,111 @@ mod tests {
         // A short row from the file is padded.
         let t = PadJob { sets: vec![vec![None; 3]], ex: vec![], set: 9 }.tidy();
         assert_eq!((t.sets.len(), t.sets[0].len(), t.ex.len(), t.set), (PAD_SETS, PAD_SLOTS, PAD_SLOTS, PAD_SETS - 1));
+    }
+}
+
+#[cfg(test)]
+mod review68 {
+    use super::*;
+    fn spell(id: u16) -> Slot { Slot::Spell { id: id as _, to: None } }
+    fn bars() -> Hotbar { Hotbar { job: 1, ..Default::default() } }
+    fn press(h: &Hotbar, bar: usize, action: Slot) -> PendingPress {
+        PendingPress { bar, slot: 0, job: h.job, layer: h.layer(bar), at: Instant::now(),
+            action, over: Some("<p1>".into()), target: Some(42), zone: Some(100), actor: 17 }
+    }
+
+    #[test]
+    fn fill_then_confirm_replace_preserves_other_sets_expanded_and_blanks() {
+        let mut h = bars();
+        h.pad_job().put(0, 0, Some(spell(101)));
+        h.pad_job().set = 2;
+        h.pad_job().put(0, 0, Some(spell(102)));
+        h.pad_job().put(0, 1, Some(spell(103)));
+        h.pad_job().put(2, 0, Some(spell(104)));
+        h.set(1, 0, Some(spell(10)));
+        h.set(2, 0, Some(spell(11)));
+        assert_eq!(h.copy_preview(), (2, 1, 1));
+        assert_eq!(h.pad_from_keyboard(false), 1);
+        assert_eq!(h.pad_job().get(0, 0), Some(&spell(102)));
+        assert_eq!(h.pad_job().get(1, 0), Some(&spell(11)));
+        assert_eq!(h.pad_from_keyboard(true), 0);
+        h.set(1, 0, Some(spell(12)));
+        assert!(!h.replacing_pad());
+        assert_eq!(h.pad_from_keyboard(true), 0);
+        assert_eq!(h.pad_from_keyboard(true), 1);
+        assert_eq!(h.pad_job().get(0, 0), Some(&spell(12)));
+        assert_eq!(h.pad_job().get(0, 1), Some(&spell(103)));
+        assert_eq!(h.pad_job().get(2, 0), Some(&spell(104)));
+        let mut restored = bars();
+        restored.load(serde_json::from_str(&serde_json::to_string(&h.file()).unwrap()).unwrap());
+        assert_eq!(h.pad_job(), restored.pad_job());
+        h.pad_job().set = 0;
+        assert_eq!(h.pad_job().get(0, 0), Some(&spell(101)));
+    }
+
+    #[test]
+    fn queue_and_confirmation_follow_original_context_only() {
+        let mut h = bars();
+        h.set(0, 0, Some(spell(1)));
+        h.queued = Some(press(&h, 0, spell(1)));
+        h.armed = Some(press(&h, 0, spell(1)));
+        h.set(0, 1, Some(spell(4)));
+        assert!(h.queued.as_ref().unwrap().matches_slot(&h, Some(&spell(1))));
+        assert!(!h.queued.as_ref().unwrap().matches_slot(&h, Some(&spell(2))));
+        h.set(0, 0, Some(spell(2)));
+        assert!(h.queued.is_none() && h.armed.is_none());
+        h.queued = Some(press(&h, 0, spell(2)));
+        h.armed = Some(press(&h, 0, spell(2)));
+        h.set_page(0, 1);
+        assert!(h.queued.is_none() && h.armed.is_none());
+        h.pad_job().put(0, 0, Some(spell(1)));
+        h.queued = Some(press(&h, PAD_BAR, spell(1)));
+        h.pad_job().set = 2;
+        assert!(!h.queued.as_ref().unwrap().matches_slot(&h, Some(&spell(1))));
+        h.set_job(3);
+        assert!(h.queued.is_none());
+    }
+
+    #[test]
+    fn last_keyboard_and_expanded_slots_keep_party_subtargets() {
+        let mut h = bars();
+        let action = Slot::Spell { id: 1, to: Some("<stpt>".into()) };
+        h.set(2, SLOTS - 1, Some(action.clone()));
+        for first in 0..=1 {
+            let view = view_of(true, true, Some(first), None, 0);
+            h.pad_job().put(view, 7, Some(action.clone()));
+        }
+        let mut restored = bars();
+        restored.load(serde_json::from_str(&serde_json::to_string(&h.file()).unwrap()).unwrap());
+        assert_eq!(restored.bars[2][SLOTS - 1].as_ref(), Some(&action));
+        for view in [2, 3] {
+            assert_eq!(restored.pad_job().get(view, 7), Some(&action));
+        }
+    }
+
+    #[test]
+    fn all_eighty_pad_slots_survive_job_round_trip_and_reload() {
+        let mut h = bars();
+        for set in 0..4 {
+            h.pad_job().set=set;
+            for view in 0..2 {
+                for k in 0..8 {
+                    h.pad_job().put(view,k,Some(spell((1+set*16+view*8+k) as u16)));
+                }
+            }
+        }
+        for view in 2..4 {
+            for k in 0..8 {
+                h.pad_job().put(view,k,Some(spell((49+view*8+k) as u16)));
+            }
+        }
+        let expected=h.pad_job().clone();
+        h.set_job(3);
+        h.pad_job().put(1,1,Some(spell(100)));
+        let mut restored=bars();
+        restored.load(serde_json::from_str(&serde_json::to_string(&h.file()).unwrap()).unwrap());
+        assert_eq!(*restored.pad_job(),expected);
+        restored.set_job(3);
+        assert_eq!(restored.pad_job().get(1,1),Some(&spell(100)));
     }
 }

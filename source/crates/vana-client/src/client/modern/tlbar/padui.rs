@@ -33,14 +33,10 @@ pub(super) fn views(p: &Panels, w: &World) -> Vec<View> {
                 count: s.as_ref().and_then(|s| hotbar::count(w, s)),
                 mp: s.as_ref().and_then(|s| hotbar::mp_cost(w, s)),
                 ring: why.is_none() && s.as_ref().and_then(|s| hotbar::in_range(w, s)) == Some(true),
-                queued: w.tl_bar.queued.is_some_and(|(qb, qk, _)| (qb, qk) == (b, k)),
+                queued: w.tl_bar.queued.as_ref().is_some_and(|p| (p.bar, p.slot) == (b, k)),
                 armed: hotbar::armed(w) == Some((b, k)),
                 ws_ready: why.is_none() && matches!(s, Some(hotbar::Slot::Ability { id, .. }) if id < 0x200),
                 target: s.as_ref().and_then(|s| hotbar::target_tag(s)).map(str::to_string),
-                need: s
-                    .as_ref()
-                    .filter(|_| why == Some(hotbar::Why::Level))
-                    .and_then(|s| hotbar::need_level(w, s)),
                 name: s.as_ref().map(|s| hotbar::name(w, s)).unwrap_or_default(),
                 fighting: matches!(s, Some(hotbar::Slot::Attack)) && hotbar::engaged(w),
                 icon: s.as_ref().and_then(|s| icon(p, w, s)),
@@ -59,6 +55,11 @@ pub(super) fn views(p: &Panels, w: &World) -> Vec<View> {
 pub(super) fn bar_shown(w: &World) -> bool {
     let c = w.pad_cfg;
     if !c.on || !w.padx.used || w.tl_bar.job == 0 || w.padx.intro == padx::NOTICE {
+        return false;
+    }
+    // A focused add-on owns the pad. An idle HUD must not obscure its controls
+    // when the first button brings the cross bar above an already open menu.
+    if hide_idle_bar(w.lua.focused(), w.tl_bar.cross_set.is_some(), w.padx.intro > padx::NOTICE) {
         return false;
     }
     w.tl_bar.cross_set.is_some()
@@ -280,7 +281,8 @@ pub(super) fn picker(p: &mut Panels, w: &mut World) {
         (true, "X") => "Square",
         (_, s) => s,
     };
-    let title = format!("{bar_name}  ·  {spot}");
+    let set = w.tl_bar.pad.get(&w.tl_bar.job).map_or(1, |j| j.set+1);
+    let title = if pick.view<2 {format!("Set {set} · {bar_name} · {spot}")} else {format!("Expanded · {bar_name} · {spot}")};
     let mut chosen: Option<Option<hotbar::Slot>> = None;
     let mut close = false;
     let mut pick_tab = None;
@@ -300,6 +302,16 @@ pub(super) fn picker(p: &mut Panels, w: &mut World) {
             None => "Empty slot".to_owned(),
         };
         ui.label(egui::RichText::new(assigned).color(m.theme.color("gold")));
+        if let Some(change)=w.tl_bar.pending_pad_change(pick.view,pick.k) {
+            let msg=match change {
+                Some(s)=>format!("Confirm again to replace with {}.",hotbar::name(w,s)),
+                None=>"Choose Clear again to empty this slot.".into()
+            };
+            ui.colored_label(m.theme.color("gold"),msg);
+        } else if let Some(s)=rows.get(pick.row) {
+            let detail=hotbar::library::detail(w,s);
+            if !detail.is_empty(){ui.label(detail);}
+        }
         ui.add_space(4.0);
         egui::ScrollArea::vertical().max_height(320.0).auto_shrink([false, true]).show(ui, |ui| {
             if rows.is_empty() {
@@ -313,7 +325,13 @@ pub(super) fn picker(p: &mut Panels, w: &mut World) {
                 if cursor {
                     pt.rect_filled(r, CornerRadius::same(4), m.theme.color("focus").gamma_multiply(0.3));
                     pt.rect_stroke(r, CornerRadius::same(4), Stroke::new(1.0, m.theme.color("focus")), egui::StrokeKind::Inside);
-                    resp.scroll_to_me(None);
+                    let changed=ui.data_mut(|d| {
+                        let id=egui::Id::unique("pad picker row");
+                        let old=d.get_temp::<(usize,usize)>(id);
+                        d.insert_temp(id,(tab,pick.row));
+                        old!=Some((tab,pick.row))
+                    });
+                    if changed {resp.scroll_to_me(None);}
                 } else if resp.hovered() || on {
                     pt.rect_filled(r, CornerRadius::same(4), Color32::from_white_alpha(14));
                 }
@@ -359,11 +377,12 @@ pub(super) fn picker(p: &mut Panels, w: &mut World) {
         && let Some(pp) = w.tl_bar.pad_pick.as_mut()
     {
         (pp.tab, pp.row) = (t, 0);
+        w.tl_bar.pad_guard=None;
     }
     if let Some(s) = chosen {
-        hotbar::pad_put(w, pick.view, pick.k, s);
-        w.tl_bar.pad_pick = None;
+        if hotbar::pad_put(w, pick.view, pick.k, s) {w.tl_bar.pad_pick = None;}
     } else if close {
+        w.tl_bar.pad_guard=None;
         w.tl_bar.pad_pick = None;
     }
 }
@@ -456,4 +475,16 @@ pub(super) fn intro(ctx: &egui::Context, m: &super::super::Modern, w: &World) {
             ctx.request_repaint_after(std::time::Duration::from_millis(500));
         }
     }
+}
+
+fn hide_idle_bar(focused: bool, held: bool, in_tour: bool) -> bool {
+    focused && !held && !in_tour
+}
+
+#[test]
+fn companion_menu_only_suppresses_the_idle_crossbar() {
+    assert!(hide_idle_bar(true, false, false));
+    assert!(!hide_idle_bar(false, false, false));
+    assert!(!hide_idle_bar(true, true, false));
+    assert!(!hide_idle_bar(true, false, true));
 }
