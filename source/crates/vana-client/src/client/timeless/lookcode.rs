@@ -4,7 +4,8 @@
 //! The code is base64url letters (A-Z a-z 0-9 - _, no padding) of these bytes, version 1:
 //! - 0 version (1); 1 flags: bit 0 on, bit 1 two-tone, bit 2 the retail face;
 //!   flags 3, 4 and 5 append independent brows, beard, and packed native ink respectively.
-//!   Bit 6 selects B as the origin of the HD paint. No additional bytes.
+//!   Bit 6 selects B as the origin of the HD paint. Bit 7 appends a single stud style byte.
+//!   Old clients ignore trailing fields. A look without studs retains its exact encoding.
 //! - 2..5 hair, 5..8 tip, 8 tip start x 255, 9 tip blend x 255, 10..13 eyes, 13..16 lips, 16 nose x 255,
 //!   17..20 the markings' colour, 20 marking strength x 255, 21 blush x 255;
 //! - 22 the markings' count n, then n sides two bits each (four to a byte, first in the low bits);
@@ -60,7 +61,18 @@ pub fn encode(s: &Settings) -> String {
     // Optional trailing RGB. Linked looks keep their exact v1 encoding.
     if let Some(c)=s.brows { b.extend_from_slice(&c); }
     if let Some(c)=s.beard { b.extend_from_slice(&c); }
-    if s.native_ink!=[0;3] {b.push(s.native_ink[0]|(s.native_ink[1]<<2)|(s.native_ink[2]<<4));}
+    // Bits 0..5 hold the three native mark settings. Older clients
+    // ignore bits 6..7, but reject unfamiliar stud IDs. Keep all
+    // pre-existing looks byte-identical and extend only this spare pair.
+    let design=match s.earrings {4..=6 => s.earrings-3, _=>0};
+    if s.native_ink!=[0;3] || design!=0 {
+        b[1] |= 32;
+        b.push(s.native_ink[0]|(s.native_ink[1]<<2)|(s.native_ink[2]<<4)|(design<<6));
+    }
+    if (1..=3).contains(&s.earrings) {
+        b[1] |= 128;
+        b.push(s.earrings);
+    }
     b64(&b)
 }
 
@@ -119,7 +131,21 @@ pub fn decode(code: &str) -> Option<Settings> {
     }
     if flags & 8 != 0 {s.brows=Some(rgb(&mut next)?);}
     if flags & 16 != 0 {s.beard=Some(rgb(&mut next)?);}
-    if flags & 32 != 0 {let v=next()?;s.native_ink=[v&3,(v>>2)&3,(v>>4)&3];if s.native_ink.contains(&3){return None;}}
+    if flags & 32 != 0 {
+        let v=next()?;
+        s.native_ink=[v&3,(v>>2)&3,(v>>4)&3];
+        if s.native_ink.contains(&3) {return None;}
+        let design=v>>6;
+        if design!=0 {
+            if flags&128!=0 {return None;}
+            s.earrings=3+design;
+        }
+    }
+    if flags & 128 != 0 {
+        let style=next()?;
+        if !(1..=3).contains(&style) { return None; }
+        s.earrings=style;
+    }
     Some(s)
 }
 
@@ -259,6 +285,7 @@ fn creator_profiles_survive_disk_and_wire() {
         for style in 1..=8 {
             let mut s = looks::start_for(race, (style-1)*2).expect("supported creator style");
             let i = (race * 10 + style as u8) as usize;
+            if matches!(i,13|14|28) {s.earrings=(i%3+1) as u8;}
             s.hair = [i as u8, 47, 94];
             s.eyes = [26, i as u8, 149];
             s.lips = [181, 62, i as u8];
@@ -317,6 +344,52 @@ fn hd_origin_is_independent_of_dye() {
             assert_eq!(encode(&back),code);
             s.palette_b=!s.palette_b;
             assert_eq!(code.len(),encode(&s).len());
+        }
+    }
+}
+
+#[test]
+fn optional_studs_preserve_previous_look_layout() {
+    let mut s=Settings {native_ink:[1,2,0],palette_b:true,beard:Some([2,3,4]),..Settings::default()};
+    let original=encode(&s);
+    let bare=unb64(&original).unwrap();
+    assert_eq!(bare[1]&128,0);
+    assert_eq!(decode(&original).unwrap().earrings,0);
+    for style in 1..=3 {
+        s.earrings=style;
+        assert_eq!(decode(&encode(&s)).unwrap().earrings,style);
+        let mut bytes=unb64(&encode(&s)).unwrap();
+        assert_eq!(bytes.pop(),Some(style));
+        assert!(decode(&b64(&bytes)).is_none());
+        bytes.push(4);
+        assert!(decode(&b64(&bytes)).is_none());
+        bytes.pop();
+        bytes[1]&=127;
+        assert_eq!(bytes,bare);
+    }
+}
+
+#[test]
+fn new_earrings_leave_v1_appearance_readable() {
+    for design in 4..=6 {
+        for ink in [[0;3],[1,2,0],[0,1,2],[2,2,2]] {
+            let mut s=Settings {on:true, two_tone:true, palette_b:true, native_ink:ink,
+                brows:Some([10,20,30]), beard:Some([40,50,60]), ..Settings::default()};
+            let bare=encode(&s);
+            s.earrings=design;
+            let encoded=encode(&s);
+            let mut bytes=unb64(&encoded).unwrap();
+            assert_eq!(bytes[1]&128,0);
+            let mut current=decode(&encoded).unwrap();
+            assert_eq!(current.earrings,design);
+            assert_eq!(current.native_ink,ink);
+            current.earrings=0;
+            assert_eq!(encode(&current),bare);
+            // The prior decoder consumes only the low six bits here.
+            *bytes.last_mut().unwrap()&=63;
+            assert_eq!(encode(&decode(&b64(&bytes)).unwrap()),bare);
+            bytes.pop();
+            assert!(decode(&b64(&bytes)).is_none());
         }
     }
 }

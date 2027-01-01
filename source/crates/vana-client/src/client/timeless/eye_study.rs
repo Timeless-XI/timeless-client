@@ -98,6 +98,7 @@ pub(super) fn paint(out: &mut [u8], w: usize, race: u8, style: u8, color: [u8; 3
     let step = w / 512;
     let taru = matches!(race, 5 | 6);
     let cat = race == 7;
+    let gentle=matches!((race,style),(1,3|8)|(2,7));
 
     for rec in rows.chunks_exact(8) {
         // The standalone legacy Mithra preview shares the eyeball UVs,
@@ -123,12 +124,22 @@ pub(super) fn paint(out: &mut [u8], w: usize, race: u8, style: u8, color: [u8; 3
                     a + (row((v as usize + 1).min(511)) - a) * v.fract()
                 };
                 if rec[6] != 255 {
+                    // The orbit already contains diffuse shading. Preserve the
+                    // thin lash but let cheek colour reach the lower rim.
+                    let (below,part)=match (race,style) {
+                        (1,3)=>(v-302.+0.068*(u-84.),u<161.),
+                        (1,8)=>(v-280.+0.061*(u-97.),u<171.),
+                        (2,7)=>(v-291.+0.029*(u-97.),u<168.),
+                        _=>(0.,false),
+                    };
+                    let low=if part {ease(-1.,11.,below)} else {0.};
                     let gain = (at(3) - 128.) / 700.;
+                    let gain=if gentle {gain*(0.68-0.48*low)} else {gain};
                     for k in 0..3 {
                         let warmth = if k == 0 { gain.abs() * 0.16 } else { 0. };
                         let base = p[k] as f32 * (1. + gain + warmth);
                         let lash = (at(2) / 180.).min(1.);
-                        let lash = lash * match race {
+                        let lash = lash * (1.-0.67*low) * match race {
                             1 if refined => 0.66,
                             1 | 8 => 0.86,
                             2 | 4 | 7 => 0.936,
@@ -255,6 +266,7 @@ pub(super) fn paint(out: &mut [u8], w: usize, race: u8, style: u8, color: [u8; 3
                 let depth = if taru { 0.901 - 0.06*ease(0.29,0.45,lum) } else if race==3 { 0.98 } else { 0.946 };
                 let depth = depth + 0.081 * (1.-ease(0.11,0.29,lum));
                 let contact = 0.29 + 0.71 * ease(-0.04, if taru { 0.28 } else { 0.37 }, border);
+                let contact=if gentle {contact+(1.-contact)*(0.105+0.235*lower)} else {contact};
                 let upper = 0.47 + 0.53 * ease(-0.93, 0.26, lid_y);
                 let curve = 1.
                     - ease(
@@ -297,11 +309,11 @@ pub(super) fn paint(out: &mut [u8], w: usize, race: u8, style: u8, color: [u8; 3
                         let shadow = match race { 1 => 0.176, 3 | 4 => 0.132, 7 if style==5 => 0.155, 7 => 0.23, _ => 0.207 };
                         // Keep the lash shadow on the spherical eye, independent of the
                         // picked dye. A small reflected band warms the lower lid.
-                        let shade = shadow+if race<=2 {0.085} else {0.032};
+                        let shade = if gentle {0.169} else {shadow+if race<=2 {0.085} else {0.032}};
                         value *= 1. - occlusion * shade;
                         let reflected = ease(0.02,0.2,border)*(1.-ease(0.2,0.54,border))*(1.-upper_side);
                         value+=reflected*(1.-iris_weight)*[0.042,0.021,0.012][k];
-                        let liner = if cat && style==5 {0.52} else {0.73};
+                        let liner = if gentle {0.59} else if cat && style==5 {0.52} else {0.73};
                         value += ([0.067,0.051,0.046][k]-value)*line*liner;
                         let flesh = if race==8 {[0.331,0.245,0.215]} else {[0.416,0.218,0.176]};
                         value += (flesh[k]-value)*duct*(1.-iris_weight)*0.56;
@@ -383,4 +395,84 @@ fn all_eye_maps_are_bounded_and_recolorable() {
         }
     }
     assert!(data.is_empty());
+}
+
+
+// Sample each column of cheek on the *current* atlas. Do this before
+// custom marks, blush and iris painting, with no colour constant in
+// the transition. Coordinates are expressed in 512-unit atlas space.
+pub(super) fn cheek_light(code:u8,w:usize,tex:&mut [u8],mask:&[[u8;4]]) {
+    let (cx,cy,half,tilt,source,weight):(f32,f32,f32,f32,usize,f32)=match code {
+        13=>(88.,301.,71.,0.072,356,0.73),
+        18=>(96.,280.,74.,0.066,329,0.74),
+        27=>(98.,291.,78.,0.035,341,0.75),
+        _=>return,
+    };
+    if w!=1024 || tex.len()!=w*w*4 {return;}
+    let usable=|i:usize,px:&[u8]| {
+        mask[i][0]<13 && mask[i][2]==0 && mask[i][3]==0 && px[3]>=246
+            && px[0]>59 && px[0]>px[1] && (px[0] as i32-px[2] as i32)>20
+    };
+    for ix in ((cx-half)*2.) as usize..((cx+half)*2.) as usize {
+        let x=(ix as f32+0.5)*0.5-cx;
+        let dx=x/half;
+        let mut colour=[0.;3];
+        let mut n=0.;
+        for j in (2*source-6..=2*source+6).step_by(2) {
+            for i in (ix-8..=ix+8).step_by(2) {
+                let k=j*w+i;
+                let px=&tex[4*k..4*k+4];
+                if !usable(k,px) || px[0]<103 {continue;}
+                for ch in 0..3 {colour[ch]+=px[ch] as f32;}
+                n+=1.;
+            }
+        }
+        if n<8. {continue;}
+        let cheek=colour.map(|p|p/n);
+        for iy in ((cy-35.)*2.) as usize..2*source-6 {
+            let i=iy*w+ix;
+            let px=&mut tex[4*i..4*i+4];
+            // Disconnected dabs of baked liner survive below the eye strip
+            // on these three atlases. Use the subject's own cheek, leaving
+            // the lash, the eyeball island and player markings independent.
+            let px_x=ix as f32+0.5;
+            let px_y=iy as f32+0.5;
+            let (left,right,base,slope,offset)=match code {
+                13=>(146.,227.,627.,-0.058,13.),
+                18=>(144.,225.,587.,-0.053,10.),
+                _ =>(143.,229.,611.,-0.023,15.),
+            };
+            let delta=px_y-base-(px_x-187.)*slope;
+            let strip=ease(left-9.,left+10.,px_x)*(1.-ease(right-7.,right+5.,px_x))
+                *ease(-11.,-4.,delta)*(1.-ease(2.,offset,delta));
+            if strip>0. && px[3]>=246 && mask[i][0]<13 && mask[i][2]==0
+                && mask[i][3]==0 && px[0]>=22 && px[0]>px[1] {
+                let contact=0.72+0.18*ease(-5.,11.,delta);
+                let strength=(1.-ease(0.58,contact+0.075,px[0] as f32/cheek[0]))*strip;
+                for c in 0..3 {
+                    let original=px[c] as f32;
+                    px[c]=(original+(cheek[c]*contact-original)*strength).round() as u8;
+                }
+            }
+            if !usable(i,px) {continue;}
+            let y=(iy as f32+0.5)*0.5-cy+tilt*x;
+            let fold=y+5.*dx*dx;
+            let lower=ease(5.8,14.5,fold)*(1.-ease(20.,44.,fold));
+            let temple=ease(0.35,0.70,dx.abs())*ease(-31.,-9.,y)*(1.-ease(5.,26.,y));
+            let reach=(1.-ease(0.53,1.,dx.abs()))*ease(57.,105.,px[0] as f32);
+            let gain=(lower*weight).max(temple*0.32)*reach;
+            // Hue follows nearby skin. Keep local texture and a shallow
+            // change in value, especially at the nose and upper lashes.
+            let lum=0.299*px[0] as f32+0.587*px[1] as f32+0.114*px[2] as f32;
+            let sample=0.299*cheek[0]+0.587*cheek[1]+0.114*cheek[2];
+            let target=(0.884+0.114*ease(9.,45.,fold))*sample;
+            let lift=(target-lum).clamp(-12.,43.);
+            let value=(lum+lift)/sample.max(1.);
+            for k in 0..3 {
+                let old=px[k] as f32;
+                let target=cheek[k]*value;
+                px[k]=(old+(target-old)*gain).round() as u8;
+            }
+        }
+    }
 }

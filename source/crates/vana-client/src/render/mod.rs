@@ -1109,7 +1109,7 @@ fn view_bind_group(
     sampler: &wgpu::Sampler,
     view: &wgpu::TextureView,
 ) -> wgpu::BindGroup {
-    tagged_group(gpu,layout,sampler,view,false,view,[0.;24])
+    tagged_group(gpu,layout,sampler,view,false,view,[0.;24],false)
 }
 
 /// Rest-space two-tone material. Keep per-face strand relief and
@@ -1186,7 +1186,7 @@ impl HairField<'_> {
     }
 }
 
-fn tagged_group(gpu:&Gpu,layout:&wgpu::BindGroupLayout,sampler:&wgpu::Sampler,view:&wgpu::TextureView,custom:bool,axis:&wgpu::TextureView,eyes:[f32;24])->wgpu::BindGroup{
+fn tagged_group(gpu:&Gpu,layout:&wgpu::BindGroupLayout,sampler:&wgpu::Sampler,view:&wgpu::TextureView,custom:bool,axis:&wgpu::TextureView,eyes:[f32;24],garnet:bool)->wgpu::BindGroup{
     // Page table followed by 16x16 tiles with a one-pixel sampling apron.
     // For all unrelated draws just bind the existing inert fallback.
     // Galka uses the lower stroke sheets as well. Only the contour
@@ -1209,7 +1209,7 @@ fn tagged_group(gpu:&Gpu,layout:&wgpu::BindGroupLayout,sampler:&wgpu::Sampler,vi
         })
     } else { axis };
     let mut values=[0u32;28];
-    values[0]=custom as u32;
+    values[0]=custom as u32 | (u32::from(custom && garnet)<<8);
     let locks = gpu.layers.get(gpu, eyes[8] as u8, eyes[9] as u8, &mut values[..4]);
     values[4..].copy_from_slice(bytemuck::cast_slice(&eyes));
     let make=||gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor{
@@ -4412,7 +4412,7 @@ impl ZoneRenderer {
 
     /// Timeless XI: an RGBA texture for an actor's model (custom looks, client/timeless/looks.rs), sent whole with
     /// its mips queued: the bind group and the mips' sequence number.
-    pub fn actor_texture(&self, gpu: &Gpu, race:u8, style:u8, palette:u8, projection:Option<HairField<'_>>, t: &crate::dat::zone::Texture) -> (wgpu::BindGroup, u64) {
+    pub fn actor_texture(&self, gpu: &Gpu, race:u8, style:u8, palette:u8, earrings:u8, projection:Option<HairField<'_>>, t: &crate::dat::zone::Texture) -> (wgpu::BindGroup, u64) {
         let mut up = upload::TexUp::new(gpu, t, true);
         let seq = up.step(gpu, t, true).unwrap_or(0);
         let view = up.texture.create_view(&Default::default());
@@ -4473,7 +4473,7 @@ impl ZoneRenderer {
                 f.texture(gpu, fibres, t.width as usize)
             }
         } else { axis };
-        (tagged_group(gpu, &self.texture_layout, &self.sampler, &view, t.name=="timeless look",axis,eyes), seq)
+        (tagged_group(gpu, &self.texture_layout, &self.sampler, &view, t.name=="timeless look",axis,eyes,race==1 && (2..=8).contains(&style) && earrings==4), seq)
     }
 
     /// An actor skinned on the GPU: its bind-pose corners (SkinMesh) and textures go up once per model.

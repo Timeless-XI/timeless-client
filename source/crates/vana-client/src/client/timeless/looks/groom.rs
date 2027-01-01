@@ -11,7 +11,9 @@ fn table(r: u8, s: u8) -> &'static [u8] {
 }
 pub fn available(r: u8, s: u8) -> (bool, bool) {
     let m = table(r, s);
-    ((!m.is_empty() && (r,s)!=(8,8)) || m.contains(&1), m.contains(&2) && (r != 8 || s == 6))
+    // All 64 styles now have a brow card or mapped strands. The old
+    // region mask alone misses the brows integrated into Galka 8's mane.
+    (!m.is_empty(), m.contains(&2) && (r != 8 || s == 6))
 }
 pub(super) fn prepare(
     f: &RaceFace,
@@ -348,6 +350,9 @@ pub(super) fn prepare(
         None
     };
     let bob=(f.race,f.style,w,h)==(2,8,1024,1024) && crate::render::hf8_study()>=2;
+    if (f.race,f.style,w,h)==(1,4,1024,1024) {
+        hume_fringe(tex,a,g,&mut parts);
+    }
     let original = g.to_vec();
     for i in 0..g.len() {
         if a[i][0] == 0 || parts[i] == 1 {
@@ -533,6 +538,23 @@ pub(super) fn prepare(
             let y = (i / w) as f32 * 0.5;
             if parts[i] == 2 {
                 parts[i] = 0;
+            }
+            // A stray opaque hair tag near the collar dyes two white
+            // patches even with all jewellery removed. Blend to clean skin
+            // above and below this tiny island before applying either dye.
+            if (273.0..=281.).contains(&x) && (433.0..=442.).contains(&y) {
+                let col=i%w;
+                let t=(y-432.)/11.;
+                let k=4*i;
+                for ch in 0..3 {
+                    let top=tex[4*(864*w+col)+ch] as f32;
+                    let bottom=tex[4*(886*w+col)+ch] as f32;
+                    tex[k+ch]=(top+(bottom-top)*t).round() as u8;
+                }
+                tex[k+3]=255;
+                a[i][0]=0;
+                parts[i]=0;
+                continue;
             }
             // A narrow strip to the rear of the sideburns is neck, not beard.
             // Trace the jaw past the ear and continue under the chin so there
@@ -1024,6 +1046,35 @@ fn hf8_hairline(tex: &mut [u8], mask: &mut [[u8; 4]], grey: &mut [u8], parts: &[
                     tex[4*i+k] = ((a*(right-x) + b*(x-left) + (right-left)/2)/(right-left)) as u8;
                 }
             }
+        }
+    }
+}
+
+// Clean the pigment before deriving the strand normals and two-tone map.
+// Restrict to the measured fringe and sideburn islands, preserving cutouts.
+fn hume_fringe(tex:&mut [u8],a:&mut [[u8;4]],g:&mut [u8],parts:&mut [u8]) {
+    // DXT3 uses 238 on this island. The decoded layer arrives here
+    // with solid alpha. Use its measured UV footprint, not that tag.
+    for x in 609usize..650 {
+        let center=830.+0.0125*((x as f32)-637.).powi(2);
+        let lo=center as usize-8;
+        let hi=center as usize+8;
+        let value=|row:usize| {
+            let j=row*1024+x;
+            if a[j][0]>180 {g[j].clamp(82,208)}else{g[row*1024+x.clamp(620,631)].clamp(82,208)}
+        };
+        let s=value(lo) as f32;
+        let e=value(hi) as f32;
+        for y in lo+1..hi {
+            let i=1024*y+x;
+            if a[i][0]<96 || tex[i*4+3]<77 {continue;}
+            let t=super::smoothstep(lo as f32,hi as f32,y as f32);
+            let w=1.-super::smoothstep(4.,8.,(y as f32-center).abs());
+            let tone=g[i] as f32;
+            g[i]=(tone+w*(s+(e-s)*t-tone)).round() as u8;
+            tex[i*4..i*4+3].fill(g[i]);
+            a[i][0]=255;
+            parts[i]=0;
         }
     }
 }

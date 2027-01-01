@@ -107,7 +107,7 @@ impl Body {
         let head_axis = model.face_texture.as_ref().and_then(|name|{
             // Additional strands should not change the centre of the portrait.
             let base_corner = |v: &&[f32; 8]| {
-                if matches!(want.look.race, 2|3|6|7|8) && (3.5..5.5).contains(&v[6]) && (3.5..5.5).contains(&v[7]) {
+                if matches!(want.look.race, 1|2|3|6|7|8) && (3.5..5.5).contains(&v[6]) && (3.5..5.5).contains(&v[7]) {
                     return false;
                 }
                 if matches!(want.look.race, 6|7) && (6.0..7.0).contains(&v[6]) && (6.0..8.0).contains(&v[7]) {
@@ -175,8 +175,10 @@ fn ease(from: &mut f32, to: f32, dt: f32, secs: f32) {
 fn framing_at(z: f32, taru: bool) -> (f32, f32, f32, f32) {
     let far = (300.0, 2.6, 0.45, 0.55);
     let full = (420.0, 1.45, 0.5, 0.6);
-    let face = if taru { (900.0, 0.69, 0.721, 0.736) } else { (900.0, 0.385, 0.873, 0.883) };
-    let close = if taru { (1060.,0.573,0.776,0.784) } else { (1060.,0.269,0.912,0.918) };
+    // Widen both portrait stops together. Wheel, controller and Detail
+    // share this curve, including when a saved zoom hits its upper stop.
+    let face = if taru { (900., 0.91, 0.699, 0.714) } else { (900., 0.452, 0.853, 0.863) };
+    let close = if taru { (1060., 0.573 / 0.68, 0.734, 0.742) } else { (1060., 0.269 / 0.68, 0.879, 0.885) };
     let (a, b, t) = if z > 1. { (face,close,((z-1.)*4.).min(1.)) } else if z < 0.0 { (full, far, -z.max(-1.0)) } else { (full, face, z.min(1.0)) };
     let k = t * t * (3.0 - 2.0 * t);
     let l = |x: f32, y: f32| x + (y - x) * k;
@@ -990,6 +992,11 @@ mod tests {
         let (_, taru_span, ..) = framing_at(1.0, true);
         assert!(taru_span > span1);
         for taru in [true,false] {
+            let previous = if taru { 0.573 } else { 0.269 };
+            let detail = framing_at(1.25,taru).1;
+            assert!(((previous / 0.8) / detail - 0.85).abs()<0.0001);
+            assert_eq!(detail, framing_at(4.0, taru).1);
+            assert!(detail < framing_at(1.0,taru).1);
             let mut last=3.0;
             for j in -100..=125 {
                 let (lens,span,mid,up)=framing_at(j as f32/100.,taru);

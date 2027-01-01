@@ -34,251 +34,15 @@ fn stroke(x: f32, y: f32, line: &[[f32; 2]], width: f32) -> f32 {
     }
     (-best / (width * width)).exp()
 }
-fn relief(x: f32, y: f32) -> f32 {
-    let oval =
-        |u: f32, v: f32, r: f32, h: f32| (-((x - u) / r).powi(2) - ((y - v) / h).powi(2)).exp();
-    let rim = stroke(
-        x,
-        y,
-        &[
-            [0.12, 0.36],
-            [0.135, 0.26],
-            [0.21, 0.175],
-            [0.34, 0.115],
-            [0.51, 0.089],
-            [0.66, 0.115],
-            [0.774, 0.179],
-            [0.822, 0.277],
-            [0.819, 0.40],
-            [0.757, 0.536],
-            [0.665, 0.67],
-            [0.59, 0.74],
-        ],
-        0.048,
-    );
-    let inner = stroke(
-        x,
-        y,
-        &[
-            [0.235, 0.69],
-            [0.398, 0.68],
-            [0.531, 0.601],
-            [0.593, 0.502],
-            [0.565, 0.38],
-            [0.47, 0.264],
-        ],
-        0.049,
-    );
-    let fork = stroke(
-        x,
-        y,
-        &[[0.563, 0.405], [0.638, 0.328], [0.679, 0.269]],
-        0.043,
-    );
-    let root = stroke(
-        x,
-        y,
-        &[[0.12, 0.32], [0.204, 0.305], [0.341, 0.355], [0.398, 0.423]],
-        0.045,
-    );
-    0.91 - 0.35 * oval(0.49, 0.365, 0.32, 0.245)
-        - 0.43 * oval(0.343, 0.537, 0.18, 0.126)
-        - 0.16 * oval(0.46, 0.76, 0.22, 0.075)
-        + 0.275 * rim
-        + 0.30 * inner
-        + 0.217 * fork
-        + 0.126 * root
-        + 0.204 * oval(0.17, 0.536, 0.079, 0.091)
-        + 0.159 * oval(0.39, 0.823, 0.18, 0.114)
-        - 0.108 * oval(0.58, 0.889, 0.23, 0.084)
-}
-pub(super) fn prepare(f: &RaceFace, w: usize, tex: &mut [u8], a: &mut [[u8; 4]], g: &mut [u8]) {
-    if (f.race,f.style,w)==(2,8,1024) && crate::render::hf8_study()>0 {return hf8_skin(tex,a);}
+pub(super) fn prepare(f: &RaceFace, w: usize, tex: &mut [u8], a: &mut [[u8; 4]], _g: &mut [u8]) {
+    if matches!(w,1024|2048) && matches!(f.race,1|2) {
+        return sculpted(f.race*10+f.style,w,tex,a);
+    }
     if matches!(f.race, 5..=7) && w == 1024 {
         return small_ears(f, tex, a);
     }
     if matches!(f.race, 3 | 4) {
         return shells(f, w, tex, a);
-    }
-    let (triangles, tiles, skin): (&[[V; 3]], &[[usize; 4]], [f32; 3]) = match (f.race, f.style, w)
-    {
-        (1, 5, 1024) => {
-            const A: V = [440., 28., 0., 0.11];
-            const B: V = [464., 4., 0.69, 0.0];
-            const C: V = [508., 24., 1., 0.46];
-            const D: V = [496., 100., 0.75, 1.];
-            const E: V = [468., 96., 0.03, 0.93];
-            (
-                &[[A, C, D], [A, D, E], [A, B, C]],
-                &[[437, 1, 511, 104]],
-                [154., 112., 81.],
-            )
-        }
-        (2, 6, 2048) => {
-            const A: V = [192., 254., 0., 0.];
-            const B: V = [194., 206., 1., 0.];
-            const C: V = [254., 214., 1., 1.];
-            const D: V = [254., 254., 0., 1.];
-            (
-                &[[A, C, D], [A, B, C]],
-                &[[190, 204, 256, 256]],
-                [163., 120., 94.],
-            )
-        }
-        (2, 7, 1024) => (
-            &[
-                [[4., 108., 0., 1.], [4., 4., 0., 0.], [80., 8., 1., 0.]],
-                [[416., 8., 1., 0.], [508., 24., 1., 1.], [508., 84., 0., 1.]],
-            ],
-            &[[1, 1, 84, 112], [412, 4, 512, 89]],
-            [159., 114., 84.],
-        ),
-        _ => return,
-    };
-    let step = w / 512;
-    // Pairs of perimeter edges, from the ear and the adjoining face.
-    // The lower edge lies on a separate UV island near the jaw.
-    let edges = [
-        ([440., 28.], [464., 4.], [492., 184.], [500., 124.]),
-        ([464., 4.], [508., 24.], [500., 124.], [508., 184.]),
-        ([508., 24.], [496., 100.], [264., 288.], [272., 344.]),
-        ([496., 100.], [468., 96.], [52., 360.], [24., 344.]),
-        ([468., 96.], [440., 28.], [216., 368.], [256., 288.]),
-    ];
-    for &[x0, y0, x1, y1] in tiles {
-        for iy in y0 * step..y1 * step {
-            for ix in x0 * step..x1 * step {
-                let i = iy * w + ix;
-                let uv = [
-                    (ix as f32 + 0.5) / step as f32,
-                    (iy as f32 + 0.5) / step as f32,
-                ];
-                let Some((x, y, edge)) = triangles
-                    .iter()
-                    .filter_map(|tri| project(uv, tri))
-                    .max_by(|a, b| a.2.total_cmp(&b.2))
-                else {
-                    continue;
-                };
-                let mut border = [0.; 3];
-                let mut total = 0.;
-                if f.race == 1 {
-                    for (a, b, c, d) in edges {
-                        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
-                        let t = ((uv[0] - a[0]) * dx + (uv[1] - a[1]) * dy) / (dx * dx + dy * dy);
-                        let t = t.clamp(0., 1.);
-                        let dist = (uv[0] - a[0] - t * dx).hypot(uv[1] - a[1] - t * dy);
-                        if dist > 10. {
-                            continue;
-                        }
-                        let wgt = 1. - smoothstep(1., 10., dist);
-                        let (mut u, mut v) = (c[0] + t * (d[0] - c[0]), c[1] + t * (d[1] - c[1]));
-                        // Sample just inside the adjacent island, clear of its padding.
-                        if c[0] == 52. {
-                            u = 91. + 15. * t;
-                            v = 373. + 4. * t;
-                        } else if c[0] == 216. {
-                            u -= 3.;
-                        } else if c[0] == 264. {
-                            u += 2.;
-                        } else if c[0] == 492. {
-                            u += 1.4;
-                        } else {
-                            u -= 1.4;
-                        }
-                        let j = (u * 2.) as usize + (v * 2.) as usize * w;
-                        for k in 0..3 {
-                            border[k] += wgt
-                                * (if c[0] == 52. { 0.78 } else { 1. })
-                                * (tex[j * 4 + k] as f32 * 0.5
-                                    + tex[(j - 2) * 4 + k] as f32 * 0.25
-                                    + tex[(j + 2) * 4 + k] as f32 * 0.25);
-                        }
-                        total += wgt;
-                    }
-                }
-                let px = &mut tex[i * 4..i * 4 + 4];
-                if px[3] < 77 || a[i][2] > 0 || a[i][3] > 0 {
-                    continue;
-                }
-                let blend = smoothstep(-0.045, -0.005, edge);
-                let (across, down) = (x, y);
-                // The two female islands have a narrow, rectangular UV
-                // footprint. Give the lobe room below the antihelix.
-                let (x, y) = if f.race == 2 {
-                    (0.023 + 0.915 * x + 0.064 * (y - 0.48), -0.015 + y * 1.008)
-                } else {
-                    (x + 0.09 * (y - 0.48), y)
-                };
-                let tone = relief(x, y);
-                let grain = ((ix * 97 + iy * 151 + ix * iy * 37) % 127) as f32 / 127. - 0.5;
-                let (backing, source) = if f.race == 2 {
-                    let rim = ((x - 0.444 + 0.17 * (y - 0.5)).powi(2)
-                        + ((y - 0.461) * 1.05).powi(2))
-                    .sqrt();
-                    let fall = smoothstep(0.38, 0.52, across + 0.25 * (0.3 - down));
-                    // Curve the lobe into the natural sideburn, and carry
-                    // the actual dyed hair down over the two upper corners.
-                    let top = (1. - smoothstep(0.02, 0.164, down))
-                        * (1.
-                            - 0.80
-                                * smoothstep(
-                                    0.02,
-                                    0.20,
-                                    down + 0.085 - 0.6 * (across - 0.53).powi(2),
-                                ));
-                    let lobe = smoothstep(0.79, 0.994, down) * smoothstep(0.39, 0.70, across);
-                    let into_hair = (smoothstep(0.382, 0.471, rim) * fall)
-                        .max(top)
-                        .max(lobe)
-                        .max(smoothstep(0.858, 1., down) * smoothstep(0.22, 0.49, across));
-                    let (u, v) = if f.style == 6 {
-                        (158. + 30. * (across - 0.7), 87. + 71. * down)
-                    } else {
-                        (346. + 52. * (across - 0.76), 246. + 99. * down)
-                    };
-                    let j = (v * step as f32) as usize * w + (u * step as f32) as usize;
-                    (into_hair, j)
-                } else {
-                    (0., i)
-                };
-                for k in 0..3 {
-                    let warm = [1.034, 0.99, 0.981][k];
-                    let contour = if f.race == 2 {
-                        0.75 * smoothstep(0.02, 0.29, across) * (1. - smoothstep(0.79, 1.0, down))
-                    } else {
-                        1.
-                    };
-                    let mut target = skin[k]
-                        * ((0.87 + (tone - 0.87) * (0.56 + 0.55 * contour)) * warm + grain * 0.021);
-                    if f.race == 2 {
-                        // Both panels fan into skin on the forward edge.
-                        let join = 1. - smoothstep(0.006, 0.255, across);
-                        let relief = skin[k] * (0.84 + 0.11 * smoothstep(0.4, 0.75, down));
-                        target += (relief - target) * join;
-                        target *= 1. - 0.24 * smoothstep(0.84, 1., down);
-                    }
-                    let amount = blend * if f.race == 1 { 0.89 } else { 0.991 };
-                    let mut val = px[k] as f32 + (target - px[k] as f32) * amount;
-                    if f.race == 1 && down > 0.75 {
-                        let shade = skin[k] * (0.9 - 0.19 * smoothstep(0.8, 0.995, down));
-                        val += (shade - val) * smoothstep(0.75, 0.99, down) * 0.66;
-                    }
-                    if total > 0. {
-                        val += (border[k] / total - val) * total.min(1.) * blend;
-                    }
-                    px[k] = val.round() as u8;
-                }
-                if f.race == 2 {
-                    a[i][0] =
-                        ((1. - blend) * a[i][0] as f32 + blend * backing * 255.).round() as u8;
-                    if a[i][0] > 0 {
-                        g[i] = g[source].clamp(108, 154);
-                        a[i][1] = a[source][1];
-                    }
-                }
-            }
-        }
     }
 }
 
@@ -461,49 +225,384 @@ fn small_ears(f: &RaceFace, tex: &mut [u8], a: &[[u8; 4]]) {
 
 // Use the curved surface, not either flat UV island, to place the
 // helix, fork and concha. Skin customization still runs afterwards.
-fn hf8_skin(tex:&mut [u8], a:&mut [[u8;4]]) {
-    const A:V=[73.,60.,1.,0.];
-    const B:V=[65.,42.,0.,1.];
-    const C:V=[81.,41.,0.,0.];
-    const D:V=[88.,48.,0.,1.];
-    for y in 327..482 {
-        for x in 519..706 {
-            let pos=[(x as f32+0.5)/8.,(y as f32+0.5)/8.];
-            let left=project(pos,&[A,B,C]);
-            let right=project(pos,&[A,D,C]);
-            let (w,e)=match (left,right) {
-                (Some((u,v,e)),r) if r.is_none_or(|m| m.2<=e) => ([u,v,1.-u-v,0.],e),
-                (_,Some((u,v,e))) => ([u,0.,1.-u-v,v],e),
-                _=>continue,
-            };
-            if e < -0.006 {continue;}
-            let i=x+y*1024;
-            if tex[i*4+3]<77 || a[i][2]>0 || a[i][3]>0 {continue;}
-            let p=crate::dat::character::hf8_ear_patch(w);
-            let u=(p.y+26.)/30.;
-            let v=(54.-p.x)/51.;
-            let join=smoothstep(0.,0.20,u+0.075)*(1.-0.28*smoothstep(0.82,1.,v));
-            let grain=(((x*97+y*151+x*y*37)%127) as f32/127.-0.5)*0.019;
-            // Fit the relief to the wider curved helix. A finer inner
-            // ridge, canal, tragus and fork remain legible on a profile.
-            let x=(u-0.487)*0.83+0.47-0.115*(v-0.48);
-            let y=(v-0.45)*0.926+0.44;
-            let oval=|a:f32,b:f32,r:f32,h:f32|(-((x-a)/r).powi(2)-((y-b)/h).powi(2)).exp();
-            let channel=stroke(x,y,&[[0.15,0.291],[0.209,0.221],[0.32,0.18],[0.49,0.148],
-                [0.623,0.17],[0.708,0.22],[0.747,0.304],[0.736,0.39],[0.666,0.526],[0.57,0.66]],0.033);
-            let ridge=stroke(x,y,&[[0.38,0.657],[0.512,0.592],[0.567,0.499],[0.532,0.379],[0.442,0.263]],0.034);
-            let notch=stroke(x,y,&[[0.29,0.29],[0.409,0.351],[0.465,0.445],[0.428,0.545],[0.359,0.586]],0.052);
-            let shadow=0.154*channel+0.138*notch+0.122*oval(0.308,0.514,0.096,0.079)
-                      +0.134*oval(0.40,0.746,0.127,0.048)+0.144*smoothstep(0.78,0.91,x);
-            let highlight=0.119*ridge+0.174*oval(0.212,0.563,0.068,0.06)
-                         +0.125*oval(0.41,0.302,0.089,0.036)+0.092*oval(0.364,0.815,0.115,0.069);
-            let shade=0.88+(relief(x,y)-0.88)*0.80+highlight-shadow+grain;
-            let tone=shade.clamp(0.321,1.19)*(1.-0.16*smoothstep(0.81,1.,v));
-            for (k,base) in [157.,110.,82.].into_iter().enumerate() {
-                let old=tex[4*i+k] as f32;
-                tex[4*i+k]=(old+(tone*base-old)*join).round() as u8;
+fn hume_patch(code:u8) -> &'static [[V;3]] {
+    match code {
+        12 => &[
+            [[104.0, 44.0, 0.0, 0.0], [104.0, 57.0, 1.0, 0.0], [127.0, 42.0, 0.0, 1.0]],
+            [[127.0, 55.0, 1.0, 1.0], [127.0, 42.0, 0.0, 1.0], [104.0, 57.0, 1.0, 0.0]],
+        ],
+        13 => &[
+            [[80.0, 97.0, 0.0, 0.0], [97.0, 104.0, 1.0, 0.435], [90.0, 122.0, 1.0, 1.0]],
+            [[80.0, 97.0, 0.0, 0.0], [90.0, 122.0, 1.0, 1.0], [79.0, 125.0, 0.0, 1.0]],
+            [[90.0, 95.0, 1.0, 0.0], [97.0, 104.0, 1.0, 0.435], [80.0, 97.0, 0.0, 0.0]],
+        ],
+        14 => &[
+            [[35.0, 60.0, 0.0, 0.0], [40.0, 46.0, 1.0, 0.0], [60.0, 54.0, 1.0, 1.0]],
+            [[35.0, 60.0, 0.0, 0.0], [60.0, 54.0, 1.0, 1.0], [56.0, 68.0, 0.0, 1.0]],
+        ],
+        15 => &[
+            [[110.0, 7.0, 0.0, 0.0], [127.0, 6.0, 1.0, 0.435], [124.0, 25.0, 1.0, 1.0]],
+            [[110.0, 7.0, 0.0, 0.0], [124.0, 25.0, 1.0, 1.0], [117.0, 24.0, 0.0, 1.0]],
+            [[110.0, 7.0, 0.0, 0.0], [116.0, 1.0, 1.0, 0.0], [127.0, 6.0, 1.0, 0.435]],
+        ],
+        16 => &[
+            [[105.0, 9.0, 0.0, 0.0], [116.0, 3.0, 1.0, 0.435], [125.0, 13.0, 1.0, 1.0]],
+            [[105.0, 9.0, 0.0, 0.0], [125.0, 13.0, 1.0, 1.0], [121.0, 23.0, 0.0, 1.0]],
+            [[105.0, 9.0, 0.0, 0.0], [107.0, 2.0, 1.0, 0.0], [116.0, 3.0, 1.0, 0.435]],
+        ],
+        17 => &[
+            [[123.0, 25.0, 1.0, 1.0], [116.0, 24.0, 0.0, 1.0], [127.0, 9.0, 1.0, 0.435]],
+            [[127.0, 9.0, 1.0, 0.435], [116.0, 24.0, 0.0, 1.0], [111.0, 5.0, 0.0, 0.0]],
+            [[111.0, 5.0, 0.0, 0.0], [121.0, 0.125, 1.0, 0.0], [127.0, 9.0, 1.0, 0.435]],
+        ],
+        18 => &[
+            [[66.0, 80.0, 0.0, 0.0], [80.0, 87.0, 1.0, 0.435], [75.0, 103.0, 1.0, 1.0]],
+            [[66.0, 80.0, 0.0, 0.0], [75.0, 103.0, 1.0, 1.0], [64.0, 102.0, 0.0, 1.0]],
+            [[66.0, 80.0, 0.0, 0.0], [76.0, 78.0, 1.0, 0.0], [80.0, 87.0, 1.0, 0.435]],
+        ],
+        21 => &[
+            [[63.0, 52.5, 0.0, 0.0], [50.5, 60.5, 1.0, 1.0], [49.5, 52.5, 0.0, 1.0]],
+            [[63.0, 52.5, 0.0, 0.0], [61.5, 63.5, 1.0, 0.0], [50.5, 60.5, 1.0, 1.0]],
+        ],
+        22 => &[
+            [[8.5, 2.0, 1.0, 0.0], [0.5, 0.5, 0.0, 0.0], [0.5, 12.5, 0.0, 1.0]],
+            [[8.5, 2.0, 1.0, 0.0], [0.5, 12.5, 0.0, 1.0], [6.5, 12.5, 1.0, 1.0]],
+        ],
+        25 => &[
+            [[83.0, 70.0, 1.0, 0.0], [63.0, 95.0, 0.0, 1.0], [77.0, 95.0, 1.0, 1.0]],
+            [[83.0, 70.0, 1.0, 0.0], [67.0, 68.0, 0.0, 0.0], [63.0, 95.0, 0.0, 1.0]],
+        ],
+        26 => &[
+            [[48.0, 63.5, 0.0, 0.0], [63.5, 53.5, 1.0, 1.0], [63.5, 63.5, 0.0, 1.0]],
+            [[48.0, 63.5, 0.0, 0.0], [48.5, 51.5, 1.0, 0.0], [63.5, 53.5, 1.0, 1.0]],
+        ],
+        27 => &[
+            [[1.0, 27.0, 0.0, 1.0], [1.0, 1.0, 0.0, 0.0], [20.0, 2.0, 1.0, 0.0]],
+            [[104.0, 2.0, 1.0, 0.0], [127.0, 6.0, 1.0, 1.0], [127.0, 21.0, 0.0, 1.0]],
+        ],
+        28 => &[
+            [[73.0, 60.0, 0.0, 0.0], [65.0, 42.0, 1.0, 0.0], [81.0, 41.0, 1.0, 1.0]],
+            [[73.0, 60.0, 0.0, 0.0], [81.0, 41.0, 1.0, 1.0], [88.0, 48.0, 0.0, 1.0]],
+        ],
+        _ => &[],
+    }
+}
+
+// Measure skin colour from the temple triangle where it is actually exposed.
+// Hair can cover some or all of the edge. Reject it even before recolouring.
+fn temple(code:u8,w:usize,tex:&[u8],a:&[[u8;4]]) -> [[f32;3];9] {
+    let (p,q,r): ([f32;2],[f32;2],[f32;2]) = match code {
+        12 => ([52.0, 59.0], [51.0, 86.0], [48.0, 55.0]),
+        13 => ([62.6198, 68.2234], [55.9698, 96.7234], [47.4198, 66.3234]),
+        14 => ([62.0, 75.0], [54.0, 101.0], [55.0, 69.0]),
+        15 => ([64.0, 72.0], [54.0, 92.0], [58.0, 73.0]),
+        16 => ([55.0, 55.0], [53.0, 88.0], [48.0, 56.0]),
+        17 => ([67.0, 72.0], [64.0, 93.0], [53.0, 91.0]),
+        18 => ([68.5587, 65.259], [57.1587, 94.709], [55.2587, 62.409]),
+        21 => ([34.5, 33.5], [30.0, 46.5], [29.0, 30.5]),
+        22 => ([96.625, 28.0], [102.625, 49.5], [105.625, 25.5]),
+        25 => ([67.0, 68.0], [63.0, 95.0], [49.0, 63.0]),
+        26 => ([35.0, 18.0], [18.0, 11.0], [35.0, 3.5]),
+        27 => ([68.6306, 64.3677], [62.9306, 91.9177], [54.3806, 64.3677]),
+        28 => ([69.6002, 60.3059], [65.1002, 82.8059], [63.3002, 52.2059]),
+        _ => unreachable!(),
+    };
+    let neutral: [f32;3] = match code {
+        12 => [141.,100.,74.], 13 => [145.,103.,76.], 14 => [148.,104.,78.],
+        15 => [148.,105.,78.], 16|18 => [133.,92.,65.], 17 => [141.,101.,74.],
+        25 => [142.,105.,78.], 26|27 => [161.,117.,88.], 28 => [146.,100.,72.],
+        _ => [153.,110.,83.],
+    };
+    std::array::from_fn(|row| {
+        let mut color = neutral.map(|c|c*6.);
+        let mut total=6.;
+        for j in -2..=2 {
+            for k in 1..=6 {
+                let v=(row as f32*0.125+j as f32*0.03).clamp(0.035,0.965);
+                let u=k as f32*0.041;
+                let xy=|i:usize| (((p[i]*(1.-v)+q[i]*v)*(1.-u)+r[i]*u)*w as f32/128.) as usize;
+                let i=xy(1)*w+xy(0);
+                let px=&tex[4*i..][..4];
+                if a[i][0]>12 || a[i][2]>0 || a[i][3]>0 || px[3]<247 || px[0]<94 || px[0]>196
+                    || (px[0] as i32-px[2] as i32) < 37 || px[1] <= px[2] {continue;}
+                for ch in 0..3 {color[ch]+=px[ch] as f32;}
+                total+=1.;
             }
+        }
+        color.map(|c|c/total)
+    })
+}
+
+fn bounds(tri:&[V;3],axis:usize,scale:f32,w:usize) -> std::ops::Range<usize> {
+    let vs=tri.map(|v|v[axis]*scale);
+    let lo=vs.into_iter().fold(w as f32,f32::min)-2.;
+    let hi=vs.into_iter().fold(0.,f32::max)+3.;
+    lo.max(0.) as usize..hi.min(w as f32) as usize
+}
+
+fn sculpted(code:u8,w:usize,tex:&mut [u8],a:&mut [[u8;4]]) {
+    let faces=hume_patch(code);
+    if faces.is_empty() {return;}
+    let mut skin=temple(code,w,tex,a);
+    if code==22 && w==2048 {
+        // The temple strip on this ponytail is mostly in hair shadow.
+        // Derive the exposed rim from the same atlas as the cheek and
+        // jaw, easing toward the neck on the way down to the lobe.
+        for (row, sample) in skin.iter_mut().enumerate() {
+            let v = row as f32 / 8.;
+            let x = ((24.8 - 2.8*v)*16.) as usize;
+            let y = ((36.5 + 8.0*v)*16.) as usize;
+            let mut sum = [0.; 3];
+            let mut count = 0;
+            for j in (y-10..=y+10).step_by(2) {
+                for k in (x-10..=x+10).step_by(2) {
+                    let i = j*w+k;
+                    let p = &tex[i*4..i*4+4];
+                    if p[3]<245 || p[0].saturating_sub(p[2])<42 || p[1]<=p[2]
+                        || a[i][0]>8 || a[i][2]>0 || a[i][3]>0 { continue; }
+                    for ch in 0..3 { sum[ch]+=p[ch] as f32; }
+                    count+=1;
+                }
+            }
+            if count>=12 {
+                for ch in 0..3 { sample[ch]=sum[ch]/count as f32; }
+            }
+        }
+    }
+    let step=w as f32/128.;
+    for (id,face) in faces.iter().enumerate() {
+      for y in bounds(face,1,step,w) {
+        for x in bounds(face,0,step,w) {
+            let p=[(x as f32+0.5)/step,(y as f32+0.5)/step];
+            let Some((u,v,e))=project(p,face) else {continue};
+            if e < -0.009 || faces.iter().enumerate().any(|(k,tri)| k!=id && project(p,tri).is_some_and(|q|q.2>e || (q.2==e && k<id))) {continue;}
+            let i=y*w+x;
+            if e<0. && (a[i][0]>16 || tex[4*i+3]<232) {continue;}
+            let row=8.*v.clamp(0.,1.);
+            let k=(row as usize).min(7);
+            let pigment:[f32;3]=std::array::from_fn(|ch|{
+                let join=skin[k][ch]+(skin[k+1][ch]-skin[k][ch])*(row-k as f32);
+                let mean=(skin[3][ch]+skin[5][ch]+skin[7][ch])/3.;
+                if code==22 {
+                    // Keep local skin chroma even in the shaded cartilage.
+                    join+(mean-join)*0.26*smoothstep(0.,0.45,u)
+                } else {
+                    join+(mean*1.058-join)*smoothstep(0.,0.36,u)
+                }
+            });
+            let (_,shade)=crate::dat::character::hume_shell::cartilage([u,v]);
+            let edge=smoothstep(0.84,1.,u);
+            let underside=smoothstep(0.78,1.,v);
+            let join=1.-smoothstep(0.,0.19,u);
+            let grain=(((x*97+y*151+x*y*37)%127) as f32/127.-0.5)*0.017;
+            // Keep the canal small. The broad concha stays skin-coloured.
+            // Skin tint and the lighting pass still act on the entire ear.
+            let tint=match code {26=>0.946,28=>0.983, _=>1.};
+            let relief=0.88*shade+grain-0.117*edge-underside*(0.117+0.043*u)-0.015;
+            let tone=tint+(1.-join)*relief.clamp(-0.71,0.139);
+            let flush=if code==22 {0.} else {
+                (0.008+0.022*u+0.046*(-shade).max(0.))*(1.-join)
+            };
+            for (ch,z) in pigment.into_iter().enumerate(){
+                let warm=[1.+flush,1.-flush*0.34,1.-flush*0.24][ch];
+                tex[i*4+ch]=(tone*z*warm).round() as u8;
+            }
+            tex[4*i+3]=255;
             a[i][0]=0;
+        }
+      }
+    }
+    if code==13 && w==1024 {
+        // A triangular highlight baked into the neck is exposed
+        // under the new lobe. Restore the local skin gradient between
+        // clean texels above and below, leaving UV borders untouched.
+        for y in 802..855 {
+            for x in 438..469 {
+                let i=1024*y+x;
+                if a[i][0]>0 || a[i][2]>0 || a[i][3]>0 || tex[i*4+3]<245 {continue;}
+                let t=(y-801) as f32/54.;
+                let weight=smoothstep(438.,445.,x as f32)*(1.-smoothstep(460.,469.,x as f32))
+                    *smoothstep(802.,814.,y as f32)*(1.-smoothstep(841.,854.,y as f32));
+                for ch in 0..3 {
+                    let at=|row:usize|tex[4*(row*1024+x)+ch] as f32;
+                    let skin=at(801)*(1.-t)+at(855)*t;
+                    let old=at(y);
+                    tex[i*4+ch]=(old+weight*(skin-old)).round() as u8;
+                }
+            }
+        }
+
+    }
+}
+
+// Surface-set stones follow the same skinned, hideable triangles as the
+// ear. Work in local coordinates to keep scale independent of the UV seams.
+pub(super) fn jewel_pixels(race:u8,style:u8,w:usize,choice:u8,mut put:impl FnMut(usize,f32,f32)) {
+    if choice==0 || choice==4 || !super::earring_options(race,style).iter().any(|x|x.0==choice) {return;}
+    let mut owned=Vec::new();
+    let faces=match race {
+        1|2=>hume_patch(race*10+style),
+        3|4=>{
+            let panels=crate::dat::character::pinna::panels(race,style,w);
+            let coords=[
+                [[0.,0.],[0.53,0.53],[0.53,0.]],
+                [[0.53,0.53],[1.,1.],[0.53,0.]],
+                [[1.,0.],[0.53,0.],[1.,1.]],
+            ];
+            for (panel,uv) in panels.iter().zip(coords) {
+                owned.push(std::array::from_fn(|k| [panel[k][0]/4.,panel[k][1]/4.,uv[k][0],uv[k][1]]));
+            }
+            &owned
+        }
+        5..=7=>{
+            for panel in super::ear_uv::panels(race,style) {
+                owned.push(panel.map(|[x,y,u,v]| {
+                    // These four cuts have the same ear shape but different
+                    // atlas islands. Position the mount in a common lobe frame.
+                    let xy=if race==6 && matches!(style,1|2|5|6) {
+                        match (u,v) {
+                            (21,0)=>(-5.5,-0.9), (35,11)=>(6.6,10.3),
+                            (74,0)=>(46.1,-2.), (29,32)=>(-0.6,32.),
+                            (71,49|51)=>(38.9,49.3), (70,43)=>(44.7,41.4),
+                            (22,16)=>(-1.6,15.2), (0,0)=>(-30.8,1.),
+                            _=>(u as f32,v as f32),
+                        }
+                    } else {(u as f32,v as f32)};
+                    [x as f32/8.,y as f32/8.,xy.0/100.,xy.1/100.]
+                }));
+            }
+            &owned
+        }
+        _=>return,
+    };
+    let step=w as f32/128.;
+    // Local width, height and shear depend on the inclination of the ear.
+    let (cx,cy,sx,sy,drift,tilt):(f32,f32,f32,f32,f32,f32)=match race {
+        1=>(0.356,0.828,0.086,0.043,0.37,0.022),
+        // A low lock crosses the front half of F1's lobe. Set the post
+        // slightly further back, leaving the front lock free to cover it.
+        2 if style==1=>(0.486,0.797,0.086,0.052,0.24,0.16),
+        2=>(0.36,0.805,0.086,0.052,0.24,0.16),
+        3|4=>(0.75,0.605,0.034,0.047,0.21,-0.15),
+        // F2 reserves only eight pixels across the lower triangle.
+        // Seat the inlay on the denser surface above the fold instead.
+        6 if style==2=>(0.054,0.164,0.024,0.025,0.,0.),
+        6 if matches!(style,1|5|6)=>(0.066,0.296,0.035,0.0348,0.,0.),
+        // Keep all three stones on the same plane. The taru lobes have
+        // three different slopes where they turn towards the head.
+        5 if matches!(style,2|6)=>(0.3332,0.2913,0.0230,0.0287,0.399,-0.068),
+        5 if matches!(style,3|7)=>(0.3150,0.3291,0.0238,0.0277,0.337,-0.091),
+        // M4 and M8 fold the ear tip back across the lobe in UV space.
+        // Keep the full bezel and each of the three studs on the single-use strip.
+        5 if matches!(style,4|8)=>(0.4500,0.3320,0.0252,0.0288,0.388,-0.056),
+        5=>(0.3503,0.2852,0.0252,0.0288,0.388,-0.056),
+        6=>(0.41,0.286,0.032,0.034,0.,-0.37),
+        7 if style<=2=>(0.365,0.59,0.037,0.037,0.,0.),
+        7 if style==5=>(0.282,0.502,0.035,0.035,0.,0.),
+        _=>(0.244,0.586,0.037,0.037,0.,0.),
+    };
+    let mounts:&[[f32;3]]=match choice {
+        3 if race==5=>&[[-1.32,-0.33,0.81],[0.62,0.19,0.67],[2.19,0.61,0.51]],
+        3=>&[[-1.26,0.55,0.81],[0.68,-0.2,0.67],[2.24,-1.12,0.51]],
+        5|6=>&[[0.35,-0.51,1.79]],
+        _=>&[[0.,0.,1.]],
+    };
+    for (idx,face) in faces.iter().enumerate() {
+        for y in bounds(face,1,step,w) {
+            for x in bounds(face,0,step,w) {
+                let p=[(x as f32+0.5)/step,(y as f32+0.5)/step];
+                let Some((u,v,e))=project(p,face) else {continue};
+                if e < 0. {continue;}
+                let dx=((u-cx)-drift*(v-cy))/sx;
+                let dy=((v-cy)+tilt*(u-cx))/sy;
+                if dx.abs()>4.1 || dy.abs()>4.6 {continue;}
+                if e<0.001 && faces[..idx].iter().any(|f| project(p,f).is_some_and(|t|t.2>=0.)) {continue;}
+                for &[ox,oy,k] in mounts {
+                    let (x1,y1)=((dx-ox)/k,(dy-oy)/k);
+                    if x1*x1+y1*y1<=1.88 {put(y*w+x,x1,y1);}
+                }
+            }
+        }
+    }
+}
+
+fn facet(px:&mut [u8],choice:u8,x:f32,y:f32) {
+    let theta=y.atan2(x);
+    let radius=x.hypot(y);
+    let silver=[210.,222.,240.];
+    let gold=[252.,196.,104.];
+    let mut metal=if choice==1 {gold} else {silver};
+    let mut stone=if choice==1 {[255.,218.,133.]} else {[209.,239.,255.]};
+    let mut d=radius;
+    let mut rim=0.65;
+    let mut inlay=0.;
+    let inset=[254.,232.,165.];
+    match choice {
+        5=>{
+            // Antique-gold eight-ray wayfinder with a cool opal heart.
+            let (a,b)=(x.abs(),y.abs());
+            let rays=(a+2.85*b).min(0.89*b+3.05*a);
+            let diagonals=(a+b)*1.19+(a-b).abs()*1.88;
+            d=rays.min(diagonals).min(radius*2.45);
+            metal=gold;
+            stone=[113.,199.,252.];
+            rim=0.62;
+        }
+        6=>{
+            // Timeless. Midnight enamel, a fine hourglass and a halo.
+            metal=gold;
+            stone=[42.,69.,122.];
+            rim=0.72;
+            let line=(x.abs()-0.74*y.abs()).abs();
+            let glass=line.max(y.abs()-0.41).min((y.abs()-0.43).abs().max(x.abs()-0.365));
+            inlay=1.-smoothstep(0.039,0.116,glass);
+        }
+        _=>{}
+    }
+    let contact=0.38*(1.-smoothstep(0.74,1.27,d-0.12*y));
+    let alpha=1.-smoothstep(0.892,1.075,d);
+    let bezel=smoothstep(rim-0.065,rim+0.055,d);
+    let facet=0.5+0.5*(theta*8.+0.42).cos();
+    let shoulder=(0.80-0.48*y-0.18*x+facet*0.17).clamp(0.30,1.27);
+    let cut=0.55+facet*0.47+0.29*(1.-smoothstep(0.04,0.53,d));
+    let glint=0.77*(-((x+0.255)/0.175).powi(2)-((y+0.33)/0.193).powi(2)).exp();
+    let bevel=1.-0.33*smoothstep(0.87,1.,d);
+    for ch in 0..3 {
+        let body=(1.-bezel)*cut*stone[ch]+bezel*metal[ch]*shoulder;
+        let light=bevel*(body+(inset[ch]-body)*inlay)+255.*glint;
+        let skin=px[ch] as f32*(1.-contact);
+        px[ch]=(skin+(light.clamp(0.,255.)-skin)*alpha).round() as u8;
+    }
+}
+
+pub(super) fn studs(race:u8,style:u8,w:usize,choice:u8,tex:&mut [u8]) {
+    jewel_pixels(race,style,w,choice,|i,x,y| facet(&mut tex[4*i..4*i+3],choice,x,y));
+}
+
+
+#[cfg(test)]
+mod lobe_tests {
+    use super::*;
+    #[test]
+    fn only_hd_lobe_pixels_change() {
+        for race in 1..=8 {
+            for style in 1..=8 {
+                let w = match (race,style) { (1,1)|(2,1|2|6)|(3,4) => 2048, _=>1024 };
+                let opts=super::super::earring_options(race,style);
+                let mut tex=vec![111;w*w*4];
+                for choice in 0..=7 {
+                    let mut changed=Vec::new();
+                    jewel_pixels(race,style,w,choice,|i,dx,dy| {
+                        let px=&mut tex[4*i..4*i+4];
+                        facet(&mut px[..3],choice,dx,dy);
+                        assert_eq!(px[3],111);
+                        if px[..3]!=[111;3] {changed.push(i);}
+                    });
+                    let visible=choice!=0 && choice!=4 && opts.iter().any(|&(n,_)| n==choice);
+                    assert_eq!(changed.len()>9,visible,"{race}/{style}, setting {choice}, changed {}",changed.len());
+                    for i in changed {tex[4*i..4*i+3].fill(111);}
+                }
+            }
         }
     }
 }

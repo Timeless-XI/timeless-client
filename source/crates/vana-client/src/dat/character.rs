@@ -249,6 +249,87 @@ fn split_fan(group: &mut Vec<[Corner; 3]>, mids: &std::collections::BTreeMap<(u1
     }
 }
 
+// Extra hair and brow panels may have already been attached. Verify
+// the fixed lower-rim vertices directly, independent of the total count.
+fn blend_lower_rim(part: &mut MeshPart, code: u8) {
+    if part.cloth { return; }
+    let (joint, lid, other, anchor, expected) = match code {
+        13 => (52, 58, 59, 82, [34.91, -92.65, 33.89]),
+        18 => (52, 58, 59, 81, [35.40, -92.57, 33.22]),
+        27 => (30, 33, 34, 27, [38.19, -86.04, 31.10]),
+        _ => return,
+    };
+    let Some([p]) = part.vertices.get(anchor).map(Vec::as_slice) else { return };
+    let mut pos = p.pos * 1000.;
+    pos.z = pos.z.abs();
+    if p.bone != joint || pos.distance(Vec3::from_array(expected)) > 0.06 { return; }
+    // The underside of this rim has two sets of texture coordinates
+    // and two very different normals at each seam. Keep the split UVs
+    // and share the reflected direction before interpolating midpoints.
+    // Constrain this to the three validated HD heads.
+    let lower: &[(&[usize], [f32; 3])] = match code {
+        13 => &[
+            (&[141, 142], [0.015, -0.926, 0.374]),
+            (&[82, 83], [0.01, -0.902, 0.43]),
+            (&[143, 144], [-0.071, -0.748, 0.66]),
+            (&[80], [-0.115, -0.702, 0.704]),
+            (&[84], [0.07, -0.892, 0.445]),
+        ],
+        18 => &[
+            (&[140, 141], [0.008, -0.937, 0.35]),
+            (&[81, 82], [0.005, -0.912, 0.41]),
+            (&[142, 143], [-0.066, -0.749, 0.66]),
+            (&[78], [-0.111, -0.698, 0.708]),
+            (&[83], [0.069, -0.90, 0.43]),
+        ],
+        27 => &[
+            (&[74, 78], [-0.03, -0.94, 0.32]),
+            (&[27, 73], [-0.018, -0.925, 0.382]),
+            (&[28, 77], [-0.07, -0.78, 0.615]),
+            (&[68], [-0.087, -0.874, 0.498]),
+            (&[72], [0.02, -0.93, 0.355]),
+            (&[48], [-0.178, -0.492, 0.849]),
+        ],
+        _ => &[],
+    };
+    for &(ids, _) in lower {
+        for &i in ids {
+            let Some(v) = part.vertices.get(i) else { return };
+            if v.is_empty() || v.iter().any(|p| ![joint, lid, other].contains(&p.bone)) {
+                return;
+            }
+            if ids.len() > 1 && v.iter().any(|p| {
+                !part.vertices[ids[0]].iter().any(|q| {
+                    q.bone == p.bone && (p.weight - q.weight).abs() < 0.0001
+                        && p.pos.distance(q.pos) < 0.00002
+                })
+            }) { return; }
+        }
+    }
+    for &(ids, [x, y, z]) in lower {
+        // Bone-space vectors are preweighted. Keep the smaller rotating
+        // lid influence in its own rest frame during blinks.
+        let mut side = 0.0_f32;
+        let mut eyelid = Vec3::ZERO;
+        for &id in ids {
+            for v in &part.vertices[id] {
+                if v.bone == joint { side += v.normal.z; }
+                else { eyelid += v.normal; }
+            }
+        }
+        let direction = Vec3::new(x, y, z.copysign(side)).normalize();
+        for &id in ids {
+            for v in &mut part.vertices[id] {
+                if v.bone == joint {
+                    v.normal = direction * v.weight;
+                } else if (v.bone == lid || v.bone == other) && eyelid.length_squared() > 1e-9 {
+                    v.normal = eyelid.normalize() * v.weight;
+                }
+            }
+        }
+    }
+}
+
 // Each row runs from the tear duct to the temple, first upper then
 // lower. Lash cards, skin and cornea occupy different atlas islands.
 // The two sides of full heads and both parts of split heads are mapped.
@@ -1456,6 +1537,46 @@ fn hf8_ear(part: &mut MeshPart) {
     }
 }
 
+// The two halves of each cuff share their embroidery, including the
+// inner return. Use a padded patch within the original accessory island.
+// The lower fan shares the existing hair grain at the next ring of vertices.
+fn fit_pigtail_wrap(part: &mut MeshPart) {
+    if part.cloth || part.vertices.len()!=243 {return;}
+    const CUFF: [[u16;3];8]=[
+        [131,142,166], [156,164,165], [140,156,165], [142,164,166],
+        [142,156,164], [140,141,165], [140,156,167], [142,156,167]
+    ];
+    const FAN: [[u16;3];10]=[
+        [141,159,160], [131,136,162], [157,164,165], [157,158,165], [141,158,165],
+        [141,158,159], [131,162,166], [162,163,166], [163,164,166], [157,163,164]
+    ];
+    let key=|tri:&[Corner;3]| {let mut k=tri.map(|v|v.vertex);k.sort_unstable();k};
+    let faces=||part.groups.iter().flat_map(|g| &g.triangles);
+    if !CUFF.iter().chain(&FAN).all(|k|faces().any(|tri|key(tri)==*k)) {return;}
+    if !faces().any(|tri|key(tri)==[157,164,165] && tri.iter().all(|v| {
+        (66.0..72.0).contains(&(128.*v.uv[0])) && (96.0..101.0).contains(&(128.*v.uv[1]))
+    })) {return;}
+    for tri in part.groups.iter_mut().flat_map(|g| &mut g.triangles) {
+        let k=key(tri);
+        let cuff=CUFF.contains(&k);
+        if !cuff && !FAN.contains(&k) {continue;}
+        for v in tri {
+            let (u,y)=if cuff {
+                match v.vertex {
+                    164=>(66.,100.), 165|166=>(73.,100.), 131|141=>(79.5,100.),
+                    156=>(66.,114.), 140|142=>(79.5,118.), 167=>(66.,118.), _=>continue,
+                }
+            } else {
+                match v.vertex {
+                    164=>(66.,94.6), 165|166=>(76.,94.6), 131|141=>(85.,94.6),
+                    157=>(61.,88.), _=>continue,
+                }
+            };
+            v.uv=[u/128.,y/128.];
+        }
+    }
+}
+
 fn round_ties(part: &mut MeshPart, race: u8, face: u16) {
     if part.cloth {
         return;
@@ -1864,6 +1985,249 @@ fn finish_tail(part: &mut MeshPart, race: u8, face: u16) {
 
 
 pub(crate) mod pinna;
+
+// In Hume M 1 both sides of the jaw use the same skinned vertices,
+// but the neck and jaw map vertex 134 to opposite ends of the shading ramp.
+// Join all six triangles at one sample inside the neck island. The hair
+// uses some of the same vertex indices and must keep its separate UVs.
+fn join_hume_neck(part: &mut MeshPart) {
+    if part.cloth || part.vertices.len() < 144 { return; }
+    for group in &mut part.groups {
+        let corners = group.triangles.iter().flatten().filter(|c| c.vertex==134);
+        let mut patches=[0,0];
+        for c in corners {
+            let [u,v]=c.uv.map(|s|s*128.);
+            if (u-37.5).abs()<0.02 && (v-50.).abs()<0.02 {patches[0]+=1;}
+            if (u-27.).abs()<0.02 && (v-57.5).abs()<0.02 {patches[1]+=1;}
+        }
+        if patches != [2,4] {continue;}
+        for tri in &mut group.triangles {
+            if !tri.iter().any(|c|c.vertex==134 || c.vertex==133) { continue; }
+            for c in tri {
+                let [u,v]=c.uv.map(|s|s*128.);
+                let uv=match c.vertex {
+                    134 => [30.35,54.65],
+                    45 if (u-37.).abs()<0.02 && (v-44.).abs()<0.02 => [36.,45.],
+                    133 if (u-23.5).abs()<0.02 && (v-60.).abs()<0.02 => [23.,60.5],
+                    _ => continue,
+                };
+                c.uv=uv.map(|s|s/128.);
+            }
+        }
+    }
+}
+
+// Mithra 8. The two hair panels above the band used a collapsed,
+// reversed UV edge along the brow boundary. Continue the crown through
+// the shared corners and keep filtering inside the fully dyed hair.
+fn continue_mithra_crown(part: &mut MeshPart) {
+    if part.cloth {return;}
+    let key=|tri:&[Corner;3]| {
+        let mut ids=tri.map(|c| c.vertex);
+        ids.sort_unstable();
+        ids
+    };
+    let panels=[[22,35,41],[22,34,35],[22,41,42],[35,41,44]];
+    if !panels.iter().all(|ids|part.groups.iter().flat_map(|g|&g.triangles)
+        .any(|t|key(t)==*ids && t.iter().any(|c|
+            (c.vertex==35 || c.vertex==41) && (c.uv[1]*1024.-240.).abs()<0.05))) {return;}
+    for tri in part.groups.iter_mut().flat_map(|g|&mut g.triangles) {
+        if !panels.contains(&key(tri)){continue;}
+        for c in tri {
+            let uv=match c.vertex {
+                41 => [6.,163.],
+                44 => [6.,229.],
+                35 => [142.,229.],
+                _ => continue,
+            };
+            c.uv=uv.map(|s|s/1024.);
+        }
+    }
+}
+
+// HD Hume M 1. The five triangles under the fringe used a different
+// silhouette and ran into the face island. Reuse the ten outer faces in
+// reverse, preserving the hair joint, hide group and tips on both sides.
+fn fit_hume_m1_bangs(part: &mut MeshPart) {
+    const FRONT: [[u16; 3]; 10] = [
+        [109,113,114], [109,110,113], [109,114,115], [114,115,118],
+        [29,30,113], [29,113,114], [78,109,115], [78,109,110],
+        [29,114,118], [28,29,118],
+    ];
+    const BACK: [[u16; 3]; 5] = [
+        [112,116,117], [111,112,116], [27,30,117], [30,112,117], [77,111,116],
+    ];
+    let ids = |t: &[Corner; 3]| {
+        let mut key = t.map(|q| q.vertex);
+        key.sort_unstable();
+        key
+    };
+    if part.cloth || part.vertices.len() < 144 || part.vertices.len() > 65000 { return; }
+    let Some(group) = part.groups.iter_mut().find(|g| {
+        g.part == 8 && FRONT.iter().chain(&BACK).all(|key| {
+            g.triangles.iter().filter(|t| ids(t) == *key).count() == 1
+        }) && g.triangles.iter().flatten().any(|c| c.vertex == 77 &&
+            (128. * c.uv[0] - 38.5).abs() < 0.01 && (128. * c.uv[1] - 42.5).abs() < 0.01)
+    }) else { return };
+    // One strand field from the part to the chin. Keep a margin below
+    // the final sample before the perforations shared with the nape.
+    let atlas = |id: u16| -> [f32; 2] {
+        let p = match id {
+            28 => [42., 28.], 29 => [52., 28.], 30 => [63., 28.],
+            118 => [44.8, 38.], 114 => [52.5, 38.], 113 => [62.5, 38.],
+            115 => [47.2, 46.], 109 => [51.7, 46.], 110 => [59.8, 46.],
+            78 => [49.7, 55.5], _ => unreachable!(),
+        };
+        p.map(|v| v / 128.)
+    };
+    let mut reverse = std::collections::BTreeMap::new();
+    let mut lining = Vec::with_capacity(FRONT.len());
+    group.triangles.retain(|t| !BACK.contains(&ids(t)));
+    for t in &mut group.triangles {
+        if !FRONT.contains(&ids(t)) { continue; }
+        for q in t.iter_mut() { q.uv = atlas(q.vertex); }
+        let mut back = t.map(|q| {
+            let vertex = *reverse.entry(q.vertex).or_insert_with(|| {
+                let mut bones = part.vertices[q.vertex as usize].clone();
+                for b in &mut bones { b.normal = -b.normal; }
+                let index = part.vertices.len() as u16;
+                part.vertices.push(bones);
+                index
+            });
+            Corner { vertex, uv: q.uv }
+        });
+        back.swap(1, 2);
+        lining.push(back);
+    }
+    group.triangles.extend(lining);
+    // The strip immediately above the lock has a split at vertex 29.
+    // Share the same strand sample on both sides of that junction.
+    for t in part.groups.iter_mut().flat_map(|g| &mut g.triangles) {
+        if ids(t) == [24, 28, 29] {
+            for v in t {
+                if v.vertex == 29 && (128. * v.uv[0] - 56.).abs() < 0.01 {
+                    v.uv = atlas(29);
+                }
+            }
+        }
+    }
+}
+
+// Both sides of each face-framing lock now sample the same strand and
+// cutout. Preserve the existing bones on the tips so sway cannot open a gap.
+fn hume_f2_locks(part: &mut MeshPart) {
+    if part.cloth || !(259..=1100).contains(&part.vertices.len()) {return;}
+    const LINING:[[u16;3];4] = [[10,75,204],[10,204,205],[199,72,81],[81,200,199]];
+    const OUTER:[[u16;3];11] = [
+        [232,92,85],[85,233,232],[88,91,230],[88,230,231],
+        [85,226,233],[97,231,227],[88,231,97],
+        [228,143,231],[227,231,143],[226,142,233],[229,233,142],
+    ];
+    let Some(group)=part.groups.iter_mut().find(|g| g.part==8 && LINING.iter().chain(&OUTER)
+        .all(|t|g.triangles.iter().any(|q|q.map(|c|c.vertex)==*t))) else {return};
+    let mut reverse=std::collections::BTreeMap::new();
+    let mut lining=Vec::new();
+    group.triangles.retain(|t|!LINING.contains(&t.map(|c|c.vertex)));
+    for t in &mut group.triangles {
+        if !OUTER.contains(&t.map(|q|q.vertex)) {continue;}
+        for c in t.iter_mut() {
+            let at=match c.vertex {
+                85 => [176.,31.],
+                88 => [175.,30.],
+                91 => [179.,5.],
+                92 => [179.,5.],
+                97 => [174.,56.],
+                142 => [61.,51.],
+                143 => [61.,51.],
+                226 => [104.,58.],
+                227 => [104.,58.],
+                228 => [56.,18.],
+                229 => [56.,18.],
+                230 => [145.,11.],
+                231 => [116.,24.],
+                232 => [145.,11.],
+                233 => [116.,24.],
+                _ => unreachable!(),
+            };
+            c.uv=at.map(|x|x/512.);
+        }
+        let mut back=t.map(|q|{
+            let vertex=*reverse.entry(q.vertex).or_insert_with(||{
+                let mut v=part.vertices[q.vertex as usize].clone();
+                for joint in &mut v {joint.normal = -joint.normal;}
+                let i=part.vertices.len() as u16;
+                part.vertices.push(v);
+                i
+            });
+            Corner{vertex,uv:q.uv}
+        });
+        back.swap(1,2);
+        lining.push(back);
+    }
+    group.triangles.extend(lining);
+
+    // The upper lining is in a separate headgear group and has its
+    // own silhouette. Keep its geometry intact. Continue the dye from
+    // the first row of the new backs on the two exposed inner panels.
+    for g in part.groups.iter_mut().filter(|g|g.part==1) {
+        for t in &mut g.triangles {
+            let uv=match t.map(|q|q.vertex) {
+                [72,71,81] => [[179.,5.],[212.,4.],[174.,56.]],
+                [81,71,12] => [[174.,56.],[212.,4.],[214.,58.]],
+                [76,75,10] => [[212.,4.],[179.,5.],[176.,31.]],
+                [11,76,10] => [[218.,55.],[212.,4.],[176.,31.]],
+                _=>continue,
+            };
+            for (q,v) in t.iter_mut().zip(uv) {q.uv=v.map(|a|a/512.);}
+        }
+    }
+}
+
+// The underside and neck share UV coordinates. Move only the jaw's
+// return to a second, continuous run of beard fibres. The two borders
+// use identical samples even where separate normals meet at the tips.
+fn elvaan_beard_return(part:&mut MeshPart) {
+    if part.cloth || !(153..=1100).contains(&part.vertices.len()) {return;}
+    // This cut uses part 4. The DAT loader reverses corners 1 and 2
+    // on the mirrored half, including the two neck islands.
+    let key=|tri:&[Corner;3]| {
+        let mut ids=tri.map(|q|q.vertex);
+        if part.mirrored {ids.swap(1,2);}
+        ids
+    };
+    let Some(g)=part.groups.iter_mut().find(|g|g.part==4 &&
+        [[111,132,135],[112,111,110],[110,141,114],[135,134,31]].iter()
+        .all(|ids| g.triangles.iter().any(|t|key(t)==*ids))) else {return};
+    for t in &mut g.triangles {
+        if !matches!(key(t),
+            [126,31,134]|[128,126,134]|[130,116,128]|[116,130,129]|[129,118,116]|
+            [144,118,143]|[129,143,118]|[128,116,126]|[111,132,135]|[57,135,31]|
+            [135,134,31]|[141,142,114]|[110,141,114]|[110,114,113]|[112,110,113]|
+            [112,132,111]|[112,111,110]) {continue;}
+        for q in t {
+            let uv=match q.vertex {
+                110 => [114.,438.],
+                111 => [182.,389.],
+                112 => [156.,450.],
+                113 => [111.,475.],
+                114 => [65.,492.],
+                128 => [156.,450.],
+                129 => [65.,492.],
+                130 => [111.,475.],
+                132 => [192.,421.],
+                134 => [192.,421.],
+                135 => [223.,342.],
+                141 => [36.,467.],
+                142 => [9.,500.],
+                143 => [9.,500.],
+                _ => continue,
+            };
+            q.uv=uv.map(|x|x/512.);
+        }
+    }
+}
+
+pub(crate) mod hume_shell;
 mod tufts;
 
 #[derive(Clone, Copy, Debug)]
@@ -3381,6 +3745,35 @@ fn load_look(index: &DatIndex, look: &Look) -> Result<Character> {
                 }
             }
 
+            // Tarutaru F 6. The lobe on this sheet samples the grey
+            // patch of hair next to it. Pull the two exposed corners
+            // inside their skin island, including bilinear padding.
+            if look.race==6 && matches!(look.face,10|11)
+                && f.textures.first().is_some_and(|t|t.width==1024 && t.height==1024) {
+                for part in &mut f.parts {
+                    for tri in part.groups.iter_mut().flat_map(|g|&mut g.triangles) {
+                        let coords=tri.map(|q|q.uv.map(|u|(u*1024.).round() as i32));
+                        if !coords.contains(&[944,912]) ||
+                            !(coords.contains(&[840,968]) || coords.contains(&[936,888])) {continue;}
+                        for (q,at) in tri.iter_mut().zip(coords) {
+                            match at {
+                                [944,912] => q.uv=[928./1024.,905./1024.],
+                                [848,992] => q.uv=[844./1024.,980./1024.],
+                                _ => {}
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Tarutaru twin tails. The old front triangle on each bunch
+            // used a tiny patch from the wrap. Split the two UV charts
+            // before smoothing so the cuff has an uninterrupted edge.
+            if look.race==6 && matches!(look.face,6|7|14|15)
+                && f.textures.first().is_some_and(|t|t.width==1024 && t.height==1024)
+                && std::env::var("TIMELESS_CLASSIC_FACES").as_deref()!=Ok("1") {
+                for part in &mut f.parts { fit_pigtail_wrap(part); }
+            }
             // Hume F 6. One temple corner dips into a triangular hole
             // in the dye mask. Stay inside the same painted strand, leaving
             // a gutter for the lower mip levels and the adjacent face UVs.
@@ -3847,28 +4240,9 @@ fn load_look(index: &DatIndex, look: &Look) -> Result<Character> {
             }
             // Hume F2 HD. The outer tail is a half-shell. Close the throat
             // and build a shorter inner layer on the same four skinning bones.
-            if look.race == 2 && look.face == 2 && f.textures.first().is_some_and(|t| t.width==2048 && t.height==2048) {
+            if look.race == 2 && matches!(look.face,2|3) && f.textures.first().is_some_and(|t| t.width==2048 && t.height==2048) {
                 for part in &mut f.parts {
                     if part.vertices.len()!=259 || part.cloth { continue; }
-                    // Match both inner panels to the outer lock's strand
-                    // cutouts. The old opaque underlay made a wedge at the
-                    // cheek and the opposite side had a bare back face.
-                    for tri in part.groups.iter_mut().flat_map(|g| &mut g.triangles) {
-                        match tri.map(|c| c.vertex) {
-                            [10, 75, 204] | [10, 204, 205] | [199,72,81] | [81,200,199] => {
-                                for c in tri {
-                                    let [u,v] = match c.vertex {
-                                        10 => [388.,74.], 75 => [392.,38.],
-                                        204 => [348.5,32.25], 205 => [312.5,50.],
-                                        81 => [176.,30.], 72 => [180.,4.],
-                                        199 => [134.,0.25], _ => [102.,18.],
-                                    };
-                                    c.uv = [u/512.,v/512.];
-                                }
-                            }
-                            _ => {}
-                        }
-                    }
                     let Some(group) = part.groups.iter_mut().find(|g|g.triangles.iter().any(|t|
                         t.map(|c|c.vertex)==[125,123,128])) else {continue};
                     let verts=&mut part.vertices;
@@ -3962,36 +4336,15 @@ fn load_look(index: &DatIndex, look: &Look) -> Result<Character> {
                     }
                 }
             }
-            // Hume F6 side lock. Retain the same head/neck skin weights
-            // and atlas. Mirror the lock only, reversing triangle winding.
+            // F6 wears one swept lock. Retain the brow patch from the
+            // HD layout without duplicating the plait on the other side.
             if look.race==2 && look.face==10 && f.textures.first().is_some_and(|t|t.width==2048 && t.height==2048) {
                 for part in &mut f.parts {
                     if part.vertices.len()!=199 {continue;}
-                    let mut copies=[None;199];
-                    let mut index=0;
-                    for group in &mut part.groups {
-                        let mut extra=Vec::new();
-                        for tri in &mut group.triangles {
-                            let k=index;
-                            index+=1;
-                            if matches!(k,0..=3|130..=133) {
-                                for c in tri.iter_mut(){ c.uv=[(132.+6.*c.uv[0])/256.,(178.+6.*c.uv[1])/256.]; }
-                            }
-                            if !matches!(k,138|140|235|236|255..=273|279..=290|297..=301){continue;}
-                            let mut twin=*tri;
-                            twin.swap(1,2);
-                            for c in &mut twin {
-                                let old=c.vertex as usize;
-                                c.vertex=*copies[old].get_or_insert_with(||{
-                                    let mut inf=part.vertices[old].clone();
-                                    for w in &mut inf {w.pos.z = -w.pos.z;w.normal.z = -w.normal.z;}
-                                    let i=part.vertices.len() as u16;
-                                    part.vertices.push(inf);i
-                                });
-                            }
-                            extra.push(twin);
+                    for (k,tri) in part.groups.iter_mut().flat_map(|g|&mut g.triangles).enumerate() {
+                        if matches!(k,0..=3|130..=133) {
+                            for c in tri { c.uv=[(132.+6.*c.uv[0])/256.,(178.+6.*c.uv[1])/256.]; }
                         }
-                        group.triangles.extend(extra);
                     }
                 }
             }
@@ -4036,11 +4389,45 @@ fn load_look(index: &DatIndex, look: &Look) -> Result<Character> {
                             }
                         }
                     }
+                    if t.width == 1024 { blend_lower_rim(part, code); }
                     ease_rims(part,code,(look.face&1) as u8,t.width as usize);
                     ease_globe(part,code);
                     soften_globe(part,code);
                     round_nose(part,code,t.width as usize);
-                    if code==28 && t.width==1024 && crate::render::hf8_study()>0 {hf8_ear(part);}
+                    if code==11 && t.width==2048 {
+                        join_hume_neck(part);
+                        fit_hume_m1_bangs(part);
+                    }
+                    if code==78 && t.width==1024 {continue_mithra_crown(part);}
+                    if code==22 && t.width==2048 {hume_f2_locks(part);}
+                    if code==38 && t.width==1024 {elvaan_beard_return(part);}
+                    // Elvaan M 1. The underside of each lock collapsed to
+                    // one sample inside the new brow tile. Continue the
+                    // adjacent strand UVs across the two affected faces.
+                    if code == 31 && t.width == 1024 {
+                        for tri in part.groups.iter_mut().flat_map(|g| &mut g.triangles) {
+                            let mut ids = tri.map(|v| v.vertex);
+                            ids.sort_unstable();
+                            if !matches!(ids, [117, 118, 120] | [114, 116, 119])
+                                || !tri.iter().all(|v| (v.uv[0]*1024. - 533.5).abs() < 0.02
+                                    && (v.uv[1]*1024. - 303.5).abs() < 0.02) { continue; }
+                            for v in tri {
+                                v.uv = match v.vertex {
+                                    118 => [752., 376.],
+                                    114 => [904., 424.],
+                                    117 | 116 => [696., 448.],
+                                    _ => [600., 336.],
+                                }.map(|q| q / 1024.);
+                            }
+                        }
+                    }
+                    if matches!(code,12|15..=18|21|22|25..=27) && matches!(t.width,1024|2048) {
+                        hume_shell::fit_visible(part,code,look.face&1!=0);
+                    }
+                    if t.width==1024 && matches!(code,13|14|28)
+                        && !hume_shell::fit(part,code) && code==28 && crate::render::hf8_study()>0 {
+                        hf8_ear(part);
+                    }
                 }
             }
             ch.face_texture = f.textures.first().map(|t| t.name.clone());
@@ -4101,6 +4488,178 @@ fn load_look(index: &DatIndex, look: &Look) -> Result<Character> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    #[ignore = "requires the installed HD face set and HUME_SHELL_TEST_GAME"]
+    fn hume_m1_fringe() {
+        use super::{DatIndex, Look, load_character};
+        let game = std::env::var_os("HUME_SHELL_TEST_GAME").unwrap();
+        let index = DatIndex::open_stock(std::path::Path::new(&game)).unwrap();
+        for face in [0,1] {
+            let ch = load_character(&index,&Look {race:1, face, ..Default::default()}).unwrap();
+            let mut halves = 0;
+            for part in &ch.parts {
+                for group in &part.groups {
+                    if group.part != 8 || !group.triangles.iter().flatten().any(|q|q.vertex == 78 &&
+                        (q.uv[0]*128.-49.7).abs()<0.01) { continue; }
+                    let n = group.triangles.len();
+                    let (original, lining) = group.triangles.split_at(n-10);
+                    for back in lining {
+                        let mut reversed = *back;
+                        reversed.swap(1,2);
+                        let front = original.iter().find(|t|t.map(|v|v.uv)==reversed.map(|v|v.uv)).unwrap();
+                        for (outer,inner) in front.iter().zip(reversed) {
+                            let a = &part.vertices[outer.vertex as usize];
+                            let b = &part.vertices[inner.vertex as usize];
+                            assert_eq!(a.len(), b.len());
+                            for (u,v) in a.iter().zip(b) {
+                                assert_eq!((u.bone,u.weight,u.pos),(v.bone,v.weight,v.pos));
+                                assert_eq!(u.normal,-v.normal);
+                            }
+                        }
+                    }
+                    halves+=1;
+                }
+            }
+            assert_eq!(halves,2,"missing matching fringe for {face}");
+        }
+    }
+
+    #[test]
+    #[ignore = "requires the installed HD face set and HUME_SHELL_TEST_GAME"]
+    fn ear_and_hair_coverage() {
+        use super::{DatIndex,Look,load_character};
+        let game=std::env::var_os("HUME_SHELL_TEST_GAME").unwrap();
+        let index=DatIndex::open_stock(std::path::Path::new(&game)).unwrap();
+        let mut failed=Vec::new();
+        for code in [11,12,13,14,15,16,17,18,21,22,23,24,25,26,27,28,38] {
+            for b in 0..2 {
+                let face=2*(code%10-1) as u16+b;
+                let ch=load_character(&index,&Look{race:code/10,face,..Default::default()}).unwrap();
+                let mut panels=0;
+                let mut lining=0;
+                let mut beard=0;
+                let mut metal=0;
+                let mut lid_seams=0;
+                for part in &ch.parts {
+                    if part.groups.iter().any(|g|g.triangles.len()>=512 && g.triangles.iter().flatten().any(|q|q.uv[0]>=4.)) {
+                        panels+=1;
+                        let joins: &[(usize,usize)] = match code {
+                            13 => &[(141,142),(82,83),(143,144)],
+                            18 => &[(140,141),(81,82),(142,143)],
+                            27 => &[(74,78),(27,73),(28,77)],
+                            _ => &[],
+                        };
+                        for &(x,y) in joins {
+                            for a in &part.vertices[x] {
+                                let b=part.vertices[y].iter().find(|b|b.bone==a.bone).unwrap();
+                                assert!(a.normal.distance(b.normal)<0.0001,"seam {code}/{x}/{y}");
+                            }
+                            lid_seams+=1;
+                        }
+                    }
+                    for t in part.groups.iter().flat_map(|g|&g.triangles) {
+                        if t.iter().all(|q|(7.01..7.99).contains(&q.uv[0]) && (7.01..7.99).contains(&q.uv[1])) {
+                            metal+=1;
+                            let q=t.map(|a|part.vertices[a.vertex as usize][0].pos*1000.);
+                            assert!((q[2]-q[0]).cross(q[1]-q[0]).length()>0.01);
+                        }
+                        if matches!(t.map(|q|q.vertex),[111,132,135]|[111,135,132]) && t[0].uv==[182./512.,389./512.] {beard+=1;}
+                        if code==22 && matches!(t.map(|q|q.vertex),
+                            [232,92,85]|[85,233,232]|[88,91,230]|[88,230,231]|
+                            [85,226,233]|[97,231,227]|[88,231,97]|[228,143,231]|
+                            [227,231,143]|[226,142,233]|[229,233,142])
+                        {
+                            // Every point of the reverse face must be attached
+                            // to the same bone with precisely the same alpha.
+                            let matched=part.groups.iter().flat_map(|g|&g.triangles).any(|b| {
+                                [0,2,1].into_iter().enumerate().all(|(i,j)| {
+                                    let (x,y)=(t[i],b[j]);
+                                    if x.uv!=y.uv || x.vertex==y.vertex {return false;}
+                                    let a=&part.vertices[x.vertex as usize];
+                                    let r=&part.vertices[y.vertex as usize];
+                                    a.len()==r.len() && a.iter().zip(r).all(|(a,b)|
+                                        a.pos==b.pos && a.normal== -b.normal && a.bone==b.bone && a.weight==b.weight)
+                                })
+                            });
+                            if matched {lining+=1;}
+                        }
+                    }
+                }
+                eprintln!("code {code}/{b} ears {panels}, lining {lining}, beard {beard}");
+                if matches!(code,13|18|27) {
+                    assert_eq!(lid_seams,6,"{code}/{b}");
+                }
+                assert_eq!(metal,if (12..=18).contains(&code){480}else{0},"{code}/{b}");
+                let ok=match code {
+                    38=>beard==2,
+                    11|23|24=>panels==0,
+                    12|25|26=>panels==1,
+                    22=>panels==1 && lining==11,
+                    _=>panels==2,
+                };
+                if !ok {failed.push((code,b));}
+            }
+        }
+        assert!(failed.is_empty(),"{failed:?}");
+    }
+
+    #[test]
+    #[ignore = "requires the installed HD face set and HUME_SHELL_TEST_GAME"]
+    fn hume_ear_equipment() {
+        use super::{DatIndex, Look, load_character, load_file, part_file};
+        let game = std::env::var_os("HUME_SHELL_TEST_GAME").expect("test game root");
+        let index = DatIndex::open_stock(std::path::Path::new(&game)).unwrap();
+        for race in [1, 2] {
+            let mut masks = std::collections::BTreeMap::<u16, Vec<u16>>::new();
+            for id in 1..=4095 {
+                let Some(file) = part_file(race, 1, id) else { continue };
+                let Ok(data) = index.read(file) else { continue };
+                let Ok(asset) = load_file(&data) else { continue };
+                if asset.parts.is_empty() { continue; }
+                let mask = asset.parts.iter().fold(0u16, |h, p| h | p.hides);
+                masks.entry(mask).or_default().push(id);
+            }
+            assert!(masks.len() >= 3);
+            for (&mask, ids) in &masks {
+                eprintln!("race {race}, cover {mask:#x}, {} pieces incl {:?}", ids.len(), &ids[..ids.len().min(5)]);
+            }
+            for face in 0..16 {
+                let look = Look {race, face, ..Default::default()};
+                let bare = load_character(&index, &look).unwrap();
+                let ears = bare.parts.iter().filter(|p| p.groups.iter().any(|g| g.triangles.len() >= 512 &&
+                    g.triangles.iter().flatten().any(|v| v.uv[0] >= 4.))).collect::<Vec<_>>();
+                let expected=match (race,face/2+1) {
+                    (1,1)|(2,3|4)=>0,
+                    (1,2)|(2,2|5|6)=>1, // an explicit pair on the one part
+                    _=>2,
+                };
+                eprintln!("Ear check {race}/{face} expected {expected}, found {}",ears.len());
+                assert_eq!(ears.len(), expected, "wrong {race}/{face} sculpt count");
+                for p in &ears {
+                    for v in &p.vertices {
+                        assert!(v.iter().all(|b| b.pos.is_finite() && b.normal.is_finite()));
+                        assert!((v.iter().map(|b| b.weight).sum::<f32>()-1.).abs()<0.002);
+                    }
+                }
+                for (&mask, ids) in &masks {
+                    let hat = load_character(&index, &Look {head:ids[0], ..look}).unwrap();
+                    for ear in &ears {
+                        let idx = bare.parts.iter().position(|p|std::ptr::eq(p,*ear)).unwrap();
+                        let current = &hat.parts[idx];
+                        assert_eq!(current.name,ear.name);
+                        assert_eq!(current.vertices.len(), ear.vertices.len());
+                        let expected = ear.groups.iter().filter(|g| mask & (1 << g.part) == 0)
+                            .map(|g|(g.part,g.triangles.len())).collect::<Vec<_>>();
+                        let actual = current.groups.iter().map(|g|(g.part,g.triangles.len())).collect::<Vec<_>>();
+                        assert_eq!(actual, expected, "head {} face {race}/{face}", ids[0]);
+                    }
+                }
+            }
+        }
+    }
+
+
     /// Point 2 of the PC skeletons anchors the name plate: bone 0, (0, -h, 0) with h by race.
     #[test]
     fn plate_points() {
@@ -4245,7 +4804,7 @@ include!("rim.rs");
 
 include!("feather.rs");
 
-// Copy a single matching patch between two 1024² HD atlases. Do not
+// Copy a single matching patch between two 1024Ãƒâ€šÃ‚Â² HD atlases. Do not
 // replace a rectangular block, since the crest and fringe share this row.
 fn transfer_ear_panel(src: &[u8], dst: &mut [u8], coords: [[f32; 2]; 3]) {
     let p = coords.map(|v| glam::Vec2::from_array(v) * 1024.);

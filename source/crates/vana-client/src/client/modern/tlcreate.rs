@@ -1267,6 +1267,16 @@ fn color_panel(
             colour(ui,m,"lips",&mut s.lips,&LIPS);
         }
         5 => {
+            let list=looks::earring_options(has.race,has.style);
+            if !list.is_empty() {
+                caption(ui,m,"Earrings");
+                let cols=if list.len()>4 {3} else {4};
+                let cell=(ui.available_width()+4.)/cols as f32-4.;
+                for (row,chunk) in list.chunks(cols).enumerate() {
+                    toggles(ui,m,if row==0 {"ear studs"} else {"ear designs"},&mut s.earrings,chunk,cell);
+                }
+                ui.add_space(4.);
+            }
             caption(ui, m, "Cheek Blush");
             slider(ui, m, "blush", &mut s.blush, (0.0, 1.0), ("None", "Flushed"));
             if has.marks {
@@ -1325,6 +1335,7 @@ fn color_panel(
                 }
                 3 => s.lips = o.lips,
                 5 => {
+                    s.earrings = o.earrings;
                     s.blush = o.blush;
                     s.marks.resize(MARKS.len(), 0);
                     for k in 0..MARKS.len() {

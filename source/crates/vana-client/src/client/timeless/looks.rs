@@ -616,6 +616,9 @@ pub struct Settings {
     pub hair: [u8; 3],
     #[serde(default)]
     pub native_ink: [u8;3],
+    /// HD lobe studs. Zero keeps the original ear.
+    #[serde(default)]
+    pub earrings: u8,
     /// Original pigment family. The physical HD head may be the A mesh
     /// in both cases. Keep this separate from the editable hair colour.
     #[serde(default)]
@@ -660,7 +663,7 @@ impl Default for Settings {
         Settings {
             on: false,
             try_on: false,
-            palette_b:false, native_ink:[0;3], brows: None, beard: None,
+            earrings:0, palette_b:false, native_ink:[0;3], brows: None, beard: None,
             hair: [232, 226, 216],
             two_tone: false,
             tip: [214, 178, 118],
@@ -855,6 +858,7 @@ pub fn seed_any(race: u8, face: u16, keep: &Settings) -> Option<Settings> {
     }
     let f = race_face(race, face)?;
     Some(Settings {
+        earrings: if earring_options(race,f.style).iter().any(|x|x.0==keep.earrings) { keep.earrings } else { 0 },
         palette_b: face<16 && face%2==1,
         native_ink: if race==1 && f.style==5 {[1,0,0]} else {[0;3]},
         hair: f.hair,
@@ -1171,6 +1175,18 @@ mod inner_uv;
 mod complexion;
 mod tip_texels;
 mod auricle;
+
+/// Stable IDs for look codes. Hair-covered ears never expose controls.
+pub fn earring_options(race:u8,style:u8) -> &'static [(u8,&'static str)] {
+    if !(1..=8).contains(&style) {return &[];}
+    match (race,style) {
+        (1,1)|(2,3|4) => &[],
+        (1,_) => &[(0,"Off"),(1,"Gold"),(2,"Silver"),(3,"Trio"),(4,"Garnet")],
+        (3|5,_) => &[(0,"Off"),(1,"Gold"),(2,"Silver"),(3,"Trio")],
+        (2|4|6|7,_) => &[(0,"Off"),(1,"Gold"),(2,"Silver"),(3,"Trio"),(5,"Star"),(6,"Timeless")],
+        _ => &[],
+    }
+}
 mod ear_uv;
 impl Prep {
     pub fn new(rl: &'static RaceLayers, f: &'static RaceFace, tex: Vec<u8>, w: u32, h: u32) -> Self {
@@ -1374,38 +1390,11 @@ impl Prep {
                 }
             }
         }
-        // Mithra 8. The two mirrored wedges under the circlet are
-        // brushed-back temple locks. Rebuild their feathered ends using
-        // the mapped fall, leaving the eye, brow and metal trim alone.
-        if (f.race, f.style, w, h) == (7, 8, 1024, 1024) {
-            for y in 251usize..396 {
-                for x in 200usize..372 {
-                    let i = y*1024+x;
-                    if a[i][2] > 0 || a[i][3] > 0 || tex[4*i+3] < 77 || region[i] != 0 { continue; }
-                    let u = x as f32 - 220.;
-                    let v = y as f32 - 287.;
-                    let s = u - 0.54*v - 0.002*v*v + 2.2*(v*0.065 + u*0.039).sin()
-                        + 1.35*(u*0.16-v*0.082).sin();
-                    let wisps = 0.53*(s*0.48).sin()+0.29*(s*0.97+0.1*v).sin()
-                        +0.18*(s*1.89+0.09*v).cos();
-                    let inner = smoothstep(-8., 8., u + 7. - 0.23*v + 6.*wisps);
-                    let outer = 1.-smoothstep(151., 159., u+0.17*v);
-                    let end = 18. + 0.46*u + 0.88*(u-94.).max(0.) + 5.6*wisps;
-                    let coverage = inner*outer*smoothstep(-35.,-20.,v)
-                        * (1.-smoothstep(end-8.,end+7.,v));
-                    if coverage <= 0. { continue; }
-                    let density = (255.*coverage).round() as u8;
-                    if density <= a[i][0] && a[i][0] < 200 { continue; }
-                    let root = 1.-smoothstep(-4.,43.,v);
-                    let fibre = 4.4*(s*2.27+0.15*v).sin()+9.*wisps;
-                    let shadow = 3.8*(1.-smoothstep(0.,21.,(v+9.).abs()));
-                    let grey = 126. - 4.8*root - shadow + 0.76*fibre;
-                    let blend = coverage.max(a[i][0] as f32/255.);
-                    g[i] = (g[i] as f32 + blend*(grey-g[i] as f32)).round() as u8;
-                    a[i][0] = a[i][0].max(density);
-                    a[i][1] = (76. + 0.50*v + 0.05*u + 4.*wisps).clamp(31.,149.) as u8;
-                }
-            }
+        if (f.race,f.style,w,h)==(7,8,1024,1024) {
+            temple_sweep(&mut tex,&mut a,&mut g,&region);
+        }
+        if matches!((f.race,f.style,w,h),(6,4|8,1024,1024)) {
+            pigtail_cuff(f.style,&mut tex,&mut a,&mut g);
         }
         // Isolated hair-mask island on the bridge of Galka 6's nose.
         if (f.race, f.style, w, h) == (8, 6, 1024, 1024) {
@@ -1417,9 +1406,13 @@ impl Prep {
         }
         if w==h {
             complexion::prepare(f,w as usize,&mut tex,&a);
+            eye_study::cheek_light(f.race*10+f.style,w as usize,&mut tex,&a);
             auricle::prepare(f,w as usize,&mut tex,&mut a,&mut g);
         }
         let lip_surface = if w == h { mouth::prepare(f,w as usize,&mut tex,&mut a) } else { Vec::new() };
+        if w == h {
+            feathers::isolate(f.race * 10 + f.style, w as usize, &mut a, &mut region);
+        }
         let heritage=if (f.race,f.style,w,h)==(2,8,1024,1024) && crate::render::hf8_study()!=0 {
             None
         } else {heritage::prepare(f,w,h,&tex,&a,&g,&region)};
@@ -1659,6 +1652,9 @@ pub fn compose_prep(p: &Prep, s: &Settings, side: u8) -> Vec<u8> {
     eye_study::paint(&mut out,p.w as usize,p.f.race,p.f.style,s.eyes,true);
     marks_pass(p, &mut out, s, side);
     feathers::paint(p,s,&mut out);
+    if p.w==p.h && matches!(p.w,1024|2048) && !s.retail && s.on {
+        auricle::studs(p.f.race,p.f.style,p.w as usize,s.earrings,&mut out);
+    }
     bleed_edges(&mut out, p.w as usize, p.h as usize);
     if hair_debug() {
         dump_look(p, &out, side);
@@ -2544,7 +2540,7 @@ pub fn apply(gpu: &crate::render::Gpu, w: &mut World, r: &crate::render::ZoneRen
                     l.prep = m.prep;
                 }
                 let up = |rgba: Vec<u8>| {
-                    r.actor_texture(gpu, race, style, palette_light(race,face,&m.want.1), l.prep.as_ref().and_then(|(_,p)|p.hair_field(&m.want.1)), &crate::dat::zone::Texture::new("timeless look".into(), 0, m.w, m.h, rgba))
+                    r.actor_texture(gpu, race, style, palette_light(race,face,&m.want.1), m.want.1.earrings, l.prep.as_ref().and_then(|(_,p)|p.hair_field(&m.want.1)), &crate::dat::zone::Texture::new("timeless look".into(), 0, m.w, m.h, rgba))
                 };
                 let (left, seq) = up(m.left);
                 let right = m.right.map(up);
@@ -2683,7 +2679,7 @@ impl ActorLook {
                         self.prep = m.prep;
                     }
                     let up = |rgba: Vec<u8>| {
-                        r.actor_texture(gpu, race, style, palette_light(race,face,&m.want.1), self.prep.as_ref().and_then(|(_,p)|p.hair_field(&m.want.1)), &crate::dat::zone::Texture::new("timeless look".into(), 0, m.w, m.h, rgba))
+                        r.actor_texture(gpu, race, style, palette_light(race,face,&m.want.1), m.want.1.earrings, self.prep.as_ref().and_then(|(_,p)|p.hair_field(&m.want.1)), &crate::dat::zone::Texture::new("timeless look".into(), 0, m.w, m.h, rgba))
                     };
                     let (left, seq) = up(m.left);
                     let right = m.right.map(up);
@@ -2794,6 +2790,7 @@ pub fn start_for(race: u8, face: u16) -> Option<Settings> {
     if face < 16 {
         match (race,face/2+1) {
             (1,5) => s.native_ink=[0;3],
+            (1,6) => s.earrings=4,
             (7,2..=8) => s.native_ink=[1,0,0],
             _ => {}
         }
@@ -3284,6 +3281,129 @@ mod haircheck {
     }
 
     #[test]
+    fn pigtail_wrap_is_separate_from_dye() {
+        let mut tex=vec![255;1024*1024*4];
+        let mut mask=vec![[255,0,0,0];1024*1024];
+        let mut grey=vec![128;1024*1024];
+        for style in [4,8] {
+            pigtail_cuff(style,&mut tex,&mut mask,&mut grey);
+            for x in 528..636 {
+                for y in 800..944 {
+                    let i=y*1024+x;
+                    assert_eq!(mask[i][0],0);
+                    assert_eq!(tex[4*i+3],255);
+                }
+                let i=755*1024+x;
+                assert_eq!(mask[i][0],255);
+                assert!(grey[i]<145 && grey[i]>89);
+            }
+        }
+    }
+
+    #[test]
+    fn mithra_eight_diagonal_clears_center_and_brow() {
+        let n=1024*1024;
+        let mut tex=vec![255;n*4];
+        let mut mask=vec![[0;4];n];
+        let mut grey=vec![0;n];
+        let mut region=vec![0;n];
+        region[266*1024+282]=1;
+        temple_sweep(&mut tex,&mut mask,&mut grey,&region);
+        assert_eq!(mask[266*1024+282][0],0);
+        // The same diagonal crosses UV islands of different scales.
+        for (y, center) in [(264usize,165),(298,236),(332,289),(351,308)] {
+            let row=&mask[y*1024..(y+1)*1024];
+            assert!(row[..155].iter().all(|p|p[0]==0));
+            let edge=row.iter().position(|p|p[0]>127).unwrap();
+            assert!(edge.abs_diff(center)<=6,"at row {y} found {edge}");
+        }
+        assert!(mask[377*1024..].iter().all(|p|p[0]==0));
+    }
+
+    // CPU-only audit. Load the installed DATs through the real character
+    // loader, exercise the prepared masks, and optionally keep labelled
+    // geometry and colour samples for offline inspection.
+    #[test]
+    #[ignore = "requires installed HD faces and HUME_SHELL_TEST_GAME"]
+    fn installed_appearance_matrix() {
+        use crate::dat::character::{Look, load_character, pose, skin};
+        use crate::dat::DatIndex;
+        use std::io::Write;
+        let game=std::env::var_os("HUME_SHELL_TEST_GAME").unwrap();
+        let index=DatIndex::open_stock(std::path::Path::new(&game)).unwrap();
+        let output=std::env::var_os("HUME_AUDIT_DIR").map(std::path::PathBuf::from);
+        let subset=std::env::var("HUME_AUDIT_STYLES").unwrap_or_default();
+        for race in 1..=8u8 {
+            for style in 1..=8u8 {
+                let code=race*10+style;
+                if !subset.is_empty() && !subset.split(',').any(|s|s.parse::<u8>()==Ok(code)) {continue;}
+                let face=2*(style-1) as u16;
+                let ch=load_character(&index,&Look{race,face,..Default::default()}).unwrap();
+                let name=ch.face_texture.as_ref().unwrap();
+                let Some(t)=ch.textures.iter().find(|t|t.name==*name) else {panic!("no face on {code}")};
+                let (w,h)=(t.width,t.height);
+                assert!(w==h && matches!(w,1024|2048),"{code}: {w}x{h}");
+                let f=race_face(race,face).unwrap();
+                let prep=Prep::new(race_layers(race,style).unwrap(),f,t.rgba().to_vec(),w,h);
+                let mut s=start_for(race,face).unwrap();
+                let list=earring_options(race,style);
+                let mut area=0;
+                let mut overlap=0;
+                for &(choice,_) in list {
+                    if choice==0 || choice==4 {continue;}
+                    let mut changed=0;
+                    // Check the actual pixel effects including masks at the mount.
+                    auricle::jewel_pixels(race,style,w as usize,choice,|i,x,y| {
+                        if x*x+y*y<0.8 {
+                            changed+=1;
+                            area+=1;
+                            if prep.a[i][0]>64 || prep.tex[4*i+3]<123 {overlap+=1;}
+                        }
+                    });
+                    assert!(changed>5,"{code}/{choice}");
+                }
+                eprintln!("audit {code} {w} area {area} crossed {overlap} options {}",list.len());
+                assert_eq!(overlap,0,"{code}: earring mount reaches hair or transparent pixels");
+                let Some(dir)=&output else {continue};
+                let bone=match race {1=>52,2|3=>30,4=>57,5|6=>7,_=>40};
+                let world=pose(&ch.skeleton,&[]);
+                let b=world[bone];
+                let mut file=std::io::BufWriter::new(std::fs::File::create_new(dir.join(format!("{code}.head"))).unwrap());
+                for p in &ch.parts {
+                    let positions=skin(p,&world);
+                    for g in &p.groups {
+                        if g.texture!=*name {continue;}
+                        for tri in &g.triangles {
+                            for q in tri {
+                                let (point,normal)=positions[q.vertex as usize];
+                                let v=(b.q.conjugate()*(point-b.t))*1000.;
+                                let n=b.q.conjugate()*normal;
+                                for f in [v.x,v.y,v.z,n.x,n.y,n.z,q.uv[0],q.uv[1],g.part as f32,g.light] {
+                                    file.write_all(&f.to_le_bytes()).unwrap();
+                                }
+                            }
+                        }
+                    }
+                }
+                file.flush().unwrap();
+                s.earrings=list.last().map_or(0,|opt|opt.0);
+                let rgba=compose_prep(&prep,&s,LEFT);
+                write_png(&dir.join(format!("{code}.png")),&rgba,w,h);
+                if matches!(code,13|18|21|22|24|25|26|27|28|38|87) {
+                    s.hair=[244,236,229];
+                    s.tip=[91,65,183];
+                    s.two_tone=matches!(code,21|22|25|26);
+                    s.beard=Some([234,197,244]);
+                    if race==2 {s.earrings=5;}
+                    let check=compose_prep(&prep,&s,LEFT);
+                    write_png(&dir.join(format!("{code}d.png")),&check,w,h);
+                }
+            }
+        }
+    }
+
+
+    #[test]
     #[ignore]
     fn haircheck() {
         let Ok(dir) = std::env::var("HAIRCHECK_DIR") else { return };
@@ -3382,6 +3502,119 @@ fn palette_light(race:u8, face:u16, s:&Settings)->u8 {
     u8::from(race==8 && f.style==3 && f.hair==s.hair)
 }
 
+// Evaluate the two temple locks in frontal head coordinates. A line
+// of constant height + lateral distance descends outwards at 45 degrees.
+// This crosses three different texture scales between the band and brow.
+fn temple_sweep(tex:&mut [u8],a:&mut [[u8;4]],grey:&mut [u8],region:&[u8]) {
+    // Atlas pixels, height and lateral distance in mm, measured on the HD head.
+    const PATCHES:[[[f32;4];3];6]=[
+        [[248.,304.,64.43,32.08],[232.,240.,78.70,30.],[120.,240.,78.71,17.90]],
+        [[248.,304.,64.43,32.08],[368.,240.,78.42,45.8],[232.,240.,78.70,30.]],
+        [[366.,243.,78.42,45.8],[252.,304.,64.43,32.08],[366.,357.,55.33,50.22]],
+        [[256.,376.,52.96,33.56],[368.,360.,55.33,50.22],[248.,304.,64.43,32.08]],
+        [[112.,416.,45.6,12.99],[256.,376.,52.96,33.56],[248.,304.,64.43,32.08]],
+        [[120.,240.,78.71,17.9],[8.,384.,49.81,0.],[248.,304.,64.43,32.08]],
+    ];
+    for y in 241usize..373 {
+        for x in 133usize..370 {
+            let i=y*1024+x;
+            if a[i][2]!=0 || a[i][3]!=0 || region[i]!=0 || tex[4*i+3]<100 {continue;}
+            let mut score= -0.067;
+            let (mut h,mut z)=(0.,0.);
+            for [p,q,r] in PATCHES {
+                let (dx,dy)=(x as f32+0.5-p[0],y as f32+0.5-p[1]);
+                let (ax,ay,bx,by)=(q[0]-p[0],q[1]-p[1],r[0]-p[0],r[1]-p[1]);
+                let det=ax*by-ay*bx;
+                let (s,t)=((dx*by-dy*bx)/det,(ax*dy-ay*dx)/det);
+                let w=1.-s-t;
+                let edge=s.min(t).min(w);
+                if edge>score {
+                    score=edge;
+                    h=w*p[2]+s*q[2]+t*r[2];
+                    z=w*p[3]+s*q[3]+t*r[3];
+                }
+            }
+            if h<52. || z<15. {continue;}
+            let run=77.-h;
+            let across=h+z-96.35+0.31*(run*0.24).sin();
+            let fibre=across+0.19*(run*0.28+across*0.69).sin();
+            let grain=0.49*(fibre*4.6).sin()+0.28*(fibre*7.57+0.08*run).sin()
+                +0.23*(fibre*2.1+0.9).cos();
+            let fade=smoothstep(7.,21.,run);
+            let border=across+(0.36+0.28*fade)*grain+0.24*(run*0.92).sin()
+                -1.16*fade+0.52*fade*(run*0.61).sin();
+            if border < -8. && a[i][0]==0 {continue;}
+            let cover=smoothstep(-0.61,0.57,border);
+            // The original silvery base must not show between the wisps.
+            // Borrow nearby forehead pigment only where replacing a lock.
+            if cover<1. && (a[i][0]>0 || tex[4*i].abs_diff(tex[4*i+2])<46) {
+                let donor=y*1024+((x as f32-74.).max(84.) as usize).min(164);
+                if tex[donor*4].saturating_sub(tex[donor*4+2])>49 {
+                    tex.copy_within(4*donor..4*donor+3,4*i);
+                }
+            }
+            a[i][0]=(255.*cover).round() as u8;
+            if cover>0. {
+                let contact=1.-smoothstep(0.,6.5,run);
+                let tuck=smoothstep(41.,49.,z);
+                grey[i]=(126.+15.3*grain+3.5*(fibre*1.57).sin()-7.*contact-7.3*tuck).round() as u8;
+                a[i][1]=(78.+run*1.12+0.31*z+2.*grain).clamp(48.,145.) as u8;
+            }
+        }
+    }
+}
+
+// Maps to fit_pigtail_wrap. The woven cuff is not part of either dye.
+// Its lower UV edge has its own gutter, separate from the roots below.
+fn pigtail_cuff(style:u8,tex:&mut [u8],mask:&mut [[u8;4]],grey:&mut [u8]) {
+    for y in 696usize..=764 {
+        let v=(y as f32+0.5)/8.;
+        let lo=60.7+(v-88.).max(0.)*0.75;
+        let hi=91.4-(v-88.).max(0.)*0.76;
+        for x in (8.*lo) as usize..=(8.*hi) as usize {
+            let i=y*1024+x;
+            if tex[4*i+3]<200 {continue;}
+            let reach=smoothstep(89.,94.6,v);
+            let lane=(x as f32-608.)/(1.+0.039*(94.6-v));
+            let seed=lane+0.66*(v*0.57+0.045*lane).sin();
+            let filaments=6.*(seed*1.16).sin()+4.5*(seed*2.25).cos()+4.*(seed*0.39).sin();
+            let contact=1.-smoothstep(0.,1.9,94.6-v);
+            let g=126.+filaments-13.*contact;
+            let mix=if mask[i][0]<200 {1.} else {reach};
+            grey[i]=(grey[i] as f32*(1.-mix)+g*mix).round() as u8;
+            mask[i][0]=255;
+            mask[i][1]=(mask[i][1] as f32*(1.-mix)+(99.-31.*reach)*mix).round() as u8;
+        }
+    }
+    for y in 792usize..952 {
+        let v=((y as f32+0.5-800.)/144.).clamp(0.,1.);
+        for x in 520usize..644 {
+            let i=y*1024+x;
+            let u=((x as f32+0.5-528.)/108.).clamp(0.,1.);
+            let warp=(u*257.6+0.42*(v*42.).sin()).sin();
+            let weft=(v*272.+0.31*warp).cos();
+            let fold=0.82+0.21*(u*std::f32::consts::PI).sin()+0.034*warp+0.029*weft+0.044*(u*21.+2.6*v).cos();
+            let chevron=v-0.64+0.36*(1.-u);
+            let line=|d:f32,w:f32|1.-smoothstep(w-0.006,w+0.006,d.abs());
+            let edge=line(v-0.108,0.037).max(line(chevron,0.037)).max(line(chevron-0.105,0.010));
+            let seam=line(v-0.035,0.018).max(line(v-0.183,0.018)).max(line(chevron+0.05,0.023));
+            let stitches=line(v-0.147,0.012)*smoothstep(-0.32,0.1,(u*88.).sin());
+            let gold=edge.max(0.82*stitches);
+            let satin=if style==4 {[69.,78.,121.]} else {[130.,67.,44.]};
+            let cord=if style==4 {[161.,78.,59.]} else {[45.,62.,93.]};
+            let glint=0.91+0.10*(u*13.+v*2.).sin()+0.11*((v-0.093)*56.).cos();
+            let under=0.74+0.26*smoothstep(0.,0.08,v);
+            for ch in 0..3 {
+                let weave=satin[ch]+(cord[ch]-satin[ch])*line(v-0.264,0.053);
+                let thread=[241.,192.,115.][ch]*glint;
+                let light=weave*(1.-seam*0.52)*(1.-gold)+thread*gold;
+                tex[4*i+ch]=(light*under*fold).round() as u8;
+            }
+            mask[i][0]=0;
+        }
+    }
+}
+
 // Restore the wrap on Tarutaru F2 and F6. The two knots occupy the
 // same panels. Keep F2's original copper and silver weave, extending
 // intact threads over the damaged triangle. F6 has vertical hair in
@@ -3435,7 +3668,7 @@ impl Prep {
         // Supply the original dye to rest-space strokes even for a single
         // shade. This reuses the fibre map and adds no allocation on that path.
         if single && !matches!(10*self.f.race+self.f.style,
-            11 | 21..=23 | 26 | 31..=33 | 37 | 42..=44 | 46 | 47 | 51..=58 | 61..=68 | 72 | 73 | 77) {
+            11 | 21..=24 | 26 | 31..=33 | 37 | 42..=44 | 46 | 47 | 51..=58 | 61..=68 | 72 | 73 | 77) {
             return None;
         }
         // A separate beard overrides the continuous mane. Keep that
@@ -3942,7 +4175,6 @@ fn fasteners(p:&Prep,s:&Settings,out:&mut [u8]){
     let (x0,y0,x1,y1)=match code {
         45=>(120,37,128,53),
         62|66=>(42,71,58,83),
-        64|68=>(64,96,87,123),
         75=>(59,40,100,98),
         76=>(0,29,48,36),
         78=>(60,70,128,77),
@@ -3968,11 +4200,6 @@ fn fasteners(p:&Prep,s:&Settings,out:&mut [u8]){
                     smoothstep(42.6,43.7,u)*(1.-smoothstep(56.,57.25,u))
                         *smoothstep(lo,lo+6.,y)*(1.-smoothstep(hi-5.,hi,y))
                 },
-                64|68=>{
-                    let bound=86.6-0.27*(v-96.);
-                    smoothstep(64.,65.1,u)*(1.-smoothstep(bound-1.2,bound,u))
-                        *smoothstep(96.,97.4,v)*(1.-smoothstep(120.5,123.,v))
-                },
                 76=>smoothstep(29.,31.5,v)*(1.-smoothstep(35.3,36.,v))*(1.-smoothstep(44.,48.,u)),
                 75=>smoothstep(2.,8.,old[2]-old[0])*smoothstep(39.5,42.,v)*(1.-smoothstep(91.,96.,v)),
                 _=>smoothstep(70.,72.,v)*(1.-smoothstep(75.,77.,v)),
@@ -3992,7 +4219,6 @@ fn fasteners(p:&Prep,s:&Settings,out:&mut [u8]){
                 let (goal,weight)=match code {
                     45=>(sampled[c]+(light-68.).clamp(-35.,38.)*0.37,0.92),
                     62|66=>(sampled[c]+(light-70.).clamp(-28.,38.)*0.31,0.87),
-                    64|68=>(sampled[c]+(light-63.).clamp(-22.,22.)*0.28,0.935),
                     76=>(sampled[c]+(light-66.).clamp(-30.,28.)*0.13,0.95),
                     75=>(sampled[c]+(light-31.).clamp(-12.,26.)*0.48,0.81),
                     _=>(sampled[c]+(light-93.).clamp(-48.,38.)*0.24,0.51),

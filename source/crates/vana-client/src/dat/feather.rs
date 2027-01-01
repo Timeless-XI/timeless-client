@@ -14,7 +14,19 @@ fn fit_feathers(parts: &mut [MeshPart], code: u8, width: u32) {
                 continue;
             }
             for (ti, t) in g.triangles.iter().enumerate() {
-                let uv = t.map(|v| v.uv.map(|f| (f * 65536.).round() as i32));
+                let mut uv = t.map(|v| v.uv.map(|f| (f * 65536.).round() as i32));
+                // The current F6 atlas pulls one of the six brow triangles
+                // inward. Recognize that exact inset on either mirrored half.
+                if code == 66 {
+                    let pairs = [
+                        ([9607, 62999], [9728, 62976]),
+                        ([9607, 64459], [9728, 64512]),
+                        ([3284, 62999], [3072, 62976]),
+                    ];
+                    if pairs.iter().all(|(old, _)| uv.contains(old)) {
+                        uv = uv.map(|p| pairs.iter().find(|a| a.0 == p).unwrap().1);
+                    }
+                }
                 for order in if p.mirrored {
                     [
                         [0, 2, 1],
