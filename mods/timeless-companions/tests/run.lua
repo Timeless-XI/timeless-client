@@ -60,7 +60,7 @@ local function cm_lines()
   l[#l + 1] = "CM1|P|1802|name=Shantotto Junior,job=6,lv=75,sjob=13,slv=37,hpp=100,mpp=0,kept=0,bond=,pe=Cheeky"
   l[#l + 1] = "CM1|P|1803|name=Mira,job=3,lv=75,sjob=5,slv=37,hpp=92,mpp=81,kept=2,bond=Sworn,pe=Gentle"
   l[#l + 1] = "CM1|K|1|name=Brokk,job=7,race=8,points=320,rank=Trusted,at=300,next=Veteran,nextat=700,where=party,wait=0,pe=Stalwart,kl=212,lg=0"
-  l[#l + 1] = "CM1|G|1|rev=0,ws=0,mp=-1,cure=-1,first=-1,recall=0,undo=0,win=,act=0"
+  l[#l + 1] = "CM1|G|1|rev=0,ws=0,mp=4294967295,cure=4294967295,first=4294967295,recall=0,undo=0,win=,act=0"
   l[#l + 1] = "CM1|K|2|name=Mira,job=3,race=7,points=2400,rank=Sworn,at=2000,next=,nextat=0,where=party,wait=0,pe=Gentle,kl=980,lg=0"
   l[#l + 1] = "CM1|G|2|rev=123,ws=10,mp=-1,cure=65,first=-1,recall=1,undo=1,win=Leaping Lizzy,act=2"
   l[#l + 1] = "CM1|K|3|name=Vex,job=4,race=3,points=40,rank=Acquainted,at=0,next=Friendly,nextat=100,where=wait,wait=300,pe=Fiery,kl=31,lg=0"
@@ -239,6 +239,9 @@ check(#H.take_sent()==0,"erasure cancelled")
 H.click(manager.WIN,"kept","plan1")
 H.run(0.2)
 check(not H.region(manager.WIN,"kept","erase2"),"one plan expanded")
+for _,key in ipairs({"mp35","cure85","first1"}) do
+  check(not H.region(manager.WIN,"kept","plan1"..key),"unsigned unavailable option hidden: "..key)
+end
 H.click(manager.WIN,"kept","remember1")
 H.run(0.6)
 check(H.take_sent()[1]=="plan recall 1 s1r0 Brokk","remember is opt in")
@@ -496,6 +499,13 @@ do
     feed('A|2|live='..rawLong:sub(1,99)..'x')
     feed('Z|0|count=0,lines=6')
     check(sample.kept[1].plan.advanced.live==rawLong,'long feed assembled')
+    for _,marker in ipairs({'-1','4294967295'}) do
+      feed('B|0|count=0') feed('K|1|name=Odette,job=6')
+      feed('G|1|ws=0,cure='..marker..',mp='..marker..',first='..marker..',recall=0,win=,rev=4294967295,undo=0,act=0')
+      feed('Z|0|count=0,lines=4')
+      local plan=sample.kept[1].plan
+      check(plan.mp==-1 and plan.cure==-1 and plan.first==-1 and plan.rev==4294967295,'job defaults and full unsigned revision: '..marker)
+    end
     local shadow=S.blank()
     shadow.rows={{target=3,action=4,first=P.condition('HP below 80%'),second=1},{target=3,action=6,first=P.condition('HP below 30%'),second=1}}
     check(S.conflict(shadow)==2,'heal overlap warning')

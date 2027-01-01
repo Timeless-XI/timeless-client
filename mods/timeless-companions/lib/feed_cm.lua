@@ -215,6 +215,11 @@ function protocol.feed(model, line, now)
     elseif (kind == 'G') then
         local partner = b.kept[#b.kept]
         if partner and partner.slot == id and kv.ws and kv.cure and kv.mp and kv.first and kv.recall and kv.win and kv.rev and kv.undo and kv.act then
+            -- Some map servers serialize the unavailable marker (-1) as uint32.
+            -- Only these three fields use it. Revisions and packed rules are unsigned.
+            for _, key in ipairs({'mp', 'cure', 'first'}) do
+                if kv[key] == 4294967295 then kv[key] = -1 end
+            end
             partner.plan = kv
         end
     elseif kind == 'A' then
