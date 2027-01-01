@@ -72,6 +72,9 @@ pub fn regions(ffximain: &[u8]) -> Vec<Region> {
             oy: s16(r, 12),
         })
         .take_while(|r| r.scale != 0)
+        .chain(crate::gullwatch::charts::PAGES.into_iter().map(|(zone,scale,ox,oy)| Region {
+            zone: zone as i16, key: 0, num: 0, flags: 0, scale, ki: -1, file: 0, ox, oy,
+        }))
         .collect()
 }
 
@@ -140,6 +143,9 @@ impl Region {
 
     /// FUN_101ef690: the map DAT by the low nibble of the flags.
     pub fn file_id(&self) -> u32 {
+        if crate::gullwatch::online::name(self.zone as u32).is_some() {
+            return crate::gullwatch::charts::LOCAL + self.zone as u32;
+        }
         let i = self.file as i32;
         match self.flags & 0xf {
             0 => (i + 0x14c0) as u32,
@@ -3028,6 +3034,9 @@ fn marker(gu: &mut GameUi, x: f32, y: f32, facing: f32, shade: f32) {
 
 /// The map DAT's first image.
 fn decode(index: &DatIndex, file: u32) -> Loaded {
+    if let Some(chart) = crate::gullwatch::charts::decode(file) {
+        return Some(chart);
+    }
     let bytes = index.read(file).ok()?;
     let ui = crate::dat::ui::UiFile::parse(&bytes).map_err(|e| log::warn!("map {file}: {e:#}")).ok()?;
     let (name, img) = ui.images.into_iter().next()?;

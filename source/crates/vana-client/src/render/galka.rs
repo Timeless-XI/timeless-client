@@ -105,3 +105,18 @@ pub(super) fn posed(ch: &Character) -> Vec<(usize, Vec<u32>)> {
     }
     out
 }
+
+pub(super) fn keeper_planes(index: usize) -> Vec<u8> {
+    const LEN: usize = 768 * 768 + 384 * 384 + 192 * 192 + 96 * 96 + 48 * 48 + 24 * 24;
+    static PLANES: &[u8; LEN * 11] = include_bytes!("../client/timeless/lucent/galka_coat.bin");
+    let mut rgba = Vec::with_capacity(4 * LEN);
+    for i in 0..LEN {
+        rgba.extend_from_slice(&[
+            PLANES[index * LEN + i],
+            PLANES[8 * LEN + i],
+            PLANES[9 * LEN + i],
+            PLANES[10 * LEN + i],
+        ]);
+    }
+    rgba
+}

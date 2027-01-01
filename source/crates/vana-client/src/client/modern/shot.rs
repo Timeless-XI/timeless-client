@@ -623,6 +623,7 @@ fn sample(m: &Modern, ctx: &egui::Context, layout: &mut Layout, opts: &Opts) {
                 cmds: None,
             }),
             waiting: false,
+            page: None,
             unread,
             hint: None,
             alpha: Vec::new(),

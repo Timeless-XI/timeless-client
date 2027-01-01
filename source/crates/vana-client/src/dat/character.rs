@@ -1,5 +1,6 @@
 //! Character models: skeleton (0x29), skinned mesh (0x2A), animation (0x2B) and textures (0x20).
 
+mod keeper_faces;
 use super::zone::{Texture, parse_img};
 use super::{DatIndex, chunks};
 use anyhow::{Context, Result, bail};
@@ -3478,12 +3479,17 @@ fn load_look(index: &DatIndex, look: &Look) -> Result<Character> {
                 continue;
             }
         };
+        // Only the local Keeper index carries these hand-authored actor faces.
+        let keeper_face = slot == "face" && index.local_heads.is_some();
+        if keeper_face {
+            keeper_faces::prepare(index, look, &ch, &mut f);
+        }
         // Galka 1B through 4B have incompatible samples in the HD
         // style masks. Pair the canonical geometry with its own atlas
         // before applying B's colours. Preserve the B texture identifier
         // so simultaneous A and B actors still have independent materials.
         let mut shared_coat = false;
-        if slot == "face" && look.race == 8 && matches!(look.face, 1 | 3 | 5 | 7)
+        if !keeper_face && slot == "face" && look.race == 8 && matches!(look.face, 1 | 3 | 5 | 7)
             && std::env::var("TIMELESS_CLASSIC_FACES").as_deref() != Ok("1")
             && let [original] = f.textures.as_slice()
             && original.width >= 512 && original.width == original.height
@@ -3505,7 +3511,7 @@ fn load_look(index: &DatIndex, look: &Look) -> Result<Character> {
         }
         // Resolve the atlas first. The shared Galka mesh retains A's
         // UVs even when B is loaded first, so register both guides on A.
-        if slot=="face" && look.face<16 && (1..=8).contains(&look.race)
+        if !keeper_face && slot=="face" && look.face<16 && (1..=8).contains(&look.race)
             && f.textures.iter().any(|t| t.width>=1024 && t.height==t.width)
             && std::env::var("TIMELESS_CLASSIC_FACES").as_deref()!=Ok("1") {
             if look.race!=2 || !matches!(look.face,14|15) || crate::render::hf8_study()==0 {
@@ -3515,7 +3521,7 @@ fn load_look(index: &DatIndex, look: &Look) -> Result<Character> {
         // The nine extended Mithra shells still use the old ear layout.
         // Transfer just the matching ear corners to the packed HD layout.
         // Require the full patch on both halves before changing either.
-        if slot == "face" && look.race == 7 && (16..=24).contains(&look.face)
+        if !keeper_face && slot == "face" && look.race == 7 && (16..=24).contains(&look.face)
             && std::env::var("TIMELESS_CLASSIC_FACES").as_deref() != Ok("1")
             && matches!(f.textures.as_slice(), [tex] if tex.width == 1024 && tex.height == 1024)
             && let Some(id) = part_file(7, 0, [0,2,2,4,6,8,10,12,14][usize::from(look.face - 16)])
@@ -3579,7 +3585,7 @@ fn load_look(index: &DatIndex, look: &Look) -> Result<Character> {
         if slot == "range" && !f.parts.is_empty() {
             ch.init_hidden[2][0] = true;
         }
-        if slot == "face" {
+        if !keeper_face && slot == "face" {
             // The two centre vertices at the inner lip differ by about
             // 0.07 mm on these two heads. Keep the cavity UVs and normals
             // but skin the seam to the exact lower-lip edge during speech.
@@ -4430,6 +4436,10 @@ fn load_look(index: &DatIndex, look: &Look) -> Result<Character> {
                     }
                 }
             }
+        }
+        // Both the creator and the Keeper prepare their own face. The
+        // renderer still needs the name of the resulting atlas in either case.
+        if slot == "face" {
             ch.face_texture = f.textures.first().map(|t| t.name.clone());
         }
         ch.parts.extend(f.parts);

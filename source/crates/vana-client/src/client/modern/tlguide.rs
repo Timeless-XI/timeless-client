@@ -24,10 +24,17 @@ pub(super) fn tracked(w: &World) -> Option<&Step> {
 
 /// The mission's name from the game's own log (the nation's "between missions" has none).
 pub(super) fn mapped(w: &World) -> Option<&Step> {
+    if !w.island_guide_hidden && crate::gullwatch::online::name(w.pos_zone.into()).is_some() {
+        // Await this zone's objective instead of briefly showing a mainland mission.
+        return w.island_step.as_ref().filter(|s| s.zone == w.pos_zone);
+    }
     w.tlmap.book.route.as_ref().or_else(|| tracked(w))
 }
 
 pub(super) fn mission_name(w: &World, s: &Step) -> String {
+    if s.log == 250 {
+        return String::new();
+    }
     if s.mission == mguide::NONE {
         return "Your next mission".into();
     }
@@ -254,10 +261,18 @@ pub(super) fn draw(p: &mut Panels, w: &mut World) {
                 }
             });
         }
-        if step.log >= 250 { stop = ui.small_button("Stop tracking").clicked(); }
+        if step.log >= 250 {
+            stop = ui.small_button(if step.log == 250 { "Hide until next visit" } else { "Stop tracking" }).clicked();
+        }
         });
     });
-    if stop { w.tlmap.book.stop(); }
+    if stop {
+        if step.log == 250 {
+            w.island_guide_hidden = true;
+        } else {
+            w.tlmap.book.stop();
+        }
+    }
     if show_route {
         super::tlmap::open_mission(w);
     }

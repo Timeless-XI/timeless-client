@@ -76,7 +76,7 @@ pub struct PipeCache {
     mips: std::sync::OnceLock<mipgen::Pipes>,
     anim: std::sync::OnceLock<(wgpu::ComputePipeline, wgpu::BindGroupLayout)>,
     cloth: std::sync::OnceLock<(wgpu::ComputePipeline, wgpu::ComputePipeline, wgpu::BindGroupLayout)>,
-    zone: std::sync::Mutex<HashMap<wgpu::TextureFormat, ZonePipes>>,
+    zone: std::sync::Mutex<HashMap<(wgpu::TextureFormat, bool), std::sync::Arc<std::sync::OnceLock<ZonePipes>>>>,
 }
 
 impl PipeCache {
@@ -93,8 +93,32 @@ impl PipeCache {
     }
 
     pub fn zone(&self, format: wgpu::TextureFormat) -> ZonePipes {
-        let mut z = self.zone.lock().unwrap_or_else(|e| e.into_inner());
-        z.entry(format).or_insert_with(|| ZonePipes::new(&self.device, format)).clone()
+        self.zone_for(format, false)
+    }
+
+    // A DX12 driver can spend more than a minute compiling a new material.
+    // Share only the per-format cell. Never hold the cache mutex across a
+    // driver call, so titles, ordinary zones and the loading UI keep drawing.
+    fn slot(&self, format: wgpu::TextureFormat, islands: bool) -> std::sync::Arc<std::sync::OnceLock<ZonePipes>> {
+        self.zone.lock().unwrap_or_else(|e| e.into_inner()).entry((format, islands)).or_default().clone()
+    }
+
+    fn zone_for(&self, format: wgpu::TextureFormat, islands: bool) -> ZonePipes {
+        self.slot(format, islands).get_or_init(|| ZonePipes::new(&self.device, format, islands)).clone()
+    }
+
+    pub(crate) fn prepare_islands(
+        &self,
+        format: wgpu::TextureFormat,
+    ) -> Option<impl FnOnce() + Send + 'static + use<>> {
+        let slot = self.slot(format, true);
+        if slot.get().is_some() {
+            return None;
+        }
+        let device = self.device.clone();
+        Some(move || {
+            slot.get_or_init(|| ZonePipes::new(&device, format, true));
+        })
     }
 }
 
@@ -674,10 +698,13 @@ impl Camera {
 }
 
 pub struct ZoneRenderer {
+    visiting_actor: Option<(wgpu::RenderPipeline, wgpu::RenderPipeline)>,
+    pub(crate) aevora: Option<std::sync::Arc<crate::gullwatch::online::District>>,
     /// The point-light table the scenery reads, and its keys by slot.
     pub lights: wgpu::Buffer,
     pub light_keys: Vec<u32>,
     scenery: [[wgpu::RenderPipeline; 3]; 4],
+    preview_depth: Option<[wgpu::RenderPipeline; 3]>,
     /// Modes 2 / 3 (the blended classes) for furniture: depth writes on, no bias (batch 7 item 23).
     scenery_furn: [[wgpu::RenderPipeline; 3]; 2],
     scenery_fringe: [wgpu::RenderPipeline; 3],
@@ -729,6 +756,8 @@ pub struct ZoneRenderer {
     /// Ours (client/night.rs): the night uniforms (Uniforms::night, slot_scale); night[0] = 0 leaves retail's.
     pub night: [f32; 4],
     pub slot_scale: [f32; LIGHTS],
+    /// Set only in the private preview, on a pair of registered poses.
+    pub glass_mix: f32,
     /// Ours (client/storm.rs): the weather uniform (Uniforms::weather); zero leaves retail's.
     pub weather: [f32; 4],
     /// Timeless XI (client/storm.rs): wet ground after rain (Uniforms::wet); zero leaves it dry.
@@ -784,6 +813,7 @@ pub struct ZoneRenderer {
     indices: wgpu::Buffer,
     draws: Vec<Draw>,
     skin_pipeline: wgpu::RenderPipeline,
+    vision_pipeline: wgpu::RenderPipeline,
     shine_pipeline: wgpu::RenderPipeline,
     shine_buf: wgpu::Buffer,
     shine_wrap_layout: wgpu::BindGroupLayout,
@@ -805,6 +835,8 @@ pub struct ZoneRenderer {
     /// Lamp shadows (render/lampshadow.rs): the maps (always made) and this frame's lamps (light slot, matrix,
     /// position; empty = none), which the client sets.
     lamp_shadow: lampshadow::LampShadows,
+    gw_pigments: wgpu::TextureView,
+    gw_cloud_sea: wgpu::TextureView,
     pub lamp_shadows: Vec<(u32, Mat4, Vec3)>,
     /// The real shadows' level from the Vana'diel clock (sunshadow::twilight; 0 at the sun / moon change) and their PCF
     /// spacing (softer by the moon).
@@ -1109,8 +1141,82 @@ fn view_bind_group(
     sampler: &wgpu::Sampler,
     view: &wgpu::TextureView,
 ) -> wgpu::BindGroup {
-    tagged_group(gpu,layout,sampler,view,false,view,[0.;24],false)
+    tagged_group(gpu,layout,sampler,view,false,view,[0.;24],false,None)
 }
+
+pub struct KeeperField<'a> {
+    pub optical: &'a std::sync::OnceLock<wgpu::TextureView>,
+    pub anatomy: fn(u8,u8,usize,&[[u8;4]])->Vec<u8>,
+    pub join_beard: bool,
+    pub view: &'a std::sync::OnceLock<wgpu::TextureView>,
+    pub shade: &'a [u8],
+    pub mask: &'a [[u8;4]],
+    pub region: &'a [u8],
+
+}
+
+impl KeeperField<'_> {
+    pub(crate) fn texture(&self, gpu: &Gpu, axis: &[u8], size: usize) -> &wgpu::TextureView {
+        self.view.get_or_init(|| {
+            let n = size.min(1024);
+            let step = size / n;
+            let mut data = Vec::with_capacity(n * n * 4);
+            for y in 0..n {
+                for x in 0..n {
+                    let at = ((y * 256 / n) * 256 + x * 256 / n) * 2;
+                    let mut sum = 0;
+                    let mut weight = 0;
+                    for b in y*step..(y+1)*step {
+                        for a in x*step..(x+1)*step {
+                            let i = b * size + a;
+                            let m = self.mask[i];
+                            let linked = self.join_beard && self.region[i] == 2;
+                            if (self.region[i] == 0 || linked) && m[2] == 0 && m[3] == 0 {
+                                sum += self.shade[i] as u32 * m[0] as u32;
+                                weight += m[0] as u32;
+                            }
+                        }
+                    }
+                    let grey = if weight > 0 { (sum / weight) as u8 } else { 128 };
+                    data.extend_from_slice(&[axis[at],axis[at+1],grey,(weight/(step*step) as u32) as u8]);
+                }
+            }
+            // Four smaller levels keep the physical dye line in place
+            // at grazing angles. Weight relief by actual scalp coverage.
+            let mut offset = 0;
+            let mut side = n;
+            for _ in 0..4 {
+                let next = data.len();
+                for y in (0..side).step_by(2) {
+                    for x in (0..side).step_by(2) {
+                        let i = offset + 4 * (y*side+x);
+                        let mut sum = [0u32;4];
+                        for at in [i, i+4, i+side*4, i+side*4+4] {
+                            let a = data[at+3] as u32;
+                            sum[0] += data[at] as u32;
+                            sum[1] += data[at+1] as u32;
+                            sum[2] += data[at+2] as u32 * a;
+                            sum[3] += a;
+                        }
+                        let g = if sum[3] == 0 {128} else {sum[2]/sum[3]};
+                        data.extend_from_slice(&[(sum[0]/4) as u8,(sum[1]/4) as u8,g as u8,((sum[3]+2)/4) as u8]);
+                    }
+                }
+                offset = next;
+                side /= 2;
+            }
+            gpu.device.create_texture_with_data(&gpu.queue, &wgpu::TextureDescriptor {
+                label: Some("HD strand orientation, relief and dye coverage"),
+                size: wgpu::Extent3d {width:n as u32,height:n as u32,depth_or_array_layers:1},
+                mip_level_count:5, sample_count:1, dimension:wgpu::TextureDimension::D2,
+                format:wgpu::TextureFormat::Rgba8Unorm, usage:wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats:&[],
+            }, wgpu::util::TextureDataOrder::LayerMajor, &data).create_view(&Default::default())
+        })
+    }
+}
+
+
 
 /// Rest-space two-tone material. Keep per-face strand relief and
 /// coverage independent from the player's two chosen colours.
@@ -1186,7 +1292,8 @@ impl HairField<'_> {
     }
 }
 
-fn tagged_group(gpu:&Gpu,layout:&wgpu::BindGroupLayout,sampler:&wgpu::Sampler,view:&wgpu::TextureView,custom:bool,axis:&wgpu::TextureView,eyes:[f32;24],garnet:bool)->wgpu::BindGroup{
+fn tagged_group(gpu:&Gpu,layout:&wgpu::BindGroupLayout,sampler:&wgpu::Sampler,view:&wgpu::TextureView,custom:bool,axis:&wgpu::TextureView,eyes:[f32;24],garnet:bool,keeper:Option<(&wgpu::TextureView,&wgpu::TextureView)>)->wgpu::BindGroup{
+    let (energy, anatomy) = keeper.unwrap_or((view, view));
     // Page table followed by 16x16 tiles with a one-pixel sampling apron.
     // For all unrelated draws just bind the existing inert fallback.
     // Galka uses the lower stroke sheets as well. Only the contour
@@ -1227,6 +1334,8 @@ fn tagged_group(gpu:&Gpu,layout:&wgpu::BindGroupLayout,sampler:&wgpu::Sampler,vi
             wgpu::BindGroupEntry { binding: 2, resource: flag.as_entire_binding() },
             wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(view) },
             wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(sampler) },
+            wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::TextureView(energy) },
+            wgpu::BindGroupEntry { binding: 7, resource: wgpu::BindingResource::TextureView(anatomy) },
         ],
     })
 }
@@ -1308,6 +1417,11 @@ pub struct ActorGpu {
     pub snow: f32,
     /// Timeless XI: mud on its lower body and sides (client/timeless/mud.rs, 0..1): zone.wgsl's mud_coat.
     pub mud: f32,
+    pub gullwatch: [f32; 3],
+    pub blink:f32,
+    /// Resident prop timing, blend, recognition and expression. Only used
+    /// in the separate offline preview's un-tinted character pass.
+    pub watch:[f32;4],
     /// Timeless XI: the vines and moss on its body glowing (client/timeless/overgrowth.rs, 0..1): zone.wgsl's vein_glow.
     pub veins: f32,
     /// Timeless XI: how dried that mud is (0 wet .. 1 pale and cracked).
@@ -1442,6 +1556,15 @@ pub fn piece_textures(ch: &crate::dat::character::Character) -> Vec<(String, Str
 impl SkinMesh {
     pub fn build(ch: &crate::dat::character::Character) -> Self {
         let bones = ch.skeleton.bones.len().min(MAX_BONES);
+        // Only the eight clothed Keepers carry this texture namespace.
+        // The ordinary actor shader expects the second material lane to be
+        // exactly 0 or 1, including on people wearing the same base armour.
+        let keeper = ch.textures.iter().any(|t| t.name.starts_with("Lucent/"));
+        let hand = if keeper { hand_bones(&ch.skeleton) } else { Vec::new() };
+        let handed = |inf: &[crate::dat::character::Influence]| -> f32 {
+            inf.iter().take(2).map(|i| i.weight * hand.get(i.bone).copied().unwrap_or(0.0)).sum::<f32>().clamp(0.0, 1.0)
+        };
+
         let slot_of = |b: usize| if b < bones { b as u32 } else { bones as u32 };
         let mut verts: Vec<SkinVertex> = Vec::new();
         let mut groups = Vec::new();
@@ -1467,6 +1590,8 @@ impl SkinMesh {
             let wep = n.strip_prefix("wep").and_then(|d| d.parse::<u8>().ok()).filter(|d| *d < 16).unwrap_or(NO_WEP);
             for g in &part.groups {
                 let start = verts.len() as u32;
+                let craft = g.texture.strip_prefix("Lucent/").and_then(|s| s.parse::<u8>().ok()).unwrap_or(0);
+                let cloth = part.cloth as u32 as f32;
                 let piece = match tex_ids.iter().position(|t| *t == g.texture) {
                     Some(k) => k,
                     None => {
@@ -1498,6 +1623,22 @@ impl SkinMesh {
                 let mut cut = None;
                 for (j, ti) in order.iter().enumerate() {
                     let t = &g.triangles[*ti];
+                    // The four measured UV layouts in the offline mirror.
+                    // Carry the surface on the triangle, not in the material
+                    // image. Never infer skin from the tint of a belt or cuff.
+                    let surface = match g.texture.as_str() {
+                        _ if !keeper => 0,
+                        "tim     hf_b01_2" => 1,
+                        "tim     hf_l01_2" => 2,
+                        "tim     mt_b72_1" | "tim     gl_lc2_1" => {
+                            let x = t.iter().map(|a| a.uv[0]).sum::<f32>() * (128.0/3.0);
+                            let y = t.iter().map(|a| a.uv[1]).sum::<f32>() / 3.0;
+                            if g.texture == "tim     mt_b72_1" {
+                                if x > 103.0 && (168.0..224.0).contains(&(256.0*y)) { 3 } else { 0 }
+                            } else if y*128.0 < 28.0 { 4 } else { 0 }
+                        }
+                        _ => 0,
+                    };
                     if split.as_ref().is_some_and(|o| o[*ti]) && cut.is_none() {
                         cut = Some((j, verts.len() as u32));
                     }
@@ -1514,7 +1655,10 @@ impl SkinMesh {
                             bones: [slot_of(i0.bone), b1],
                             w: [i0.weight, w1],
                             uv: c.uv,
-                            mat: [g.light, part.cloth as u32 as f32],
+                            mat: [g.light, if keeper {
+                                cloth + (handed(inf) * 100.).round() * 2.
+                                    + 32768.0 * surface as f32 + 256.0 * craft as f32
+                            } else { cloth }],
                             cloth: if face == 1 && sim.is_none() && !fur_rest.is_empty() {
                                 galka::coordinate(&fur_rest, inf)
                             } else { cloth_of(c.vertex) } | piece << 24 | face << 30,
@@ -1686,6 +1830,7 @@ impl ZoneRenderer {
 
 #[derive(Clone)]
 struct Skinned {
+    keeper: bool,
     vertices: wgpu::Buffer,
     /// The shine pass's group 3 over these vertices (read as storage for the wrap), made at the first shine.
     shine: std::sync::Arc<std::sync::OnceLock<wgpu::BindGroup>>,
@@ -1727,6 +1872,7 @@ pub struct ZonePipes {
     pose_layout: wgpu::BindGroupLayout,
     /// Scenery by Draw::mode (opaque, cut out, blend, blend + cut out) and cull (none, back, front).
     scenery: [[wgpu::RenderPipeline; 3]; 4],
+    preview_depth: Option<[wgpu::RenderPipeline; 3]>,
     scenery_furn: [[wgpu::RenderPipeline; 3]; 2],
     /// Timeless XI (Soft Leaf Edges): the cut-out scenery's blended edges (zone.wgsl fs_alpha_fringe), by cull.
     scenery_fringe: [wgpu::RenderPipeline; 3],
@@ -1735,6 +1881,7 @@ pub struct ZonePipes {
     actor_pipeline: wgpu::RenderPipeline,
     sky_pipeline: wgpu::RenderPipeline,
     skin_pipeline: wgpu::RenderPipeline,
+    vision_pipeline: wgpu::RenderPipeline,
     shine_layout: wgpu::BindGroupLayout,
     shine_wrap_layout: wgpu::BindGroupLayout,
     shine_pipeline: wgpu::RenderPipeline,
@@ -1761,14 +1908,31 @@ pub struct ZonePipes {
     cull: [wgpu::ComputePipeline; 2],
 }
 
+// Keep the creator program intact. The island material includes the sky
+// and the weathered stone, and is built lazily on the destination worker.
+fn zone_source(meridian: bool) -> &'static str {
+    if meridian {
+        concat!(include_str!("meridian.wgsl"), "\n", include_str!("../gullwatch/sky.wgsl"))
+    } else {
+        include_str!("zone.wgsl")
+    }
+}
+
 // Timeless XI: the HD F8 material is shared by portraits and world actors.
 // Retail and other texture resolutions stay on the original material.
 pub(crate) fn hf8_study() -> u8 { 3 }
 impl ZonePipes {
-    fn new(device: &wgpu::Device, color_format: wgpu::TextureFormat) -> Self {
+    fn new(device: &wgpu::Device, color_format: wgpu::TextureFormat, preview: bool) -> Self {
+        let started = std::time::Instant::now();
+        let mark = |part: &str| {
+            if preview {
+                log::info!("Aevora pipelines through {part}: {} ms", started.elapsed().as_millis());
+            }
+        };
+        let early = preview;
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("zone"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("zone.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(zone_source(preview).into()),
         });
         let globals_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("globals"),
@@ -1823,6 +1987,26 @@ impl ZonePipes {
                     },
                     count: None,
                 },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 6,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        multisampled:false,
+                        view_dimension:wgpu::TextureViewDimension::D2,
+                        sample_type:wgpu::TextureSampleType::Float{filterable:true},
+                    },
+                    count:None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 7,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        multisampled:false,
+                        view_dimension:wgpu::TextureViewDimension::D3,
+                        sample_type:wgpu::TextureSampleType::Float{filterable:true},
+                    },
+                    count:None,
+                },
                 // Lamp shadows (render/lampshadow.rs): their uniform (the sun's depth pass reads which lamps take over).
                 wgpu::BindGroupLayoutEntry {
                     binding: 5,
@@ -1841,6 +2025,26 @@ impl ZonePipes {
             entries: &[
                 wgpu::BindGroupLayoutEntry {
                     binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 6,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 7,
                     visibility: wgpu::ShaderStages::FRAGMENT,
                     ty: wgpu::BindingType::Texture {
                         sample_type: wgpu::TextureSampleType::Float { filterable: true },
@@ -1938,8 +2142,8 @@ impl ZonePipes {
             step_mode: wgpu::VertexStepMode::Vertex,
             attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x3, 3 => Float32x3, 4 => Uint32x2, 5 => Float32x2, 6 => Float32x2, 7 => Float32x2, 8 => Uint32],
         })];
-        let skin_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("skinned actors"),
+        let skin_pass=|vision:bool|device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some(if vision {"glass exposure"} else {"skinned actors"}),
             layout: Some(&skin_layout),
             vertex: wgpu::VertexState {
                 module: &shader,
@@ -1950,25 +2154,44 @@ impl ZonePipes {
             primitive: wgpu::PrimitiveState { cull_mode: None, ..Default::default() },
             depth_stencil: Some(wgpu::DepthStencilState {
                 format: DEPTH_FORMAT,
-                depth_write_enabled: Some(true),
-                depth_compare: Some(wgpu::CompareFunction::Less),
+                depth_write_enabled: Some(!vision),
+                depth_compare: Some(if vision {wgpu::CompareFunction::Equal} else {wgpu::CompareFunction::Less}),
                 stencil: Default::default(),
                 bias: Default::default(),
             }),
             multisample: Default::default(),
             fragment: Some(wgpu::FragmentState {
                 module: &shader,
-                entry_point: Some("fs_actor"),
+                // Only the opaque offline visit reserves scene alpha for the skin
+                // diffusion pass. All other scenes retain the original alpha path.
+                entry_point: Some(if preview { "fs_keeper" } else { "fs_actor" }),
                 compilation_options: Default::default(),
                 targets: &[Some(wgpu::ColorTargetState {
                     format: color_format,
-                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                    blend: if vision {
+                        let crossfade = wgpu::BlendComponent {
+                            src_factor: wgpu::BlendFactor::Constant,
+                            dst_factor: wgpu::BlendFactor::OneMinusConstant,
+                            operation: wgpu::BlendOperation::Add,
+                        };
+                        Some(wgpu::BlendState {
+                            color: crossfade,
+                            alpha: if preview { crossfade } else { wgpu::BlendComponent::REPLACE },
+                        })
+                    } else if preview {
+                        None
+                    } else {
+                        Some(wgpu::BlendState::ALPHA_BLENDING)
+                    },
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
             }),
             multiview_mask: None,
             cache: None,
         });
+        let skin_pipeline=skin_pass(false);
+        let vision_pipeline=skin_pass(true);
+        mark("skin");
         // Scenery: front faces clockwise as D3D's; normal placements cull CCW (back), mirrored ones CW (front).
         // Bit-31 models: SRCALPHA / INVSRCALPHA, depth tested (LESSEQUAL) but not written, ZBIAS 8 *(inf: as a constant
         // depth bias of -8)*.
@@ -1980,7 +2203,11 @@ impl ZonePipes {
                 layout: Some(&layout),
                 vertex: wgpu::VertexState {
                     module: &shader,
-                    entry_point: Some("vs_main"),
+                    entry_point: Some(match fragment {
+                        "fs_gw"=>"vs_gw",
+                        "fs_gw_occlusion"=>"vs_gw_occlusion",
+                        _=>"vs_main"
+                    }),
                     compilation_options: Default::default(),
                     buffers: &vertex_layouts,
                 },
@@ -1993,7 +2220,7 @@ impl ZonePipes {
                 depth_stencil: Some(wgpu::DepthStencilState {
                     format: DEPTH_FORMAT,
                     depth_write_enabled: Some(!blend || furn),
-                    depth_compare: Some(if blend && !furn {
+                    depth_compare: Some(if (blend && !furn)||(early&&fragment=="fs_gw") {
                         wgpu::CompareFunction::LessEqual
                     } else {
                         wgpu::CompareFunction::Less
@@ -2013,7 +2240,7 @@ impl ZonePipes {
                     targets: &[Some(wgpu::ColorTargetState {
                         format: color_format,
                         blend: blend.then_some(wgpu::BlendState::ALPHA_BLENDING),
-                        write_mask: wgpu::ColorWrites::ALL,
+                        write_mask: if fragment=="fs_gw_occlusion" {wgpu::ColorWrites::empty()} else {wgpu::ColorWrites::ALL},
                     })],
                 }),
                 multiview_mask: None,
@@ -2022,15 +2249,23 @@ impl ZonePipes {
         };
         let culls = [None, Some(wgpu::Face::Back), Some(wgpu::Face::Front)];
         let make_scenery = |f: &str, b: bool, c: Option<wgpu::Face>, w: bool| make_scenery_z(f, b, c, w, false);
+        // Every Gullwatch parcel is double-sided (0x2000). Compile one copy
+        // of the material shader. DX12/FXC repeats the expensive compilation
+        // per cull mode, even for modes that would never produce a draw.
+        let double_sided = |entry: &str| {
+            let pipe = make_scenery(entry, false, None, false);
+            std::array::from_fn(|_| pipe.clone())
+        };
+        let preview_depth = early.then(||double_sided("fs_gw_occlusion"));
         let scenery = [("fs_opaque", false), ("fs_alpha_test", false), ("fs_blend", true), ("fs_blend_test", true)]
-            .map(|(f, b)| culls.map(|c| make_scenery(f, b, c, false)));
+            .map(|(f, b)| if preview && f=="fs_opaque" { double_sided("fs_gw") }
+                          else { culls.map(|c| make_scenery(f, b, c, false)) });
         // The same two blended classes for furniture, with depth writes on.
+        mark("stone");
         let scenery_furn = [("fs_blend", true), ("fs_blend_test", true)]
             .map(|(f, b)| culls.map(|c| make_scenery_z(f, b, c, false, true)));
         let scenery_fringe = culls.map(|c| make_scenery("fs_alpha_fringe", true, c, false));
-        let scenery_wire = device
-            .features()
-            .contains(wgpu::Features::POLYGON_MODE_LINE)
+        let scenery_wire = (!preview && device.features().contains(wgpu::Features::POLYGON_MODE_LINE))
             .then(|| culls.map(|c| make_scenery("fs_opaque", false, c, true)));
         // Config 0017's type-3 meshes (FUN_10175ac0 case 3): the colour texture, then the normal map at group 2.
         let bump_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -2077,6 +2312,7 @@ impl ZonePipes {
         });
         // Actors blend by their model alpha (fades); opaque ones output alpha 1.
         let actor_pipeline = make_pipeline("fs_actor", Some(wgpu::BlendState::ALPHA_BLENDING));
+        mark("actors");
         let sky_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("sky"),
             layout: Some(&layout),
@@ -2118,6 +2354,7 @@ impl ZonePipes {
                 count: None,
             }],
         });
+        mark("sky");
         let sil_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("shadow silhouette"),
             layout: Some(&device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -2551,11 +2788,13 @@ impl ZonePipes {
             })
         };
         let cull = [make_cull("cs_cull_vis"), make_cull("cs_cull_compact")];
+        mark("all");
         Self {
             globals_layout,
             texture_layout,
             pose_layout,
             scenery,
+            preview_depth,
             scenery_furn,
             scenery_fringe,
             scenery_bump,
@@ -2563,6 +2802,7 @@ impl ZonePipes {
             actor_pipeline,
             sky_pipeline,
             skin_pipeline,
+            vision_pipeline,
             shine_layout,
             shine_wrap_layout,
             shine_pipeline,
@@ -2768,6 +3008,7 @@ const INSTANCE_BYTES: u64 = std::mem::size_of::<Instance>() as u64;
 /// Scenery as the GPU takes it (one vertex, index and instance buffer, draws in file order), built from the
 /// scene on the loader thread.
 pub struct ZoneGeometry {
+    pub(crate) aevora: Option<std::sync::Arc<crate::gullwatch::online::District>>,
     matrices: Vec<Instance>,
     /// Instances of placements that stand in for a sub-area (MZB +0x50): instance, link, as built.
     links: Vec<(u32, u32, Instance)>,
@@ -2995,6 +3236,12 @@ impl ZoneGeometry {
                     (lo.min(p).min(q), hi.max(p).max(q))
                 },
             );
+            // Procedural vertex motion on local preview meshes is driven
+            // by the scene clock, outside the retail delta/sway system.
+            let (lo,hi)=if mesh.models.first().is_some_and(|m|m.texture=="gullwatch") {
+                let extra=Vec3::splat(if mesh.name.starts_with("gwmotion"){192.}else{0.921});
+                (lo-extra,hi+extra)
+            }else{(lo,hi)};
             let sways =
                 animate && mesh.animated && mesh.models.iter().any(|m| m.vertices.iter().any(|v| v.delta != [0.0; 3]));
             // FUN_10168eb0: a strip mesh (type 1) whose every model texture has a bump map becomes type 3.
@@ -3166,6 +3413,7 @@ impl ZoneGeometry {
         Self {
             matrices,
             links,
+            aevora: None,
             light_keys,
             area_keys,
             door_parts,
@@ -3275,7 +3523,8 @@ impl ZoneRenderer {
     /// Everything at once (lobby scenes, offscreen shots); their mips run before their first draw.
     pub fn new(gpu: &Gpu, scene: &ZoneScene, color_format: wgpu::TextureFormat) -> Self {
         let geo = ZoneGeometry::build(scene);
-        let mut r = Self::empty(gpu, &geo, scene.textures.len(), color_format, false);
+        let aster=scene.textures.iter().any(|t|t.name=="gullwatch" && t.height==8192);
+        let mut r = Self::empty(gpu, &geo, scene.textures.len(), color_format, false, aster);
         for (buf, bytes) in [&r.vertices, &r.indices, &r.instances].into_iter().zip(geo.parts()) {
             gpu.queue.put(buf, 0, bytes);
         }
@@ -3294,10 +3543,17 @@ impl ZoneRenderer {
         textures: Vec<crate::dat::zone::Texture>,
         color_format: wgpu::TextureFormat,
     ) -> Self {
-        let mut r = Self::empty(gpu, &geo, textures.len(), color_format, true);
+        let mut r = Self::empty(gpu, &geo, textures.len(), color_format, true, geo.aevora.is_some());
         r.pending = textures.into_iter().enumerate().map(|(i, t)| (i + 1, t, None)).collect();
         r.geo_pending = Some((geo, 0));
         r
+    }
+
+    fn actor_pass(&self, skin: &Skinned, solid: bool) -> &wgpu::RenderPipeline {
+        if !skin.keeper && let Some((normal, opaque)) = &self.visiting_actor {
+            return if solid { opaque } else { normal };
+        }
+        if solid { &self.skin_solid_pipeline } else { &self.skin_pipeline }
     }
 
     fn empty(
@@ -3306,9 +3562,10 @@ impl ZoneRenderer {
         textures: usize,
         color_format: wgpu::TextureFormat,
         budgeted: bool,
+        aster: bool,
     ) -> Self {
         let device = &gpu.device;
-        let p = gpu.pipes.zone(color_format);
+        let p = if aster {gpu.pipes.zone_for(color_format,true)}else{gpu.pipes.zone(color_format)};
         let uniforms = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("uniforms"),
             size: std::mem::size_of::<Uniforms>() as u64,
@@ -3345,6 +3602,8 @@ impl ZoneRenderer {
             gpu.queue.put(&deltas, 0, bytemuck::cast_slice(&geo.deltas));
         }
         let lamp_shadow = lampshadow::LampShadows::new(gpu, &p.sil_layout, color_format);
+        let gw_pigments=crate::gullwatch::pigments::upload(gpu,aster);
+        let gw_cloud_sea=crate::gullwatch::pigments::atmosphere(gpu,aster);
         let globals = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("globals"),
             layout: &p.globals_layout,
@@ -3355,6 +3614,8 @@ impl ZoneRenderer {
                 wgpu::BindGroupEntry { binding: 3, resource: parts_gpu.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 4, resource: deltas.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 5, resource: lamp_shadow.uniform.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::TextureView(&gw_pigments) },
+                wgpu::BindGroupEntry { binding: 7, resource: wgpu::BindingResource::TextureView(&gw_cloud_sea) },
             ],
         });
         let sampler = mip_sampler(device);
@@ -3456,6 +3717,7 @@ impl ZoneRenderer {
             light_boost: [0.0; 4],
             night: [0.0; 4],
             slot_scale: [1.0; LIGHTS],
+            glass_mix: 0.,
             weather: [0.0; 4],
             wet: [0.0; 4],
             caustic: [0.0; 4],
@@ -3472,6 +3734,7 @@ impl ZoneRenderer {
             lamps_quiet: false,
             scenery_bump: p.scenery_bump,
             scenery: p.scenery,
+            preview_depth:p.preview_depth,
             scenery_furn: p.scenery_furn,
             scenery_fringe: p.scenery_fringe,
             scenery_wire: p.scenery_wire,
@@ -3508,11 +3771,17 @@ impl ZoneRenderer {
             seam_hidden: Default::default(),
             variants: geo.variants.clone(),
             lights,
+            aevora: geo.aevora.clone(),
             light_keys: geo.light_keys.clone(),
             vertices: buffer("scenery vertices", v, wgpu::BufferUsages::VERTEX),
             indices: buffer("scenery indices", i, wgpu::BufferUsages::INDEX),
             draws: geo.draws.clone(),
             skin_pipeline: p.skin_pipeline,
+            vision_pipeline: p.vision_pipeline,
+            visiting_actor: aster.then(|| {
+                let native = gpu.pipes.zone(color_format);
+                (native.skin_pipeline, native.skin_solid_pipeline)
+            }),
             shine_pipeline: p.shine_pipeline,
             shine_buf,
             shine_wrap_layout: p.shine_wrap_layout.clone(),
@@ -3527,6 +3796,8 @@ impl ZoneRenderer {
             sun_shadow: None,
             ssao: None,
             lamp_shadow,
+            gw_pigments,
+            gw_cloud_sea,
             lamp_shadows: Vec::new(),
             shadow_level: 1.0,
             shadow_soft: 1.0,
@@ -4412,6 +4683,61 @@ impl ZoneRenderer {
 
     /// Timeless XI: an RGBA texture for an actor's model (custom looks, client/timeless/looks.rs), sent whole with
     /// its mips queued: the bind group and the mips' sequence number.
+
+    /// The uncompressed energy atlas uses linear filtering and plain box mips.
+    /// No alpha coverage rescaling, gamma transform or block compression.
+    pub(crate) fn lucent_portrait(&self,gpu:&Gpu,colour:&crate::dat::zone::Texture,light:&[u8],race:u8,style:u8,field:KeeperField)->wgpu::BindGroup{
+        use wgpu::{TextureFormat as F,util::TextureDataOrder as Order};
+        let make=|label:&'static str,w:u32,h:u32,n:u32,fmt:F,pixels:&[u8]|{
+            gpu.device.create_texture_with_data(&gpu.queue,&wgpu::TextureDescriptor{
+                label:Some(label),size:wgpu::Extent3d{width:w,height:h,depth_or_array_layers:1},
+                mip_level_count:n,sample_count:1,dimension:wgpu::TextureDimension::D2,format:fmt,
+                usage:wgpu::TextureUsages::TEXTURE_BINDING|wgpu::TextureUsages::COPY_DST,
+                view_formats:&[]
+            },Order::LayerMajor,pixels).create_view(&Default::default())
+        };
+        let mut up=upload::TexUp::new(gpu,colour,true);
+        up.step(gpu,colour,true);
+        let view=up.texture.create_view(&Default::default());
+        let mipmapped=|label:&'static str,width:u32,height:u32,light:&[u8]|{
+            let mut data=Vec::with_capacity(light.len()*4/3+32);
+            data.extend_from_slice(light);
+            let (mut w,mut h,mut n,mut start)=(width as usize,height as usize,1,0);
+            while w>=2 && h>=2 {
+                let dest=data.len();
+                for y in (0..h).step_by(2){
+                    for x in (0..w).step_by(2){
+                        for k in 0..4 {
+                            let i=start+4*(y*w+x)+k;
+                            let j=i+4*w;
+                            let val=(data[i]as u16+data[i+4]as u16+data[j]as u16+data[j+4]as u16+2)/4;
+                            data.push(val as u8);
+                        }
+                    }
+                }
+                start=dest; w/=2; h/=2; n+=1;
+            }
+            make(label,width,height,n,F::Rgba8Unorm,&data)
+        };
+        let energy=mipmapped("Hair, tips, iris, ink",colour.width,colour.height,light);
+        let anatomy=field.optical.get_or_init(||{
+            let data=(field.anatomy)(race,style,colour.width as usize,field.mask);
+            mipmapped("Cornea and lip contours",512,512,&data)
+        });
+        let idx=(race as usize-1)*8+style as usize-1;
+        let axis=if race==8 {
+            make("Mane, rest position",768,768,6,F::Rgba8Unorm,&galka::keeper_planes(idx%8))
+        }else{
+            static AXES:&[u8;64*256*256*2]=include_bytes!("../client/timeless/lucent/strand_axis.bin");
+            let bytes:&[u8]=if (race,style,colour.width)==(7,5,1024){
+                include_bytes!("../client/timeless/lucent/m5_axis.bin")
+            }else{&AXES[idx*131072..(idx+1)*131072]};
+            field.texture(gpu,bytes,colour.width as usize).clone()
+        };
+        tagged_group(gpu,&self.texture_layout,&self.sampler,&view,false,&axis,[0.;24],false,Some((&energy,anatomy)))
+    }
+
+
     pub fn actor_texture(&self, gpu: &Gpu, race:u8, style:u8, palette:u8, earrings:u8, projection:Option<HairField<'_>>, t: &crate::dat::zone::Texture) -> (wgpu::BindGroup, u64) {
         let mut up = upload::TexUp::new(gpu, t, true);
         let seq = up.step(gpu, t, true).unwrap_or(0);
@@ -4473,7 +4799,7 @@ impl ZoneRenderer {
                 f.texture(gpu, fibres, t.width as usize)
             }
         } else { axis };
-        (tagged_group(gpu, &self.texture_layout, &self.sampler, &view, t.name=="timeless look",axis,eyes,race==1 && (2..=8).contains(&style) && earrings==4), seq)
+        (tagged_group(gpu, &self.texture_layout, &self.sampler, &view, t.name=="timeless look",axis,eyes,race==1 && (2..=8).contains(&style) && earrings==4,None), seq)
     }
 
     /// An actor skinned on the GPU: its bind-pose corners (SkinMesh) and textures go up once per model.
@@ -4492,6 +4818,7 @@ impl ZoneRenderer {
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::STORAGE,
         });
         a.skin = Some(Skinned {
+            keeper: ch.textures.iter().any(|t| t.name.starts_with("Lucent/")),
             vertices,
             shine: Default::default(),
             bones: mesh.bones,
@@ -4552,6 +4879,7 @@ impl ZoneRenderer {
                 shine: None,
                 refract: None,
                 skin: Some(Skinned {
+                    keeper: ch.textures.iter().any(|t| t.name.starts_with("Lucent/")),
                     vertices,
                     shine: Default::default(),
                     bones: mesh.bones,
@@ -4566,6 +4894,7 @@ impl ZoneRenderer {
                 flash: [0.0, 1.0],
                 snow: 0.0,
                 mud: 0.0,
+                gullwatch: [0.;3], blink:0., watch:[0.;4],
                 veins: 0.0,
                 mud_dry: 0.0,
                 bark_shed: 0.0,
@@ -4635,10 +4964,22 @@ impl ZoneRenderer {
         skin.offset = (self.poses.len() * 16) as u32;
         skin.frame = self.pose_frame;
         self.poses.extend(model.to_cols_array_2d());
-        self.poses.push([alpha, flash[0], flash[1], f32::from_bits(u32::from_le_bytes(actor.lights))]);
-        self.poses.push([area, tint[0], tint[1], tint[2]]);
+        let lighting=f32::from_bits(u32::from_le_bytes(actor.lights));
+        if actor.gullwatch[0]>0. && actor.watch[3]>0.{
+            let [age,blend,interest,expression]=actor.watch;
+            self.poses.push([alpha,age,blend,lighting]);
+            self.poses.push([area,interest,expression,-1.]);
+        }else{
+            self.poses.push([alpha,flash[0],flash[1],lighting]);
+            self.poses.push([area,tint[0],tint[1],tint[2]]);
+        }
         let dry_ready = (actor.ready.clamp(0.0, 1.0) * 1000.0).floor() + actor.mud_dry.clamp(0.0, 1.0) * 0.999;
-        self.poses.push([actor.mud.clamp(0.0, 1.0), actor.veins.clamp(0.0, 1.0), dry_ready, actor.bark_shed.clamp(0.0, 1.0)]);
+        if actor.gullwatch[0] > 0.0 {
+            let [glow,height,skin]=actor.gullwatch;
+            self.poses.push([-glow,height,skin,actor.blink]);
+        } else {
+            self.poses.push([actor.mud.clamp(0.0, 1.0), actor.veins.clamp(0.0, 1.0), dry_ready, actor.bark_shed.clamp(0.0, 1.0)]);
+        }
         for i in 0..skin.bones {
             let b = bones.get(i).copied().unwrap_or(crate::dat::character::BoneXf::IDENTITY);
             self.poses.push(b.q.to_array());
@@ -4750,6 +5091,7 @@ impl ZoneRenderer {
             flash: [0.0, 1.0],
             snow: 0.0,
             mud: 0.0,
+            gullwatch: [0.;3], blink:0., watch:[0.;4],
             veins: 0.0,
             mud_dry: 0.0,
             bark_shed: 0.0,
@@ -5112,7 +5454,9 @@ impl ZoneRenderer {
         pass.set_bind_group(0, &self.globals, &[]);
         if self.lighting.is_some() && self.clear_color {
             pass.set_pipeline(&self.sky_pipeline);
-            pass.set_bind_group(1, &self.textures[0], &[]);
+            // The local field's only scenery texture contains its celestial
+            // sphere. Slot zero is the renderer's 1x1 white placeholder.
+            pass.set_bind_group(1, self.textures.get(1).unwrap_or(&self.textures[0]), &[]);
             pass.draw(0..3, 0..1);
         }
         // The zone's scenery draws from its culled instances when it is culled, only runs that may show.
@@ -5194,6 +5538,24 @@ impl ZoneRenderer {
                     pass.set_vertex_buffer(1, zone_inst.slice(..));
                     pass.set_vertex_buffer(0, self.vertices.slice(..));
                     pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint16);
+                }
+            }
+            if mode==0 && let Some(early)=&self.preview_depth {
+                let mut bound=usize::MAX;
+                let mut pipe=usize::MAX;
+                for d in self.draws.iter().filter(|d|d.mode==0){
+                    for (k,(c,range)) in d.runs().into_iter().enumerate(){
+                        if range.is_empty() || zone_args.is_some_and(|(cs,_,shown)|!shown[cs.run_of(d.args[k])]) {continue;}
+                        if d.texture!=bound {
+                            pass.set_bind_group(1,&self.textures[d.texture],&[]);
+                            bound=d.texture;
+                        }
+                        if c!=pipe {pass.set_pipeline(&early[c]);pipe=c;}
+                        match zone_args {
+                            Some((_,args,_))=>pass.draw_indexed_indirect(args,d.args[k] as u64*20),
+                            None=>pass.draw_indexed(d.first_index..d.first_index+d.index_count,d.base_vertex,range)
+                        }
+                    }
                 }
             }
             let mut bound = usize::MAX;
@@ -5286,10 +5648,21 @@ impl ZoneRenderer {
         }
         let mut slot = 0u64;
         if let Some((_, group, _)) = &self.pose_gpu {
-            pass.set_pipeline(&self.skin_pipeline);
-            for (_, a) in actors.iter().enumerate().filter(|(i, a)| a.mips <= done && a.refract.is_none() && solid(*i))
+            pass.set_pipeline(&self.skin_pipeline); // normal batch
+            for (index, a) in actors.iter().enumerate().filter(|(i, a)| a.mips <= done && a.refract.is_none() && solid(*i))
             {
                 let Some(skin) = a.skin.as_ref().filter(|s| s.frame == self.pose_frame) else { continue };
+                if self.visiting_actor.is_some() {
+                    pass.set_pipeline(self.actor_pass(skin, false));
+                }
+                // Both versions use the same skin vertex entry point and pose.
+                // Equal depth admits the same nearest fragments, including hair
+                // cut-outs, without rendering a second room or a ghost silhouette.
+                if index==1 && actors.len()==2 && self.glass_mix>0. {
+                    let k=self.glass_mix as f64;
+                    pass.set_pipeline(&self.vision_pipeline);
+                    pass.set_blend_constant(wgpu::Color{r:k,g:k,b:k,a:k});
+                }
                 pass.set_bind_group(2, group, &[skin.offset]);
                 pass.set_vertex_buffer(0, skin.vertices.slice(..));
                 for (tex, range, wep) in &a.draws {
@@ -5415,6 +5788,8 @@ impl ZoneRenderer {
                     wgpu::BindGroupEntry { binding: 3, resource: self.parts_gpu.as_entire_binding() },
                     wgpu::BindGroupEntry { binding: 4, resource: self.deltas_gpu.as_entire_binding() },
                     wgpu::BindGroupEntry { binding: 5, resource: self.lamp_shadow.uniform.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::TextureView(&self.gw_pigments) },
+                wgpu::BindGroupEntry { binding: 7, resource: wgpu::BindingResource::TextureView(&self.gw_cloud_sea) },
                 ],
             });
             self.portrait_globals.push((buf, group));
@@ -5440,7 +5815,7 @@ impl ZoneRenderer {
             occlusion_query_set: None,
             multiview_mask: None,
         });
-        pass.set_pipeline(&self.skin_pipeline);
+        pass.set_pipeline(self.actor_pass(skin, false));
         pass.set_bind_group(0, globals, &[]);
         pass.set_bind_group(2, poses, &[skin.offset]);
         pass.set_vertex_buffer(0, skin.vertices.slice(..));
@@ -5523,7 +5898,7 @@ impl ZoneRenderer {
                 pass.set_bind_group(0, &self.globals, &[]);
                 pass.set_bind_group(2, group, &[skin.offset]);
                 pass.set_vertex_buffer(0, skin.vertices.slice(..));
-                pass.set_pipeline(&self.skin_solid_pipeline);
+                pass.set_pipeline(self.actor_pass(skin, true));
                 for (tex, range, wep) in &a.draws {
                     if shown(*wep) {
                         pass.set_bind_group(1, &a.textures[*tex], &[]);
@@ -5812,7 +6187,7 @@ impl ZoneRenderer {
             pass.set_bind_group(2, group, &[skin.offset]);
             pass.set_vertex_buffer(0, skin.vertices.slice(..));
             let shown = |wep: u8| wep == NO_WEP || a.hidden_weps & (1 << wep) == 0;
-            pass.set_pipeline(&self.skin_pipeline);
+            pass.set_pipeline(self.actor_pass(skin, false));
             for (tex, range, wep) in &a.draws {
                 if shown(*wep) {
                     pass.set_bind_group(1, &a.textures[*tex], &[]);
@@ -6342,5 +6717,54 @@ fn seam_tint() -> f32 {
     *T.get_or_init(|| if std::env::var_os("FFXI_SEAM_TINT").is_some() { 1.0 } else { 0.0 })
 }
 
+/// Timeless XI (dev): per bone, how much it is a hand for the Timekeeper's glow: 1 for the hands and every bone under
+/// them (fingers), 0 elsewhere. A hand is the bone of a grip point (127 main, 126 sub); where that bone has no
+/// children (a small attach bone off the hand, as on the Tarutaru frame: 2026-11-29 no hand glow) its parent is.
+fn hand_bones(sk: &crate::dat::character::Skeleton) -> Vec<f32> {
+    let n = sk.bones.len();
+    let mut out = vec![0.0f32; n];
+    let has_child = |b: usize| (1..n).any(|c| sk.bones[c].parent == b && c != b);
+    let roots: Vec<usize> = [127usize, 126]
+        .iter()
+        .filter_map(|p| sk.points.get(*p).map(|x| x.0 as usize))
+        .filter(|b| *b > 0 && *b < n)
+        .map(|b| if has_child(b) { b } else { sk.bones[b].parent })
+        .filter(|b| *b > 0 && *b < n)
+        .collect();
+    for r in &roots {
+        out[*r] = 1.0;
+    }
+    // Parents come before children in FFXI skeletons, but walk up from each bone to be safe.
+    for b in 0..n {
+        let mut p = b;
+        for _ in 0..n {
+            if p == 0 {
+                break;
+            }
+            p = sk.bones[p].parent;
+            if roots.contains(&p) {
+                out[b] = 1.0;
+                break;
+            }
+            if p >= n {
+                break;
+            }
+        }
+    }
+    out
+}
+
 
 mod ocular { include!("../client/timeless/eye_map.rs"); }
+
+#[cfg(test)]
+pub(crate) fn check_keeper_material(mut actor: crate::dat::character::Character) {
+    let dressed = SkinMesh::build(&actor);
+    assert!(dressed.verts.iter().any(|v| v.mat[1] >= 256.0));
+    // Reuse exactly the same bones, hand weights and armour UVs without
+    // the Keeper texture namespace. Ordinary cloth stays a single flag.
+    actor.textures.retain(|t| !t.name.starts_with("Lucent/"));
+    let ordinary = SkinMesh::build(&actor);
+    assert_eq!(ordinary.verts.len(), dressed.verts.len());
+    assert!(ordinary.verts.iter().all(|v| v.mat[1] == 0.0 || v.mat[1] == 1.0));
+}

@@ -1,0 +1,2 @@
+# These lighting and face masks are packed bytes. Some start without a NUL.
+*.bin binary

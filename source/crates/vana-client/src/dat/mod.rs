@@ -21,6 +21,7 @@ pub fn ffximain(ffxi_dir: &Path) -> PathBuf {
 /// `VTABLE{n}.DAT` holds one byte per file id (the ROM number when present);
 /// `FTABLE{n}.DAT` a u16 per id: `dir << 7 | file`.
 pub struct DatIndex {
+    local_heads: Option<PathBuf>,
     root: PathBuf,
     /// Per file id: (rom number, packed dir/file); rom 0 means absent.
     entries: Vec<(u8, u16)>,
@@ -59,7 +60,7 @@ impl DatIndex {
             bail!("no VTABLE.DAT under {}", ffxi_dir.display());
         }
         let overlays = Self::overlays(&entries);
-        Ok(Self { root: ffxi_dir.to_path_buf(), entries, overlays })
+        Ok(Self { local_heads:None, root: ffxi_dir.to_path_buf(), entries, overlays })
     }
 
     fn overlays(entries: &[(u8, u16)]) -> Option<std::sync::Arc<overlay::Overlays>> {
@@ -90,6 +91,7 @@ impl DatIndex {
     }
 
     /// The folder that holds "FINAL FANTASY XI" (the PlayOnline Viewer's files sit beside it).
+    pub(crate) fn lucent(&mut self, root:PathBuf) { self.local_heads=Some(root); }
     pub fn game_dir(&self) -> &Path {
         self.root.parent().unwrap_or(&self.root)
     }
@@ -107,6 +109,10 @@ impl DatIndex {
         let &(rom, packed) = self.entries.get(id as usize)?;
         if rom == 0 {
             return None;
+        }
+        if let Some(root) = &self.local_heads && rom == 1 && matches!(packed >> 7,450|451) {
+            let file=root.join("ROM").join((packed>>7).to_string()).join(format!("{}.DAT",packed&127));
+            if file.is_file() {return Some(file);}
         }
         let rom_dir = if rom == 1 { "ROM".to_string() } else { format!("ROM{rom}") };
         let stock = self.root.join(rom_dir).join((packed >> 7).to_string()).join(format!("{}.DAT", packed & 0x7F));

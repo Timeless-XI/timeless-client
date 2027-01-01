@@ -1321,6 +1321,9 @@ fn choice(p: &mut Panels, w: &mut World) {
 
 /// A GM prompt (retail's gmtell, the query's class): its keys stay gmtell.rs's; a click picks.
 fn gm_prompt(p: &mut Panels, w: &mut World) {
+    if super::gmtell::page_line(w).is_some() {
+        return;
+    }
     let Some(g) = w.gmtell.open.as_ref() else { return };
     let rows: Vec<(String, [u8; 4])> = g.options.iter().map(|o| (o.clone(), [0x80; 4])).collect();
     let (mut question, cursor) = (g.question.clone(), g.cursor);

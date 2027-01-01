@@ -17,6 +17,9 @@ pub enum Phase {
     Resting,
     /// `res2` playing, until its move lock ends (ours: op 0x2e's lock as a time).
     Rising(Instant),
+    // /sit uses separate actor schedulers. Phase::Resting is /heal only.
+    SittingDown,
+    Seated,
 }
 
 fn healing(status: u8) -> bool {
@@ -68,6 +71,21 @@ fn transition(phase: Phase, healing: bool, now: Instant) -> Step {
         Phase::Resting => Step::Stay(Phase::Resting),
         Phase::Rising(t) if now < t => Step::Stay(phase),
         Phase::Rising(_) => Step::End,
+        Phase::SittingDown | Phase::Seated => Step::End,
+
+    }
+}
+
+// The ordinary status loop already selects si1. Its two transitions
+// must run as schedulers on the real actor, just as res0/res2 do.
+// Only a normal return to standing can ask for sit2 (120 ticks).
+fn step(phase: Phase, status: u8, now: Instant) -> Step {
+    match (phase, status) {
+        (Phase::SittingDown, 0x2f) => Step::Play("sit0", Phase::Seated),
+        (Phase::Seated, 0x2f) => Step::Stay(phase),
+        (Phase::Seated, 0) => Step::Play("sit2", Phase::Rising(now + Duration::from_secs(2))),
+        (Phase::SittingDown | Phase::Seated, _) => Step::End,
+        _ => transition(phase, healing(status), now),
     }
 }
 
@@ -75,12 +93,16 @@ fn transition(phase: Phase, healing: bool, now: Instant) -> Step {
 pub fn update(w: &mut World) {
     let now = Instant::now();
     let mut ids: Vec<u32> =
-        w.entities.iter().filter(|(id, e)| **id != w.my_id && healing(e.motion.status)).map(|(id, _)| *id).collect();
-    if healing(w.my_motion.status) {
+        w.entities.iter().filter(|(id, e)| **id != w.my_id && (healing(e.motion.status) || (e.motion.status == 0x2f && e.kind == super::EntityKind::Player))).map(|(id, _)| *id).collect();
+    if healing(w.my_motion.status) || w.my_motion.status == 0x2f {
         ids.push(w.my_id);
     }
     for id in ids {
-        if !matches!(w.rests.get(&id), Some(Phase::Down | Phase::Resting)) {
+        if status_of(w, id) == 0x2f {
+            if !matches!(w.rests.get(&id), Some(Phase::SittingDown | Phase::Seated)) {
+                w.rests.insert(id, Phase::SittingDown);
+            }
+        } else if !matches!(w.rests.get(&id), Some(Phase::Down | Phase::Resting)) {
             w.rests.insert(id, Phase::Down);
         }
     }
@@ -89,10 +111,10 @@ pub fn update(w: &mut World) {
         let gone = id != w.my_id && !w.entities.contains_key(&id);
         let status = status_of(w, id);
         let phase = w.rests[&id];
-        let next = match transition(phase, healing(status), now) {
+        let next = match step(phase, status, now) {
             _ if gone => None,
             // `res2` goes at once and holds the walk only when it played; `res0` waits for the model and `waot`.
-            Step::Play("res2", then) => play(w, id, "res2").then_some(then),
+            Step::Play(name @ ("res2" | "sit2"), then) => play(w, id, name).then_some(then),
             Step::Play(name, then) => Some(if ready(w, id) && play(w, id, name) { then } else { phase }),
             Step::Stay(p) => Some(p),
             Step::End => None,
@@ -112,6 +134,18 @@ pub fn rising(w: &World) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ground_sit_uses_own_schedulers_once_and_yields_to_other_statuses() {
+        let now = Instant::now();
+        assert_eq!(step(Phase::SittingDown, 47, now), Step::Play("sit0", Phase::Seated));
+        assert_eq!(step(Phase::Seated, 47, now), Step::Stay(Phase::Seated));
+        assert_eq!(step(Phase::Seated, 0, now), Step::Play("sit2", Phase::Rising(now + Duration::from_secs(2))));
+        for status in [2, 3, 33, 63] {
+            assert_eq!(step(Phase::Seated, status, now), Step::End);
+        }
+        assert_eq!(step(Phase::SittingDown, 0, now), Step::End);
+    }
 
     #[test]
     fn sit_rest_rise() {

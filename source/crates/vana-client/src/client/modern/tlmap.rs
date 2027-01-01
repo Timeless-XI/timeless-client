@@ -424,7 +424,7 @@ pub(super) fn update(p: &Panels, w: &mut World) {
     // A shared waypoint naming a zone: matched to its zone by name.
     if let Some((name, x, z, grid)) = w.tlmap.wp_heard.take() {
         let want = name.to_lowercase();
-        let zone = (1..=300u16).find(|&z| zone_name(p, w, z).to_lowercase() == want).unwrap_or(w.pos_zone);
+        let zone = (1..=crate::gullwatch::online::CITY).find(|&z| zone_name(p, w, z).to_lowercase() == want).unwrap_or(w.pos_zone);
         w.tlmap.waypoint = Some((zone, x, z));
         w.tlmap.wp_grid = grid;
     }
@@ -827,6 +827,9 @@ fn clock_line(w: &World) -> String {
 }
 
 pub(super) fn zone_name(p: &Panels, w: &World, zone: u16) -> String {
+    if let Some(name) = crate::gullwatch::online::name(zone as u32) {
+        return name.into();
+    }
     w.names
         .as_ref()
         .and_then(|n| crate::dat::names::NameSource::place(&**n, zone as u32))
@@ -1078,7 +1081,15 @@ pub(super) fn draw_mini(p: &mut Panels, w: &mut World) {
         for (name, x, z) in &party_away {
             rim(name.clone(), *x, *z, PARTY);
         }
-        if let Some((_, x, z)) = wp {
+        if let Some((_, x, z)) = wp
+            && !mission.as_ref().is_some_and(|pin| {
+                let screen = |x, z| { let (px,py) = map_px(s, x, z); v.to_screen(px, py) };
+                let a = screen(x, z);
+                let b = screen(pin.x, pin.z);
+                a.distance(b) < 8. || (!inside(a) && !inside(b)
+                    && (a-c).normalized().dot((b-c).normalized()) > 0.94)
+            })
+        {
             rim("⚑ Waypoint".into(), x, z, GOLD);
         }
         if let Some(pin) = &mission {
@@ -1858,7 +1869,8 @@ pub(super) fn draw_full(p: &mut Panels, w: &mut World) {
                     }
                 } else {
                     super::tlguide::mark(&painter, q, 8.0);
-                    let kind = w.tlmap.book.kind();
+                    let kind = super::tlguide::mapped(w).filter(|s| s.log == 250)
+                        .map(|s| s.number.as_str()).unwrap_or_else(|| w.tlmap.book.kind());
                     let label = mission_far.as_ref().map_or(kind.into(), |zn| format!("{kind} ▸ {zn}"));
                     painter.text(q + vec2(10.0, 0.0), Align2::LEFT_CENTER, label, FontId::proportional(11.0), ink);
                 }
@@ -1952,7 +1964,7 @@ pub(super) fn draw_full(p: &mut Panels, w: &mut World) {
                     );
                 };
                 if let Some((next, direction, then, end)) = &directions {
-                    ui.label(egui::RichText::new(format!("{} route", w.tlmap.book.kind())).strong().color(m.theme.color("gold")));
+                    ui.label(egui::RichText::new(format!("{} route", if super::tlguide::mapped(w).is_some_and(|s| s.log == 250) { "Local" } else { w.tlmap.book.kind() })).strong().color(m.theme.color("gold")));
                     ui.label(egui::RichText::new(next).strong().color(super::tlguide::PIN));
                     ui.label(egui::RichText::new(direction).size(m.theme.small).color(m.theme.color("text")));
                     if !then.is_empty() {
