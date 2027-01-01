@@ -537,6 +537,7 @@ pub struct ChatView<'a> {
     pub lines: Vec<(String, &'a str, [u8; 4], u16, bool, usize)>,
     pub input: Option<InputView>,
     pub waiting: bool,
+    pub page: Option<(usize, std::cell::Cell<bool>)>,
     /// The lines each tab has had since it was last shown (rChat's unread markers).
     pub unread: [u32; 11],
     /// Timeless XI: on the WASD keyboard, a faint reminder where the chat line would be (Space opens it; Ctrl+F
@@ -697,7 +698,9 @@ fn view_of(w: &World, ks: impl IntoIterator<Item = usize>) -> ChatView<'_> {
             "Space to chat"
         }
     });
-    ChatView { lines, input, waiting: event::prompt(w), unread: [0; 11], hint, alpha: Vec::new(), pinned: Vec::new() }
+    let page = super::super::gmtell::page_line(w).map(|index| (index, std::cell::Cell::new(false)));
+    let hint = if page.is_some() { None } else { hint };
+    ChatView { lines, input, waiting: event::prompt(w), page, unread: [0; 11], hint, alpha: Vec::new(), pinned: Vec::new() }
 }
 
 /// Timeless XI: the WASD keyboard's reminder, small and faint at the lines' bottom right (it takes no click).
@@ -970,7 +973,7 @@ fn wrap_width(room: Vec2) -> f32 {
 pub fn panel(p: &mut Panels, w: &mut World) {
     // A message waiting for a key (an NPC talking) shows on All: the channel tabs never show it (retail's either). A
     // tab the settings hid goes back to All too.
-    if (super::super::event::prompt(w) || !tab_shown(p.chat_hidden, p.m.chat_tab.get() as usize))
+    if (super::super::event::prompt(w) || super::super::gmtell::page_line(w).is_some() || !tab_shown(p.chat_hidden, p.m.chat_tab.get() as usize))
         && p.m.chat_tab.get() != 0
     {
         p.m.chat_tab.set(0);
@@ -1026,6 +1029,7 @@ pub fn panel(p: &mut Panels, w: &mut World) {
     let over = p.ctx.pointer_hover_pos().is_some_and(|q| m.rects.borrow().get("chat").is_some_and(|r| r.contains(q)));
     rule.stacked |= m.chat_settings.get() || over || m.chat_menu.borrow().is_some();
     let stamps = (w.game.get(0xb5), w.stamp_all_lines);
+    let reading_story = super::super::gmtell::reading(w);
     let ml = &mut w.modern_log;
     if std::mem::take(&mut ml.fill) {
         ml.anim.fill(&rule.cfg);
@@ -1085,7 +1089,7 @@ pub fn panel(p: &mut Panels, w: &mut World) {
     };
     // Timeless XI (Chat Idle Fade): the window keeps its room; quiet, the backdrop thins and the older lines fade
     // back, and a new line, the pointer, the chat line or a message waiting brings it all back at once.
-    let fade = w.chat_fade || tab == TELL_TAB;
+    let fade = (w.chat_fade || tab == TELL_TAB) && !reading_story;
     if fade {
         let busy = m.chat_back.get() > 0 || tab == TELL_TAB || !w.chat.unread_tells.is_empty() || over || m.chat_poke.take() || rule.typing || rule.line_open || rule.page_rows.is_some() || m.chat_settings.get();
         if busy || fresh.iter().any(|&md| shows(tab, md, battle_in_all)) {
@@ -1138,6 +1142,9 @@ pub fn panel(p: &mut Panels, w: &mut World) {
         v.alpha = v.lines.iter().map(|l| line_alpha(quiet, arrived.get(&l.5).map_or(1e9, |t| now - t))).collect();
     }
     draw(p, &v, shown, rule.line_open);
+    if v.page.as_ref().is_some_and(|(_, clicked)| clicked.get()) && !w.typing {
+        super::super::gmtell::key(w, egui::Key::Enter);
+    }
     // Catch arrivals between the first wheel event and the next frame.
     m.chat_mark.set(reading_end(m.chat_back.get(), mark, w.chat.start(), w.chat.len()));
     apply_tell_actions(m,w);
@@ -1721,6 +1728,7 @@ pub fn draw(p: &mut Panels, v: &ChatView, s: Shown, lift: bool) {
             let mut skipped = 0;
             let mut y = base + if back > 0 { 0.0 } else { s.pending as f32 * row };
             let mut newest = None;
+            let mut page_end = None;
             let sel = *m.log_sel.borrow();
             let mut drawn: chatsel::Drawn = Vec::new();
             let mut whole_k: Vec<usize> = Vec::new();
@@ -1738,8 +1746,11 @@ pub fn draw(p: &mut Panels, v: &ChatView, s: Shown, lift: bool) {
                     break;
                 }
                 let look = chatlook::look(line, *mode);
-                let galley =
-                    painter.layout_job(styled_job((st, m.theme.color("muted")), line, *c, &font, wrap - gut, &look));
+                let page = v.page.as_ref().is_some_and(|(index, _)| index == k);
+                let reserve = if page { row * 1.6 + 9. } else { 0. };
+                let galley = painter.layout_job(styled_job(
+                    (st, m.theme.color("muted")), line, *c, &font, (wrap - gut - reserve).max(1.), &look,
+                ));
                 y -= galley.size().y + space;
                 // Scrolled back, every line shows in full (the idle fade is for the newest).
                 let a = if back > 0 || tab == TELL_TAB { 1.0 } else { v.alpha.get(i).copied().unwrap_or(1.0) };
@@ -1751,6 +1762,9 @@ pub fn draw(p: &mut Panels, v: &ChatView, s: Shown, lift: bool) {
                 }
                 let first = galley.rows.first().map_or(row, |r| r.rect().height());
                 chatlook::decorate(&lp, &look, whole, first, size, colour(*c), 1.0);
+                if page {
+                    page_end = galley.rows.last().map(|r| pos2(area.min.x + gut + r.rect().max.x, y + r.rect().center().y));
+                }
                 if newest.is_none() {
                     newest =
                         galley.rows.last().map(|r| pos2(area.min.x + gut + r.rect().max.x, y + r.rect().center().y));
@@ -1839,11 +1853,25 @@ pub fn draw(p: &mut Panels, v: &ChatView, s: Shown, lift: bool) {
             if newest.is_none() && tab != 0 {
                 empty_tab(&painter, m, tab, pos2(area.min.x, base - row), size);
             }
-            if v.waiting
-                && let (Some(at), Some(k)) = (newest, m.art.sprite("controls/key_enter"))
-            {
+            let cue = if v.waiting { newest } else { page_end };
+            if let (Some(at), Some(k)) = (cue, m.art.sprite("controls/key_enter")) {
                 let kw = row * 1.6;
-                painter.add(paint::image(&k, pos2(at.x + 6.0, at.y - kw / 4.0), kw, Color32::WHITE));
+                if let Some((_, clicked)) = &v.page
+                    && resp.clicked()
+                    && resp.interact_pointer_pos().is_some_and(|p| (p.y - at.y).abs() <= row * 0.65)
+                {
+                    clicked.set(true);
+                }
+                if v.page.is_some() && !v.waiting {
+                    let tip = at + egui::vec2(10., row * 0.19);
+                    for (width, colour) in [(4., Color32::BLACK), (2., Color32::from_rgb(255, 229, 160))] {
+                        painter.add(egui::Shape::line(vec![
+                            tip - egui::vec2(4., 4.), tip, tip + egui::vec2(4., -4.)
+                        ], egui::Stroke::new(width, colour)));
+                    }
+                } else {
+                    painter.add(paint::image(&k, pos2(at.x + 6.0, at.y - kw / 4.0), kw, Color32::WHITE));
+                }
             }
             // Scrolled back: how many newer lines are below, and a click (or scrolling down) back to the newest.
             if back > 0 {

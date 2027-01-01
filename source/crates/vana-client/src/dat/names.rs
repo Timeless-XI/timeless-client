@@ -414,7 +414,7 @@ impl NameSource for Names {
     }
 
     fn place(&self, id: u32) -> Option<String> {
-        self.places.text(id as usize)
+        crate::gullwatch::online::name(id).map(str::to_owned).or_else(|| self.places.text(id as usize))
     }
 
     fn title(&self, id: u32) -> Option<String> {

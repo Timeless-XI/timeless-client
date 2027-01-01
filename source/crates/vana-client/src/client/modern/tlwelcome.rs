@@ -41,6 +41,15 @@ pub(super) fn draw(p: &mut Panels, w: &mut World) {
 
 fn card(p: &mut Panels, w: &mut World) {
     let Some(c) = w.welcome.card.clone() else { return };
+    // An interaction with the envoy must not also activate Show on map
+    // behind the conversation. Keep normal Welcome controls everywhere else.
+    if matches!(w.pos_zone, 232 | 236 | 240)
+        && w.target.and_then(|id| w.entities.get(&id)).is_some_and(|e| e.name == "Meridian Envoy")
+        && p.ctx.input(|i| i.key_pressed(egui::Key::Enter))
+    {
+        w.welcome.dismiss();
+        return;
+    }
     let mut action = None;
     let active = super::tlguide::mapped(w).filter(|s|!s.text.is_empty());
     let line = active.map(|s|super::tlguide::step_line(p,w,s).0);

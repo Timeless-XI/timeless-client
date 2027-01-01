@@ -46,7 +46,11 @@ pub fn step(w: &mut super::World, on: bool) -> Option<(u16, u16)> {
         nearest(&w.zone_lines, zone, w.pos, 60.0)
             .filter(|&(to, _)| super::zonefade::swift_pair(zone, to))
     };
-    if !on && bridge.is_none() && across(1.25).is_none() {
+    // An invitation or a nearby Isles crossing can use the same single
+    // warm slot as a Swift line, even when optional zone preloading is off.
+    let isle = w.visitor.destination(zone, w.pos, w.preload.as_ref().map(|p| p.zone))
+        .map(|to| (to, map_of(to)));
+    if !on && isle.is_none() && bridge.is_none() && across(1.25).is_none() {
         if w.preload.as_ref().is_some_and(|p| !p.claimed) {
             log::info!("preload: off, zone dropped");
             w.preload = None;
@@ -58,7 +62,9 @@ pub fn step(w: &mut super::World, on: bool) -> Option<(u16, u16)> {
         return None;
     }
     let seam = bridge.or_else(|| across(1.0));
-    let want = seam.or_else(|| if on { nearest(&w.zone_lines, zone, w.pos, RANGE) } else { None });
+    let want = isle.or(seam).or_else(|| {
+        if on { nearest(&w.zone_lines, zone, w.pos, RANGE) } else { None }
+    });
     if let Some(p) = &w.preload {
         let have = (p.zone, p.map);
         match want {

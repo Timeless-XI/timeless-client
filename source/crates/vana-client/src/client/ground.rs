@@ -8,6 +8,55 @@ use std::cell::Cell;
 use std::collections::HashMap;
 
 const CELL: f32 = 4.0;
+
+// Clip the cached shadow receiver in XZ. Interpolating all three axes keeps
+// the silhouette on sloped bridges. Physics still uses the uncut triangles.
+fn decal_fragment(tri: [Vec3; 3], x: f32, z: f32, out: &mut Vec<Vec3>) {
+    let mut polygon = [Vec3::ZERO; 8];
+    polygon[..3].copy_from_slice(&tri);
+    let mut count = 3;
+    for (axis, edge, sign) in [(0, x, 1.), (0, x + CELL, -1.), (2, z, 1.), (2, z + CELL, -1.)] {
+        let original = polygon;
+        let mut prev = original[count - 1];
+        let mut before = (prev[axis] - edge) * sign;
+        let len = count;
+        count = 0;
+        for &v in &original[..len] {
+            let after = (v[axis] - edge) * sign;
+            if (before > 0. && after < 0.) || (before < 0. && after > 0.) {
+                let mut p = prev.lerp(v, before / (before - after));
+                p[axis] = edge;
+                polygon[count] = p;
+                count += 1;
+            }
+            if after >= 0. {
+                polygon[count] = v;
+                count += 1;
+            }
+            prev = v;
+            before = after;
+        }
+        if count < 3 { return; }
+    }
+    for i in 2..count {
+        out.extend_from_slice(&[polygon[0], polygon[i-1], polygon[i]]);
+    }
+}
+
+#[test]
+fn generated_deck_shadow_has_one_layer() {
+    let source = [Vec3::ZERO, Vec3::new(12., -3., 0.), Vec3::new(0., 0., 12.)];
+    let mut output = Vec::new();
+    for i in 0..3 {
+        for j in 0..3 {
+            decal_fragment(source, CELL*i as f32, CELL*j as f32, &mut output);
+        }
+    }
+    let area: f32 = output.chunks_exact(3)
+        .map(|t| (t[1]-t[0]).cross(t[2]-t[0]).y.abs() * 0.5).sum();
+    assert!((area-72.).abs() < 0.001);
+    assert!(output.iter().all(|p| (p.y + p.x/4.).abs() < 0.001));
+}
 /// Margin a triangle is registered with around its bounds (camera ray sampling).
 const MARGIN: f32 = 0.4;
 /// The swept sphere: radius, centre this far above the feet (FUN_10167b10).
@@ -127,6 +176,9 @@ pub fn furniture_box(m: glam::Mat4, size: Vec3) -> Vec<([Vec3; 3], Vec3)> {
 
 /// 4-unit cells centred on the origin, each listing (first triangle, count, resolved late) runs.
 struct Grid {
+    // Generated decks list each face in every cell its bounds touch.
+    // Project a decal only on the portion inside the current cell.
+    clip_decals: bool,
     w: usize,
     h: usize,
     cells: Vec<Vec<u32>>,
@@ -295,7 +347,13 @@ impl Ground {
 
     pub fn build(scene: &ZoneScene) -> Self {
         match scene.collision.as_ref() {
-            Some(c) => Self::from_collision(c, &scene.light_keys),
+            Some(c) => {
+                let mut ground = Self::from_collision(c, &scene.light_keys);
+                if let Some(grid) = &mut ground.grid {
+                    grid.clip_decals = scene.textures.iter().any(|t| t.name == "gullwatch");
+                }
+                ground
+            }
             None => Self {
                 tris: Vec::new(),
                 normals: Vec::new(),
@@ -368,7 +426,7 @@ impl Ground {
                     .fold((Vec3::MAX, Vec3::MIN), |(lo, hi), v| (lo.min(*v), hi.max(*v)))
             })
             .collect();
-        let grid = Some(Grid { w: c.grid.0, h: c.grid.1, cells: c.cells.clone(), entries, bounds });
+        let grid = Some(Grid { clip_decals: false, w: c.grid.0, h: c.grid.1, cells: c.cells.clone(), entries, bounds });
         let doors = c.object.iter().map(|&o| c.objects[o as usize].door).collect();
         Self {
             tris,
@@ -424,7 +482,18 @@ impl Ground {
                 if flags.get(t) != Some(&true) {
                     continue;
                 }
-                out.extend_from_slice(&self.tris[t]);
+                if g.clip_decals {
+                    // The island collision mesh includes invisible vertical surfaces.
+                    // Only floors and ramps can receive a projected actor shadow.
+                    if !self.decal[t] || self.normals[t].y > -0.5 {
+                        continue;
+                    }
+                    let x0 = x as f32 * CELL - g.w as f32 * 2.0;
+                    let z0 = z as f32 * CELL - g.h as f32 * 2.0;
+                    decal_fragment(self.tris[t], x0, z0, &mut out);
+                } else {
+                    out.extend_from_slice(&self.tris[t]);
+                }
                 n += 1;
                 if n > 1500 {
                     break;
@@ -1200,7 +1269,7 @@ mod tests {
         // One MZB entry listed in every cell of a 256-unit grid, for cam_ray.
         let bounds = vec![tris.iter().flatten().fold((Vec3::MAX, Vec3::MIN), |(lo, hi), v| (lo.min(*v), hi.max(*v)))];
         let grid =
-            Some(Grid { w: 64, h: 64, cells: vec![vec![0]; 64 * 64], entries: vec![(0, n as u32, false)], bounds });
+            Some(Grid { clip_decals: false, w: 64, h: 64, cells: vec![vec![0]; 64 * 64], entries: vec![(0, n as u32, false)], bounds });
         Ground {
             tris,
             normals,

@@ -78,12 +78,52 @@ pub struct Prompt {
     pub options: Vec<String>,
     pub cursor: usize,
     pub scroll: usize,
+    // Absolute chat index. Later party messages must not inherit the cue.
+    pub page_line: Option<usize>,
     // Do not take the killing blow's held confirm as consent to travel.
     confirm_after: Option<std::time::Instant>,
 }
 
 pub fn open(w: &World) -> bool {
     w.gmtell.open.is_some()
+}
+
+pub(super) fn reading(w: &World) -> bool {
+    w.gmtell.open.as_ref().is_some_and(|p| {
+        p.page_line.is_some()
+            || (p.from == "_CUSTOM_MENU"
+                && matches!(p.question.as_str(), "A letter from the Observatory" | "Oriel, Keeper of the Glass"))
+    })
+}
+
+fn is_page(from: &str, question: &str, options: &[String]) -> bool {
+    // New story pages identify themselves. Accept the original titles during a rolling update.
+    from == "_CUSTOM_MENU"
+        && matches!(options, [next, leave] if next == "Continue" && leave == "Another time")
+        && (question.starts_with("Aevora / ")
+            || matches!(question, "The hourglass seal" | "Oriel, Keeper of the Glass" | "The last ferry"
+                | "Maera of Lantern Quay" | "Lantern Quay"))
+}
+
+pub(super) fn page_line(w: &World) -> Option<usize> {
+    w.gmtell.open.as_ref()?.page_line
+}
+
+#[cfg(test)]
+#[test]
+fn aevora_only_hides_paging_controls() {
+    let page = ["Continue".to_owned(), "Another time".to_owned()];
+    for title in [
+        "The hourglass seal", "Oriel, Keeper of the Glass", "The last ferry",
+        "Maera of Lantern Quay", "Lantern Quay", "Aevora / Another story",
+    ] {
+        assert!(is_page("_CUSTOM_MENU", title, &page));
+        assert!(!is_page("GM", title, &page));
+        assert!(!is_page("_CUSTOM_MENU", title, &["Stay".into(), "Another time".into()]));
+    }
+    assert!(!is_page("_CUSTOM_MENU", "Other", &page));
+    assert!(!is_page("_CUSTOM_MENU", "Lantern Quay", &["Continue".into(), "Travel".into()]));
+    assert!(!is_page("_CUSTOM_MENU", "Aevora / Choice", &["Continue".into(), "Another time".into(), "Stay".into()]));
 }
 
 fn sand_offer(from: &str, title: &str) -> bool {
@@ -144,9 +184,12 @@ pub fn step(w: &mut World) {
     if question.is_empty() || options.is_empty() {
         return;
     }
-    let confirm_after =
-        sand_offer(&from, &question).then(|| std::time::Instant::now() + std::time::Duration::from_millis(350));
-    w.gmtell.open = Some(Prompt { from, question, options, cursor: 0, scroll: 0, confirm_after });
+    let page_line = is_page(&from, &question, &options).then(|| {
+        (w.chat.start()..w.chat.len()).rev().take(12).find(|&k| w.chat.mode(k) == Some(121))
+    }).flatten();
+    let delay = if sand_offer(&from, &question) { 350 } else if page_line.is_some() { 140 } else { 0 };
+    let confirm_after = (delay > 0).then(|| std::time::Instant::now() + std::time::Duration::from_millis(delay));
+    w.gmtell.open = Some(Prompt { from, question, options, cursor: 0, scroll: 0, confirm_after, page_line });
 }
 
 /// FUN_100a3fe0's words: a quoted run up to its closing quote, else up to a space or tab; the spaces and tabs after
@@ -193,6 +236,9 @@ fn answer(w: &mut World, pick: Option<usize>) {
 /// Enter picks (SE 0002, the generic handler's), Escape cancels (SE 0003).
 pub fn key(w: &mut World, key: egui::Key) {
     let Some(p) = w.gmtell.open.as_mut() else { return };
+    if p.page_line.is_some() && !matches!(key, egui::Key::Enter | egui::Key::Escape) {
+        return;
+    }
     let was = p.cursor;
     match key {
         egui::Key::ArrowDown => move_to(p, was + 1),
@@ -271,6 +317,7 @@ mod tests {
             cursor: 0,
             scroll: 0,
             confirm_after: None,
+            page_line: None,
         });
         assert!(already_open(&g, from, text));
         assert!(!already_open(&g, "GM", text));

@@ -17,7 +17,7 @@ pub const TIMELESS_CLIENT: &str = "timelessxi";
 /// TimelessXI: this build's number, raised with each release. The server can turn away builds below its minimum
 /// (TIMELESS_CLIENT_MIN_BUILD), which is how a required update is enforced. The crate's version ends in
 /// "-timeless.<this>" (Cargo.toml), so the release tag and the updater agree with it.
-pub const TIMELESS_BUILD: u32 = 66;
+pub const TIMELESS_BUILD: u32 = 68;
 /// The most of a login reply taken before giving up: xi_connect's replies are a few hundred bytes of JSON.
 const MAX_REPLY: usize = 64 * 1024;
 
@@ -221,6 +221,7 @@ pub fn send(host: &str, port: u16, command: Command, req: &Request) -> Result<Re
         "new_password": req.new_password,
         "client": TIMELESS_CLIENT,
         "client_build": TIMELESS_BUILD,
+        "aevora_rev": 2,
     });
     if command == Command::Login {
         body["trust_token"] = json!(req.trust_token);

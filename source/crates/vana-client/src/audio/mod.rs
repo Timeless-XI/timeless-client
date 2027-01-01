@@ -773,6 +773,29 @@ fn decoder(bytes: Arc<[u8]>, what: &str, id: u32) -> Option<Box<format::Decoder>
     format::Decoder::new(bytes).map(Box::new).inspect_err(|e| log::warn!("{what} {id}: {e:#}")).ok()
 }
 
+// Local compositions use private mixer IDs only, never a file number in the installation.
+pub(crate) const EVERGLASS: u16 = 0x7e01;
+pub(crate) const AEVORA: u16 = 0x7e02;
+
+fn meridian_score(id: u32) -> Option<Box<format::Decoder>> {
+    let file = match id {
+        0x7e01 => "Everglass Observatory - The Hour Between Stars.wav",
+        0x7e02 => "Gullwatch Point - The Sea Above.wav",
+        _ => return None,
+    };
+    let root = std::env::var_os("AEVORA_MUSIC").map(std::path::PathBuf::from)
+        .or_else(|| std::env::current_exe().ok()?.parent().map(|p| p.join("Music")).filter(|p| p.join(file).is_file()))
+        .unwrap_or_else(|| std::path::PathBuf::from("Music"));
+    let bytes = std::fs::read(root.join(file)).ok()
+        .or_else(|| crate::meridian_assets::get(&format!("Music/{file}")).map(<[u8]>::to_vec))
+        .or_else(|| { log::warn!("Aevora: missing {file}"); None })?;
+    let mut dec = decoder(bytes.into(), "Meridian score", id)?;
+    dec.header.loop_start = Some(0);
+    dec.loops = true;
+    log::info!("Aevora: looping {file} via the BGM mixer");
+    Some(dec)
+}
+
 /// Reads sound files off the UI thread, keeping command order (effects cached, SeCache).
 fn loader(dir: PathBuf, rx: Receiver<Req>, tx: Sender<Cmd>, status: Arc<Status>) {
     // Mod packs change on restart, so the roots are listed once (each lookup read the config).
@@ -788,6 +811,8 @@ fn loader(dir: PathBuf, rx: Receiver<Req>, tx: Sender<Cmd>, status: Arc<Status>)
     for r in rx {
         let cmd = match r {
             Req::Cmd(c) => Some(c),
+            Req::Music { id: id @ (0x7e01 | 0x7e02), level } => meridian_score(id)
+                .map(|dec| Cmd::PlayBgm { id, dec, level, ticks: 0 }),
             Req::Music { id, level } => read(format::music_in(&dir, &roots, id), "music", id)
                 .and_then(|bytes| decoder(bytes, "music", id))
                 .map(|dec| Cmd::PlayBgm { id, dec, level, ticks: 0 }),

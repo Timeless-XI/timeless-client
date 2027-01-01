@@ -1099,6 +1099,13 @@ pub(super) fn command_error(w: &mut World, line: &str) {
 /// The zone-in area line, once the name tables are in (mode 0, white).
 pub(super) fn area_line(w: &mut World) {
     let Some(a) = w.area_line else { return };
+    // Start the normal title clock on the first visible frame in the Isles.
+    // Cold loads used to consume the whole title while behind the fade.
+    if matches!(a, super::net::AreaLine::Zone(300 | 301))
+        && (!w.in_scene() || w.unsettled || w.zone_uploading.is_some()
+            || w.warp.is_some() || w.fade > 0.12 || w.renderer.is_none()) {
+        return;
+    }
     let (Some(names), Some(bt)) = (w.names.clone(), w.battle.clone()) else { return };
     w.area_line = None;
     let line = match a {

@@ -195,6 +195,8 @@ mod textcmd;
 mod tilt;
 /// Timeless XI: the Timeless interface's own features (the hotbars).
 mod timeless;
+pub(crate) use timeless::lucent;
+
 /// Timeless XI: the Timeless Aquarium, for the item and furniture tables (dat/items.rs, dat/furniture.rs).
 pub(crate) use timeless::aquarium;
 // Timeless XI: the Vanity Mirror's item, for the item and furniture tables (dat/items.rs, dat/furniture.rs).
@@ -326,7 +328,7 @@ enum Task {
     /// A sub-area (zone, id) off the loader thread.
     SubAreaLoaded(u16, u32, Result<subarea::Loaded>),
     /// A model by its source key, prepared for the GPU on the loader thread.
-    CharacterLoaded(String, Result<Model>),
+    CharacterLoaded(String, Result<Model>, Option<crate::gullwatch::keepers::Portrait>),
     GameUi(Result<GameUiData>),
     Flyover(Result<flyover::FlyoverData>),
     /// A nation step flyover (file 24 + nation) has loaded.
@@ -545,6 +547,7 @@ fn window_over_actions(w: &World) -> bool {
         || w.remodel.is_some()
         || w.moncustom.is_some()
         || gmtell::open(w)
+        || w.visitor.court.active()
         || w.friendui.is_some()
         || polmail::focused(w)
 }
@@ -3466,7 +3469,9 @@ fn world_hud(
                 }
                 // An s2c 0x03B line waiting for a key outside an event: Enter pages it (FUN_10126840).
                 egui::Key::Enter if event::loose_waits(world) => event::loose_key(world),
+                egui::Key::Enter if world.key_repeat && gmtell::reading(world) => {}
                 _ if gmtell::open(world) => gmtell::key(world, *key),
+                egui::Key::Escape | egui::Key::Enter if !world.typing && world.visitor.dismiss() => {}
                 // charlnk over the full log, and the prompts it opens (the comyn arm below).
                 _ if world.charlnk.is_some() && world.confirm.is_none() => charlnk::key(world, *key),
                 egui::Key::ArrowUp
@@ -4364,7 +4369,7 @@ fn world_hud(
         target::party_cursor_pointer(world, gu, sw, sh, p, input.moved, input.clicked, input.right_clicked);
     }
     // The GM prompt's rows: hovering moves the cursor, a click picks.
-    if let Some(p) = input.pointer.filter(|_| gmtell::open(world) && !world.modern && world.confirm.is_none())
+    if let Some(p) = input.pointer.filter(|_| gmtell::open(world) && gmtell::page_line(world).is_none() && !world.modern && world.confirm.is_none())
         && let Some(r) = gu.window_rect(gmtell::WINDOW, sw, sh)
         && let Some(k) = gu
             .children(gmtell::WINDOW)
@@ -4868,8 +4873,10 @@ fn world_hud(
     let route = logwin::Route::from_config(&world.game);
     let second_mode = world.game.get(0xb4);
     let second_up = route.second && world.full_log.is_none();
-    let prompt = event::prompt(world);
-    let pm = Some(page_mode(event::message_ref(world).and_then(|m| m.mode)));
+    let reading = gmtell::page_line(world);
+    let mut clicked_story_page = false;
+    let prompt = event::prompt(world) || reading.is_some_and(|k| k + 1 == world.chat.len());
+    let pm = Some(if reading.is_some() { 121 } else { page_mode(event::message_ref(world).and_then(|m| m.mode)) });
     let keep = (world.typing && world.log.at_most_two())
         || stacked
         || (prompt && route.shows(0, pm, false) && world.log.lines() <= page_rows.max(1));
@@ -4907,7 +4914,7 @@ fn world_hud(
     // The same inputs for the modern chat window's run of the rule; its combat window is retail's playermo (flag 0x1000).
     world.log_rule = logwin::LogRule {
         stacked: stacked || (world.modern && world.action_menu.is_some()),
-        page_rows: event::prompt(world).then_some(page_rows),
+        page_rows: prompt.then_some(page_rows.max(1)),
         typing: world.typing,
         line_open,
         focused: world.log_active,
@@ -5026,6 +5033,11 @@ fn world_hud(
             && let Some((lx, ly, last)) = newest.or(over)
         {
             kaipage(gu, world, lx, ly, &last);
+            if reading.is_some() && !world.typing && input.clicked
+                && input.pointer.is_some_and(|pt| inside(&[lx, ly, gu.text_width(&last) + 25., 18.], pt))
+            {
+                clicked_story_page = true;
+            }
         }
         if f.lines > 0 {
             gu.sprite(
@@ -5068,6 +5080,11 @@ fn world_hud(
             && let Some((lx, ly, last)) = newest.or(over)
         {
             kaipage(gu, world, lx, ly, &last);
+            if reading.is_some() && !world.typing && input.clicked
+                && input.pointer.is_some_and(|pt| inside(&[lx, ly, gu.text_width(&last) + 25., 18.], pt))
+            {
+                clicked_story_page = true;
+            }
         }
         // FUN_1015ad10: the channel caption (windowps by chat mode; Say by default; "Window 1:" ones with window 2 on)
         // at (x0 + textw - 352, y0).
@@ -5368,7 +5385,7 @@ fn world_hud(
         ));
     }
     // A GM prompt (gmtell, the query's class): its bar takes no messages (FUN_1014e550).
-    if let Some(p) = world.gmtell.open.as_ref().filter(|_| !world.modern) {
+    if let Some(p) = world.gmtell.open.as_ref().filter(|p| !world.modern && p.page_line.is_none()) {
         let (question, options, scroll, cursor) = (p.question.clone(), p.options.clone(), p.scroll, p.cursor);
         blockers.extend(draw_choice(gu, gmtell::WINDOW, &question, &options, scroll, cursor, sw, sh, None));
     }
@@ -5582,6 +5599,10 @@ fn world_hud(
             }
             _ => {}
         }
+    }
+    // Wait for both log windows and the target read to finish before handling a single click.
+    if clicked_story_page {
+        gmtell::key(world, egui::Key::Enter);
     }
     // The party window's hand over the log's edge (partywin layer 3 above logwindo's 1).
     gu.party_hand(sw, sh, &st);
@@ -8158,6 +8179,18 @@ fn load_zone_data(
     bump: bool,
     need_global: bool,
 ) -> Result<ZoneData> {
+    if crate::gullwatch::online::name(zone_id as u32).is_some() {
+        let (mut scene, detail) = crate::gullwatch::online::load(index,zone_id)?;
+        let ground = ground::Ground::build(&scene);
+        let mut geometry = crate::render::ZoneGeometry::build(&scene);
+        geometry.aevora = Some(detail);
+        // Geometry has its packed copy. Drop the author's vertex lists before uploading.
+        scene.meshes = Vec::new();
+        let global = need_global.then(|| index.read(0).and_then(|f| crate::fx::lib::Library::load(0,f)).ok()).flatten();
+        // A fresh empty library unbinds the departure port's weather and emitters.
+        let effects = crate::fx::lib::Library::load(0x7f00_0000 + u32::from(zone_id), Vec::new())?;
+        return Ok((scene,ground,None,Arc::new(geometry),(Some(effects),global)));
+    }
     let file = index.read(crate::dat::zone::file_id(map_no as u32))?;
     let mut scene = zone::load_scene(keys, &file)?;
     seamless::dress(zone_id, &mut scene);
@@ -8533,6 +8566,8 @@ struct World {
     /// Loaded models by source key, shared by every actor with that look, and keys being loaded.
     models: HashMap<String, Arc<Model>>,
     models_loading: HashSet<String>,
+    keeper_faces: HashMap<usize, crate::gullwatch::keepers::Portrait>,
+    keeper_prefetch: u16,
     /// A new zone renderer still uploading (since when).
     zone_uploading: Option<Instant>,
     /// Config `party_tp` (retail config 0xae bit 0); /partyinfo asks the App to save it.
@@ -8849,6 +8884,12 @@ struct World {
     /// Scheduler op 0x7e's env (fx::EnvOp::Static), used where the zone has no env for the weather; a 0x7c or a
     /// zone change drops it.
     static_env: Option<crate::dat::weather::Env>,
+    visitor: crate::gullwatch::online::Visitor,
+    /// Only a cold graphics compile gets the extra wait, and only for its own load ticket.
+    island_warmup: Option<Instant>,
+    island_step: Option<timeless::mguide::Step>,
+    island_guide_hidden: bool,
+    greetings: Option<Box<crate::gullwatch::keepers::Greetings>>,
     zone_weather: Option<crate::dat::weather::ZoneWeather>,
     /// FUN_10187720's eased lights: the zone's, each area's (by sub-area or zone, 4cc), and the time not yet stepped
     /// (once a 2-tick retail frame).
@@ -11479,6 +11520,8 @@ impl App {
                             auto_lock: true,
                             models: HashMap::new(),
                             models_loading: HashSet::new(),
+                            keeper_faces: HashMap::new(),
+                            keeper_prefetch: 0,
                             zone_uploading: None,
                             party_tp: self.cfg.party_tp,
                             modern: self.cfg.modern_ui,
@@ -11676,6 +11719,11 @@ impl App {
                             weather: 1,
                             weather_chain: Vec::new(),
                             static_env: None,
+                            visitor: Default::default(),
+                            island_warmup: None,
+                            island_step: None,
+                            island_guide_hidden: false,
+                            greetings: None,
                             zone_weather: None,
                             crossing_colour: Default::default(),
                             gate_air: Default::default(),
@@ -12074,7 +12122,7 @@ impl App {
                     Err(e) => self.status = format!("{e:#}"),
                 }
             }
-            Task::CharacterLoaded(key, result) => {
+            Task::CharacterLoaded(key, result, portrait) => {
                 let Phase::World(world) = &mut self.phase else { return };
                 world.models_loading.remove(&key);
                 match result {
@@ -12093,6 +12141,12 @@ impl App {
                             a.adopt(&ch, true);
                             a.gpu = None;
                         }
+                        if let Some(role) = crate::gullwatch::keepers::role(&key) {
+                            world.keeper_faces.remove(&role);
+                            if let Some(portrait) = portrait {
+                                world.keeper_faces.insert(role, portrait);
+                            }
+                        }
                         world.models.insert(key, ch);
                         // Looks no actor wears any more go once there are more than MODEL_CACHE.
                         if world.models.len() > MODEL_CACHE {
@@ -12101,6 +12155,10 @@ impl App {
                                 world.models.keys().filter(|k| !used.contains(k)).cloned().collect();
                             for k in spare.into_iter().take(world.models.len() - MODEL_CACHE) {
                                 world.models.remove(&k);
+                                if let Some(role) = crate::gullwatch::keepers::role(&k) {
+                                    world.keeper_faces.remove(&role);
+                                    world.keeper_prefetch &= !(1 << role);
+                                }
                             }
                         }
                     }
@@ -12486,6 +12544,7 @@ impl App {
                 world.sub.asked = asked;
                 seamless::note_stand_ins(zone_id, seamless::stand_ins(zone_id, &scene.placements));
                 perf_laps.lap("sub-areas+names");
+                world.greetings = geometry.aevora.is_some().then(Box::default);
                 let old_weather = std::mem::replace(&mut world.zone_weather, weather);
                 perf_laps.lap("weather (old dropped)");
                 // A seamless crossing: the zone just left is now the zone across, under its own light: its weather
@@ -13056,6 +13115,24 @@ impl App {
                     }
                     // Ours: a seamless crossing (seamless.rs) is no game-state change for the player: what was open or
                     // hidden stays as it was.
+                    // The Envoy and the two landings are server transfers,
+                    // not walk-through lines. Use the Swift Home Point path
+                    // only after a matching, authoritative zone-in. Never
+                    // carry autorun into a destination chosen by dialogue.
+                    if matches!((world.pos_zone, zone), (232 | 236 | 240 | 301, 300) | (300, 301))
+                        && world.warp.is_none() && world.zone_hold.is_some()
+                        && world.preload.as_ref().is_some_and(|p| (p.zone, p.map) == (zone, scene))
+                        && seamless::crossing_now().is_none()
+                    {
+                        let warm = world.preload.as_ref().is_some_and(|p| p.ready.is_some());
+                        log::info!("Aevora Swift {} -> {zone}, renderer prepared={warm}", world.pos_zone);
+                        world.warp = Some(zonefade::Warp {
+                            home_point: true, departure: world.zone, cover: world.fade,
+                            ..Default::default()
+                        });
+                        world.downloading = None;
+                        (world.autorun, world.autorun_dir) = (false, Vec3::ZERO);
+                    }
                     if let Some(hp) = world.warp.as_mut().filter(|w|w.home_point) {
                         hp.arrived=true;
                         hp.route.to=zone;
@@ -13150,6 +13227,11 @@ impl App {
                         event::queue(world, ev);
                     }
                     let _ = world.net.commands.send(NetCommand::StatusRequest(0));
+                    let music = match zone {
+                        crate::gullwatch::online::HALL => [crate::audio::EVERGLASS; 5],
+                        crate::gullwatch::online::CITY => [crate::audio::AEVORA; 5],
+                        _ => music,
+                    };
                     world.music.zone_in(music);
                     // FUN_10094190: solo and party battle music 0x46 in Monstrosity.
                     if monstrosity::active(world) {
@@ -13249,6 +13331,13 @@ impl App {
                         (world.step_to, world.draw_pos) = (t(world.step_to), t(world.draw_pos));
                     }
                     world.report.arrival(world.pos_zone, zone);
+                    let last_port = world.pos_zone;
+                    world.island_step = None;
+                    world.visitor.depart();
+                    world.island_warmup = None;
+                    if !matches!(zone, 300 | 301) {
+                        world.island_guide_hidden = false;
+                    }
                     world.pos_zone = zone;
                     world.tlmap.bridge_arrive(zone, world.pos);
                     if std::env::var_os("FFXI_SEAM_TRACE").is_some() {
@@ -13322,6 +13411,7 @@ impl App {
                         }
                         _ => camera::face(world, f.x.atan2(f.z)),
                     }
+                    camera::landing(world, last_port, zone);
                     world.my_id = char_id;
                     world.name = name;
                     seacom::zone_in(world);
@@ -13403,6 +13493,9 @@ impl App {
                                 }
                                 None => {
                                     p.claimed = true;
+                                    if crate::gullwatch::online::name(zone.into()).is_some() {
+                                        world.island_warmup = world.handoff.ticket;
+                                    }
                                     world.preload = Some(p);
                                 }
                             },
@@ -13534,7 +13627,12 @@ impl App {
                     // is more accurate than the local stand-in's collision.
                     let ghost = e.kind == EntityKind::Npc && (0x8C0..0x900).contains(&e.index)
                         && (e.id >> 12) & 0xfff != u32::from(world.zone.unwrap_or_default());
-                    let grounded = e.ground && !ghost;
+                    // Two short vendors stand on raised boards that are
+                    // scenery, not walkable surfaces in the street mesh.
+                    let on_board = world.pos_zone == crate::gullwatch::online::CITY
+                        && e.kind == EntityKind::Npc
+                        && e.pos.is_some_and(|p| crate::gullwatch::online::market_platform(Vec3::from(p)));
+                    let grounded = e.ground && !ghost && !on_board;
                     if fresh && ghost && std::env::var_os("FFXI_SEAM_TRACE").is_some() {
                         log::info!("seamless: preloaded NPC {:#x} slot {:#x} at {:?}", e.id, e.index, e.pos);
                     }
@@ -13862,6 +13960,37 @@ impl App {
                     }
                 }
                 NetEvent::Chat { kind, attr, data, from, text } => {
+                    if kind == timeless::welcome::KIND && text.starts_with("AVD|") {
+                        if world.in_scene() && world.event.is_none() && !world.ko_open {
+                            world.visitor.court.message(&text, world.pos_zone, world.pos, world.my_id);
+                        }
+                        continue;
+                    }
+                    if kind == timeless::welcome::KIND && text.starts_with("AVV|") {
+                        if world.in_scene() && world.event.is_none() && !world.ko_open {
+                            world.visitor.inspect(world.pos_zone, world.pos, &text);
+                        }
+                        continue;
+                    }
+                    if kind == timeless::welcome::KIND && text.starts_with("AVP|") {
+                        if world.in_scene() && world.event.is_none() && !world.ko_open {
+                            world.visitor.court.open(&text, world.pos_zone, world.pos, world.my_id);
+                        }
+                        continue;
+                    }
+                    if kind == timeless::welcome::KIND && text.starts_with("AV2|") {
+                        if let Some((at, hint)) = world.visitor.receive(world.pos_zone, &text) {
+                            let zone = world.pos_zone;
+                            let stage = world.visitor.light;
+                            world.island_step = Some(timeless::mguide::Step {
+                                log: 250, zone, text: hint.to_owned(), at: Some(at),
+                                number: if zone == 300 { "Everglass Observatory" } else if stage >= 5 { "Aevora" } else { "The Third Light" }.into(),
+                                step: if zone == 301 && stage < 5 { u16::from(stage) + 1 } else { 0 },
+                                steps: 5, ..Default::default()
+                            });
+                        }
+                        continue;
+                    }
                     // Timeless XI: shared looks and the Vanity Mirror's answers (timeless/mirror.rs), kept out of the log.
                     if kind == timeless::mirror::KIND && text.starts_with(timeless::mirror::MARK) {
                         timeless::mirror::line(world, &text);
@@ -14602,7 +14731,19 @@ impl App {
                 }
                 _ => source,
             };
-            let key = format!("{source:?}");
+            let station = match source {
+                Source::Npc(crate::dat::npc::NpcLook::Equipped(_)) => world.entities.get(&id).and_then(|e|
+                    crate::gullwatch::keepers::station(world.pos_zone, &e.name, e.pos)),
+                _ => None,
+            };
+            // The mirror system also styles equipped NPCs. A Keeper already has
+            // an authored face and separate eye, hair and ink masks. Letting a
+            // delayed town portrait replace that material makes opaque skin glow.
+            // Apply this before the same-key return on every look refresh.
+            if station.is_some() {
+                world.look_base.remove(&id);
+            }
+            let key = station.map_or_else(|| format!("{source:?}"), |i| format!("Aevora/{i}"));
             let spawn_fx = world.entities.get(&id).is_some_and(|e| e.spawn_fx);
             let shadow =
                 world.entities.get(&id).map_or((false, false), |e| (e.shadowless || e.ev_shadowless, e.noblob));
@@ -14644,6 +14785,26 @@ impl App {
                 wanted.push((key, source));
             }
         }
+        // Warm only the destination's named Keepers. One worker at a time,
+        // sharing the usual model keys with any packet that arrives meanwhile.
+        if let Some(zone) = world.preload.as_ref().filter(|p| p.ready.is_some()).map(|p| p.zone)
+            && matches!(zone, 300 | 301)
+            && wanted.is_empty()
+            && !world.models_loading.iter().any(|key| crate::gullwatch::keepers::role(key).is_some())
+        {
+            for i in [1usize, 4, 6, 5, 8, 3, 7, 2] {
+                if (zone == 300) != (i == 2) || world.keeper_prefetch & (1 << i) != 0 {
+                    continue;
+                }
+                world.keeper_prefetch |= 1 << i;
+                let key = format!("Aevora/{i}");
+                if !world.models.contains_key(&key) && world.models_loading.insert(key.clone()) {
+                    let look = crate::gullwatch::keepers::appearance(i);
+                    wanted.push((key, Source::Npc(crate::dat::npc::NpcLook::Equipped(look))));
+                    break;
+                }
+            }
+        }
         if !wanted.is_empty()
             && let Ok((index, _)) = self.game_data()
         {
@@ -14652,17 +14813,25 @@ impl App {
                 for (key, source) in wanted {
                     let model = match source {
                         Source::Pc(look) => crate::dat::character::load_character(&index, &look),
-                        Source::Npc(look) => crate::dat::npc::load_npc(&index, &look),
+                        Source::Npc(look) => match crate::gullwatch::keepers::role(&key) {
+                            Some(i) => crate::gullwatch::keepers::load(&index, i).or_else(|e| {
+                                log::warn!("Aevora: using native NPC appearance for Keeper {i}: {e:#}");
+                                crate::dat::npc::load_npc(&index, &look)
+                            }),
+                            None => crate::dat::npc::load_npc(&index, &look),
+                        },
                         Source::File(file) => crate::dat::npc::load_file_model(&index, file),
                         Source::Folder(file, a, b) => crate::dat::npc::load_folder_model(&index, file, a, b),
                     };
-                    let _ = tx.send(Task::CharacterLoaded(
-                        key,
-                        model.map(|mut m| {
-                            m.prepare();
-                            m
-                        }),
-                    ));
+                    let model = model.map(|mut m| {
+                        m.prepare();
+                        m
+                    });
+                    let portrait = model.as_ref().ok()
+                        .and_then(|m| crate::gullwatch::keepers::Portrait::prepare(&key, m));
+                    if tx.send(Task::CharacterLoaded(key, model, portrait)).is_err() {
+                        break;
+                    }
                 }
             });
         }
@@ -14739,17 +14908,33 @@ impl App {
             let need_global = matches!(&self.phase, Phase::World(w) if !w.effects.has_global());
             let bump = self.cfg.tool("0017") != 0 && map_no != 182;
             if let Ok((index, keys)) = perf::timed(|| "preload start: game data".into(), || self.game_data()) {
+                let warmup = crate::gullwatch::online::name(zone_id.into())
+                    .and_then(|_| self.gfx.as_ref())
+                    .and_then(|gfx| gfx.gpu.pipes.prepare_islands(gfx.config.format.remove_srgb_suffix()));
                 self.spawn(move || {
-                    Task::ZonePreloaded(
-                        zone_id,
-                        map_no,
-                        load_zone_data(&index, &keys, zone_id, map_no, bump, need_global).map(Box::new),
-                    )
+                    let result = std::thread::scope(|scope| {
+                        if let Some(compile) = warmup {
+                            scope.spawn(compile);
+                        }
+                        load_zone_data(&index, &keys, zone_id, map_no, bump, need_global).map(Box::new)
+                    });
+                    Task::ZonePreloaded(zone_id, map_no, result)
                 });
             }
         }
         if let Phase::World(w) = &mut self.phase && let Some(zone) = w.loading {
-            match w.handoff.action(Instant::now()) {
+            let now = Instant::now();
+            // Do not queue a second copy of the scenery while the first
+            // pipeline is being compiled. Explicit failures still retry at once.
+            let compiling = w.island_warmup.is_some_and(|t| {
+                w.handoff.ticket == Some(t) && now.saturating_duration_since(t).as_secs() < 150
+            });
+            let action = if compiling && !w.handoff.failed {
+                zone_recovery::Action::Wait
+            } else {
+                w.handoff.action(now)
+            };
+            match action {
                 zone_recovery::Action::Wait => {}
                 zone_recovery::Action::Reload => {
                     log::warn!("Retrying local scenery once for zone {zone}");
@@ -14766,11 +14951,20 @@ impl App {
             }
         }
         if let Some((zone_id, map_no)) = load
-            && let Phase::World(w) = &self.phase
+            && let Phase::World(w) = &mut self.phase
             && w.loading == Some(zone_id) && w.loading_scene == map_no
             && let Some(ticket) = w.handoff.ticket
         {
-            self.status = format!("Loading zone {zone_id}...");
+            let island = crate::gullwatch::online::name(zone_id.into());
+            let warmup = island.and_then(|_| self.gfx.as_ref()).and_then(|gfx| {
+                gfx.gpu.pipes.prepare_islands(gfx.config.format.remove_srgb_suffix())
+            });
+            w.island_warmup = warmup.as_ref().map(|_| ticket);
+            self.status = match (island, warmup.is_some()) {
+                (Some(name), true) => format!("Preparing {name} for the first visit..."),
+                (Some(name), false) => format!("Loading {name}..."),
+                _ => format!("Loading zone {zone_id}..."),
+            };
             let need_global = match &self.phase {
                 Phase::World(w) => !w.effects.has_global(),
                 _ => false,
@@ -14779,12 +14973,16 @@ impl App {
             let bump = self.cfg.tool("0017") != 0 && map_no != 182;
             match self.game_data() {
                 Ok((index, keys)) => self.spawn(move || {
-                    Task::ZoneLoaded(
-                        zone_id,
-                        map_no,
-                        ticket,
-                        load_zone_data(&index, &keys, zone_id, map_no, bump, need_global).map(Box::new),
-                    )
+                    let scene = || load_zone_data(&index, &keys, zone_id, map_no, bump, need_global).map(Box::new);
+                    let result = if let Some(compile) = warmup {
+                        std::thread::scope(|scope| {
+                            scope.spawn(compile);
+                            scene()
+                        })
+                    } else {
+                        scene()
+                    };
+                    Task::ZoneLoaded(zone_id, map_no, ticket, result)
                 }),
                 Err(e) => {
                     log::warn!("Zone data unavailable: {e:#}");
@@ -17179,6 +17377,7 @@ impl App {
     }
 
     fn camera(world: &World) -> Camera {
+        if let Some(view) = world.visitor.view().or_else(|| world.visitor.court.camera()) { return view; }
         // Timeless XI: the custom looks' free camera (timeless/looks.rs) first.
         // Then Director Mode's (timeless/director.rs) when it has the view.
         // Then HD Lab's saved view (timeless/hdlab.rs) while one is in force.
@@ -19471,8 +19670,27 @@ impl App {
                 }
                 // Timeless XI: the zone title (client/zonetitle.rs), under every window.
                 // FFXI_FILM (marketing takes): the title stays up with the interface hidden.
-                let title_hidden = (world.ui_hidden && !film_mode()) || event::cinema(world);
+                let instrument = world.visitor.view().is_some();
+                let title_hidden = instrument || (world.ui_hidden && !film_mode()) || event::cinema(world);
                 world.zone_title.draw(ctx, title_hidden);
+                if world.visitor.view().is_some() {
+                    let allowed = world.in_scene() && !world.ko_open && world.event.is_none();
+                    world.visitor.check_view(world.pos_zone, world.pos, allowed);
+                }
+                // The court owns this whole frame, including the key that closes it.
+                // Its close-up skips world_hud, so route controls before drawing it.
+                let court = world.visitor.court.active();
+                if court {
+                    let allowed = !title_hidden && world.in_scene() && !world.ko_open && world.event.is_none();
+                    world.visitor.court.update(world.pos_zone, world.pos, allowed);
+                    world.visitor.court.input(&input.events);
+                    world.visitor.court.paint(ctx);
+                }
+                if let Some(text) = world.visitor.court.next_command() {
+                    if world.pos_zone == crate::gullwatch::online::CITY && world.in_scene() {
+                        let _ = world.net.commands.send(NetCommand::Chat { kind: 0, text });
+                    }
+                }
                 // Voice chat: its window opens or closes, the engine follows its settings.
                 if std::mem::take(&mut self.voice_key) {
                     voicechat::toggle(world);
@@ -19493,6 +19711,18 @@ impl App {
                             modifiers: Default::default(),
                         });
                     }
+                    if instrument && !world.typing && input.events.iter().any(|e| matches!(e,
+                        egui::Event::Key { key: egui::Key::Escape | egui::Key::Enter, pressed: true, repeat: false, .. }))
+                    {
+                        world.visitor.dismiss();
+                    }
+                    if instrument || court {
+                        // The software pointer and nameplates share this batch.
+                        // The normal HUD clears it, but close-ups bypass that path.
+                        gu.clear();
+                        self.hud_blockers.clear();
+                        world.synth_escape_now = false;
+                    } else {
                     window_closes(world, &input.events);
                     self.hud_blockers = world_hud(
                         gu,
@@ -19505,6 +19735,7 @@ impl App {
                         &mut self.numpad_presses,
                     );
                     world.synth_escape_now = false;
+                    }
                 }
                 // The modern UI's setup follows the character and main job (client/uiconf.rs).
                 if let Some(want) = uiconf::wanted(world) {
@@ -19528,7 +19759,7 @@ impl App {
                 // FFXI_FILM=plates: with the UI hidden the modern layer still draws the minimap alone.
                 modern::MINIMAP_ONLY.store(world.ui_hidden && film_plates(), std::sync::atomic::Ordering::Relaxed);
                 if world.modern
-                    && (!world.ui_hidden || film_plates())
+                    && !instrument && !court && (!world.ui_hidden || film_plates())
                     && !event::cinema(world)
                     && let Some(gu) = self.game_ui.as_ref()
                 {
@@ -20736,7 +20967,7 @@ impl App {
         let shoot = self.step_drive();
         let elapsed = self.last_frame.elapsed();
         if elapsed.as_millis() >= 100 && let Phase::World(w) = &self.phase
-            && (w.preload.is_some() || w.zoning_since.is_some() || matches!(w.zone, Some(100 | 101))) {
+            && (w.preload.is_some() || w.zoning_since.is_some() || matches!(w.zone, Some(100 | 101 | 300 | 301))) {
             log::info!("travel frame {} ms zone {:?} preload {:?} crossing {} landscape job {}",
                 elapsed.as_millis(), w.zone, w.preload.as_ref().map(|p| p.zone), w.zoning_since.is_some(), w.landscape_job.is_some());
         }
@@ -21099,6 +21330,36 @@ impl App {
                 }
             }
             // act:goto:X,Z adds a waypoint, as --goto does.
+            if self.cfg.server == "127.0.0.1" && std::env::var_os("FFXI_TEST_WINDOW").is_some()
+                && let Phase::World(w) = &mut self.phase
+            {
+                match action.as_deref() {
+                    Some("walk-stop") => {
+                        self.drive.goto.clear();
+                        self.keys.remove(&KeyCode::KeyW);
+                    }
+                    Some("av-state") => {
+                        let target = w.target.and_then(|id|w.entities.get(&id)).map(|e|e.name.as_str()).unwrap_or("-");
+                        let keepers = w.actors.values().filter(|a|a.key.starts_with("Aevora/") && a.gpu.is_some()).count();
+                        log::info!("Aevora QA: {} zone {} player {:.2},{:.2},{:.2} target {} keepers {} waypoints {}",
+                            phase, w.pos_zone, w.pos.x,w.pos.y,w.pos.z,target,keepers,self.drive.goto.len());
+                        let camera = Self::camera(w);
+                        let dir = w.net.me.lock().map_or(0, |m| m.dir);
+                        log::info!("Aevora QA: heading {dir}, view {:?}, instrument {}, court {}",
+                            (camera.target-camera.eye).normalize_or_zero(), w.visitor.view().is_some(), w.visitor.court.active());
+                    }
+                    Some(action) if action.starts_with("av-face:") => {
+                        if let Some((x,z)) = action[8..].split_once(',')
+                            && let (Ok(x),Ok(z))=(x.parse::<f32>(),z.parse::<f32>())
+                            && x.is_finite() && z.is_finite()
+                        {
+                            let to=Vec3::new(x,w.pos.y,z)-w.pos;
+                            camera::face(w,to.x.atan2(to.z));
+                        }
+                    }
+                    _ => {}
+                }
+            }
             if let Some((x, z)) =
                 action.as_deref().and_then(|a| a.strip_prefix("goto:")).and_then(|a| a.split_once(','))
                 && let (Ok(x), Ok(z)) = (x.trim().parse(), z.trim().parse())
@@ -22148,13 +22409,19 @@ fn world_frame(cx: &mut WorldDraw, gfx: &mut Gfx, g: &mut FrameGpu, w: &mut Worl
     if let Some(mut r) = w.renderer.take() {
         prepare_landscape(w, gfx, g.scene_fmt, cx.cfg.ground_cover > 0, cx.cfg.drift);
         world_uploads(gfx, g, w, &mut r, &wf, cx.cfg.ground_cover > 0);
-        perf::timed(|| "world_lighting".into(), || world_lighting(cx, w, &mut r, &wf));
-        custom_cues(w, &wf);
-        perf::timed(|| "night_frame".into(), || night_frame(cx, gfx, w, &mut r, &wf));
+        if let Some(district) = r.aevora.clone() {
+            district.light(&mut r, wf.camera.eye, w.pos, w.started.elapsed().as_secs_f32(), &mut w.visitor);
+            custom_cues(w, &wf);
+        } else {
+            perf::timed(|| "world_lighting".into(), || world_lighting(cx, w, &mut r, &wf));
+            custom_cues(w, &wf);
+            perf::timed(|| "night_frame".into(), || night_frame(cx, gfx, w, &mut r, &wf));
+        }
         cross_capture(cx, gfx, g, w, &mut r, &wf);
         perf::timed(|| "pose_actors".into(), || pose_actors(gfx, g, w, &mut r, &mut wf));
         let shadow_modes = shadow_setup(cx, gfx, g, w, &mut r, &mut wf);
         draw_scene(cx, gfx, g, w, &mut r, &wf, shadow_modes);
+        w.visitor.refract(&gfx.gpu, &mut g.encoder, &g.scene_tex, &g.scene_raw, &g.scene_depth, &wf.camera, &r);
         draw_effects(cx, gfx, g, w, &mut r, &wf);
         world_overlays(cx, gfx, g, w, &mut r, &wf);
         w.renderer = Some(r);
@@ -22453,10 +22720,27 @@ fn world_uploads(gfx: &Gfx, fg: &mut FrameGpu, w: &mut World, r: &mut ZoneRender
         // the 2 MB of our motions went up piece by piece after it, our first frames posed from words not up yet.
         if let Some(me) = w.actors.get(&w.my_id)
             && let Some(ch) = me.character.as_ref()
-            && (bridge_to.is_some() || seamless::near(w.zone.unwrap_or(0), w.pos, |b| b.load).is_some())
+            && (matches!(neighbour_id, Some(300 | 301)) || bridge_to.is_some() || seamless::near(w.zone.unwrap_or(0), w.pos, |b| b.load).is_some())
         {
             let files: Vec<_> = me.extra.iter().map(|(_, f)| f.clone()).collect();
             p.gpu.0.warm_anims(ch, &files);
+        }
+        // Let the destination renderer consume at most one new Keeper
+        // portrait per frame, after terrain and visitor motion are ready.
+        if let Some(to @ (300 | 301)) = neighbour_id
+            && gfx.gpu.upload_room() > 0 && p.gpu.0.ready(&gfx.gpu)
+        {
+            for (&i, portrait) in &mut w.keeper_faces {
+                if (to == 300) != (i == 2) { continue; }
+                if let Some(ch) = w.models.get(&format!("Aevora/{i}"))
+                    && matches!(portrait, crate::gullwatch::keepers::Portrait::Prepared(_))
+                {
+                    let _ = p.gpu.0.skinned_actor(&gfx.gpu, ch);
+                    p.gpu.0.warm_anims(ch, &[]);
+                    portrait.upload(i, &p.gpu.0, &gfx.gpu);
+                    break;
+                }
+            }
         }
         // NPCs carried across a seamless gate share their character data
         // but the new renderer needs its own animation buffer. Register at
@@ -23850,6 +24134,8 @@ fn pose_actors(gfx: &Gfx, fg: &mut FrameGpu, w: &mut World, r: &mut ZoneRenderer
         {
             a.next = None;
             a.adopt(&nx, false);
+            let mut g = g;
+            crate::gullwatch::keepers::dress(&mut w.keeper_faces, &a.key, r, &gfx.gpu, &nx, &mut g);
             a.gpu = Some(g);
             a.top_key.clear();
         }
@@ -23864,6 +24150,8 @@ fn pose_actors(gfx: &Gfx, fg: &mut FrameGpu, w: &mut World, r: &mut ZoneRenderer
             ) else {
                 continue;
             };
+            let mut g = g;
+            crate::gullwatch::keepers::dress(&mut w.keeper_faces, &a.key, r, &gfx.gpu, &ch, &mut g);
             a.gpu = Some(g);
             a.top_key.clear();
         }
@@ -24452,6 +24740,15 @@ fn pose_actors(gfx: &Gfx, fg: &mut FrameGpu, w: &mut World, r: &mut ZoneRenderer
             let t = tint.unwrap_or([1.0; 3]);
             g.tint = [g.tint[0] * t[0], g.tint[1] * t[1], g.tint[2] * t[2]];
         }
+        // Very faint reflected blue light on the private port messengers.
+        // No effect is registered on other residents or on the Home Point.
+        if matches!(w.pos_zone, 232 | 236 | 240)
+            && w.entities.get(id).is_some_and(|e| matches!(e.name.as_str(), "Meridian Envoy" | "Meridian_Envoy"))
+        {
+            let light = 0.036 + 0.014 * (w.started.elapsed().as_secs_f32() * 1.15).sin();
+            g.tint[1] *= 1. + 0.65 * light;
+            g.tint[2] *= 1. + light;
+        }
         g.hidden_weps = wepfx::mask(&a.wep_hide);
         // The isolated Atlas actor never shoots. Idle poses can leave the ranged mesh at its feet.
         if preview::is(*id) {
@@ -24514,7 +24811,13 @@ fn pose_actors(gfx: &Gfx, fg: &mut FrameGpu, w: &mut World, r: &mut ZoneRenderer
             cloth_tick = Some((tick, at - c.at, at));
         }
         if drawn {
-            r.pose_actor_gpu(g, &ch, &job, over, model, look, &held, sapling_grow(&w.overgrowth, w.started.elapsed().as_secs_f32(), *id, &a.key));
+            if let Some(greetings) = w.greetings.as_mut()
+                && let Some(role) = crate::gullwatch::keepers::role(&a.key)
+            {
+                greetings.pose(role, r, camera, &ch, g, pos, my_pos, w.my_race, w.target == Some(*id), &w.visitor);
+            } else {
+                r.pose_actor_gpu(g, &ch, &job, over, model, look, &held, sapling_grow(&w.overgrowth, w.started.elapsed().as_secs_f32(), *id, &a.key));
+            }
             fg.counts.posed += 1;
             // FUN_100c9330: a mounted rider's point 0x6b and the mount's saddle point, for the offset.
             if let Some((key, k)) = ride::query(&w.rides, *id)

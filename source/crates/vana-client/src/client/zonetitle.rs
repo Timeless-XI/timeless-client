@@ -38,6 +38,9 @@ fn regions() -> &'static RegionFile {
 
 /// A zone's region name (its conquest region, a city, Dynamis...), None where none is known.
 pub fn region(zone: u16) -> Option<&'static str> {
+    if matches!(zone, 300 | 301) {
+        return Some("The Meridian Isles");
+    }
     let r = regions();
     r.zones.get(&zone).and_then(|id| r.regions.get(id)).map(String::as_str)
 }

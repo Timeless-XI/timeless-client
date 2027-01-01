@@ -1318,6 +1318,9 @@ impl std::io::Write for Tee {
     }
 }
 
+mod gullwatch;
+mod meridian_assets;
+
 fn main() -> Result<()> {
     #[cfg(windows)]
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--tx-graphics-probe")) {

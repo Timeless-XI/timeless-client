@@ -30,6 +30,9 @@ const WHEEL_FOCAL: f32 = FOCAL_RATE * 2.0;
 /// The free camera's state beyond the eye and look in `World::cam`.
 #[derive(Default)]
 pub struct State {
+    // A sightline reserved for the two island landings. Normal camera physics
+    // keep running under it. No input or targeting is captured.
+    landing: Option<Landing>,
     /// Effect op 0x5f's view shake.
     pub shake: Shake,
     /// The eye and look one tick ago, and ticks not yet stepped (the view is drawn between).
@@ -401,6 +404,9 @@ pub fn face_at(w: &mut World, yaw: f32, o: Vec3) {
 
 /// Mouse drag: turns and raises the eye at once (not a rate), with the manual hold, as retail's drag axes do.
 pub fn drag(w: &mut World, yaw: f32, rise: f32) {
+    if yaw != 0.0 || rise != 0.0 {
+        w.camst.landing = None;
+    }
     // Face-cam (vt+0x340) skips the camera axes the mouse feeds (all.c 22841).
     if w.camst.face.is_some() {
         return;
@@ -491,8 +497,67 @@ fn live_focal(w: &World) -> f32 {
     w.camst.focal.filter(|f| f.trunc() == cfg).unwrap_or(cfg)
 }
 
+struct Landing {
+    anchor: Vec3,
+    eye: Vec3,
+    target: Vec3,
+    weight: f32,
+}
+
+/// On the pier and in the hall, keep the skyline and the player in shot
+/// until they start moving. Never reframe an ordinary login or a return.
+pub fn landing(w: &mut World, from: u16, zone: u16) {
+    use crate::gullwatch::online::{CITY, HALL};
+    w.camst.landing = None;
+    let (anchor, eye, target) = match (from, zone) {
+        (232 | 236 | 240, HALL) => (-640.5, -646.3, Vec3::new(0.0, -4.62, -630.0)),
+        (HALL, CITY) => (-39.0, -45.2, Vec3::new(0.0, -9.85, 0.0)),
+        _ => return,
+    };
+    let anchor = Vec3::new(0.0, 0.0, anchor);
+    if w.pos.distance_squared(anchor) > 0.25 {
+        return;
+    }
+    // A Swift crossing can carry the old direction over the server's
+    // arrival heading. Set the actor and both views together at the pad.
+    let front = (target - anchor).with_y(0.).normalize();
+    let dir = super::dir_from_forward(front);
+    if let Ok(mut me) = w.net.me.lock() {
+        me.dir = dir;
+    }
+    w.my_face = Some((dir, front));
+    w.my_draw_yaw = Some((-front.z).atan2(front.x));
+    face(w, front.x.atan2(front.z));
+    if w.camst.first || w.locked {
+        return;
+    }
+    w.camst.landing = Some(Landing {
+        anchor,
+        eye: Vec3::new(0.0, -1.41, eye),
+        target,
+        weight: 1.0,
+    });
+}
+
+fn release_landing(w: &mut World, dt: f32, input: &Inputs) {
+    let Some(ref mut landing) = w.camst.landing else { return };
+    if w.locked || w.camst.first || input.home || input.face_cam {
+        w.camst.landing = None;
+        return;
+    }
+    let manual = input.v6.abs() + input.v7.abs() + input.turn.abs() + input.wheel.abs() + input.edge.abs() > 0.001
+        || input.zoom_in || input.zoom_out;
+    if landing.weight < 1.0 || manual || landing.anchor.distance_squared(w.pos) > 0.015 {
+        landing.weight -= dt * if manual { 7.0 } else { 2.25 };
+        if landing.weight <= 0.0 {
+            w.camst.landing = None;
+        }
+    }
+}
+
 /// One frame of the camera, after the player has moved.
 pub fn step(w: &mut World, dt: f32, inp: &Inputs) {
+    release_landing(w, dt, inp);
     if super::layout::camera(w, dt * 60.0) || super::garden::camera(w, dt * 60.0) {
         w.camst.prev = w.cam;
         return;
@@ -1011,7 +1076,19 @@ pub fn view(w: &World) -> Camera {
     // Not glam's lerp (a(1 - t) + bt): a camera at rest must not wobble in the last bit with t.
     let (eye, look) = (s.prev.eye + (c.eye - s.prev.eye) * t, s.prev.look + (c.look - s.prev.look) * t);
     let f = if s.first || w.locked || s.out <= 0.0 { 1.0 } else { s.out };
-    Camera { eye: look + (eye - look) * f, target: look, up: Vec3::NEG_Y, fov_y: crate::dat::title::fov_y(focal(w)) }
+    let mut frame = Camera { eye: look + (eye - look) * f, target: look, up: Vec3::NEG_Y, fov_y: crate::dat::title::fov_y(focal(w)) };
+    if let Some(landing) = &s.landing {
+        let k = landing.weight;
+        let k = k * k * (3.0 - 2.0 * k);
+        let axis = (landing.target - landing.eye).normalize();
+        frame.eye = frame.eye.lerp(landing.eye, k);
+        frame.target = frame.target.lerp(landing.eye + axis * (eye - look).length().max(3.0), k);
+        frame.fov_y += (1.135 - frame.fov_y) * k;
+    }
+    if !s.first && w.pos_zone == crate::gullwatch::online::CITY {
+        frame.eye = crate::gullwatch::online::room_eye(w.pos, frame.target, frame.eye);
+    }
+    frame
 }
 
 #[cfg(test)]

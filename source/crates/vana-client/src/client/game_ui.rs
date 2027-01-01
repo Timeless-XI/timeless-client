@@ -1391,11 +1391,18 @@ impl GameUi {
     /// The info panel's area: group 4's short name (FUN_102333b0, "unknown" when the entry is missing, as retail).
     /// FUN_101cbc10(zone, 0): the group 4 short name, none when the table has no entry.
     pub fn short_area(&self, zone: u16) -> Option<String> {
+        if let Some(name) = crate::gullwatch::online::name(zone.into()) {
+            return Some(name.to_owned());
+        }
         let raw = self.data.area_names.as_ref().and_then(|m| m.raw(zone as usize))?;
         Some(crate::dat::font::decode_sjis(&raw)).filter(|s| !s.is_empty())
     }
 
     pub fn area_name(&self, zone: u16) -> Vec<u8> {
+        // The two Meridian labels are ASCII, also valid in the game's Shift-JIS table.
+        if let Some(name) = crate::gullwatch::online::name(zone.into()) {
+            return name.as_bytes().to_vec();
+        }
         match self.data.area_names.as_ref().and_then(|m| m.raw(zone as usize)) {
             Some(n) => n,
             None => {
