@@ -1,28 +1,73 @@
-//! The local style index is made from this client's own studio portraits.
-//! No game art is embedded in the executable. Missing entries keep numbered tiles.
+//! Race rows and style tiles use the same lossless Hall of Origins portraits.
+//! The normal updater replaces the executable, so every release carries its own set.
 use super::*;
-pub(super) fn thumb(ui: &Ui, m: &Modern, race: usize, style: usize) -> Option<egui::TextureId> {
+
+const SIDE: usize = 192;
+const RGBA_LEN: usize = SIDE * SIDE * 4;
+const PORTRAITS: &[u8] = include_bytes!("../../../assets/timeless/stylecards.zip");
+
+fn bundled(name: &str) -> Option<Vec<u8>> {
+    use std::io::{Cursor, Read};
+
+    // Modern::texture caches the result. Inflate just the selected card on a cache miss.
+    let mut pack = zip::ZipArchive::new(Cursor::new(PORTRAITS)).ok()?;
+    let card = pack.by_name(name).ok()?;
+    if card.size() != RGBA_LEN as u64 {
+        return None;
+    }
+    let mut pixels = Vec::with_capacity(RGBA_LEN);
+    card.take(RGBA_LEN as u64 + 1).read_to_end(&mut pixels).ok()?;
+    (pixels.len() == RGBA_LEN).then_some(pixels)
+}
+
+fn portrait(race: usize, style: usize, override_dir: Option<&std::path::Path>) -> Option<Vec<u8>> {
     if race >= 8 || style >= 8 {
         return None;
     }
+    let name = format!("{}{}.rgba", race + 1, style + 1);
+    // An explicit studio override may supply a subset of the thumbnails.
+    // Ignore stale sidecar folders on player machines after an update.
+    if let Some(dir) = override_dir.filter(|dir| !dir.as_os_str().is_empty()) {
+        let path = dir.join(&name);
+        if std::fs::metadata(&path).is_ok_and(|m| m.is_file() && m.len() == RGBA_LEN as u64)
+            && let Ok(bytes) = std::fs::read(path)
+            && bytes.len() == RGBA_LEN
+        {
+            return Some(bytes);
+        }
+    }
+    bundled(&name)
+}
+
+pub(super) fn thumb(ui: &Ui, m: &Modern, race: usize, style: usize) -> Option<egui::TextureId> {
     let key = format!("tl face {}-{}", race, style);
     m.texture(ui.ctx(), &key, || {
-        // A local portrait pack can ship alongside the client without
-        // changing player settings. QA can still substitute its own pack.
-        let dir = if let Some(dir) = std::env::var_os("TIMELESS_STYLE_SHEET") {
-            std::path::PathBuf::from(dir)
-        } else {
-            std::env::current_exe().ok()?.parent()?.join("StyleCards")
-        };
-        let path = dir.join(format!("{}{}.rgba", race + 1, style + 1));
-        if std::fs::metadata(&path).ok()?.len() != 192 * 192 * 4 {
-            return None;
-        }
-        let bytes = std::fs::read(path).ok()?;
-        (bytes.len() == 192 * 192 * 4)
-            .then(|| egui::ColorImage::from_rgba_unmultiplied([192, 192], &bytes))
+        let dir = std::env::var_os("TIMELESS_STYLE_SHEET").map(std::path::PathBuf::from);
+        let bytes = portrait(race, style, dir.as_deref())?;
+        Some(egui::ColorImage::from_rgba_unmultiplied([SIDE, SIDE], &bytes))
     })
 }
+
+#[cfg(test)]
+mod portrait_tests {
+    use super::*;
+
+    #[test]
+    fn all_eight_rows_have_eight_distinct_portraits_without_external_files() {
+        let mut seen = std::collections::HashSet::new();
+        for race in 0..8 {
+            for style in 0..8 {
+                let card = portrait(race, style, None).expect("missing style portrait");
+                assert_eq!(card.len(), RGBA_LEN);
+                assert!(card.chunks_exact(4).any(|px| px[3] != 0));
+                assert!(seen.insert(card), "repeated portrait at {race}/{style}");
+            }
+        }
+        assert!(portrait(8, 0, None).is_none());
+        assert!(portrait(0, 8, None).is_none());
+    }
+}
+
 pub(super) fn photo(p: &egui::Painter, tex: egui::TextureId, rect: Rect) {
     p.image(
         tex,
