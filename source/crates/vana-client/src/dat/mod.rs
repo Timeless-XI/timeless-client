@@ -22,6 +22,7 @@ pub fn ffximain(ffxi_dir: &Path) -> PathBuf {
 /// `FTABLE{n}.DAT` a u16 per id: `dir << 7 | file`.
 pub struct DatIndex {
     local_heads: Option<PathBuf>,
+    pub(crate) keeper_pack: bool,
     root: PathBuf,
     /// Per file id: (rom number, packed dir/file); rom 0 means absent.
     entries: Vec<(u8, u16)>,
@@ -60,7 +61,7 @@ impl DatIndex {
             bail!("no VTABLE.DAT under {}", ffxi_dir.display());
         }
         let overlays = Self::overlays(&entries);
-        Ok(Self { local_heads:None, root: ffxi_dir.to_path_buf(), entries, overlays })
+        Ok(Self { keeper_pack: false, local_heads:None, root: ffxi_dir.to_path_buf(), entries, overlays })
     }
 
     fn overlays(entries: &[(u8, u16)]) -> Option<std::sync::Arc<overlay::Overlays>> {
@@ -124,12 +125,23 @@ impl DatIndex {
 
     /// A file of the install's first ROM folder by its folder and number (`ROM\\dir\\file.DAT`), no mods: a stock file
     /// that a patched FTABLE no longer points at (Timeless XI's retail faces, dat/character.rs `stock_face`).
+    fn keeper_bytes(&self, dir: u16, file: u16) -> Option<Vec<u8>> {
+        if !self.keeper_pack || !matches!(dir, 450 | 451) { return None; }
+        crate::meridian_assets::get(&format!("Aevora/Faces/ROM/{dir}/{file}.DAT")).map(<[u8]>::to_vec)
+    }
+
     pub fn read_rom1(&self, dir: u16, file: u16) -> Result<Vec<u8>> {
+        if let Some(bytes) = self.keeper_bytes(dir, file) { return Ok(bytes); }
         let path = self.root.join("ROM").join(dir.to_string()).join(format!("{file}.DAT"));
         std::fs::read(&path).with_context(|| format!("reading {}", path.display()))
     }
 
     pub fn read(&self, id: u32) -> Result<Vec<u8>> {
+        if self.keeper_pack && let Some(&(1, packed)) = self.entries.get(id as usize)
+            && let Some(bytes) = self.keeper_bytes(packed >> 7, packed & 127)
+        {
+            return Ok(bytes);
+        }
         let path = self.path(id).with_context(|| format!("file id {id} is not in the index"))?;
         std::fs::read(&path).with_context(|| format!("reading {}", path.display()))
     }

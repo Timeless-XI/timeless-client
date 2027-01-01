@@ -48,6 +48,10 @@ pub(crate) fn load(index: &dat::DatIndex, i: usize) -> Result<Character> {
     };
     if let Some(path) = root.filter(|p| required.iter().all(|file| p.join(file).is_file())) {
         stock.lucent(path);
+    } else {
+        stock.keeper_pack = required.iter().all(|file| {
+            crate::meridian_assets::get(&format!("Aevora/Faces/{file}")).is_some()
+        });
     }
     let look = appearance(i);
     let (race, face) = (look.race, look.face);

@@ -1,6 +1,27 @@
 //! The Windows exe: its icon (assets/vana-client.rc) linked into the binaries, through rc.exe (MSVC) or windres (MinGW,
 //! cross builds too; RC_<target> or RC names another compiler), and a 16 MB main-thread stack.
 
+mod meridian_files;
+
+fn meridian_resources() -> String {
+    println!("cargo:rerun-if-env-changed=TIMELESS_MERIDIAN_DIR");
+    let Some(root) = std::env::var_os("TIMELESS_MERIDIAN_DIR") else {
+        return String::new();
+    };
+    let root = std::path::PathBuf::from(root);
+    let mut resources = String::new();
+    for &(id, relative, size) in meridian_files::FILES {
+        let path = root.join(relative);
+        println!("cargo:rerun-if-changed={}", path.display());
+        let meta = path.metadata().unwrap_or_else(|e| panic!("Missing {relative}: {e}"));
+        assert!(meta.is_file() && meta.len() == size as u64, "Invalid {relative}");
+        let path = path.to_str().expect("Invalid resource path").replace('\\', "/");
+        assert!(path.is_ascii() && !path.contains(['"', '\n', '\r']));
+        resources.push_str(&format!("{id} RCDATA \"{path}\"\n"));
+    }
+    resources
+}
+
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
@@ -37,11 +58,13 @@ fn main() {
     let build: String = ver.rsplit('.').next().unwrap_or("0").chars().filter(char::is_ascii_digit).collect();
     let nums = format!("{major},{minor},{patch},{}", if build.is_empty() { "0" } else { &build });
     let rc = std::path::Path::new(&std::env::var("OUT_DIR").unwrap()).join("timeless-xi.rc");
+    let meridian = meridian_resources();
     std::fs::write(
         &rc,
         format!(
             r#"1 ICON "timeless/timeless.ico"
 #include "startup-recovery.rc"
+{meridian}
 1 VERSIONINFO
 FILEVERSION {nums}
 PRODUCTVERSION {nums}

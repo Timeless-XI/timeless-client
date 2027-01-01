@@ -1319,6 +1319,7 @@ impl std::io::Write for Tee {
 }
 
 mod gullwatch;
+mod meridian_assets;
 
 fn main() -> Result<()> {
     #[cfg(windows)]

@@ -786,7 +786,9 @@ fn meridian_score(id: u32) -> Option<Box<format::Decoder>> {
     let root = std::env::var_os("AEVORA_MUSIC").map(std::path::PathBuf::from)
         .or_else(|| std::env::current_exe().ok()?.parent().map(|p| p.join("Music")).filter(|p| p.join(file).is_file()))
         .unwrap_or_else(|| std::path::PathBuf::from("Music"));
-    let bytes = std::fs::read(root.join(file)).inspect_err(|e| log::warn!("Aevora: missing {file}: {e}")).ok()?;
+    let bytes = std::fs::read(root.join(file)).ok()
+        .or_else(|| crate::meridian_assets::get(&format!("Music/{file}")).map(<[u8]>::to_vec))
+        .or_else(|| { log::warn!("Aevora: missing {file}"); None })?;
     let mut dec = decoder(bytes.into(), "Meridian score", id)?;
     dec.header.loop_start = Some(0);
     dec.loops = true;
