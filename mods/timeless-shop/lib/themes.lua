@@ -114,7 +114,7 @@ T.moogle = {
   voice = {
     greet = { "Kupo! Welcome, welcome, kupo!", "Mog has the finest things, kupo!" },
     buy = { "Thank you kupo! Come again, kupo!", "Kupopo! Good choice!" },
-    poor = { "Not enough Everglass, kupo...", "Mog can't give discounts, kupo. Sorry!" },
+    poor = { "Not enough Star Shards, kupo...", "Mog can't give discounts, kupo. Sorry!" },
     sold = { "Sold out, kupo! Mog will find more!" },
     browse = { "Take your time, kupo!" },
   },
@@ -212,7 +212,7 @@ T.tarutaru = {
   voice = {
     greet = { "Ooh, a customer! Look-look, everything's magical-ish!", "Welcome-welcome! Mind the sparkles!" },
     buy = { "Yaaay! Pleasure doing business-wusiness!", "Ooh, that one's my favorite-wavorite!" },
-    poor = { "Hmm-hmm, not enough Everglass, I think-think." },
+    poor = { "Hmm-hmm, not enough Star Shards, I think-think." },
     sold = { "All gone-gone! So sorry-worry!" },
     browse = { "Point at things! I'll tell you all about them!" },
   },
@@ -244,7 +244,7 @@ T.mithra = {
   voice = {
     greet = { "Welcome, welcome! Fresh from the hunt, meow.", "Ooh, you have the look of a hunter!" },
     buy = { "Good catch! Ehehe.", "A fine prize for a fine hunter!" },
-    poor = { "Not enough Everglass, no? Hunt some more!" },
+    poor = { "Not enough Star Shards, no? Hunt some more!" },
     sold = { "Gone already! Too slow, too slow." },
     browse = { "Sniff around, take your time." },
   },
@@ -274,7 +274,7 @@ T.galka = {
   voice = {
     greet = { "Hm. Look all you like.", "Bastok-made. Built to last." },
     buy = { "A fair trade. Good.", "Hm. Take care of it." },
-    poor = { "You haven't the Everglass." },
+    poor = { "You haven't the Star Shards." },
     sold = { "None left. Come back later." },
     browse = { "Ask if you need something." },
   },
@@ -381,11 +381,11 @@ T.tonberry = {
 }
 
 ----------------------------------------------------------------------------------------------------------------------
--- The Artisans Guild (the Everglass Shop from !shop): Timeless XI's charcoal and gold, an hourglass
+-- The Artisans Guild (the Star Shard Shop from !shop): Timeless XI's charcoal and gold, an hourglass
 ----------------------------------------------------------------------------------------------------------------------
 T.guild = {
   key = "guild", label = "Artisans Guild",
-  shop = function() return "Everglass Shop" end,
+  shop = function() return "Star Shard Shop" end,
   money = function(n, cur) return ("%d %s"):format(n, cur) end,
   colours = {
     bg = rgba(44, 46, 54), bg2 = rgba(24, 26, 32), body = rgba(20, 22, 28, 250), card = rgba(255, 255, 255, 14),
@@ -394,8 +394,8 @@ T.guild = {
     buy_edge = rgba(228, 192, 119), bad = rgba(236, 108, 96),
   },
   voice = {
-    greet = { "Everything the Artisans Guild sells for Everglass." },
-    buy = { "Done. The guild thanks you." }, poor = { "Not enough Everglass." }, sold = { "None left." },
+    greet = { "Everything the Artisans Guild sells for Star Shards." },
+    buy = { "Done. The guild thanks you." }, poor = { "Not enough Star Shards." }, sold = { "None left." },
     browse = { "Point at anything to see what it does." },
   },
   deco = function(c, w, h)

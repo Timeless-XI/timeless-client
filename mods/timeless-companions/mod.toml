@@ -1,8 +1,8 @@
 name = "Timeless Companions"
-version = "1.5.6"
+version = "1.6.0"
 authors = ["Timeless XI"]
 description = "Timeless XI companions, live: Companion View (/cv) for gear, stats and role, Companion Manager (/cmgr) to call, keep, save and set them up; role-colored name plates, rings and speech bubbles in the world."
-permissions = ["packets.write", "actions"]
+permissions = ["packets.write", "actions", "clipboard"]
 
 [settings.auto_refresh]
 type = "int"
@@ -56,4 +56,6 @@ args = ""
 forms = [
   { args = "party|call|kept|presets|tactics|settings", help = "Opens it on that tab." },
   { args = "update", help = "Asks the server for fresh data now." },
+  { args = "watch", help = "Toggle a compact TP and activity window." },
+  { args = "holdtp|usetp|savemp|freemp|hold|go|heal|run", help = "Give your companions a private battle order." },
 ]

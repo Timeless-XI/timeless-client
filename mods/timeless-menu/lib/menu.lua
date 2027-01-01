@@ -55,7 +55,7 @@ M.KNOWN = {
 -- The server's commands, said in /say; the answers come in chat.
 M.SERVER = {
   { label = "Welcome", command = "/say !welcome", tip = "What Timeless XI adds, and where to start." },
-  { label = "Companions", command = "/say !companion status", tip = "Your companions, bond and Everglass." },
+  { label = "Companions", command = "/say !companion status", tip = "Your companions, bond and Star Shards." },
   { label = "Guild", command = "/say !guild", tip = "The Artisan Guild: your standing and its stock." },
   { label = "Expedition", command = "/say !expedition", tip = "The guild's gathering expeditions." },
   { label = "Dig", command = "/say !dig", tip = "Chocobo digging: your skill and today's finds." },

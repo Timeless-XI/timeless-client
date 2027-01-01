@@ -1,6 +1,6 @@
--- Timeless Shop: the Everglass sellers' shops as real windows, dressed for the shopkeeper.
+-- Timeless Shop: the Star Shards sellers' shops as real windows, dressed for the shopkeeper.
 --
--- Talk to Grizznix at the Goblin Bazaar, the Wandering Merchant, an expedition quartermaster's Everglass Shop, or
+-- Talk to Grizznix at the Goblin Bazaar, the Wandering Merchant, an expedition quartermaster's Star Shard Shop, or
 -- type !shop: instead of pages of small menus, a shop window opens. Sections on the left, the items as cards with
 -- their icons, prices and stock, and a preview of the one you pick (the game's description, level, jobs, why you
 -- can't buy it yet). Buy asks once more, then the window shows what happened and the stock left.
@@ -102,7 +102,7 @@ local function demo(race)
   end
   local m = protocol.new_model()
   local lines = {
-    ("SH1|B|t=0,k=%s,i=0,r=%s,c=Everglass,b=64,n=3"):format(DEMO_KEEPERS[race], race),
+    ("SH1|B|t=0,k=%s,i=0,r=%s,c=Star Shards,b=64,n=3"):format(DEMO_KEEPERS[race], race),
     "SH1|S|1|Wares", "SH1|S|2|Treats", "SH1|S|3|Odds and ends",
     "SH1|I|1.1|id=1130,ic=0,g=,p=12,q=2,a=1,l=Moon Orb",
     "SH1|I|1.2|id=1131,ic=0,g=,p=18,q=1,a=1,l=Star Orb",
@@ -150,11 +150,11 @@ commands.register("timelessshop", storefront_command)
 mods.provide("timeless_menu", function()
   return {
     title = "Shops",
-    desc = "The Goblin Bazaar, the Wandering Merchant and the Everglass Shop open as real windows, dressed for the shopkeeper's race.",
+    desc = "The Goblin Bazaar, the Wandering Merchant and the Star Shard Shop open as real windows, dressed for the shopkeeper's race.",
     order = 40,
     open = "//storefront demo",
     buttons = {
-      { label = "Everglass Shop", command = "/say !shop", tip = "Opens the Everglass Shop (the Artisans Guild's)." },
+      { label = "Star Shard Shop", command = "/say !shop", tip = "Opens the Star Shard Shop (the Artisans Guild's)." },
       { label = "Demo", command = "//storefront demo", tip = "A sample shop; again for the next race." },
     },
   }

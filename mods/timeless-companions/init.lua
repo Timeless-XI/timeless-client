@@ -47,6 +47,10 @@ commands.register("companionview", cv_command)
 
 local function cm_command(sub)
   sub = (sub or ""):lower()
+  if sub=='watch' then manager.toggle_watch() return end
+  for _,entry in ipairs(manager.orders) do
+    if sub==entry[1] then link.send('!companion order '..sub,0,true) return end
+  end
   local tab = manager.tab_index(sub)
   if sub == "update" or sub == "refresh" then
     if not manager.is_open() then manager.open() else link.ask("cm") end
@@ -137,6 +141,7 @@ timer.every(0.1, function()
     local sig = live.signature(members)
     if sig ~= live_sig then
       live_sig = sig
+      manager.watch_refresh()
       redraw_view = true
       redraw_manager = manager.state.tab == 1
     end

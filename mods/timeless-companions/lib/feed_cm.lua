@@ -10,7 +10,7 @@
 *   C  state: can, battle, raise, reason (merged into model.limits too)
 *   M  modes: th, nuke, chat, wardps, plddps, drktank, subs (1/0), engage (attack|retail)
 *   J  a job (id = job id): cmd, role, wait (seconds), sub (job id, 0 = default), party (1/0),
-*      egp (Everglass to call it while on cooldown; 0 = can't)
+*      egp (Star Shards to call it while on cooldown; 0 = can't)
 *   P  a companion in the party (id = target index): name, job, lv, sjob, slv, hpp, mpp, kept, bond
 *   K  a kept companion (id = slot): name, job, race, points, rank, at (where the rank starts),
 *      next, nextat, where, wait
@@ -38,6 +38,9 @@ local NUMBER_KEYS = {
     party = true, partymax = true, keptmax = true, presetmax = true, presetjobs = true, cd = true,
     downed = true, wait = true, sub = true, job = true, lv = true, sjob = true, slv = true,
     hpp = true, mpp = true, kept = true, race = true, points = true, at = true, nextat = true, left = true,
+    ga = true, gb = true, sets = true, chosen = true, closer = true,
+    dmg = true, heal = true, skills = true, chains = true, bursts = true, falls = true, age = true,
+    ws = true, cure = true, first = true, undo = true, recall = true, act = true, rev = true,
     mp = true, kl = true, egp = true, lg = true,
 }
 
@@ -181,6 +184,7 @@ function protocol.feed(model, line, now)
 
     if (kind == 'B') then
         model.pending = empty_batch()
+        model.batchLines = 1
         return false
     end
 
@@ -189,6 +193,7 @@ function protocol.feed(model, line, now)
         return false; -- only whole batches are used
     end
 
+    model.batchLines=(model.batchLines or 0)+1
     if (kind == 'L' or kind == 'C') then
         -- L (limits) and C (state) both go in limits; an older server sends them all in L
         for k, v in pairs(flags(kv)) do
@@ -207,6 +212,45 @@ function protocol.feed(model, line, now)
     elseif (kind == 'K') then
         kv.slot = id
         table.insert(b.kept, kv)
+    elseif (kind == 'G') then
+        local partner = b.kept[#b.kept]
+        if partner and partner.slot == id and kv.ws and kv.cure and kv.mp and kv.first and kv.recall and kv.win and kv.rev and kv.undo and kv.act then
+            partner.plan = kv
+        end
+    elseif kind == 'A' then
+        local k=b.kept[#b.kept]
+        if k and k.slot==id and k.plan then
+            k.plan.advanced=k.plan.advanced or {}
+            local a=k.plan.advanced
+            for field,value in pairs(kv) do a[field]=value end
+            for field,value in pairs(kv) do
+                local name=field:match('^more(.+)$') or field
+                if (name=='live' or name:match('^book[1-6]$')) and a[name] and a['more'..name] then
+                    a[name]=a[name]:gsub('x$','')..a['more'..name]
+                    a['more'..name]=nil
+                end
+            end
+        end
+    elseif kind == 'N' then
+        local k = b.kept[#b.kept]
+        if k and k.slot == id and k.plan and k.plan.recall>0 then
+            k.plan.wins = k.plan.wins or {}
+            for i=1,5 do
+                local name=kv['nm'..i]
+                if name and name~='' then k.plan.wins[i]=name end
+            end
+        end
+    elseif kind == 'V' then
+        local k = b.kept[#b.kept]
+        if k and k.slot == id and k.plan then k.plan.saved = kv end
+    elseif kind == 'U' or kind == 'F' or kind == 'S' then
+        local k = b.kept[#b.kept]
+        if k and k.slot == id and k.plan then
+            if kind == 'U' and kv.ga and kv.gb and kv.kits and kv.known and kv.sets then k.plan.extra = kv
+            elseif kv.dmg and kv.heal and kv.skills and kv.chains and kv.bursts and kv.falls and kv.age then
+                k.plan[kind] = kv
+            end
+        end
     elseif (kind == 'R') then
         kv.slot = id
         kv.jobs = job_list(kv.jobs)
@@ -216,9 +260,15 @@ function protocol.feed(model, line, now)
     elseif (kind == 'X') then
         b.tactics[id] = kv
     elseif (kind == 'Z') then
+        if kv.lines and tonumber(kv.lines)~=model.batchLines then
+            model.pending=nil
+            model.incomplete=true
+            return false
+        end
         for k, v in pairs(b) do
             model[k] = v; -- messages aren't part of a batch, so they stay
         end
+        model.incomplete=nil
         model.pending  = nil
         model.received = now or os.time()
         model.loaded   = true
